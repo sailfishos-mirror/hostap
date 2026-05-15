@@ -1043,6 +1043,7 @@ int nan_cm_rekey(struct nan_data *nan, const u8 *addr, const u8 *init_ndi,
 int nan_cm_peer_info(struct nan_data *nan, const u8 *addr, char *buf,
 		     size_t buflen);
 void nan_set_ndpe_support(struct nan_data *nan, bool enable);
+void nan_set_cdw_info(struct nan_data *nan, u16 cdw_info);
 bool nan_peer_pairing_supported(struct nan_data *nan, const u8 *addr);
 bool nan_peer_npk_nik_caching_supported(struct nan_data *nan, const u8 *addr);
 int nan_get_peer_ndc_freq(const struct nan_peer_schedule *peer_sched,
@@ -1201,5 +1202,11 @@ void nan_rsia_get_rsids(struct nan_data *nan, const u8 *service_id,
 struct dl_list * nan_get_nik_list(struct nan_data *nan, enum nan_nik_type type);
 int nan_update_pkr(struct nan_data *nan, const u8 *peer_nmi, bool generate_new,
 		   int op_ctrl, bool send_new, bool send_revoked);
+
+
+static inline bool nan_valid_awake_dw_int(int val)
+{
+	return val == 1 || val == 2 || val == 4 || val == 8 || val == 16;
+}
 
 #endif /* NAN_H */

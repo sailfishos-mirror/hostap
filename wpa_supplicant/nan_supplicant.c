@@ -5651,6 +5651,7 @@ static bool wpas_nan_is_peer_paired_cb(void *ctx, const u8 *peer_addr)
 
 
 #ifdef CONFIG_NAN
+
 static struct dl_list * wpas_nan_de_get_nik_list(void *ctx, u8 tag_type)
 {
 	struct wpa_supplicant *wpa_s = ctx;
@@ -5661,6 +5662,38 @@ static struct dl_list * wpas_nan_de_get_nik_list(void *ctx, u8 tag_type)
 
 	return nan_get_nik_list(wpa_s->nan, nik_type);
 }
+
+
+static void wpas_nan_update_awake_dw_interval_cb(void *ctx, u8 awake_dw_int)
+{
+	struct wpa_supplicant *wpa_s = ctx;
+	u8 n;
+
+	/* Committed DW Info encodes a wakeup every 2^(n-1) DWs */
+	if (nan_valid_awake_dw_int(awake_dw_int))
+		n = os_ffs(awake_dw_int);
+	else
+		n = 1;
+
+	if (wpa_s->nan_cluster_config.low_band_cfg.awake_dw_interval == n)
+		return;
+
+	wpa_printf(MSG_DEBUG, "NAN: Update Awake DW Interval to %u (n=%u)",
+		   awake_dw_int, n);
+
+	/* Only the 2.4 GHz DW follows the services; 5 GHz stays every DW */
+	wpa_s->nan_cluster_config.low_band_cfg.awake_dw_interval = n;
+
+	if (wpa_s->nan) {
+		/* The 5 GHz DW remains committed for every DW */
+		u16 cdw = ((n << NAN_CDW_INFO_2G_POS) & NAN_CDW_INFO_2G_MASK) |
+			((1 << NAN_CDW_INFO_5G_POS) & NAN_CDW_INFO_5G_MASK);
+
+		nan_set_cdw_info(wpa_s->nan, cdw);
+		nan_update_config(wpa_s->nan, &wpa_s->nan_cluster_config);
+	}
+}
+
 #endif /* CONFIG_NAN */
 
 
@@ -5697,6 +5730,7 @@ int wpas_nan_de_init(struct wpa_supplicant *wpa_s)
 #ifdef CONFIG_PASN
 	cb.is_peer_paired = wpas_nan_is_peer_paired_cb;
 #endif /* CONFIG_PASN */
+	cb.update_awake_dw_interval = wpas_nan_update_awake_dw_interval_cb;
 #endif /* CONFIG_NAN */
 
 	wpa_s->nan_de = nan_de_init(wpa_s->own_addr, offload, false,

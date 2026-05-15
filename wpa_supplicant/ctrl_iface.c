@@ -13378,6 +13378,19 @@ static int wpas_ctrl_nan_publish(struct wpa_supplicant *wpa_s, char *cmd,
 			continue;
 		}
 
+		if (os_strncmp(token, "awake_dw_int=", 13) == 0) {
+			int val = atoi(token + 13);
+
+			if (!nan_valid_awake_dw_int(val)) {
+				wpa_printf(MSG_INFO,
+					   "CTRL: Invalid awake_dw_int: %d (must be 1,2,4,8,16)",
+					   val);
+				goto fail;
+			}
+			params.awake_dw_int = val;
+			continue;
+		}
+
 		wpa_printf(MSG_INFO, "CTRL: Invalid NAN_PUBLISH parameter: %s",
 			   token);
 		goto fail;
@@ -13687,6 +13700,19 @@ static int wpas_ctrl_nan_subscribe(struct wpa_supplicant *wpa_s, char *cmd,
 			}
 
 			params.cipher_suites_list = cipher_list;
+			continue;
+		}
+
+		if (os_strncmp(token, "awake_dw_int=", 13) == 0) {
+			int val = atoi(token + 13);
+
+			if (!nan_valid_awake_dw_int(val)) {
+				wpa_printf(MSG_INFO,
+					   "CTRL: Invalid awake_dw_int: %d (must be 1,2,4,8,16)",
+					   val);
+				goto fail;
+			}
+			params.awake_dw_int = val;
 			continue;
 		}
 

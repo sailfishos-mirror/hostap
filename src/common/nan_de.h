@@ -113,6 +113,7 @@ struct nan_callbacks {
 	void (*add_extra_attrs)(void *ctx, struct wpabuf *buf);
 	bool (*is_peer_paired)(void *ctx, const u8 *addr);
 	void (*transmit_req_status)(void *ctx, u32 cookie, bool ack);
+	void (*update_awake_dw_interval)(void *ctx, u8 awake_dw_int);
 };
 
 extern const u8 nan_network_id[ETH_ALEN];
@@ -245,6 +246,9 @@ struct nan_publish_params {
 	bool data_path;
 
 	bool security_required;
+
+	/* Awake DW Interval: 1, 2, 4, 8, or 16 (0 = every DW) */
+	u8 awake_dw_int;
 };
 
 /* Returns -1 on failure or >0 publish_id */
@@ -353,6 +357,9 @@ struct nan_subscribe_params {
 	 * and received for the service
 	 */
 	bool gtk_required;
+
+	/* Awake DW Interval: 1, 2, 4, 8, or 16 (0 = every DW) */
+	u8 awake_dw_int;
 };
 
 /* Returns -1 on failure or >0 subscribe_id */

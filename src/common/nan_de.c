@@ -106,6 +106,9 @@ struct nan_de_service {
 
 	/* PMKID list for this service */
 	struct dl_list pmkid_list;
+
+	/* Awake DW Interval (1, 2, 4, 8, or 16; 0 = every DW) */
+	u8 awake_dw_int;
 };
 
 #define NAN_DE_N_MIN 5
@@ -413,6 +416,34 @@ static void nan_de_tx_status_match(struct nan_de *de, const u8 *data,
 }
 
 
+/* Use the smallest Awake DW Interval requested by the active services */
+static void nan_de_recalc_awake_dw_interval(struct nan_de *de)
+{
+	unsigned int i;
+	u8 min_interval = 16;
+	bool found = false;
+
+	for (i = 0; i < NAN_DE_MAX_SERVICE; i++) {
+		struct nan_de_service *srv = de->service[i];
+		u8 val;
+
+		if (!srv)
+			continue;
+
+		found = true;
+		val = srv->awake_dw_int ? srv->awake_dw_int : 1;
+		if (val < min_interval)
+			min_interval = val;
+	}
+
+	if (!found)
+		min_interval = 1;
+
+	if (de->cb.update_awake_dw_interval)
+		de->cb.update_awake_dw_interval(de->cb.ctx, min_interval);
+}
+
+
 void nan_de_flush(struct nan_de *de)
 {
 	unsigned int i;
@@ -428,6 +459,7 @@ void nan_de_flush(struct nan_de *de)
 
 	de->num_service = 0;
 	nan_de_clear_pending(de);
+	nan_de_recalc_awake_dw_interval(de);
 }
 
 
@@ -1426,6 +1458,8 @@ static void nan_de_del_srv(struct nan_de *de, struct nan_de_service *srv,
 	de->num_service--;
 	if (de->num_service == 0)
 		nan_de_clear_pending(de);
+
+	nan_de_recalc_awake_dw_interval(de);
 }
 
 
@@ -1863,6 +1897,8 @@ void nan_de_deinit(struct nan_de *de)
 		return;
 	eloop_cancel_timeout(nan_de_timer, de, NULL);
 	nan_de_clear_retransmit(de);
+	/* Do not reconfigure the driver while being deinitialized */
+	de->cb.update_awake_dw_interval = NULL;
 	nan_de_flush(de);
 	os_free(de);
 }
@@ -3858,8 +3894,10 @@ int nan_de_publish(struct nan_de *de, const char *service_name,
 	srv->gtk_required = params->gtk_required;
 	srv->data_path = params->data_path;
 	srv->security_required = params->security_required;
+	srv->awake_dw_int = params->awake_dw_int;
 
 	nan_de_add_srv(de, srv);
+	nan_de_recalc_awake_dw_interval(de);
 	nan_de_run_timer(de);
 	return publish_id;
 fail:
@@ -4145,8 +4183,10 @@ int nan_de_subscribe(struct nan_de *de, const char *service_name,
 	srv->close_proximity = params->close_proximity;
 	srv->pbm = params->pbm;
 	srv->gtk_required = params->gtk_required;
+	srv->awake_dw_int = params->awake_dw_int;
 
 	nan_de_add_srv(de, srv);
+	nan_de_recalc_awake_dw_interval(de);
 	nan_de_run_timer(de);
 	return subscribe_id;
 fail:

@@ -4290,6 +4290,28 @@ void nan_set_ndpe_support(struct nan_data *nan, bool enable)
 }
 
 
+/**
+ * nan_set_cdw_info - Update the Committed DW wakeup intervals
+ * @nan: NAN module context
+ * @cdw_info: Committed DW Info with the 2.4 GHz and 5 GHz DW fields set
+ *
+ * Only the 2.4 GHz and 5 GHz DW fields are updated; the override Map ID
+ * fields are preserved.
+ */
+void nan_set_cdw_info(struct nan_data *nan, u16 cdw_info)
+{
+	u16 mask = NAN_CDW_INFO_2G_MASK | NAN_CDW_INFO_5G_MASK;
+
+	if (!nan || !nan->cfg)
+		return;
+
+	nan->cfg->dev_capa.cdw_info &= ~mask;
+	nan->cfg->dev_capa.cdw_info |= cdw_info & mask;
+	wpa_printf(MSG_DEBUG, "NAN: Updated cdw_info=0x%04x",
+		   nan->cfg->dev_capa.cdw_info);
+}
+
+
 void nan_local_sched_update(struct nan_data *nan, struct nan_schedule *sched)
 {
 	struct nan_peer *peer;
