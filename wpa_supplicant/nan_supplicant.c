@@ -507,8 +507,10 @@ static int wpas_nan_configure_nmi_sta_capa(struct wpa_supplicant *wpa_s,
 	sta_params.vht_capabilities = ie ? (const void *) (ie + 2) : NULL;
 
 	ie = get_ie_ext(elems, elems_len, WLAN_EID_EXT_HE_CAPABILITIES);
-	sta_params.he_capab = ie ? (const void *) (ie + 3) : NULL;
-	sta_params.he_capab_len = ie ? ie[1] - 1 : 0;
+	if (ie && ie[1] >= 1 + IEEE80211_HE_CAPAB_MIN_LEN) {
+		sta_params.he_capab = (const void *) (ie + 3);
+		sta_params.he_capab_len = ie[1] - 1;
+	}
 
 	return wpa_drv_sta_add(wpa_s, &sta_params);
 }
