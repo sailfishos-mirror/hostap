@@ -1509,6 +1509,21 @@ int wpa_ft_parse_ies(const u8 *ies, size_t ies_len, struct wpa_ft_ies *parse,
 			parse->rsnxe = pos;
 			parse->rsnxe_len = len;
 			break;
+		case WLAN_EID_VENDOR_SPECIFIC:
+			if (len > 4 &&
+			    WPA_GET_BE32(pos) == RSN_SELECTION_IE_VENDOR_TYPE) {
+				/* The RSN Selection element indicates which
+				 * RSNE variant (base / RSNE Override / RSNE
+				 * Override 2) the STA used. This is needed so
+				 * that the FT reassociation protected IE count
+				 * and the FTE MIC element set can match the STA
+				 * when RSN Overriding is in use. */
+				wpa_hexdump(MSG_DEBUG, "FT: RSN Selection",
+					    pos, len);
+				parse->rsn_selection = pos + 4;
+				parse->rsn_selection_len = len - 4;
+			}
+			break;
 		case WLAN_EID_MOBILITY_DOMAIN:
 			wpa_hexdump(MSG_DEBUG, "FT: MDE", pos, len);
 			if (len < sizeof(struct rsn_mdie))
