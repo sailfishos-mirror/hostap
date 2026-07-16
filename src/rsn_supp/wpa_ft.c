@@ -1178,7 +1178,17 @@ int wpa_ft_validate_reassoc_resp(struct wpa_sm *sm, const u8 *ies,
 		goto fail;
 	}
 
-	if (parse.fte_rsnxe_used && !sm->ap_rsnxe) {
+	/* When using RSN overriding, the AP may advertise the RSNXE only in the
+	 * RSNXE Override element and omit the standard RSNXE from Beacon/Probe
+	 * Response frames (rsn_override_omit_rsnxe=1). The negotiated RSNXE is
+	 * then stored in sm->ap_rsnxe_override rather than sm->ap_rsnxe, so
+	 * accept the override RSNXE as satisfying the FTE RSNXE-Used indication
+	 * instead of spuriously rejecting the valid, MIC-verified
+	 * Reassociation Response frame.
+	 */
+	if (parse.fte_rsnxe_used && !sm->ap_rsnxe &&
+	    !(sm->rsn_override != RSN_OVERRIDE_NOT_USED &&
+	      sm->ap_rsnxe_override && sm->ap_rsnxe_override_len)) {
 		wpa_printf(MSG_INFO,
 			   "FT: FTE indicated that AP uses RSNXE, but RSNXE was not included in Beacon/Probe Response frames");
 		goto fail;
