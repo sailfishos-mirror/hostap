@@ -3130,11 +3130,20 @@ static int wpa_ft_set_key_mgmt(struct wpa_state_machine *sm,
 			       struct wpa_ft_ies *parse)
 {
 	int key_mgmt, ciphers;
+	struct wpa_auth_config *conf = &sm->wpa_auth->conf;
 
 	if (sm->wpa_key_mgmt)
 		return 0;
 
-	key_mgmt = parse->key_mgmt & sm->wpa_auth->conf.wpa_key_mgmt;
+	/* In WPA3-Personal Compatibility Mode (RSN Overriding), the SAE and
+	 * FT-SAE AKMs are advertised only in the RSNE Override element(s), not
+	 * in the base RSNE. A STA that selected such an AKM signals it in the
+	 * FT authentication RSNE, so validate the requested AKM against the RSN
+	 * Override key_mgmt suites in addition to the base configuration
+	 * (matching wpa_validate_wpa_ie() for (re)association). */
+	key_mgmt = parse->key_mgmt & (conf->wpa_key_mgmt |
+				      conf->rsn_override_key_mgmt |
+				      conf->rsn_override_key_mgmt_2);
 	if (!key_mgmt) {
 		wpa_printf(MSG_DEBUG, "FT: Invalid key mgmt (0x%x) from "
 			   MACSTR, parse->key_mgmt, MAC2STR(sm->addr));
@@ -3148,13 +3157,21 @@ static int wpa_ft_set_key_mgmt(struct wpa_state_machine *sm,
 #endif /* CONFIG_SHA384 */
 	else if (key_mgmt & WPA_KEY_MGMT_FT_PSK)
 		sm->wpa_key_mgmt = WPA_KEY_MGMT_FT_PSK;
+#ifdef CONFIG_SAE
+	else if (key_mgmt & WPA_KEY_MGMT_FT_SAE)
+		sm->wpa_key_mgmt = WPA_KEY_MGMT_FT_SAE;
+	else if (key_mgmt & WPA_KEY_MGMT_FT_SAE_EXT_KEY)
+		sm->wpa_key_mgmt = WPA_KEY_MGMT_FT_SAE_EXT_KEY;
+#endif /* CONFIG_SAE */
 #ifdef CONFIG_FILS
 	else if (key_mgmt & WPA_KEY_MGMT_FT_FILS_SHA256)
 		sm->wpa_key_mgmt = WPA_KEY_MGMT_FT_FILS_SHA256;
 	else if (key_mgmt & WPA_KEY_MGMT_FT_FILS_SHA384)
 		sm->wpa_key_mgmt = WPA_KEY_MGMT_FT_FILS_SHA384;
 #endif /* CONFIG_FILS */
-	ciphers = parse->pairwise_cipher & sm->wpa_auth->conf.rsn_pairwise;
+	ciphers = parse->pairwise_cipher & (conf->rsn_pairwise |
+					    conf->rsn_override_pairwise |
+					    conf->rsn_override_pairwise_2);
 	if (!ciphers) {
 		wpa_printf(MSG_DEBUG, "FT: Invalid pairwise cipher (0x%x) from "
 			   MACSTR,
