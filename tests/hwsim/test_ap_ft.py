@@ -1233,6 +1233,70 @@ def test_ap_ft_sae_h2e_and_loop2(dev, apdev):
     finally:
         dev[0].set("sae_pwe", "0")
 
+def start_ft_sae_rsn_override(dev, apdev, omit_rsnxe=True):
+    """Start two FT BSSs using RSN overriding
+
+    The base RSNE advertises legacy WPA2-PSK/FT-PSK (PMF disabled) while the
+    RSN Override elements advertise SAE/FT-SAE with PMF required. This mirrors
+    the WPA3-Personal transition ("Compatibility") mode where IEEE 802.11r has
+    to negotiate the AKM, RSNXE, and PMF policy through the RSN Override
+    machinery rather than the base RSNE/RSNXE.
+    """
+    check_sae_capab(dev)
+    ssid = "test-ft"
+    passphrase = "12345678"
+
+    def compat_params(base):
+        base['wpa_key_mgmt'] = 'WPA-PSK FT-PSK'
+        base['rsn_pairwise'] = 'CCMP'
+        base['ieee80211w'] = '0'
+        base['rsn_override_key_mgmt'] = 'SAE FT-SAE'
+        base['rsn_override_pairwise'] = 'CCMP'
+        base['rsn_override_mfp'] = '2'
+        base['sae_require_mfp'] = '1'
+        base['sae_pwe'] = '2'
+        if omit_rsnxe:
+            base['rsn_override_omit_rsnxe'] = '1'
+        return base
+
+    hapd0 = hostapd.add_ap(apdev[0], compat_params(ft_params1(ssid=ssid,
+                                                              passphrase=passphrase)))
+    hapd1 = hostapd.add_ap(apdev[1], compat_params(ft_params2(ssid=ssid,
+                                                              passphrase=passphrase)))
+
+    dev.request("SET sae_groups ")
+    return hapd0, hapd1
+
+def test_ap_ft_sae_rsn_override(dev, apdev):
+    """FT-SAE roaming using RSN overriding"""
+    hapd0, hapd1 = start_ft_sae_rsn_override(dev[0], apdev)
+    try:
+        dev[0].set("rsn_overriding", "1")
+        dev[0].set("sae_pwe", "2")
+        run_roams(dev[0], apdev, hapd0, hapd1, "test-ft", "12345678",
+                  sae=True, ieee80211w="2")
+        status = dev[0].get_status()
+        logger.debug("dev[0] STATUS:\n" + str(status))
+        if status['key_mgmt'] != 'FT-SAE':
+            raise Exception("Unexpected key_mgmt: " + status['key_mgmt'])
+        if status.get('pmf') != '2':
+            raise Exception("PMF not negotiated: " + str(status.get('pmf')))
+    finally:
+        dev[0].set("sae_pwe", "0")
+        dev[0].set("rsn_overriding", "0")
+
+def test_ap_ft_sae_rsn_override_with_rsnxe(dev, apdev):
+    """FT-SAE roamming using RSN overriding with base RSNXE present"""
+    hapd0, hapd1 = start_ft_sae_rsn_override(dev[0], apdev, omit_rsnxe=False)
+    try:
+        dev[0].set("rsn_overriding", "1")
+        dev[0].set("sae_pwe", "2")
+        run_roams(dev[0], apdev, hapd0, hapd1, "test-ft", "12345678",
+                  sae=True, ieee80211w="2")
+    finally:
+        dev[0].set("sae_pwe", "0")
+        dev[0].set("rsn_overriding", "0")
+
 def test_ap_ft_rsnxe_only_from_sta(dev, apdev):
     """FT with RSNXE only from STA"""
     hapd0, hapd1 = start_ft_sae(dev[0], apdev, sae_pwe="0")
