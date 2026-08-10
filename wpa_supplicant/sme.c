@@ -113,6 +113,66 @@ static bool sme_is_ml_auth(struct wpa_supplicant *wpa_s, bool external)
 	return external ? wpa_s->sme.ext_ml_auth : wpa_s->valid_links;
 }
 
+
+static int sme_get_pmk_for_1x_auth(struct wpa_supplicant *wpa_s,
+				    const u8 *pmkid, bool external,
+				    u8 *pmk_buf, size_t *pmk_len)
+{
+	struct rsn_pmksa_cache *pmksa_cache;
+	struct rsn_pmksa_cache_entry *entry;
+	const u8 *peer_addr;
+	struct wpa_ssid *ssid;
+	int key_mgmt;
+	size_t len;
+	int res;
+
+	peer_addr = sme_get_peer_addr(wpa_s, external);
+	key_mgmt = sme_get_key_mgmt(wpa_s, external);
+	ssid = wpa_s->sme.ext_auth_wpa_ssid ?
+		wpa_s->sme.ext_auth_wpa_ssid : wpa_s->current_ssid;
+
+	pmksa_cache = wpa_sm_get_pmksa_cache(wpa_s->wpa);
+	if (!pmksa_cache) {
+		wpa_msg(wpa_s, MSG_DEBUG,
+			"IEEE 802.1X: No PMKSA cache available");
+		return -1;
+	}
+
+	if (pmkid) {
+		entry = pmksa_cache_get(pmksa_cache, peer_addr,	wpa_s->own_addr,
+					pmkid, ssid, key_mgmt);
+		if (!entry) {
+			wpa_msg(wpa_s, MSG_DEBUG,
+				"IEEE 802.1X: No PMKSA cache entry found for the given PMKID");
+			return -1;
+		}
+
+		os_memcpy(pmk_buf, entry->pmk, entry->pmk_len);
+		*pmk_len = entry->pmk_len;
+		return 0;
+	}
+
+	if (wpa_key_mgmt_sha384(key_mgmt))
+		len = PMK_LEN_SUITE_B_192;
+	else
+		len = PMK_LEN;
+
+	res = eapol_sm_get_key(wpa_s->eapol, pmk_buf, len);
+	if (res) {
+		wpa_msg(wpa_s, MSG_INFO,
+			"IEEE 802.1X: Failed to get MSK from EAP state machine");
+		return -1;
+	}
+
+	*pmk_len = len;
+
+	pmksa_cache_add(pmksa_cache, pmk_buf, len, NULL, NULL, 0, peer_addr,
+			wpa_s->own_addr, ssid, key_mgmt, NULL,
+			WLAN_AUTH_802_1X);
+
+	return 0;
+}
+
 #endif /* CONFIG_IEEE8021X_AUTH */
 
 
@@ -3691,7 +3751,7 @@ static void sme_process_802_1x_auth_response(struct wpa_supplicant *wpa_s,
 	    wpa_s->auth_1x->pmkid_found) {
 		if (wpa_s->auth_1x->derive_ptk) {
 			struct wpa_ptk ptk;
-			const u8 *pmk;
+			u8 pmk[PMK_LEN_MAX];
 			size_t pmk_len;
 			size_t kdk_len;
 			static const u8 zero[6] = { 0 };
@@ -3700,11 +3760,11 @@ static void sme_process_802_1x_auth_response(struct wpa_supplicant *wpa_s,
 
 			pairwise_cipher = sme_get_pairwise_cipher(wpa_s,
 								  external);
-			pmk = wpa_sm_get_pmk(wpa_s->wpa, peer_addr,
-					     wpa_s->auth_1x->pmkid_found ?
-					     wpa_s->auth_1x->pmkid :
-					     NULL, &pmk_len);
-			if (!pmk) {
+			if (sme_get_pmk_for_1x_auth(
+				    wpa_s,
+				    wpa_s->auth_1x->pmkid_found ?
+				    wpa_s->auth_1x->pmkid : NULL,
+				    external, pmk, &pmk_len) < 0) {
 				wpa_msg(wpa_s, MSG_INFO,
 					"IEEE 802.1X: Failed to get PMK");
 				goto fail;
@@ -3723,8 +3783,11 @@ static void sme_process_802_1x_auth_response(struct wpa_supplicant *wpa_s,
 				    &ptk, kdk_len) < 0) {
 				wpa_msg(wpa_s, MSG_INFO,
 					"SME: PTK derivation failed");
+				forced_memzero(pmk, PMK_LEN_MAX);
 				goto fail;
 			}
+
+			forced_memzero(pmk, PMK_LEN_MAX);
 
 			/* Clear DHss after successful PTK derivation */
 			wpabuf_clear_free(wpa_s->auth_1x->dhss);
