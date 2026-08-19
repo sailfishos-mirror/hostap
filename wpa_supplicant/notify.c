@@ -1482,7 +1482,8 @@ void wpas_notify_nan_ndp_connected(struct wpa_supplicant *wpa_s,
 				   const u8 *local_ndi,
 				   const u8 *peer_ndi,
 				   const u8 *ssi, size_t ssi_len,
-				   const u8 *interface_id)
+				   const u8 *interface_id,
+				   u8 trans_proto, u16 trans_port)
 {
 	char *ssi_hex = NULL, *interface_id_hex = NULL;
 
@@ -1508,11 +1509,13 @@ void wpas_notify_nan_ndp_connected(struct wpa_supplicant *wpa_s,
 
 	wpa_msg_global(wpa_s, MSG_INFO, NAN_NDP_CONNECTED "peer=" MACSTR
 		       " ndp_id=%u local_ndi=" MACSTR
-		       " peer_ndi=" MACSTR " ssi=%s interface_id=%s",
+		       " peer_ndi=" MACSTR " ssi=%s interface_id=%s"
+		       " trans_port=%u trans_proto=0x%02x",
 		       MAC2STR(peer_nmi), ndp_id,
 		       MAC2STR(local_ndi), MAC2STR(peer_ndi),
 		       ssi_hex ? ssi_hex : "",
-		       interface_id ? interface_id_hex : "");
+		       interface_id ? interface_id_hex : "",
+		       trans_port, trans_proto);
 
 	os_free(ssi_hex);
 	os_free(interface_id_hex);

@@ -811,10 +811,103 @@ static int wpas_nan_ndp_rekey_keys(struct wpa_supplicant *wpa_s,
 }
 
 
+/* Build Generic Service Protocol sub-attributes for a Service Info TLV */
+static size_t wpas_nan_build_gsp_ssi(u8 trans_proto, u16 trans_port,
+				     const char *service_name,
+				     u8 *out, size_t out_len)
+{
+	u8 *p = out;
+	u8 *end = out + out_len;
+
+	if (!trans_port && !trans_proto && !service_name)
+		return 0;
+
+	if (trans_port && end - p >= 5) {
+		*p++ = NAN_GSP_SUBATTR_TRANS_PORT;
+		WPA_PUT_LE16(p, 2);
+		p += 2;
+		WPA_PUT_LE16(p, trans_port);
+		p += 2;
+	}
+
+	if (trans_proto && end - p >= 4) {
+		*p++ = NAN_GSP_SUBATTR_TRANS_PROTO;
+		WPA_PUT_LE16(p, 1);
+		p += 2;
+		*p++ = trans_proto;
+	}
+
+	if (service_name) {
+		size_t name_len;
+
+		name_len = os_strlen(service_name);
+		if (name_len > 255)
+			name_len = 255;
+		if (name_len > 0 && (size_t) (end - p) >= 3 + name_len) {
+			*p++ = NAN_GSP_SUBATTR_SERVICE_NAME;
+			WPA_PUT_LE16(p, name_len);
+			p += 2;
+			os_memcpy(p, service_name, name_len);
+			p += name_len;
+		}
+	}
+
+	return p - out;
+}
+
+
+/* Parse Generic Service Protocol sub-attributes from a Service Info TLV */
+static void wpas_nan_parse_gsp_ssi(const u8 *ssi, size_t ssi_len,
+				   u8 *trans_proto, u16 *trans_port,
+				   char *service_name, size_t service_name_len)
+{
+	const u8 *pos = ssi;
+	const u8 *end = ssi + ssi_len;
+
+	*trans_proto = 0;
+	*trans_port = 0;
+	if (service_name && service_name_len)
+		service_name[0] = '\0';
+
+	while (end - pos >= 3) {
+		u8 id = pos[0];
+		u16 len = WPA_GET_LE16(pos + 1);
+
+		pos += 3;
+		if (len > end - pos)
+			break;
+
+		switch (id) {
+		case NAN_GSP_SUBATTR_TRANS_PORT:
+			if (len == 2)
+				*trans_port = WPA_GET_LE16(pos);
+			break;
+		case NAN_GSP_SUBATTR_TRANS_PROTO:
+			if (len == 1)
+				*trans_proto = pos[0];
+			break;
+		case NAN_GSP_SUBATTR_SERVICE_NAME:
+			if (service_name && service_name_len > 0) {
+				size_t copy = len < service_name_len - 1 ?
+					len : service_name_len - 1;
+
+				os_memcpy(service_name, pos, copy);
+				service_name[copy] = '\0';
+			}
+			break;
+		}
+
+		pos += len;
+	}
+}
+
+
 static int wpas_nan_ndp_connected_cb(void *ctx,
 				     struct nan_ndp_connection_params *params)
 {
 	struct wpa_supplicant *wpa_s = ctx;
+	u8 peer_trans_proto = 0;
+	u16 peer_trans_port = 0;
 	int ret;
 
 	if (params->nd_tk_rekey)
@@ -827,11 +920,18 @@ static int wpas_nan_ndp_connected_cb(void *ctx,
 		return ret;
 	}
 
+	/* Report the peer transport parameters from Generic Service Info */
+	if (params->ssi && params->ssi_len > 0)
+		wpas_nan_parse_gsp_ssi(params->ssi, params->ssi_len,
+				       &peer_trans_proto, &peer_trans_port,
+				       NULL, 0);
+
 	wpas_notify_nan_ndp_connected(wpa_s, params->ndp_id.peer_nmi,
 				      params->ndp_id.id,
 				      params->local_ndi, params->peer_ndi,
 				      params->ssi, params->ssi_len,
-				      params->interface_id);
+				      params->interface_id,
+				      peer_trans_proto, peer_trans_port);
 
        return 0;
 }
@@ -3981,6 +4081,7 @@ int wpas_nan_ndp_response_set_gtk(struct wpa_supplicant *wpa_s,
    [ndi=<ifname> handle=<service_handle> init_ndi=<ndi>
    ndp_id=<id> [ssi=<hexdata>] [qos=<slots:latency>]
    [csid=<csid> <password=<string>|pwd_hex=<hex>|pmk=<hex>>]]
+   [trans_proto=<udp|tcp|value>] [trans_port=<port>]
    [interface_id=<hex>] */
 int wpas_nan_ndp_response(struct wpa_supplicant *wpa_s, char *cmd)
 {
@@ -3995,6 +4096,10 @@ int wpas_nan_ndp_response(struct wpa_supplicant *wpa_s, char *cmd)
 	int ret = -1;
 	u8 *interface_id = NULL;
 	struct wpa_supplicant *ndi_wpa_s = NULL;
+	u8 trans_proto = 0;
+	u16 trans_port = 0;
+	u8 gsp_ssi[300];
+	size_t gsp_ssi_len = 0;
 
 	if (!wpas_nan_ndp_allowed(wpa_s))
 		return -1;
@@ -4126,6 +4231,15 @@ int wpas_nan_ndp_response(struct wpa_supplicant *wpa_s, char *cmd)
 			}
 
 			ndp.interface_id = interface_id;
+		} else if (os_strcmp(token, "trans_proto") == 0) {
+			if (os_strcasecmp(pos, "udp") == 0)
+				trans_proto = NAN_TRANSPORT_PROTO_UDP;
+			else if (os_strcasecmp(pos, "tcp") == 0)
+				trans_proto = NAN_TRANSPORT_PROTO_TCP;
+			else
+				trans_proto = atoi(pos);
+		} else if (os_strcmp(token, "trans_port") == 0) {
+			trans_port = atoi(pos);
 		} else {
 			wpa_printf(MSG_DEBUG, "NAN: Unknown parameter: %s",
 				   token);
@@ -4216,6 +4330,16 @@ int wpas_nan_ndp_response(struct wpa_supplicant *wpa_s, char *cmd)
 	}
 
 	ndp.force_legacy_ndp = force_legacy_ndp;
+
+	/* Advertise transport parameters in a Generic Service Info TLV */
+	if (trans_proto || trans_port) {
+		gsp_ssi_len = wpas_nan_build_gsp_ssi(trans_proto, trans_port,
+			NULL, gsp_ssi, sizeof(gsp_ssi));
+		if (gsp_ssi_len > 0 && !ndp.ssi) {
+			ndp.ssi = gsp_ssi;
+			ndp.ssi_len = gsp_ssi_len;
+		}
+	}
 	ret = nan_handle_ndp_setup(wpa_s->nan, &ndp);
 	if (ret < 0)
 		wpa_printf(MSG_INFO, "NAN: Failed to handle NDP response");

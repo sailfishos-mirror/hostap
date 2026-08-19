@@ -351,6 +351,15 @@ enum nan_ndpe_tlv_type {
 
 #define NAN_NDPE_TLV_IPV6_LINK_LOCAL_LEN 8
 
+/* Generic Service Protocol sub-attribute IDs */
+#define NAN_GSP_SUBATTR_TRANS_PORT 0x00
+#define NAN_GSP_SUBATTR_TRANS_PROTO 0x01
+#define NAN_GSP_SUBATTR_SERVICE_NAME 0x02
+
+/* IANA transport protocol numbers */
+#define NAN_TRANSPORT_PROTO_TCP 0x06
+#define NAN_TRANSPORT_PROTO_UDP 0x11
+
 /* Wi-Fi Aware spec v4.0, Table 97 (Time Bitmap Control field format for the
  * NAN Availability attribute) */
 #define NAN_TIME_BM_CTRL_BIT_DURATION_POS  0
