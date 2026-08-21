@@ -960,6 +960,7 @@ int nan_update_config(struct nan_data *nan,
 void nan_set_cdw_overwrite(struct nan_data *nan, int map_id_2g, int map_id_5g);
 void nan_stop(struct nan_data *nan);
 void nan_flush(struct nan_data *nan);
+void nan_flush_ndps(struct nan_data *nan);
 
 int siphash_2_4(const u8 *key, const u8 *data, size_t data_len, u8 *tag);
 struct wpabuf * nan_crypto_derive_irsa_tag(const u8 *nik, size_t nik_len,

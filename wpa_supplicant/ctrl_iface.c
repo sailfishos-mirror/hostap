@@ -15223,6 +15223,9 @@ char * wpa_supplicant_ctrl_iface_process(struct wpa_supplicant *wpa_s,
 			reply_len = -1;
 	} else if (os_strcmp(buf, "NAN_FLUSH") == 0) {
 		wpas_nan_de_flush(wpa_s);
+		/* Also remove NDP, peer, and pairing state */
+		wpas_nan_flush_ndps(wpa_s);
+		wpas_nan_flush(wpa_s);
 	} else if (os_strcmp(buf, "NAN_NIK_FLUSH") == 0) {
 		wpas_nan_flush_niks(wpa_s);
 #endif /* CONFIG_NAN || CONFIG_NAN_USD */

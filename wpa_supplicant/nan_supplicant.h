@@ -21,6 +21,7 @@ void wpas_nan_deinit_pik_cache(struct wpa_supplicant *wpa_s);
 int wpas_nan_update_conf(struct wpa_supplicant *wpa_s);
 int wpas_nan_stop(struct wpa_supplicant *wpa_s);
 void wpas_nan_flush(struct wpa_supplicant *wpa_s);
+void wpas_nan_flush_ndps(struct wpa_supplicant *wpa_s);
 void wpas_nan_cluster_join(struct wpa_supplicant *wpa_s,
 			   const u8 *cluster_id,
 			   bool new_cluster);
@@ -106,6 +107,10 @@ static inline int wpas_nan_update_conf(struct wpa_supplicant *wpa_s)
 static inline int wpas_nan_stop(struct wpa_supplicant *wpa_s)
 {
 	return -1;
+}
+
+static inline void wpas_nan_flush_ndps(struct wpa_supplicant *wpa_s)
+{
 }
 
 static inline void wpas_nan_flush(struct wpa_supplicant *wpa_s)

@@ -1108,6 +1108,22 @@ static void nan_peer_disconnect_all_ndps(struct nan_data *nan,
 }
 
 
+/**
+ * nan_flush_ndps - Terminate the NDPs and NDP setups with all peers
+ * @nan: NAN module context from nan_init()
+ */
+void nan_flush_ndps(struct nan_data *nan)
+{
+	struct nan_peer *peer;
+
+	if (!nan)
+		return;
+
+	dl_list_for_each(peer, &nan->peer_list, struct nan_peer, list)
+		nan_peer_disconnect_all_ndps(nan, peer);
+}
+
+
 static void nan_peer_update_schedule(struct nan_data *nan,
 				     struct nan_peer *peer,
 				     struct nan_schedule *sched)

@@ -1944,6 +1944,15 @@ void wpas_nan_flush(struct wpa_supplicant *wpa_s)
 }
 
 
+void wpas_nan_flush_ndps(struct wpa_supplicant *wpa_s)
+{
+	if (!wpas_nan_ready(wpa_s))
+		return;
+
+	nan_flush_ndps(wpa_s->nan);
+}
+
+
 static int wpas_nan_parse_override_potential_avail(struct wpa_supplicant *wpa_s,
 						   char *param)
 {
