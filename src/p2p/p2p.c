@@ -1434,6 +1434,21 @@ void p2p_stop_listen(struct p2p_data *p2p)
 }
 
 
+void p2p_cancel_pending_listen(struct p2p_data *p2p)
+{
+	if (!p2p)
+		return;
+
+	if (p2p->pending_listen_freq) {
+		p2p_dbg(p2p,
+			"Clear pending_listen_freq (%u) for p2p_cancel_pending_listen",
+			p2p->pending_listen_freq);
+		p2p->pending_listen_freq = 0;
+	}
+	p2p->pending_listen_wait_drv = false;
+}
+
+
 void p2p_stop_find(struct p2p_data *p2p)
 {
 	p2p->pending_listen_freq = 0;

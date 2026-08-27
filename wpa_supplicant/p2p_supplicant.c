@@ -3313,6 +3313,9 @@ static void wpas_start_listen_cb(struct wpa_radio_work *work, int deinit)
 	unsigned int duration;
 
 	if (deinit) {
+		wpa_s->pending_listen_freq = 0;
+		if (wpa_s->global->p2p)
+			p2p_cancel_pending_listen(wpa_s->global->p2p);
 		if (work->started && !wpa_s->p2p_removing_listen_work)
 			wpas_stop_started_listen_work(work);
 		wpas_p2p_listen_work_free(lwork);
@@ -3419,6 +3422,9 @@ static void wpas_stop_listen(void *ctx)
 		radio_remove_works(wpa_s, "p2p-listen", 0);
 		wpa_s->p2p_removing_listen_work = false;
 	}
+	wpa_s->pending_listen_freq = 0;
+	if (wpa_s->global->p2p)
+		p2p_cancel_pending_listen(wpa_s->global->p2p);
 }
 
 
