@@ -23,7 +23,6 @@ int wpa_external_auth_add_rsne(struct wpa_sm *sm, u8 *rsne, size_t rsne_len,
 			       int group_mgmt_cipher, u16 rsn_capab,
 			       const u8 *pmkid);
 u64 wpa_sm_get_rsnxe_capab(struct wpa_sm *sm);
-bool security_profile_akm_matches(int profile_num, int key_mgmt);
 bool matches_security_profile_akm(const int *enabled_profiles, int sp_key_mgmt);
 bool security_profile_has_eppke(const u8 *sp, int ssid_key_mgmt);
 const struct security_profile_entry *
@@ -31,11 +30,36 @@ security_profile_select(int akmp, int pairwise_cipher,
 			bool eap_over_auth, bool eppke,
 			const int *enabled_profiles,
 			const u8 *bitmap, size_t bitmap_len);
-int security_profile_build_sta(struct wpa_sm *sm, int selected_profile_num,
-			       u8 *buf, size_t buf_len);
 int security_profile_build(u16 rsn_capab, const u8 *rsnxe,
 			   size_t rsnxe_len, int selected_profile_num,
 			   u8 *buf, size_t buf_len);
+
+#ifndef CONFIG_NO_WPA
+
+bool security_profile_akm_matches(int profile_num, int key_mgmt);
+int security_profile_build_sta(struct wpa_sm *sm, int selected_profile_num,
+			       u8 *buf, size_t buf_len);
 int security_profile_build_empty(u8 *buf, size_t buf_len);
+
+#else /* CONFIG_NO_WPA */
+
+static inline bool security_profile_akm_matches(int profile_num, int key_mgmt)
+{
+	return false;
+}
+
+static inline int security_profile_build_sta(struct wpa_sm *sm,
+					     int selected_profile_num,
+					     u8 *buf, size_t buf_len)
+{
+	return -1;
+}
+
+static inline int security_profile_build_empty(u8 *buf, size_t buf_len)
+{
+	return -1;
+}
+
+#endif /* CONFIG_NO_WPA */
 
 #endif /* WPA_IE_H */

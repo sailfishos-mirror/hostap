@@ -900,7 +900,19 @@ struct security_profile_entry {
 
 int sec_prof_implied_key_mgmt(const int *profiles);
 bool sec_prof_list_includes(const int *profiles, int num);
+
+#ifndef CONFIG_NO_WPA
+
 const struct security_profile_entry * sec_prof_get(int p);
+
+#else /* CONFIG_NO_WPA */
+
+static inline const struct security_profile_entry * sec_prof_get(int p)
+{
+	return NULL;
+}
+
+#endif /* CONFIG_NO_WPA */
 
 /* IEEE P802.11bt/D1.0, Table 12-aa1 (PQC profiles) */
 enum pqc_profile {

@@ -435,6 +435,13 @@ static inline int wpa_sm_set_ap_rsnxe_override(struct wpa_sm *sm, const u8 *ie,
 	return -1;
 }
 
+static inline int
+wpa_sm_set_security_profile(struct wpa_sm *sm,
+			    const struct security_profile_entry *sp)
+{
+	return -1;
+}
+
 static inline int wpa_sm_set_ap_security_profile(struct wpa_sm *sm,
 						 const u8 *elem,
 						 size_t len)
