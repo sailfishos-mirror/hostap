@@ -9,6 +9,12 @@ ALL += dbus/fi.w1.wpa_supplicant1.service
 
 EXTRA_TARGETS=dynamic_eap_methods
 
+OUTPUTS = $(ALL) wpa_passphrase wpa_priv eapol_test preauth_test nfc_pw_token
+OUTPUTS += libwpa_client.a libwpa_client.so libwpa_client.a libpasn.so
+OUTPUTS += libwpa_test1 libwpa_test2
+OUTPUTS += win_if_list wpa_supplicant.exe wpa_cli.exe wpa_passphrase.exe
+OUTPUTS += win_if_list.exe eapol_test.exe
+
 CONFIG_FILE=.config
 include ../src/build.rules
 
@@ -81,30 +87,30 @@ mkconfig:
 	echo CONFIG_DRIVER_NL80211=y >> .config
 	echo CONFIG_DRIVER_WEXT=y >> .config
 
-$(DESTDIR)$(BINDIR)/%: %
+$(DESTDIR)$(BINDIR)/%: $(OBIN)%
 	install -D $(<) $(@)
 
 install: $(addprefix $(DESTDIR)$(BINDIR)/,$(BINALL))
 	$(MAKE) -C ../src install
 ifndef CONFIG_NO_WPA_PASSPHRASE
-	install -D wpa_passphrase $(DESTDIR)/$(BINDIR)/wpa_passphrase
+	install -D $(OBIN)wpa_passphrase $(DESTDIR)/$(BINDIR)/wpa_passphrase
 endif
 
 ifdef CONFIG_BUILD_PASN_SO
-	install -m 0644 -D libpasn.so $(DESTDIR)/$(LIBDIR)/libpasn.so
+	install -m 0644 -D $(OBIN)libpasn.so $(DESTDIR)/$(LIBDIR)/libpasn.so
 endif
 
 ifdef CONFIG_BUILD_WPA_CLIENT_SO
-	install -m 0644 -D libwpa_client.so $(DESTDIR)/$(LIBDIR)/libwpa_client.so
+	install -m 0644 -D $(OBIN)libwpa_client.so $(DESTDIR)/$(LIBDIR)/libwpa_client.so
 	install -m 0644 -D ../src/common/wpa_ctrl.h $(DESTDIR)/$(INCDIR)/wpa_ctrl.h
 endif
 ifdef CONFIG_BUILD_WPA_CLIENT_STATIC
-	install -m 0644 -D libwpa_client.a $(DESTDIR)/$(LIBDIR)/libwpa_client.a
+	install -m 0644 -D $(OBIN)libwpa_client.a $(DESTDIR)/$(LIBDIR)/libwpa_client.a
 	install -m 0644 -D ../src/common/wpa_ctrl.h $(DESTDIR)/$(INCDIR)/wpa_ctrl.h
 endif
-	if ls eap_*.so >/dev/null 2>&1; then \
+	if ls $(OBIN)eap_*.so >/dev/null 2>&1; then \
 		install -d $(DESTDIR)$(LIBDIR)/wpa_supplicant && \
-		cp *.so $(DESTDIR)$(LIBDIR)/wpa_supplicant \
+		cp $(OBIN)*.so $(DESTDIR)$(LIBDIR)/wpa_supplicant \
 	; fi
 
 ifdef CONFIG_FIPS
@@ -2101,42 +2107,42 @@ ifdef CONFIG_NO_TKIP
 CFLAGS += -DCONFIG_NO_TKIP
 endif
 
-dynamic_eap_methods: $(EAPDYN)
+dynamic_eap_methods: $(addprefix $(OBIN),$(EAPDYN))
 
 _OBJS_VAR := OBJS_priv
 include ../src/objs.mk
-wpa_priv: $(BCHECK) $(OBJS_priv)
-	$(Q)$(LDO) $(LDFLAGS) -o wpa_priv $(OBJS_priv) $(LIBS)
+$(OBIN)wpa_priv: $(BCHECK) $(OBJS_priv)
+	$(Q)$(LDO) $(LDFLAGS) -o $@ $(OBJS_priv) $(LIBS)
 	@$(E) "  LD " $@
 
 _OBJS_VAR := OBJS
 include ../src/objs.mk
-wpa_supplicant: $(BCHECK) $(OBJS) $(EXTRA_progs)
-	$(Q)$(LDO) $(LDFLAGS) -o wpa_supplicant $(OBJS) $(LIBS) $(EXTRALIBS)
+$(OBIN)wpa_supplicant: $(BCHECK) $(OBJS) $(addprefix $(OBIN),$(EXTRA_progs))
+	$(Q)$(LDO) $(LDFLAGS) -o $@ $(OBJS) $(LIBS) $(EXTRALIBS)
 	@$(E) "  LD " $@
 
 _OBJS_VAR := OBJS_t
 include ../src/objs.mk
-eapol_test: $(OBJS_t)
-	$(Q)$(LDO) $(LDFLAGS) -o eapol_test $(OBJS_t) $(LIBS)
+$(OBIN)eapol_test: $(OBJS_t)
+	$(Q)$(LDO) $(LDFLAGS) -o $@ $(OBJS_t) $(LIBS)
 	@$(E) "  LD " $@
 
 _OBJS_VAR := OBJS_t2
 include ../src/objs.mk
-preauth_test: $(OBJS_t2)
-	$(Q)$(LDO) $(LDFLAGS) -o preauth_test $(OBJS_t2) $(LIBS)
+$(OBIN)preauth_test: $(OBJS_t2)
+	$(Q)$(LDO) $(LDFLAGS) -o $@ $(OBJS_t2) $(LIBS)
 	@$(E) "  LD " $@
 
 _OBJS_VAR := OBJS_p
 include ../src/objs.mk
-wpa_passphrase: $(OBJS_p)
-	$(Q)$(LDO) $(LDFLAGS) -o wpa_passphrase $(OBJS_p) $(LIBS_p) $(LIBS)
+$(OBIN)wpa_passphrase: $(OBJS_p)
+	$(Q)$(LDO) $(LDFLAGS) -o $@ $(OBJS_p) $(LIBS_p) $(LIBS)
 	@$(E) "  LD " $@
 
 _OBJS_VAR := OBJS_c
 include ../src/objs.mk
-wpa_cli: $(OBJS_c)
-	$(Q)$(LDO) $(LDFLAGS) -o wpa_cli $(OBJS_c) $(LIBS_c)
+$(OBIN)wpa_cli: $(OBJS_c)
+	$(Q)$(LDO) $(LDFLAGS) -o $@ $(OBJS_c) $(LIBS_c)
 	@$(E) "  LD " $@
 
 LIBCTRL += ../src/common/wpa_ctrl.o
@@ -2150,114 +2156,116 @@ LIBCTRLSO += ../src/utils/wpa_debug.c
 
 _OBJS_VAR := LIBCTRL
 include ../src/objs.mk
-libwpa_client.a: $(LIBCTRL)
+$(OBIN)libwpa_client.a: $(LIBCTRL)
 	$(Q)rm -f $@
 	$(Q)$(AR) crs $@ $?
 	@$(E) "  AR " $@
 
-libwpa_client.so: $(LIBCTRLSO)
+$(OBIN)libwpa_client.so: $(LIBCTRLSO) | _make_dirs
 	@$(E) "  CC  $@ ($^)"
 	$(Q)$(CC) $(LDFLAGS) -o $@ $(CFLAGS) -shared -fPIC $^
 
 OBJS_wpatest := libwpa_test.o
 _OBJS_VAR := OBJS_wpatest
 include ../src/objs.mk
-libwpa_test1: $(OBJS_wpatest) libwpa_client.a
-	$(Q)$(LDO) $(LDFLAGS) -o libwpa_test1 $(OBJS_wpatest) libwpa_client.a $(LIBS_c)
+$(OBIN)libwpa_test1: $(OBJS_wpatest) $(OBIN)libwpa_client.a
+	$(Q)$(LDO) $(LDFLAGS) -o $@ $(OBJS_wpatest) $(OBIN)libwpa_client.a $(LIBS_c)
 	@$(E) "  LD " $@
 
-libwpa_test2: $(OBJS_wpatest) libwpa_client.so
-	$(Q)$(LDO) $(LDFLAGS) -o libwpa_test2 $(OBJS_wpatest) -L. -lwpa_client $(LIBS_c)
+$(OBIN)libwpa_test2: $(OBJS_wpatest) $(OBIN)libwpa_client.so
+	$(Q)$(LDO) $(LDFLAGS) -o $@ $(OBJS_wpatest) -L$(dir $(OBIN)libwpa_client.so) -lwpa_client $(LIBS_c)
 	@$(E) "  LD " $@
 
 _OBJS_VAR := OBJS_nfc
 include ../src/objs.mk
-nfc_pw_token: $(OBJS_nfc)
-	$(Q)$(LDO) $(LDFLAGS) -o nfc_pw_token $(OBJS_nfc) $(LIBS)
+$(OBIN)nfc_pw_token: $(OBJS_nfc)
+	$(Q)$(LDO) $(LDFLAGS) -o $@ $(OBJS_nfc) $(LIBS)
 	@$(E) "  LD " $@
 
-win_if_list: win_if_list.c
+$(OBIN)win_if_list: win_if_list.c | _make_dirs
 	$(Q)$(LDO) $(LDFLAGS) -o $@ win_if_list.c $(CFLAGS) $(LIBS_w)
 	@$(E) "  LD " $@
 
-eap_psk.so: $(SRC_EAP_PSK)
+$(OBIN)eap_psk.so: $(SRC_EAP_PSK) | _make_dirs
 	$(Q)$(CC) $(LDFLAGS) -o $@ $(CFLAGS) -shared -rdynamic -fPIC $^ \
 		-Deap_peer_psk_register=eap_peer_method_dynamic_init
 	@$(E) "  CC/LD " $@
 
-eap_pax.so: $(SRC_EAP_PAX)
+$(OBIN)eap_pax.so: $(SRC_EAP_PAX) | _make_dirs
 	$(Q)$(CC) $(LDFLAGS) -o $@ $(CFLAGS) -shared -rdynamic -fPIC $^ \
 		-D$(@F:eap_%.so=eap_peer_%)_register=eap_peer_method_dynamic_init
 	@$(E) "  CC/LD " $@
 
-eap_peap.so: $(SRC_EAP_PEAP)
+$(OBIN)eap_peap.so: $(SRC_EAP_PEAP) | _make_dirs
 	$(Q)$(CC) $(LDFLAGS) -o $@ $(CFLAGS) -shared -rdynamic -fPIC $^ \
 		-D$(@F:eap_%.so=eap_peer_%)_register=eap_peer_method_dynamic_init
 	@$(E) "  CC/LD " $@
 
-eap_sake.so: $(SRC_EAP_SAKE)
+$(OBIN)eap_sake.so: $(SRC_EAP_SAKE) | _make_dirs
 	$(Q)$(CC) $(LDFLAGS) -o $@ $(CFLAGS) -shared -rdynamic -fPIC $^ \
 		-D$(@F:eap_%.so=eap_peer_%)_register=eap_peer_method_dynamic_init
 	@$(E) "  CC/LD " $@
 
-eap_ikev2.so: $(SRC_EAP_IKEV2)
+$(OBIN)eap_ikev2.so: $(SRC_EAP_IKEV2) | _make_dirs
 	$(Q)$(CC) $(LDFLAGS) -o $@ $(CFLAGS) -shared -rdynamic -fPIC $^ \
 		-D$(@F:eap_%.so=eap_peer_%)_register=eap_peer_method_dynamic_init
 	@$(E) "  CC/LD " $@
 
-eap_eke.so: $(SRC_EAP_EKE)
+$(OBIN)eap_eke.so: $(SRC_EAP_EKE) | _make_dirs
 	$(Q)$(CC) $(LDFLAGS) -o $@ $(CFLAGS) -shared -rdynamic -fPIC $^ \
 		-D$(@F:eap_%.so=eap_peer_%)_register=eap_peer_method_dynamic_init
 	@$(E) "  CC/LD " $@
 
-eap_mschapv2.so: $(SRC_EAP_MSCHAPV2)
+$(OBIN)eap_mschapv2.so: $(SRC_EAP_MSCHAPV2) | _make_dirs
 	$(Q)$(CC) $(LDFLAGS) -o $@ $(CFLAGS) -shared -rdynamic -fPIC $^ \
 		-D$(@F:eap_%.so=eap_peer_%)_register=eap_peer_method_dynamic_init
 	@$(E) "  CC/LD " $@
 
-eap_fast.so: $(SRC_EAP_FAST)
+$(OBIN)eap_fast.so: $(SRC_EAP_FAST) | _make_dirs
 	$(Q)$(CC) $(LDFLAGS) -o $@ $(CFLAGS) -shared -rdynamic -fPIC $^ \
 		-D$(@F:eap_%.so=eap_peer_%)_register=eap_peer_method_dynamic_init
 	@$(E) "  CC/LD " $@
 
-eap_teap.so: $(SRC_EAP_TEAP)
+$(OBIN)eap_teap.so: $(SRC_EAP_TEAP) | _make_dirs
 	$(Q)$(CC) $(LDFLAGS) -o $@ $(CFLAGS) -shared -rdynamic -fPIC $^ \
 		-D$(@F:eap_%.so=eap_peer_%)_register=eap_peer_method_dynamic_init
 	@$(E) "  CC/LD " $@
 
-eap_gpsk.so: $(SRC_EAP_GPSK)
+$(OBIN)eap_gpsk.so: $(SRC_EAP_GPSK) | _make_dirs
 	$(Q)$(CC) $(LDFLAGS) -o $@ $(CFLAGS) -shared -rdynamic -fPIC $^ \
 		-D$(@F:eap_%.so=eap_peer_%)_register=eap_peer_method_dynamic_init
 	@$(E) "  CC/LD " $@
 
-%.so: ../src/eap_peer/%.c
+$(OBIN)%.so: ../src/eap_peer/%.c | _make_dirs
 	$(Q)$(CC) $(LDFLAGS) -o $@ $(CFLAGS) -shared -rdynamic -fPIC $< \
 		-D$(*F:eap_%=eap_peer_%)_register=eap_peer_method_dynamic_init
 	@$(E) "  CC/LD " $@
 
-%.service: %.service.in
+$(OBIN)%.service: %.service.in
+	@mkdir -p $(@D)
 	$(Q)sed -e 's|\@BINDIR\@|$(BINDIR)|g' $< >$@
 	@$(E) "  sed" $<
 
-%@.service: %.service.arg.in
+$(OBIN)%@.service: %.service.arg.in
+	@mkdir -p $(@D)
 	$(Q)sed -e 's|\@BINDIR\@|$(BINDIR)|g' $< >$@
 	@$(E) "  sed" $<
 
-wpa_supplicant.exe: wpa_supplicant
+$(OBIN)wpa_supplicant.exe: $(OBIN)wpa_supplicant
 	mv -f $< $@
-wpa_cli.exe: wpa_cli
+$(OBIN)wpa_cli.exe: $(OBIN)wpa_cli
 	mv -f $< $@
-wpa_passphrase.exe: wpa_passphrase
+$(OBIN)wpa_passphrase.exe: $(OBIN)wpa_passphrase
 	mv -f $< $@
-win_if_list.exe: win_if_list
+$(OBIN)win_if_list.exe: $(OBIN)win_if_list
 	mv -f $< $@
-eapol_test.exe: eapol_test
+$(OBIN)eapol_test.exe: $(OBIN)eapol_test
 	mv -f $< $@
 
 WINALL=wpa_supplicant.exe wpa_cli.exe wpa_passphrase.exe win_if_list.exe
 
 windows-bin: $(WINALL)
-	$(STRIP) $(WINALL)
+	$(STRIP) $(addprefix $(OBIN),$(WINALL))
 
 wpa_gui:
 	@echo "wpa_gui has been removed - see wpa_gui-qt4 for replacement"
@@ -2433,7 +2441,7 @@ LIBPASNSO += ../src/pasn/pasn_initiator.c
 LIBPASNSO += ../src/pasn/pasn_responder.c
 LIBPASNSO += ../src/pasn/pasn_common.c
 
-libpasn.so: $(LIBPASNSO)
+$(OBIN)libpasn.so: $(LIBPASNSO) | _make_dirs
 	@$(E) "  CC  $@ ($^)"
 	$(Q)$(CC) $(LDFLAGS) -o $@ $(PASN_CFLAGS) -shared -fPIC $^ -lcrypto $(LIBPASNSO_DEP)
 

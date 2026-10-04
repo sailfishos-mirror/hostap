@@ -1,4 +1,5 @@
 ALL=hostapd hostapd_cli
+OUTPUTS = $(ALL) nt_password_hash hlr_auc_gw sae_pk_gen
 CONFIG_FILE = .config
 
 include ../src/build.rules
@@ -1380,7 +1381,7 @@ CFLAGS += -DCONFIG_PROCESS_COORDINATION
 OBJS += ../src/common/proc_coord.o
 endif
 
-$(DESTDIR)$(BINDIR)/%: %
+$(DESTDIR)$(BINDIR)/%: $(OBIN)%
 	install -D $(<) $(@)
 
 install: $(addprefix $(DESTDIR)$(BINDIR)/,$(ALL))
@@ -1388,8 +1389,8 @@ install: $(addprefix $(DESTDIR)$(BINDIR)/,$(ALL))
 _OBJS_VAR := OBJS
 include ../src/objs.mk
 
-hostapd: $(OBJS)
-	$(Q)$(CC) $(LDFLAGS) -o hostapd $(OBJS) $(LIBS)
+$(OBIN)hostapd: $(OBJS)
+	$(Q)$(CC) $(LDFLAGS) -o $@ $(OBJS) $(LIBS)
 	@$(E) "  LD " $@
 
 ifdef CONFIG_WPA_TRACE
@@ -1399,8 +1400,8 @@ endif
 _OBJS_VAR := OBJS_c
 include ../src/objs.mk
 
-hostapd_cli: $(OBJS_c)
-	$(Q)$(CC) $(LDFLAGS) -o hostapd_cli $(OBJS_c) $(LIBS_c)
+$(OBIN)hostapd_cli: $(OBJS_c)
+	$(Q)$(CC) $(LDFLAGS) -o $@ $(OBJS_c) $(LIBS_c)
 	@$(E) "  LD " $@
 
 NOBJS = nt_password_hash.o ../src/crypto/ms_funcs.o $(SHA1OBJS)
@@ -1480,16 +1481,16 @@ include ../src/objs.mk
 _OBJS_VAR := SOBJS
 include ../src/objs.mk
 
-nt_password_hash: $(NOBJS)
-	$(Q)$(CC) $(LDFLAGS) -o nt_password_hash $(NOBJS) $(LIBS_n)
+$(OBIN)nt_password_hash: $(NOBJS)
+	$(Q)$(CC) $(LDFLAGS) -o $@ $(NOBJS) $(LIBS_n)
 	@$(E) "  LD " $@
 
-hlr_auc_gw: $(HOBJS)
-	$(Q)$(CC) $(LDFLAGS) -o hlr_auc_gw $(HOBJS) $(LIBS_h)
+$(OBIN)hlr_auc_gw: $(HOBJS)
+	$(Q)$(CC) $(LDFLAGS) -o $@ $(HOBJS) $(LIBS_h)
 	@$(E) "  LD " $@
 
-sae_pk_gen: $(SOBJS)
-	$(Q)$(CC) $(LDFLAGS) -o sae_pk_gen $(SOBJS) $(LIBS_s)
+$(OBIN)sae_pk_gen: $(SOBJS)
+	$(Q)$(CC) $(LDFLAGS) -o $@ $(SOBJS) $(LIBS_s)
 	@$(E) "  LD " $@
 
 .PHONY: lcov-html

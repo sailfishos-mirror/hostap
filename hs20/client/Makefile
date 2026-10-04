@@ -1,4 +1,5 @@
 ALL=hs20-osu-client
+OUTPUTS = $(ALL)
 
 include ../../src/build.rules
 
@@ -39,8 +40,8 @@ LIBS += -lssl -lcrypto
 
 _OBJS_VAR := OBJS
 include ../../src/objs.mk
-hs20-osu-client: $(OBJS)
-	$(Q)$(LDO) $(LDFLAGS) -o hs20-osu-client $(OBJS) $(LIBS)
+$(OBIN)hs20-osu-client: $(OBJS)
+	$(Q)$(LDO) $(LDFLAGS) -o $@ $(OBJS) $(LIBS)
 	@$(E) "  LD " $@
 
 clean: common-clean

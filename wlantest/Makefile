@@ -1,4 +1,5 @@
 ALL=wlantest wlantest_cli test_vectors
+OUTPUTS = $(ALL)
 
 include ../src/build.rules
 
@@ -76,14 +77,14 @@ include ../src/objs.mk
 _OBJS_VAR := OWN_LIBS
 include ../src/objs.mk
 
-wlantest: $(OBJS) $(OWN_LIBS)
-	$(LDO) $(LDFLAGS) -o wlantest $(OBJS) $(OWN_LIBS) $(LIBS)
+$(OBIN)wlantest: $(OBJS) $(OWN_LIBS)
+	$(LDO) $(LDFLAGS) -o $@ $(OBJS) $(OWN_LIBS) $(LIBS)
 
-wlantest_cli: $(OBJS_cli) $(OWN_LIBS)
-	$(LDO) $(LDFLAGS) -o wlantest_cli $(OBJS_cli) $(OWN_LIBS) $(LIBS)
+$(OBIN)wlantest_cli: $(OBJS_cli) $(OWN_LIBS)
+	$(LDO) $(LDFLAGS) -o $@ $(OBJS_cli) $(OWN_LIBS) $(LIBS)
 
-test_vectors: $(TOBJS) $(OWN_LIBS)
-	$(LDO) $(LDFLAGS) -o test_vectors $(TOBJS) $(OWN_LIBS) $(LIBS)
+$(OBIN)test_vectors: $(TOBJS) $(OWN_LIBS)
+	$(LDO) $(LDFLAGS) -o $@ $(TOBJS) $(OWN_LIBS) $(LIBS)
 
 clean: common-clean
 	rm -f core *~
