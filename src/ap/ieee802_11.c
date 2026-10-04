@@ -12505,6 +12505,21 @@ static size_t hostapd_mbssid_ext_capa(struct hostapd_data *bss,
 }
 
 
+/* The Mobility Domain element of a nontransmitted BSS, when it differs from
+ * the transmitted BSS's, so that an FT client gets the right MDID. */
+static const u8 * hostapd_mbssid_mde(struct hostapd_data *bss,
+				     struct hostapd_data *tx_bss)
+{
+	const u8 *mde = hostapd_wpa_ie(bss, WLAN_EID_MOBILITY_DOMAIN);
+	const u8 *tx_mde = hostapd_wpa_ie(tx_bss, WLAN_EID_MOBILITY_DOMAIN);
+
+	if (!mde || (tx_mde && mde[1] == tx_mde[1] &&
+		     os_memcmp(mde + 2, tx_mde + 2, mde[1]) == 0))
+		return NULL;
+	return mde;
+}
+
+
 static size_t hostapd_eid_mbssid_elem_len(struct hostapd_data *hapd,
 					  u32 frame_type, size_t *bss_index,
 					  const u8 *known_bss,
@@ -12529,7 +12544,7 @@ static size_t hostapd_eid_mbssid_elem_len(struct hostapd_data *hapd,
 
 	for (i = *bss_index; i < hapd->iface->num_bss; i++) {
 		struct hostapd_data *bss = hapd->iface->bss[i];
-		const u8 *auth, *rsn = NULL, *rsnx = NULL;
+		const u8 *auth, *rsn = NULL, *rsnx = NULL, *mde;
 		size_t nontx_profile_len, auth_len, xrate_len;
 		u8 ie_count = 0;
 
@@ -12561,12 +12576,19 @@ static size_t hostapd_eid_mbssid_elem_len(struct hostapd_data *hapd,
 				nontx_profile_len += 2 + rsnx[1];
 		}
 
+		mde = hostapd_mbssid_mde(bss, tx_bss);
+		if (mde)
+			nontx_profile_len += 2 + mde[1];
+
 		nontx_profile_len += hostapd_mbssid_ext_capa(bss, tx_bss,
 							     ext_capa);
 
 		if (!rsn && hostapd_wpa_ie(tx_bss, WLAN_EID_RSN))
 			ie_count++;
 		if (!rsnx && hostapd_wpa_ie(tx_bss, WLAN_EID_RSNX))
+			ie_count++;
+		if (!hostapd_wpa_ie(bss, WLAN_EID_MOBILITY_DOMAIN) &&
+		    hostapd_wpa_ie(tx_bss, WLAN_EID_MOBILITY_DOMAIN))
 			ie_count++;
 
 		xrate_len = hostapd_eid_ext_supp_rates(bss, buf) - buf;
@@ -12698,8 +12720,8 @@ static u8 * hostapd_eid_mbssid_elem(struct hostapd_data *hapd, u8 *eid, u8 *end,
 		struct hostapd_bss_config *conf;
 		struct hostapd_bss_config *tx_conf = tx_bss->conf;
 		u8 *eid_len_pos, *nontx_bss_start = eid;
-		const u8 *auth, *rsn = NULL, *rsnx = NULL;
-		u8 ie_count = 0, non_inherit_ie[3];
+		const u8 *auth, *rsn = NULL, *rsnx = NULL, *mde;
+		u8 ie_count = 0, non_inherit_ie[4];
 		size_t auth_len = 0, xrate_len;
 		u16 capab_info;
 		u8 mbssindex = i;
@@ -12757,6 +12779,12 @@ static u8 * hostapd_eid_mbssid_elem(struct hostapd_data *hapd, u8 *eid, u8 *end,
 				eid += 2 + rsn[1];
 			}
 
+			mde = hostapd_mbssid_mde(bss, tx_bss);
+			if (mde) {
+				os_memcpy(eid, mde, 2 + mde[1]);
+				eid += 2 + mde[1];
+			}
+
 			rsnx = get_ie(auth, auth_len, WLAN_EID_RSNX);
 			if (rsnx) {
 				os_memcpy(eid, rsnx, 2 + rsnx[1]);
@@ -12773,6 +12801,9 @@ static u8 * hostapd_eid_mbssid_elem(struct hostapd_data *hapd, u8 *eid, u8 *end,
 			non_inherit_ie[ie_count++] = WLAN_EID_RSN;
 		if (tx_xrate_len && !xrate_len)
 			non_inherit_ie[ie_count++] = WLAN_EID_EXT_SUPP_RATES;
+		if (!hostapd_wpa_ie(bss, WLAN_EID_MOBILITY_DOMAIN) &&
+		    hostapd_wpa_ie(tx_bss, WLAN_EID_MOBILITY_DOMAIN))
+			non_inherit_ie[ie_count++] = WLAN_EID_MOBILITY_DOMAIN;
 		if (!rsnx && hostapd_wpa_ie(tx_bss, WLAN_EID_RSNX))
 			non_inherit_ie[ie_count++] = WLAN_EID_RSNX;
 #ifdef CONFIG_IEEE80211BE
