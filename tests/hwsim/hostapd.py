@@ -432,6 +432,13 @@ class Hostapd:
             res = self.request(cmd + addr + " " + info)
         else:
             res = self.request(cmd + addr)
+        return self._parse_sta_mib(res)
+
+    def get_link_sta(self, addr):
+        return self._parse_sta_mib(self.request("LINK_STA " + addr))
+
+    @staticmethod
+    def _parse_sta_mib(res):
         lines = res.splitlines()
         vals = dict()
         first = True
