@@ -6,9 +6,11 @@
 
 import os
 import time
+import asyncio
 import logging
 logger = logging.getLogger()
 
+import wpaspy
 from wpasupplicant import WpaSupplicant
 
 def sync_carrier(dev, ifname=None):
@@ -54,13 +56,14 @@ def config_data_test(dev1, dev2, dev1group, dev2group, ifname1, ifname2):
 
     sync_carrier(dev2, ifname2)
 
-def run_multicast_connectivity_test(dev1, dev2, tos=None,
-                                    dev1group=False, dev2group=False,
-                                    ifname1=None, ifname2=None,
-                                    config=True, timeout=5,
-                                    send_len=None, multicast_to_unicast=False,
-                                    broadcast_retry_c=1,
-                                    check_dup=False):
+async def _run_multicast_connectivity_test(dev1, dev2, tos=None,
+                                           dev1group=False, dev2group=False,
+                                           ifname1=None, ifname2=None,
+                                           config=True, timeout=5,
+                                           send_len=None,
+                                           multicast_to_unicast=False,
+                                           broadcast_retry_c=1,
+                                           check_dup=False):
     addr1 = dev1.get_addr(dev1group)
     addr2 = dev2.get_addr(dev2group)
 
@@ -82,10 +85,10 @@ def run_multicast_connectivity_test(dev1, dev2, tos=None,
             else:
                 dev1.request(cmd)
             if dev2group:
-                ev = dev2.wait_group_event(["DATA-TEST-RX"],
-                                           timeout=timeout)
+                ev = await dev2.wait_group_event_async(["DATA-TEST-RX"],
+                                                       timeout)
             else:
-                ev = dev2.wait_event(["DATA-TEST-RX"], timeout=timeout)
+                ev = await dev2.wait_event_async(["DATA-TEST-RX"], timeout)
             if ev is None:
                 raise Exception("dev1->dev2 broadcast data delivery failed")
             if multicast_to_unicast:
@@ -119,10 +122,9 @@ def run_multicast_connectivity_test(dev1, dev2, tos=None,
 
     if check_dup:
         if dev2group:
-            ev = dev2.wait_group_event(["DATA-TEST-RX"],
-                                       timeout=timeout)
+            ev = await dev2.wait_group_event_async(["DATA-TEST-RX"], timeout)
         else:
-            ev = dev2.wait_event(["DATA-TEST-RX"], timeout=timeout)
+            ev = await dev2.wait_event_async(["DATA-TEST-RX"], timeout)
         if not ev:
             return
         if not " id=" in ev:
@@ -134,10 +136,15 @@ def run_multicast_connectivity_test(dev1, dev2, tos=None,
         if _id in rxed:
             raise Exception("duplicate packet with ID %d received" % _id)
 
-def run_connectivity_test(dev1, dev2, tos, dev1group=False, dev2group=False,
-                          ifname1=None, ifname2=None, config=True, timeout=5,
-                          multicast_to_unicast=False, broadcast=True,
-                          send_len=None, check_bcast_dup=False):
+# see _run_multicast_connectivity_test() for arguments
+def run_multicast_connectivity_test(*args, **kwargs):
+    return asyncio.run(_run_multicast_connectivity_test(*args, **kwargs))
+
+async def _run_connectivity_test(dev1, dev2, tos, dev1group=False,
+                                 dev2group=False, ifname1=None, ifname2=None,
+                                 config=True, timeout=5,
+                                 multicast_to_unicast=False, broadcast=True,
+                                 send_len=None, check_bcast_dup=False):
     addr1 = dev1.get_addr(dev1group)
     addr2 = dev2.get_addr(dev2group)
 
@@ -163,9 +170,9 @@ def run_connectivity_test(dev1, dev2, tos, dev1group=False, dev2group=False,
         else:
             dev1.request(cmd)
         if dev2group:
-            ev = dev2.wait_group_event(["DATA-TEST-RX"], timeout=timeout)
+            ev = await dev2.wait_group_event_async(["DATA-TEST-RX"], timeout)
         else:
-            ev = dev2.wait_event(["DATA-TEST-RX"], timeout=timeout)
+            ev = await dev2.wait_event_async(["DATA-TEST-RX"], timeout)
         if ev is None:
             raise Exception("dev1->dev2 unicast data delivery failed")
         if "DATA-TEST-RX {} {}".format(addr2, addr1) not in ev:
@@ -178,11 +185,12 @@ def run_connectivity_test(dev1, dev2, tos, dev1group=False, dev2group=False,
                 raise Exception("Unexpected dev1->dev2 unicast data length")
 
         if broadcast:
-            run_multicast_connectivity_test(dev1, dev2, tos,
-                                            dev1group, dev2group,
-                                            ifname1, ifname2, False, timeout,
-                                            send_len, False, broadcast_retry_c,
-                                            check_dup=check_bcast_dup)
+            await _run_multicast_connectivity_test(dev1, dev2, tos,
+                                                   dev1group, dev2group,
+                                                   ifname1, ifname2, False,
+                                                   timeout, send_len, False,
+                                                   broadcast_retry_c,
+                                                   check_dup=check_bcast_dup)
 
         cmd = "DATA_TEST_TX {} {} {}".format(addr1, addr2, tos)
         if send_len is not None:
@@ -192,9 +200,9 @@ def run_connectivity_test(dev1, dev2, tos, dev1group=False, dev2group=False,
         else:
             dev2.request(cmd)
         if dev1group:
-            ev = dev1.wait_group_event(["DATA-TEST-RX"], timeout=timeout)
+            ev = await dev1.wait_group_event_async(["DATA-TEST-RX"], timeout)
         else:
-            ev = dev1.wait_event(["DATA-TEST-RX"], timeout=timeout)
+            ev = await dev1.wait_event_async(["DATA-TEST-RX"], timeout)
         if ev is None:
             raise Exception("dev2->dev1 unicast data delivery failed")
         if "DATA-TEST-RX {} {}".format(addr1, addr2) not in ev:
@@ -207,12 +215,13 @@ def run_connectivity_test(dev1, dev2, tos, dev1group=False, dev2group=False,
                 raise Exception("Unexpected dev2->dev1 unicast data length")
 
         if broadcast:
-            run_multicast_connectivity_test(dev2, dev1, tos,
-                                            dev2group, dev1group,
-                                            ifname2, ifname1, False, timeout,
-                                            send_len, multicast_to_unicast,
-                                            broadcast_retry_c,
-                                            check_dup=check_bcast_dup)
+            await _run_multicast_connectivity_test(dev2, dev1, tos,
+                                                   dev2group, dev1group,
+                                                   ifname2, ifname1, False,
+                                                   timeout, send_len,
+                                                   multicast_to_unicast,
+                                                   broadcast_retry_c,
+                                                   check_dup=check_bcast_dup)
 
     finally:
         if config:
@@ -224,6 +233,10 @@ def run_connectivity_test(dev1, dev2, tos, dev1group=False, dev2group=False,
                 dev2.group_request("DATA_TEST_CONFIG 0")
             else:
                 dev2.request("DATA_TEST_CONFIG 0")
+
+# see _run_connectivity_test() for arguments
+def run_connectivity_test(*args, **kwargs):
+    return asyncio.run(_run_connectivity_test(*args, **kwargs))
 
 def test_connectivity(dev1, dev2, dscp=None, tos=None, max_tries=1,
                       dev1group=False, dev2group=False,
@@ -260,6 +273,38 @@ def test_connectivity_iface(dev1, dev2, ifname, dscp=None, tos=None,
                             max_tries=1, timeout=5):
     test_connectivity(dev1, dev2, dscp, tos, ifname2=ifname,
                       max_tries=max_tries, timeout=timeout)
+
+async def test_connectivity_async(dev1, dev2, dscp=None, tos=None, max_tries=1,
+                                  dev1group=False, dev2group=False,
+                                  ifname1=None, ifname2=None, config=True,
+                                  timeout=5, multicast_to_unicast=False,
+                                  success_expected=True, broadcast=True,
+                                  send_len=None, check_bcast_dup=False):
+    if dscp:
+        tos = dscp << 2
+    if not tos:
+        tos = 0
+
+    success = False
+    last_err = None
+    for i in range(0, max_tries):
+        try:
+            await _run_connectivity_test(dev1, dev2, tos, dev1group, dev2group,
+                                         ifname1, ifname2, config=config,
+                                         timeout=timeout,
+                                         multicast_to_unicast=multicast_to_unicast,
+                                         broadcast=broadcast, send_len=send_len,
+                                         check_bcast_dup=check_bcast_dup)
+            success = True
+            break
+        except Exception as e:
+            last_err = e
+            if i + 1 < max_tries:
+                await asyncio.sleep(1)
+    if success_expected and not success:
+        raise Exception(last_err)
+    if not success_expected and success:
+        raise Exception("Unexpected connectivity detected")
 
 def test_connectivity_p2p(dev1, dev2, dscp=None, tos=None):
     test_connectivity(dev1, dev2, dscp, tos, dev1group=True, dev2group=True)

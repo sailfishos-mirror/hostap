@@ -271,6 +271,10 @@ class WpaSupplicant:
         logger.debug(self.dbg + ": CTRL: " + cmd)
         return self.ctrl.request(cmd, timeout=timeout)
 
+    async def request_async(self, cmd, timeout=10):
+        logger.debug(self.dbg + ": CTRL: " + cmd)
+        return await self.ctrl.request_async(cmd, timeout=timeout)
+
     def global_request(self, cmd):
         if self.global_iface is None:
             return self.request(cmd)
@@ -889,6 +893,10 @@ class WpaSupplicant:
         return wpaspy.wait_event(self.mon, events, timeout,
                                  log_prefix=self.dbg + ": ")
 
+    async def wait_event_async(self, events, timeout=10):
+        return await wpaspy.wait_event_async(self.mon, events, timeout,
+                                             log_prefix=self.dbg + ": ")
+
     def wait_global_event(self, events, timeout):
         if self.global_iface is None:
             return self.wait_event(events, timeout)
@@ -902,6 +910,14 @@ class WpaSupplicant:
             return wpaspy.wait_event(self.gctrl_mon, events, timeout,
                                      log_prefix=self.group_dbg + "(group): ")
         return self.wait_event(events, timeout)
+
+    async def wait_group_event_async(self, events, timeout=10):
+        if self.group_ifname and self.group_ifname != self.ifname:
+            if self.gctrl_mon is None:
+                return None
+            return await wpaspy.wait_event_async(self.gctrl_mon, events, timeout,
+                                                 log_prefix=self.group_dbg + "(group): ")
+        return await self.wait_event_async(events, timeout)
 
     def wait_go_ending_session(self):
         self.close_monitor_group()
@@ -1163,6 +1179,27 @@ class WpaSupplicant:
         else:
             self.dump_monitor()
             self.select_network(id)
+        return id
+
+    async def connect_async(self, ssid=None, ssid2=None, timeout=None,
+                            wait_connect=True, only_add_network=False,
+                            **kwargs):
+        """
+        Async equivalent of connect(): everything connect() does is quick
+        request/response setup except the final wait for
+        CTRL-EVENT-CONNECTED, so that part is done here as a real
+        (non-thread) asyncio wait instead.
+        """
+        if timeout is None:
+            timeout = 20 if "eap" in kwargs else 15
+        id = self.connect(ssid, ssid2, timeout=timeout, wait_connect=False,
+                          only_add_network=only_add_network, **kwargs)
+        if only_add_network or not wait_connect:
+            return id
+        ev = await self.wait_event_async(["CTRL-EVENT-CONNECTED"],
+                                         timeout=timeout)
+        if ev is None:
+            raise Exception("Connection timed out")
         return id
 
     def scan(self, type=None, freq=None, no_wait=False, only_new=False,

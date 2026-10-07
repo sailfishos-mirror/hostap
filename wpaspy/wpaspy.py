@@ -10,6 +10,7 @@ import os
 import stat
 import socket
 import select
+import asyncio
 import logging
 
 logger = logging.getLogger()
@@ -64,6 +65,8 @@ class Ctrl:
                 if self.s != None:
                     self.s.close()
                 raise
+        # needed for async and non-async always uses select()
+        self.s.setblocking(False)
         self.started = True
 
     def __del__(self):
@@ -151,6 +154,25 @@ class Ctrl:
             r = res
         return r
 
+    async def recv_async(self):
+        data = await asyncio.get_running_loop().sock_recv(self.s, 4096)
+        return data.decode()
+
+    async def request_async(self, cmd, timeout=10):
+        if type(cmd) == str:
+            try:
+                cmd = cmd.encode()
+            except UnicodeDecodeError as e:
+                pass
+        if self.udp:
+            self.s.sendto(self.cookie + cmd, self.sockaddr)
+        else:
+            self.s.send(cmd)
+        try:
+            return await asyncio.wait_for(self.recv_async(), timeout)
+        except asyncio.TimeoutError:
+            raise Exception("Timeout on waiting response")
+
 def wait_event(sock, events, timeout=10, log_prefix=""):
     assert isinstance(events, list), "'events' must be a list"
     start = os.times()[4]
@@ -168,3 +190,20 @@ def wait_event(sock, events, timeout=10, log_prefix=""):
         if not sock.pending(timeout=remaining):
             break
     return None
+
+async def wait_event_async(sock, events, timeout=10, log_prefix=""):
+    assert isinstance(events, list), "'events' must be a list"
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout
+    while True:
+        remaining = deadline - loop.time()
+        if remaining <= 0:
+            return None
+        try:
+            ev = await asyncio.wait_for(sock.recv_async(), remaining)
+        except asyncio.TimeoutError:
+            return None
+        logger.debug(log_prefix + ev)
+        for event in events:
+            if event in ev:
+                return ev

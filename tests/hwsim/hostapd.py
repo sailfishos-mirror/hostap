@@ -219,6 +219,10 @@ class Hostapd:
         logger.debug(self.dbg + ": CTRL: " + cmd)
         return self.ctrl.request(cmd)
 
+    async def request_async(self, cmd):
+        logger.debug(self.dbg + ": CTRL: " + cmd)
+        return await self.ctrl.request_async(cmd)
+
     def ping(self):
         return "PONG" in self.request("PING")
 
@@ -293,6 +297,10 @@ class Hostapd:
         return wpaspy.wait_event(self.mon, events, timeout,
                                  log_prefix=self.dbg + ": ")
 
+    async def wait_event_async(self, events, timeout):
+        return await wpaspy.wait_event_async(self.mon, events, timeout,
+                                             log_prefix=self.dbg + ": ")
+
     @staticmethod
     def _check_sta_event(ev, addr, what):
         if ev is None:
@@ -309,6 +317,17 @@ class Hostapd:
         if wait_4way_hs:
             self._check_sta_event(
                 self.wait_event(["EAPOL-4WAY-HS-COMPLETED"], timeout=timeout),
+                addr, "4-way handshake completion")
+        return ev
+
+    async def wait_sta_async(self, addr=None, timeout=2, wait_4way_hs=False):
+        ev = self._check_sta_event(
+            await self.wait_event_async(["AP-STA-CONNECT"], timeout=timeout),
+            addr, "STA connection")
+        if wait_4way_hs:
+            self._check_sta_event(
+                await self.wait_event_async(["EAPOL-4WAY-HS-COMPLETED"],
+                                            timeout=timeout),
                 addr, "4-way handshake completion")
         return ev
 
@@ -688,6 +707,18 @@ def add_ap(apdev, params, wait_enabled=True, no_enable=False, timeout=30,
             if "AP-ENABLED" not in ev:
                 raise Exception("AP startup failed")
         return hapd
+
+async def add_ap_async(apdev, params, wait_enabled=True, timeout=30, **kwargs):
+    hapd = add_ap(apdev, params, wait_enabled=False, **kwargs)
+    if kwargs.get('no_enable') or not wait_enabled:
+        return hapd
+    ev = await hapd.wait_event_async(["AP-ENABLED", "AP-DISABLED"],
+                                     timeout=timeout)
+    if ev is None:
+        raise Exception("AP startup timed out")
+    if "AP-ENABLED" not in ev:
+        raise Exception("AP startup failed")
+    return hapd
 
 def add_bss(apdev, ifname, confname, ignore_error=False):
     phy = utils.get_phy(apdev)

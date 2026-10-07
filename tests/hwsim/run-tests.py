@@ -12,6 +12,8 @@ import gc
 import sys
 import time
 import glob
+import asyncio
+import inspect
 from datetime import datetime
 import argparse
 import subprocess
@@ -34,6 +36,11 @@ from hostapd import HostapdGlobal
 from check_kernel import check_kernel
 from wlantest import Wlantest
 from utils import HwsimSkip
+
+def run_test_func(t, *args):
+    if inspect.iscoroutinefunction(t):
+        return asyncio.run(t(*args))
+    return t(*args)
 
 def set_term_echo(fd, enabled):
     [iflag, oflag, cflag, lflag, ispeed, ospeed, cc] = termios.tcgetattr(fd)
@@ -630,11 +637,11 @@ def main():
                     params['logdir'] = args.logdir
                     params['name'] = name
                     params['prefix'] = os.path.join(args.logdir, name)
-                    t(dev, apdev, params)
+                    run_test_func(t, dev, apdev, params)
                 elif t.__code__.co_argcount > 1:
-                    t(dev, apdev)
+                    run_test_func(t, dev, apdev)
                 else:
-                    t(dev)
+                    run_test_func(t, dev)
                 result = "PASS"
                 if check_country_00:
                     for d in dev:
