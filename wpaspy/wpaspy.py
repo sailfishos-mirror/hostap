@@ -10,6 +10,9 @@ import os
 import stat
 import socket
 import select
+import logging
+
+logger = logging.getLogger()
 
 counter = 0
 
@@ -147,3 +150,21 @@ class Ctrl:
         except UnicodeDecodeError as e:
             r = res
         return r
+
+def wait_event(sock, events, timeout=10, log_prefix=""):
+    assert isinstance(events, list), "'events' must be a list"
+    start = os.times()[4]
+    while True:
+        while sock.pending():
+            ev = sock.recv()
+            logger.debug(log_prefix + ev)
+            for event in events:
+                if event in ev:
+                    return ev
+        now = os.times()[4]
+        remaining = start + timeout - now
+        if remaining <= 0:
+            break
+        if not sock.pending(timeout=remaining):
+            break
+    return None

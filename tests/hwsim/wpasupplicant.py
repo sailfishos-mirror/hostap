@@ -885,56 +885,22 @@ class WpaSupplicant:
             return self.group_form_result(ev, expect_failure, go_neg_res)
         raise Exception("P2P_CONNECT failed")
 
-    def _wait_event(self, mon, pfx, events, timeout):
-        if not isinstance(events, list):
-            raise Exception("WpaSupplicant._wait_event() called with incorrect events argument type")
-        start = os.times()[4]
-        while True:
-            while mon.pending():
-                ev = mon.recv()
-                logger.debug(self.dbg + pfx + ev)
-                for event in events:
-                    if event in ev:
-                        return ev
-            now = os.times()[4]
-            remaining = start + timeout - now
-            if remaining <= 0:
-                break
-            if not mon.pending(timeout=remaining):
-                break
-        return None
-
     def wait_event(self, events, timeout=10):
-        return self._wait_event(self.mon, ": ", events, timeout)
+        return wpaspy.wait_event(self.mon, events, timeout,
+                                 log_prefix=self.dbg + ": ")
 
     def wait_global_event(self, events, timeout):
         if self.global_iface is None:
             return self.wait_event(events, timeout)
-        return self._wait_event(self.global_mon, "(global): ",
-                                events, timeout)
+        return wpaspy.wait_event(self.global_mon, events, timeout,
+                                 log_prefix=self.dbg + "(global): ")
 
     def wait_group_event(self, events, timeout=10):
-        if not isinstance(events, list):
-            raise Exception("WpaSupplicant.wait_group_event() called with incorrect events argument type")
         if self.group_ifname and self.group_ifname != self.ifname:
             if self.gctrl_mon is None:
                 return None
-            start = os.times()[4]
-            while True:
-                while self.gctrl_mon.pending():
-                    ev = self.gctrl_mon.recv()
-                    logger.debug(self.group_dbg + "(group): " + ev)
-                    for event in events:
-                        if event in ev:
-                            return ev
-                now = os.times()[4]
-                remaining = start + timeout - now
-                if remaining <= 0:
-                    break
-                if not self.gctrl_mon.pending(timeout=remaining):
-                    break
-            return None
-
+            return wpaspy.wait_event(self.gctrl_mon, events, timeout,
+                                     log_prefix=self.group_dbg + "(group): ")
         return self.wait_event(events, timeout)
 
     def wait_go_ending_session(self):

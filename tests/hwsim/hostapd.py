@@ -81,21 +81,8 @@ class HostapdGlobal:
         return self.ctrl.request(cmd, timeout)
 
     def wait_event(self, events, timeout):
-        start = os.times()[4]
-        while True:
-            while self.mon.pending():
-                ev = self.mon.recv()
-                logger.debug(self.dbg + "(global): " + ev)
-                for event in events:
-                    if event in ev:
-                        return ev
-            now = os.times()[4]
-            remaining = start + timeout - now
-            if remaining <= 0:
-                break
-            if not self.mon.pending(timeout=remaining):
-                break
-        return None
+        return wpaspy.wait_event(self.mon, events, timeout,
+                                 log_prefix=self.dbg + "(global): ")
 
     def add(self, ifname, driver=None):
         cmd = "ADD " + ifname + " " + hapd_ctrl
@@ -303,23 +290,9 @@ class Hostapd:
             logger.debug(self.dbg + ": " + ev)
 
     def wait_event(self, events, timeout):
-        if not isinstance(events, list):
-            raise Exception("Hostapd.wait_event() called with incorrect events argument type")
-        start = os.times()[4]
-        while True:
-            while self.mon.pending():
-                ev = self.mon.recv()
-                logger.debug(self.dbg + ": " + ev)
-                for event in events:
-                    if event in ev:
-                        return ev
-            now = os.times()[4]
-            remaining = start + timeout - now
-            if remaining <= 0:
-                break
-            if not self.mon.pending(timeout=remaining):
-                break
-        return None
+        return wpaspy.wait_event(self.mon, events, timeout,
+                                 log_prefix=self.dbg + ": ")
+
 
     def wait_sta(self, addr=None, timeout=2, wait_4way_hs=False):
         ev = self.wait_event(["AP-STA-CONNECT"], timeout=timeout)
