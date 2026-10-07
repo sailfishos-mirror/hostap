@@ -378,7 +378,8 @@ static int nan_sec_rx_m4(struct nan_peer *peer, const struct nan_msg *msg,
 	u8 *pos = (u8 *) (key + 1);
 	int ret;
 
-	if (peer->ndp_setup.state != NAN_NDP_STATE_DONE) {
+	if (peer->ndp_setup.state != NAN_NDP_STATE_CON_SENT &&
+	    peer->ndp_setup.state != NAN_NDP_STATE_RES_RECV) {
 		wpa_printf(MSG_DEBUG, "NAN: SEC: Not expecting m4");
 		return -1;
 	}

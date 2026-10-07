@@ -752,8 +752,8 @@ static int nan_ndp_attr_sec_install(struct nan_data *nan, struct nan_peer *peer,
 
 		/* Due to races with the driver, it is possible that the
 		 * install is received before an ACK is indicated. Allow the
-		 * processing of the attribute, and if all parameters are OK,
-		 * fast forward the state machine below.
+		 * processing of the attribute; the state machine is fast
+		 * forwarded once the M4 has been verified.
 		 */
 		wpa_printf(MSG_DEBUG,
 			   "NAN: NDP: sec install received before Tx status.");
@@ -775,13 +775,14 @@ static int nan_ndp_attr_sec_install(struct nan_data *nan, struct nan_peer *peer,
 		return -1;
 	}
 
-	if (status != NAN_NDP_STATUS_ACCEPTED) {
+	if (status != NAN_NDP_STATUS_ACCEPTED &&
+	    status != NAN_NDP_STATUS_REJECTED) {
 		wpa_printf(MSG_DEBUG,
-			   "NAN: NDP: sec install: status != ACCEPTED");
+			   "NAN: NDP: sec install: invalid status=%u",
+			   status);
 		return -1;
 	}
 
-	nan_ndp_set_state(nan, &peer->ndp_setup, NAN_NDP_STATE_DONE);
 	return 0;
 }
 
@@ -975,6 +976,16 @@ int nan_ndp_handle_ndp_attr(struct nan_data *nan, struct nan_peer *peer,
 	ret = nan_sec_rx(nan, peer, msg);
 	if (ret)
 		return ret;
+
+	if (type == NAN_NDP_TYPE_SECURITY_INSTALL) {
+		if (status == NAN_NDP_STATUS_REJECTED) {
+			peer->ndp_setup.status = NAN_NDP_STATUS_REJECTED;
+			peer->ndp_setup.reason = ndp_attr->reason_code;
+		} else {
+			peer->ndp_setup.status = NAN_NDP_STATUS_ACCEPTED;
+		}
+		nan_ndp_set_state(nan, &peer->ndp_setup, NAN_NDP_STATE_DONE);
+	}
 
 	/* Processing of confirm is successful, so to the overall status is
 	 * success. */
