@@ -1045,6 +1045,14 @@ int nan_cm_peer_info(struct nan_data *nan, const u8 *addr, char *buf,
 		     size_t buflen);
 void nan_set_ndpe_support(struct nan_data *nan, bool enable);
 void nan_set_cdw_info(struct nan_data *nan, u16 cdw_info);
+
+enum nan_m4_response {
+	NAN_M4_RESPONSE_ACCEPT,
+	NAN_M4_RESPONSE_REJECT,
+	NAN_M4_RESPONSE_BADMIC,
+};
+void nan_set_m4_response(struct nan_data *nan, enum nan_m4_response response);
+
 bool nan_peer_pairing_supported(struct nan_data *nan, const u8 *addr);
 bool nan_peer_npk_nik_caching_supported(struct nan_data *nan, const u8 *addr);
 int nan_get_peer_ndc_freq(const struct nan_peer_schedule *peer_sched,

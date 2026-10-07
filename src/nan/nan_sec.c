@@ -1358,6 +1358,35 @@ int nan_sec_init_resp(struct nan_data *nan, struct nan_peer *peer)
 }
 
 
+static void nan_sec_testing_m4_resp_reject(struct nan_data *nan,
+					   u8 *buf, size_t len)
+{
+#ifdef CONFIG_TESTING_OPTIONS
+	struct nan_attrs m4_attrs;
+	const u8 *attr;
+	size_t attr_len;
+
+	if (nan->m4_response != NAN_M4_RESPONSE_REJECT)
+		return;
+
+	/* Skip the NAF header to reach the attributes */
+	if (nan_parse_attrs(buf, len, &m4_attrs) != 0)
+		return;
+
+	attr = m4_attrs.ndpe ? m4_attrs.ndpe : m4_attrs.ndp;
+	attr_len = m4_attrs.ndpe ? m4_attrs.ndpe_len : m4_attrs.ndp_len;
+
+	if (attr && attr_len >= 3) {
+		u8 *ndp_attr = (u8 *) attr;
+
+		ndp_attr[1] = (ndp_attr[1] & ~NAN_NDP_STATUS_MASK) |
+			(NAN_NDP_STATUS_REJECTED << NAN_NDP_STATUS_POS);
+	}
+	nan_attrs_clear(&m4_attrs);
+#endif /* CONFIG_TESTING_OPTIONS */
+}
+
+
 /*
  * nan_sec_pre_tx - Handle security aspects before sending a NDP NAF
  * @nan: NAN module context from nan_init()
@@ -1486,11 +1515,22 @@ int nan_sec_pre_tx(struct nan_data *nan, struct nan_peer *peer,
 			wpa_printf(MSG_DEBUG,
 				   "NAN: SEC: Key install invalid state (pre Tx)");
 
+		nan_sec_testing_m4_resp_reject(nan, data + 7, len - 7);
+
 		/* Calculate MIC over the frame body */
 		ret = nan_crypto_key_mic(data, len,
 					 ndp_sec->ptk.kck,
 					 ndp_sec->ptk.kck_len,
 					 ndp_sec->i_csid, mic_ptr);
+
+#ifdef CONFIG_TESTING_OPTIONS
+		if (nan->m4_response == NAN_M4_RESPONSE_BADMIC) {
+			wpa_printf(MSG_DEBUG,
+				   "NAN: SEC: TESTING - corrupt M4 MIC");
+			mic_ptr[0] ^= 0xff;
+		}
+		nan->m4_response = NAN_M4_RESPONSE_ACCEPT;
+#endif /* CONFIG_TESTING_OPTIONS */
 		break;
 	}
 

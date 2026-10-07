@@ -813,6 +813,10 @@ struct nan_data {
 	struct nan_pik_cache *pik_cache;
 	struct nan_pkr old_self_pkr;
 	u8 old_self_isk[NAN_ISK_LEN];
+
+#ifdef CONFIG_TESTING_OPTIONS
+	enum nan_m4_response m4_response;
+#endif /* CONFIG_TESTING_OPTIONS */
 };
 
 struct nan_attrs_entry {

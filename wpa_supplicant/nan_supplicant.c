@@ -2591,6 +2591,29 @@ int wpas_nan_set(struct wpa_supplicant *wpa_s, char *cmd)
 		nan_de_set_cluster_id(wpa_s->nan_de, cluster_id);
 		return 0;
 	}
+
+	if (os_strcmp("m4_response", cmd) == 0) {
+		enum nan_m4_response response;
+
+		if (!nan) {
+			wpa_printf(MSG_INFO,
+				   "NAN: NAN not started, cannot set m4_response");
+			return -1;
+		}
+		if (os_strcmp("accept", param) == 0) {
+			response = NAN_M4_RESPONSE_ACCEPT;
+		} else if (os_strcmp("reject", param) == 0) {
+			response = NAN_M4_RESPONSE_REJECT;
+		} else if (os_strcmp("badmic", param) == 0) {
+			response = NAN_M4_RESPONSE_BADMIC;
+		} else {
+			wpa_printf(MSG_INFO,
+				   "NAN: Invalid m4_response value: %s", param);
+			return -1;
+		}
+		nan_set_m4_response(nan, response);
+		return 0;
+	}
 #endif /* CONFIG_TESTING_OPTIONS */
 
 	if (os_strcmp("max_ndl_idle_period", cmd) == 0) {

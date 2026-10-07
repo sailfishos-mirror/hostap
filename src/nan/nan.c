@@ -4323,6 +4323,20 @@ void nan_set_cdw_info(struct nan_data *nan, u16 cdw_info)
 }
 
 
+#ifdef CONFIG_TESTING_OPTIONS
+/**
+ * nan_set_m4_response - Set the testing override for the secure NDP M4 response
+ * @nan: NAN module context
+ * @response: Test response to use
+ */
+void nan_set_m4_response(struct nan_data *nan, enum nan_m4_response response)
+{
+	if (nan)
+		nan->m4_response = response;
+}
+#endif /* CONFIG_TESTING_OPTIONS */
+
+
 void nan_local_sched_update(struct nan_data *nan, struct nan_schedule *sched)
 {
 	struct nan_peer *peer;
