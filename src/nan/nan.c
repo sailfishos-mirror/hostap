@@ -2570,6 +2570,17 @@ static int nan_action_rx_ndp(struct nan_data *nan, struct nan_peer *peer,
 			ret = 0;
 		return ret;
 	}
+	if (resp_oui == NAN_SUBTYPE_DATA_PATH_RESPONSE &&
+	    nan_is_ndpe_supported(nan, peer) &&
+	    !peer->ndp_setup.force_legacy_ndp &&
+	    msg->attrs.ndp && !msg->attrs.ndpe && peer->ndp_setup.ndp) {
+		wpa_printf(MSG_DEBUG,
+			   "NAN: Rejecting legacy NDP from NDPE-capable peer");
+		peer->ndp_setup.status = NAN_NDP_STATUS_REJECTED;
+		peer->ndp_setup.reason = NAN_REASON_INVALID_PARAMETERS;
+		/* Reject in the format of the request */
+		peer->ndp_setup.force_legacy_ndp = true;
+	}
 
 	/*
 	 * NDP request: Also process the NDL/NDC/QoS attributes and store the

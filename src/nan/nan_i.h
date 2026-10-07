@@ -246,6 +246,7 @@ struct nan_ndp_setup {
 	enum nan_reason reason;
 	u8 *ssi;
 	u16 ssi_len;
+	bool force_legacy_ndp;
 
 	u8 service_id[NAN_SERVICE_ID_LEN];
 	struct nan_ndp_sec sec;

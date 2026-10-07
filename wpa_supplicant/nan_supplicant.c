@@ -3689,6 +3689,10 @@ int wpas_nan_ndp_request(struct wpa_supplicant *wpa_s, char *cmd)
 
 			ndp.ssi_len = wpabuf_len(ssi_buf);
 			ndp.ssi = wpabuf_head(ssi_buf);
+#ifdef CONFIG_TESTING_OPTIONS
+		} else if (os_strcmp(token, "force_legacy_ndp") == 0) {
+			ndp.force_legacy_ndp = !!atoi(pos);
+#endif /* CONFIG_TESTING_OPTIONS */
 		} else if (os_strcmp(token, "qos") == 0) {
 			if (sscanf(pos, "%hhu:%hu",
 				   &ndp.qos.min_slots,

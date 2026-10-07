@@ -146,6 +146,7 @@ int nan_ndp_setup_req(struct nan_data *nan, struct nan_peer *peer,
 	os_memcpy(peer->ndp_setup.ndp->service_id, params->u.req.service_id,
 		  NAN_SERVICE_ID_LEN);
 
+	peer->ndp_setup.force_legacy_ndp = params->force_legacy_ndp;
 	peer->ndp_setup.dialog_token = nan_get_next_dialog_token(nan);
 	peer->ndp_setup.publish_inst_id = params->u.req.publish_inst_id;
 	os_memcpy(peer->ndp_setup.service_id, params->u.req.service_id,
@@ -978,8 +979,9 @@ int nan_ndp_add_ndp_attr(struct nan_data *nan, struct nan_peer *peer,
 	if (!peer || !peer->ndp_setup.ndp)
 		return -1;
 
-	ndpe_supported = nan_is_ndpe_supported(nan, peer);
 	ndp_setup = &peer->ndp_setup;
+	ndpe_supported = !ndp_setup->force_legacy_ndp &&
+		nan_is_ndpe_supported(nan, peer);
 
 	switch (ndp_setup->state) {
 	case NAN_NDP_STATE_START:

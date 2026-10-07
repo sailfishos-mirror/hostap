@@ -276,6 +276,7 @@ struct nan_ndp_params {
 	struct nan_ndp_sec_params sec;
 	const u8 *ssi;
 	u16 ssi_len;
+	bool force_legacy_ndp;
 
 	union {
 		struct nan_ndp_setup_req {
