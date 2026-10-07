@@ -748,11 +748,12 @@ int nan_get_chan_bm(const struct nan_sched_chan *chan,
 static void nan_add_pot_avail_entry(struct nan_data *nan,
 				    struct nan_chan_entry *entries,
 				    unsigned int n_entries, u8 pref,
+				    const struct nan_time_bitmap *tbm,
 				    struct wpabuf *buf)
 {
 	u16 ctrl;
 	u8 chan_ctrl;
-	size_t i;
+	size_t i, tbm_len = tbm->len ? 3 + tbm->len : 0;
 	u8 nss = BITS(nan->cfg->dev_capa.n_antennas, NAN_DEV_CAPA_RX_ANT_MASK,
 		      NAN_DEV_CAPA_RX_ANT_POS);
 
@@ -763,8 +764,10 @@ static void nan_add_pot_avail_entry(struct nan_data *nan,
 		return;
 
 	/* The number of channel entries can be too big for the buffer */
-	if (wpabuf_tailroom(buf) < 2 + 2 + 1 + n_entries * 4) {
-		n_entries = (wpabuf_tailroom(buf) - 5) / 4;
+	if (wpabuf_tailroom(buf) < 2 + 2 + tbm_len + 1 + n_entries * 4) {
+		if (wpabuf_tailroom(buf) < 2 + 2 + tbm_len + 1 + 4)
+			return;
+		n_entries = (wpabuf_tailroom(buf) - 5 - tbm_len) / 4;
 
 		wpa_printf(MSG_DEBUG,
 			   "NAN: Not enough space to add potential entries, reduce to %u",
@@ -775,13 +778,24 @@ static void nan_add_pot_avail_entry(struct nan_data *nan,
 	 * ctrl (2) + chan control (1) + n_entries * (nan_chan_entry without
 	 * the aux bitmap).
 	 */
-	wpabuf_put_le16(buf, 3 + n_entries * 4);
+	wpabuf_put_le16(buf, 3 + tbm_len + n_entries * 4);
 
 	ctrl = NAN_AVAIL_ENTRY_CTRL_TYPE_POTENTIAL;
 	ctrl |= NAN_AVAIL_ENTRY_DEF_UTIL << NAN_AVAIL_ENTRY_CTRL_UTIL_POS;
 	ctrl |= nss << NAN_AVAIL_ENTRY_CTRL_RX_NSS_POS;
 	ctrl |= pref << NAN_AVAIL_ENTRY_CTRL_USAGE_PREF_POS;
+	if (tbm->len)
+		ctrl |= NAN_AVAIL_ENTRY_CTRL_TBM_PRESENT;
 	wpabuf_put_le16(buf, ctrl);
+
+	if (tbm->len) {
+		ctrl = tbm->duration << NAN_TIME_BM_CTRL_BIT_DURATION_POS;
+		ctrl |= tbm->period << NAN_TIME_BM_CTRL_PERIOD_POS;
+		ctrl |= tbm->offset << NAN_TIME_BM_CTRL_START_OFFSET_POS;
+		wpabuf_put_le16(buf, ctrl);
+		wpabuf_put_u8(buf, tbm->len);
+		wpabuf_put_data(buf, tbm->bitmap, tbm->len);
+	}
 
 	/* Add all channel entries */
 	chan_ctrl = NAN_BAND_CHAN_CTRL_TYPE;
@@ -819,9 +833,13 @@ nan_build_pot_avail_entry_with_chans(struct nan_data *nan,
 		size_t j;
 		int ret;
 
-		if (i > 0 && pot_chans->chans[i - 1].pref != chan->pref) {
+		if (i > 0 &&
+		    (pot_chans->chans[i - 1].pref != chan->pref ||
+		     os_memcmp(&pot_chans->chans[i - 1].tbm, &chan->tbm,
+			       sizeof(chan->tbm)) != 0)) {
 			nan_add_pot_avail_entry(nan, chan_entries, n_entries,
 						pot_chans->chans[i - 1].pref,
+						&pot_chans->chans[i - 1].tbm,
 						buf);
 
 			os_memset(chan_entries, 0, sizeof(chan_entries));
@@ -854,7 +872,8 @@ nan_build_pot_avail_entry_with_chans(struct nan_data *nan,
 
 	if (n_entries)
 		nan_add_pot_avail_entry(nan, chan_entries, n_entries,
-					pot_chans->chans[i - 1].pref, buf);
+					pot_chans->chans[i - 1].pref,
+					&pot_chans->chans[i - 1].tbm, buf);
 
 	wpa_printf(MSG_DEBUG, "NAN: Added potential entries: done");
 }
@@ -1789,6 +1808,19 @@ int nan_peer_dump_pot_avail_to_buf(struct nan_peer_potential_avail *pot_avail,
 				     "entry[%u]: rx_nss=%u pref=%u util=%u\n",
 				     i, pot->rx_nss, pot->preference,
 				     pot->utilization);
+
+		if (pot->tbm.len) {
+			pos += wpa_scnprintf(pos, end - pos,
+					     "\tbitmap: period=%u duration=%u offset=%u bitmap=",
+					     BIT(6 + pot->tbm.period),
+					     BIT(4 + pot->tbm.duration),
+					     16 * pot->tbm.offset);
+
+			pos += wpa_snprintf_hex(pos, end - pos, pot->tbm.bitmap,
+						pot->tbm.len);
+
+			pos += wpa_scnprintf(pos, end - pos, "\n");
+		}
 
 		for (j = 0; j < pot->n_band_chan; j++) {
 			if (pot->is_band)

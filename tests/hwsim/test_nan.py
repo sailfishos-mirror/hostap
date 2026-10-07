@@ -2810,8 +2810,14 @@ def verify_potential_availability(potential, expected_entries):
                     if part.startswith('pref='):
                         pref = int(part.split('=')[1])
                         break
-                current_entry = {'pref': pref, 'chans': []}
+                current_entry = {'pref': pref, 'chans': [], 'tbm': None}
                 entries.append(current_entry)
+            elif line.startswith('bitmap:') and current_entry is not None:
+                values = {}
+                for part in line.split()[1:]:
+                    name, value = part.split('=', 1)
+                    values[name] = value
+                current_entry['tbm'] = values
             elif line.startswith('chan[') and current_entry is not None:
                 # Parse chan line: "chan[0]: op_class=81 chan_bitmap=0x0020"
                 op_class = None
@@ -2827,18 +2833,16 @@ def verify_potential_availability(potential, expected_entries):
         if len(entries) != len(expected_entries):
             raise Exception(f"Expected {len(expected_entries)} entries, got {len(entries)}")
 
-        # Verify each entry
-        for i, (exp_pref, exp_op_class, exp_bitmap) in enumerate(expected_entries):
-            entry = entries[i]
-            if entry['pref'] != exp_pref:
-                raise Exception(f"Entry {i}: expected pref={exp_pref}, got pref={entry['pref']}")
-            if len(entry['chans']) != 1:
-                raise Exception(f"Entry {i}: expected 1 channel, got {len(entry['chans'])}")
-            op_class, bitmap = entry['chans'][0]
-            if op_class != exp_op_class:
-                raise Exception(f"Entry {i}: expected op_class={exp_op_class}, got op_class={op_class}")
-            if bitmap != exp_bitmap:
-                raise Exception(f"Entry {i}: expected chan_bitmap={exp_bitmap}, got chan_bitmap={bitmap}")
+        # Verify each entry without depending on qsort ordering.
+        for i, expected in enumerate(expected_entries):
+            exp_pref, exp_op_class, exp_bitmap = expected[:3]
+            exp_tbm = expected[3] if len(expected) == 4 else None
+            match = [entry for entry in entries
+                     if entry['pref'] == exp_pref and
+                     entry['chans'] == [(exp_op_class, exp_bitmap)] and
+                     entry['tbm'] == exp_tbm]
+            if len(match) != 1:
+                raise Exception(f"Expected entry {i} not found: {expected}; got {entries}")
 
 def test_nan_override_potential_availability(dev, apdev, params):
     """NAN override potential availability configuration"""
@@ -2854,6 +2858,12 @@ def test_nan_override_potential_availability(dev, apdev, params):
         pub.set("override_potential_availability", "81:0x20:5", ok=False)
         pub.set("override_potential_availability", "256:0x20:3", ok=False)
         pub.set("override_potential_availability", "81:6:3", ok=False)
+        pub.set("override_potential_availability", "81:0x20:0:0x0018:feff007f",
+                ok=False)
+        pub.set("override_potential_availability", "81:0x20:3:0x0018:fef",
+                ok=False)
+        pub.set("override_potential_availability", "81:0x20:3:0x0000:feff007f",
+                ok=False)
 
         # Discover service - this should trigger potential availability exchange
         pid, sid, paddr, _ = nan_sync_discovery(pub, sub, "test_service",
@@ -2862,11 +2872,14 @@ def test_nan_override_potential_availability(dev, apdev, params):
         old_potential = sub.wpas.request("NAN_PEER_INFO " + paddr + " potential")
         logger.info("Publisher potential availability before override:\n" + old_potential)
 
-        pub.set("override_potential_availability", "81:0x20:3,115:0x04:0")
+        pub.set("override_potential_availability",
+                "81:0x20:3:0x0018:feff007f,115:0x04:0")
         # Wait a bit to ensure new availability is populated and processed
         time.sleep(2)
         expected = [
-            (3, 81, "0x0020"),
+            (3, 81, "0x0020",
+             {'period': '512', 'duration': '16', 'offset': '0',
+              'bitmap': 'feff007f'}),
             (0, 115, "0x0004"),
         ]
 

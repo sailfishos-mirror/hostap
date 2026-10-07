@@ -892,8 +892,13 @@ static int nan_chan_info_cmp(const void *a, const void *b)
 {
 	const struct nan_channel_info *chan_a = a;
 	const struct nan_channel_info *chan_b = b;
+	int ret;
 
-	return chan_b->pref - chan_a->pref;
+	ret = chan_b->pref - chan_a->pref;
+	if (ret)
+		return ret;
+
+	return os_memcmp(&chan_a->tbm, &chan_b->tbm, sizeof(chan_a->tbm));
 }
 
 
@@ -998,6 +1003,8 @@ static int wpas_nan_get_chans_cb(void *ctx, u8 map_id,
 			}
 
 			/* Add channel to list */
+			os_memset(&chan_list[chan_count], 0,
+				  sizeof(chan_list[chan_count]));
 			chan_list[chan_count].op_class = o->op_class;
 			chan_list[chan_count].channel =
 				o->bw == BW80 || o->bw == BW160 ? center : c;
@@ -1967,16 +1974,34 @@ static int wpas_nan_parse_override_potential_avail(struct wpa_supplicant *wpa_s,
 		goto out;
 	}
 
-	/* Parse format: <op_class:0xbitmap:pref>,... */
+	/* Parse format: <op_class:0xbitmap:pref[:0xtbm_ctrl:bitmap]>,... */
 	pos = param;
 	while (pos && *pos) {
 		u8 op_class, pref;
 		u16 bitmap;
+		struct nan_time_bitmap tbm;
 		const struct oper_class_map *o = NULL;
+		char *field[5], *next, *entry_end;
+		unsigned long val;
 		int op, idx;
+		int n_fields = 0;
 
-		if (sscanf(pos, "%hhu:0x%hx:%hhu", &op_class, &bitmap, &pref) !=
-		    3) {
+		os_memset(&tbm, 0, sizeof(tbm));
+		entry_end = os_strchr(pos, ',');
+		if (entry_end)
+			*entry_end = '\0';
+
+		for (next = pos; next && n_fields < 5; n_fields++) {
+			field[n_fields] = next;
+			next = os_strchr(next, ':');
+			if (next)
+				*next++ = '\0';
+		}
+
+		if (next || (n_fields != 3 && n_fields != 5) ||
+		    field[1][0] != '0' ||
+		    (field[1][1] != 'x' && field[1][1] != 'X') ||
+		    field[1][2] == '\0') {
 			wpa_printf(MSG_INFO,
 				   "NAN: Invalid override_potential_availability format at '%s'",
 				   pos);
@@ -1984,7 +2009,62 @@ static int wpas_nan_parse_override_potential_avail(struct wpa_supplicant *wpa_s,
 			return -1;
 		}
 
+		val = strtoul(field[0], &next, 10);
+		if (*next || val > 255)
+			goto invalid;
+		op_class = val;
+		val = strtoul(field[1] + 2, &next, 16);
+		if (*next || val > 0xffff)
+			goto invalid;
+		bitmap = val;
+		val = strtoul(field[2], &next, 10);
+		if (*next || val > 255)
+			goto invalid;
+		pref = val;
+
+		if (n_fields == 5) {
+			u16 ctrl;
+			u32 period;
+			size_t hex_len = os_strlen(field[4]);
+
+			if (pref == 0 || field[3][0] != '0' ||
+			    (field[3][1] != 'x' && field[3][1] != 'X') ||
+			    field[3][2] == '\0' || !hex_len || (hex_len & 1) ||
+			    hex_len / 2 > NAN_TIME_BITMAP_MAX_LEN)
+				goto invalid;
+
+			val = strtoul(field[3] + 2, &next, 16);
+			if (*next || val > 0xffff)
+				goto invalid;
+			ctrl = val;
+			if (ctrl & ~(NAN_TIME_BM_CTRL_BIT_DURATION_MASK |
+				     NAN_TIME_BM_CTRL_PERIOD_MASK |
+				     NAN_TIME_BM_CTRL_START_OFFSET_MASK))
+				goto invalid;
+
+			tbm.duration = BITS(ctrl,
+					    NAN_TIME_BM_CTRL_BIT_DURATION_MASK,
+					    NAN_TIME_BM_CTRL_BIT_DURATION_POS);
+			tbm.period = BITS(ctrl, NAN_TIME_BM_CTRL_PERIOD_MASK,
+					  NAN_TIME_BM_CTRL_PERIOD_POS);
+			tbm.offset = BITS(ctrl,
+					  NAN_TIME_BM_CTRL_START_OFFSET_MASK,
+					  NAN_TIME_BM_CTRL_START_OFFSET_POS);
+			tbm.len = hex_len / 2;
+			if (tbm.duration >
+			    NAN_TIME_BM_CTRL_BIT_DURATION_128_TU ||
+			    !tbm.period ||
+			    hexstr2bin(field[4], tbm.bitmap, tbm.len) < 0)
+				goto invalid;
+
+			period = BIT(6 + tbm.period);
+			if (tbm.len * 8 * BIT(4 + tbm.duration) > period ||
+			    tbm.offset * 16 > period)
+				goto invalid;
+		}
+
 		if (!op_class || op_class > 129 || pref > 3) {
+		invalid:
 			wpa_printf(MSG_INFO,
 				   "NAN: Invalid values in override_potential_availability");
 			os_free(chans);
@@ -2075,11 +2155,12 @@ static int wpas_nan_parse_override_potential_avail(struct wpa_supplicant *wpa_s,
 						  o->bw == BW160) ?
 				center : chan;
 			chans[n_chans].pref = pref;
+			chans[n_chans].tbm = tbm;
 			n_chans++;
 		}
 
 		/* Move to next entry */
-		end = os_strchr(pos, ',');
+		end = entry_end;
 		if (end)
 			pos = end + 1;
 		else

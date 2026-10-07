@@ -311,11 +311,13 @@ struct nan_ndp_params {
  * @op_class: Operating class
  * @channel: Control channel index
  * @pref: Channel Preference (higher is preferred). Valid values are 0-3.
+ * @tbm: Optional time bitmap; len=0 indicates all-time availability.
  */
 struct nan_channel_info {
 	u8 op_class;
 	u8 channel;
 	u8 pref;
+	struct nan_time_bitmap tbm;
 };
 
 /**
@@ -450,6 +452,7 @@ struct nan_peer_potential_avail {
 		u8 preference;
 		u8 utilization;
 		u8 rx_nss;
+		struct nan_time_bitmap tbm;
 
 		u8 n_band_chan;
 		union pot_band_chan{

@@ -3846,6 +3846,7 @@ int nan_peer_get_pot_avail(struct nan_data *nan, const u8 *addr,
 		pot->rx_nss = avail->rx_nss;
 		pot->preference = avail->preference;
 		pot->utilization = avail->utilization;
+		pot->tbm = avail->tbm;
 		pot->is_band = avail->band_chan_type == NAN_TYPE_BAND;
 
 		for (i = 0; i < avail->n_band_chan; i++, pot->n_band_chan++) {
