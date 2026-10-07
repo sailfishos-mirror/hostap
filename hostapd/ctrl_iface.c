@@ -4380,6 +4380,11 @@ static int hostapd_ctrl_iface_receive_process(struct hostapd_data *hapd,
 	} else if (os_strncmp(buf, "STA ", 4) == 0) {
 		reply_len = hostapd_ctrl_iface_sta(hapd, buf + 4, reply,
 						   reply_size);
+#ifdef CONFIG_IEEE80211BE
+	} else if (os_strncmp(buf, "LINK_STA ", 9) == 0) {
+		reply_len = hostapd_ctrl_iface_link_sta(hapd, buf + 9, reply,
+							reply_size);
+#endif /* CONFIG_IEEE80211BE */
 	} else if (os_strncmp(buf, "STA-NEXT ", 9) == 0) {
 		reply_len = hostapd_ctrl_iface_sta_next(hapd, buf + 9, reply,
 							reply_size);
