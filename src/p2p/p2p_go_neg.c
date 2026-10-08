@@ -433,6 +433,8 @@ static struct wpabuf * p2p_build_go_neg_resp(struct p2p_data *p2p,
  * p2p_reselect_channel - Re-select operating channel based on peer information
  * @p2p: P2P module context from p2p_init()
  * @intersection: Support channel list intersection from local and peer
+ * @peer_freq: Peer's preferred operating frequency in MHz, or 0 if not
+ *	specified
  *
  * This function is used to re-select the best channel after having received
  * information from the peer to allow supported channel lists to be intersected.
@@ -441,7 +443,8 @@ static struct wpabuf * p2p_build_go_neg_resp(struct p2p_data *p2p,
  * can be used for Invitation case.
  */
 void p2p_reselect_channel(struct p2p_data *p2p,
-			  struct p2p_channels *intersection)
+			  struct p2p_channels *intersection,
+			  int peer_freq)
 {
 	struct p2p_reg_class *cl;
 	int freq;
@@ -513,6 +516,17 @@ void p2p_reselect_channel(struct p2p_data *p2p,
 				p2p->op_reg_class, p2p->op_channel);
 			return;
 		}
+	}
+
+	/* Honor peer's channel preference over random selection */
+	if (peer_freq > 0 &&
+	    p2p_freq_to_channel(peer_freq, &op_reg_class, &op_channel) == 0 &&
+	    p2p_channels_includes(intersection, op_reg_class, op_channel)) {
+		p2p_dbg(p2p, "Use peer preferred channel (reg_class %u channel %u) from intersection",
+			op_reg_class, op_channel);
+		p2p->op_reg_class = op_reg_class;
+		p2p->op_channel = op_channel;
+		return;
 	}
 
 	/* Try a channel where we might be able to use EDMG */
@@ -602,12 +616,12 @@ int p2p_go_select_channel(struct p2p_data *p2p, struct p2p_device *dev,
 
 		p2p_dbg(p2p, "Selected operating channel (op_class %u channel %u) not acceptable to the peer",
 			p2p->op_reg_class, p2p->op_channel);
-		p2p_reselect_channel(p2p, &intersection);
+		p2p_reselect_channel(p2p, &intersection, 0);
 	} else if (!(dev->flags & P2P_DEV_FORCE_FREQ) &&
 		   !p2p->cfg->cfg_op_channel) {
 		p2p_dbg(p2p, "Try to optimize channel selection with peer information received; previously selected op_class %u channel %u",
 			p2p->op_reg_class, p2p->op_channel);
-		p2p_reselect_channel(p2p, &intersection);
+		p2p_reselect_channel(p2p, &intersection, 0);
 	}
 
 	if (!p2p->ssid_set) {

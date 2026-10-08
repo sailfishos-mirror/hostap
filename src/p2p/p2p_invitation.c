@@ -349,6 +349,8 @@ struct wpabuf * p2p_process_invitation_req(struct p2p_data *p2p, const u8 *sa,
 		if (status == P2P_SC_SUCCESS)
 			channels = &intersection;
 	} else {
+		int peer_freq = 0;
+
 		p2p_dbg(p2p, "No forced channel from invitation processing - figure out best one to use");
 
 		/* Default to own configuration as a starting point */
@@ -369,14 +371,14 @@ struct wpabuf * p2p_process_invitation_req(struct p2p_data *p2p, const u8 *sa,
 #endif /* CONFIG_TESTING_OPTIONS */
 
 		/* Use peer preference if specified and compatible */
+
 		if (msg.operating_channel) {
-			int req_freq;
-			req_freq = p2p_channel_to_freq(
+			peer_freq = p2p_channel_to_freq(
 				msg.operating_channel[3],
 				msg.operating_channel[4]);
 			p2p_dbg(p2p, "Peer operating channel preference: %d MHz",
-				req_freq);
-			if (req_freq > 0 &&
+				peer_freq);
+			if (peer_freq > 0 &&
 			    p2p_channels_includes(&intersection,
 						  msg.operating_channel[3],
 						  msg.operating_channel[4])) {
@@ -395,7 +397,7 @@ struct wpabuf * p2p_process_invitation_req(struct p2p_data *p2p, const u8 *sa,
 					   p2p->op_channel)) {
 			p2p_dbg(p2p, "Initially selected channel (op_class %d channel %d) not in channel intersection - try to reselect",
 				p2p->op_reg_class, p2p->op_channel);
-			p2p_reselect_channel(p2p, &intersection);
+			p2p_reselect_channel(p2p, &intersection, 0);
 			p2p_dbg(p2p, "Re-selection result: op_class %d channel %d",
 				p2p->op_reg_class, p2p->op_channel);
 			if (!p2p_channels_includes(&intersection,
@@ -410,7 +412,7 @@ struct wpabuf * p2p_process_invitation_req(struct p2p_data *p2p, const u8 *sa,
 			   !p2p->cfg->cfg_op_channel) {
 			p2p_dbg(p2p, "Try to reselect channel selection with peer information received; previously selected op_class %u channel %u",
 				p2p->op_reg_class, p2p->op_channel);
-			p2p_reselect_channel(p2p, &intersection);
+			p2p_reselect_channel(p2p, &intersection, peer_freq);
 		}
 
 		/*
