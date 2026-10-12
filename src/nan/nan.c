@@ -3528,13 +3528,9 @@ nan_peer_get_committed_avail_add(struct nan_data *nan,
 	struct nan_map *map;
 	struct nan_map_chan *chan;
 	struct nan_sched_chan schan;
-	const struct oper_class_map *op;
-	u8 chan_id;
 	bool committed;
-	int freq, bw, center_freq1, center_freq2, idx;
 	u8 i;
 	const struct nan_band_chan *band_chan;
-	const struct nan_chan_entry *bc_chan;
 
 	if (avail->type != NAN_AVAIL_ENTRY_CTRL_TYPE_COMMITTED &&
 	    avail->type != NAN_AVAIL_ENTRY_CTRL_TYPE_COND)
@@ -3552,64 +3548,13 @@ nan_peer_get_committed_avail_add(struct nan_data *nan,
 	}
 
 	band_chan = &avail->band_chan[0];
-	bc_chan = &band_chan->u.chan;
 
-	/* Get all the channel parameters */
-	op = get_oper_class(NULL, band_chan->u.chan.op_class);
-	if (!op) {
-		wpa_printf(MSG_DEBUG, "NAN: Unknown operating class %u",
-			   band_chan->u.chan.op_class);
+	if (nan_chan_entry_to_sched_chan(&band_chan->u.chan, &schan))
 		return;
-	}
-
-	idx = os_ffs(le_to_host16(bc_chan->chan_bitmap)) - 1;
-	if (idx < 0) {
-		wpa_printf(MSG_DEBUG,
-			   "NAN: No channel found in chan_bitmap 0x%04x for oper_class %u",
-			   le_to_host16(bc_chan->chan_bitmap),
-			   bc_chan->op_class);
-		return;
-	}
-
-	chan_id = op_class_idx_to_chan(op, idx);
-	if (!chan_id) {
-		wpa_printf(MSG_DEBUG,
-			   "NAN: No channel found for oper_class %u idx %u",
-			   bc_chan->op_class, idx);
-		return;
-	}
-
-	freq = ieee80211_chan_to_freq(NULL, bc_chan->op_class, chan_id);
-	bw = oper_class_bw_to_int(op);
-
-	center_freq2 = 0;
-	if (op->op_class < 128) {
-		center_freq1 = ieee80211_get_center_freq(freq, op->bw);
-	} else if (op->op_class > 130) {
-		wpa_printf(MSG_DEBUG, "NAN: Missing support for op_class %u",
-			   op->op_class);
-		return;
-	} else {
-		idx = os_ffs(bc_chan->pri_chan_bitmap) - 1;
-		if (idx < 0) {
-			wpa_printf(MSG_DEBUG,
-				   "NAN: No primary channel found in pri_chan_bitmap 0x%04x",
-				   le_to_host16(bc_chan->pri_chan_bitmap));
-			return;
-		}
-
-		center_freq1 = freq;
-		if (op->bw == BW80 || op->bw == BW80P80)
-			freq = freq - 30 + idx * 20;
-		else if (op->bw == BW160)
-			freq = freq - 70 + idx * 20;
-
-		/* TODO: Missing support for 80 + 80 */
-	}
 
 	/* Skip channels that are not in local schedule */
 	if (local_sched &&
-	    !nan_peer_channel_in_local_sched(freq, local_sched))
+	    !nan_peer_channel_in_local_sched(schan.freq, local_sched))
 		return;
 
 	/* Assume committed for conditional slots if setup is done */
@@ -3635,17 +3580,15 @@ nan_peer_get_committed_avail_add(struct nan_data *nan,
 
 	map->map_id = avail->map_id;
 
-	os_memset(&schan, 0, sizeof(schan));
-
 	/* Find channel entry if already exists */
 	for (i = 0; i < map->n_chans; i++) {
 		if (map->chans[i].committed != committed)
 			return;
 
-		if (map->chans[i].chan.freq == freq &&
-		    map->chans[i].chan.bandwidth == bw &&
-		    map->chans[i].chan.center_freq1 == center_freq1 &&
-		    map->chans[i].chan.center_freq2 == center_freq2)
+		if (map->chans[i].chan.freq == schan.freq &&
+		    map->chans[i].chan.bandwidth == schan.bandwidth &&
+		    map->chans[i].chan.center_freq1 == schan.center_freq1 &&
+		    map->chans[i].chan.center_freq2 == schan.center_freq2)
 			break;
 	}
 
@@ -3662,10 +3605,7 @@ nan_peer_get_committed_avail_add(struct nan_data *nan,
 
 	chan->committed = committed;
 	chan->rx_nss = avail->rx_nss;
-	chan->chan.freq = freq;
-	chan->chan.bandwidth = bw;
-	chan->chan.center_freq1 = center_freq1;
-	chan->chan.center_freq2 = center_freq2;
+	chan->chan = schan;
 
 	os_memcpy(&chan->tbm, &avail->tbm, sizeof(avail->tbm));
 }

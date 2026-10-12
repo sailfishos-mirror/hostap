@@ -965,6 +965,8 @@ int nan_convert_chan_sched_to_bf(const struct nan_chan_schedule *chan,
 				 u8 *op_class, u16 *cbm, u16 *pcbm);
 int nan_get_chan_bm(const struct nan_sched_chan *chan,
 		    u8 *op_class, u16 *chan_bm, u16 *pri_chan_bm);
+int nan_chan_entry_to_sched_chan(const struct nan_chan_entry *entry,
+				 struct nan_sched_chan *chan);
 int nan_add_avail_attrs(struct nan_data *nan, u8 sequence_id,
 			u32 map_ids_bitmap, u8 type_for_conditional,
 			size_t n_chans, struct nan_chan_schedule *chans,

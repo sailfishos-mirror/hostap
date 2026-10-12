@@ -1558,20 +1558,31 @@ bool nan_sched_bf_covered_by_avail_entries_and_chan(
 }
 
 
-static int nan_get_control_channel(u8 op_class, u16 cbm, u16 pri_cbm)
+/**
+ * nan_chan_entry_to_sched_chan - Convert a channel entry to a channel
+ * @entry: Channel entry as carried in an availability attribute
+ * @chan: On success holds the channel
+ * Returns: 0 on success; -1 if the entry cannot be represented as a channel
+ */
+int nan_chan_entry_to_sched_chan(const struct nan_chan_entry *entry,
+				 struct nan_sched_chan *chan)
 {
-	const struct oper_class_map *op = get_oper_class(NULL, op_class);
-	int freq = 0, idx;
+	const struct oper_class_map *op;
+	int freq, idx;
 	u8 chan_id;
 
-	if (!op || op_class > 130)
+	op = get_oper_class(NULL, entry->op_class);
+	if (!op) {
+		wpa_printf(MSG_DEBUG, "NAN: Unknown operating class %u",
+			   entry->op_class);
 		return -1;
+	}
 
-	idx = os_ffs(cbm) - 1;
+	idx = os_ffs(le_to_host16(entry->chan_bitmap)) - 1;
 	if (idx < 0) {
 		wpa_printf(MSG_DEBUG,
 			   "NAN: No channel found in chan_bitmap 0x%04x for oper_class %u",
-			   cbm, op_class);
+			   le_to_host16(entry->chan_bitmap), entry->op_class);
 		return -1;
 	}
 
@@ -1579,39 +1590,45 @@ static int nan_get_control_channel(u8 op_class, u16 cbm, u16 pri_cbm)
 	if (!chan_id) {
 		wpa_printf(MSG_DEBUG,
 			   "NAN: No channel found for oper_class %u idx %u",
-			   op_class, idx);
+			   entry->op_class, idx);
 		return -1;
 	}
 
-	freq = ieee80211_chan_to_freq(NULL, op_class, chan_id);
-
-	/*
-	 * For operating classes with bandwidth < 80 MHz, the frequency is the
-	 * control channel frequency. For operating classes with
-	 * bandwidth >= 80 MHz, the frequency is the center frequency of the
-	 * primary segment, so we need to derive the control channel frequency
-	 * from the primary channel bitmap.
-	 */
-	if (op->bw == BW20 || op->bw == BW40 ||
-	    op->bw == BW40PLUS || op->bw == BW40MINUS)
-		return freq;
-
-	if (!pri_cbm) {
+	freq = ieee80211_chan_to_freq(NULL, entry->op_class, chan_id);
+	if (freq < 0) {
 		wpa_printf(MSG_DEBUG,
-			   "NAN: No primary channel bitmap provided for oper_class %u",
-			   op_class);
+			   "NAN: No frequency for oper_class %u chan %u",
+			   entry->op_class, chan_id);
 		return -1;
 	}
 
-	idx = os_ffs(pri_cbm) - 1;
+	os_memset(chan, 0, sizeof(*chan));
+	chan->bandwidth = oper_class_bw_to_int(op);
 
-	if (op->bw == BW80 || op->bw == BW80P80)
-		return freq - 30 + idx * 20;
+	if (op->op_class < 128) {
+		chan->center_freq1 = ieee80211_get_center_freq(freq, op->bw);
+	} else if (op->op_class >= 130) {
+		wpa_printf(MSG_DEBUG, "NAN: Missing support for op_class %u",
+			   op->op_class);
+		return -1;
+	} else {
+		idx = os_ffs(entry->pri_chan_bitmap) - 1;
+		if (idx < 0) {
+			wpa_printf(MSG_DEBUG,
+				   "NAN: No primary channel found in pri_chan_bitmap 0x%02x",
+				   entry->pri_chan_bitmap);
+			return -1;
+		}
 
-	if (op->bw == BW160)
-		return freq - 70 + idx * 20;
+		chan->center_freq1 = freq;
+		if (op->bw == BW80)
+			freq = freq - 30 + idx * 20;
+		else if (op->bw == BW160)
+			freq = freq - 70 + idx * 20;
+	}
 
-	return -1;
+	chan->freq = freq;
+	return 0;
 }
 
 
@@ -1625,15 +1642,28 @@ static int nan_get_control_channel(u8 op_class, u16 cbm, u16 pri_cbm)
  * @pri_cbm: Primary channel bitmap to match against
  * Returns: NULL on error or no match; otherwise returns a bitfield describing
  * all the available slots.
+ *
+ * Entries are matched by their control channel, so a peer that describes the
+ * same channel with a different bandwidth still matches.
  */
 struct bitfield * nan_avail_entries_to_bf(const struct dl_list *avail_entries,
 					  u8 op_class, u16 cbm, u16 pri_cbm)
 {
+	const struct nan_chan_entry entry = {
+		.op_class = op_class,
+		.chan_bitmap = host_to_le16(cbm),
+		.pri_chan_bitmap = pri_cbm & 0xff,
+	};
 	struct nan_avail_entry *avail;
 	struct bitfield *res_bf = NULL;
+	struct nan_sched_chan chan;
+
+	if (nan_chan_entry_to_sched_chan(&entry, &chan))
+		return NULL;
 
 	dl_list_for_each(avail, avail_entries, struct nan_avail_entry,
 			 list) {
+		struct nan_sched_chan avail_chan;
 		struct bitfield *avail_bf;
 
 		/* Schedule can only be covered by committed/conditional. */
@@ -1649,34 +1679,10 @@ struct bitfield * nan_avail_entries_to_bf(const struct dl_list *avail_entries,
 		    avail->band_chan_type != NAN_TYPE_CHANNEL)
 			continue;
 
-		/*
-		 * Check that the availability entry channel matches. If it does
-		 * not match, check if the channels are compatible, i.e., have
-		 * the same control channel.
-		 */
-		if (avail->band_chan[0].u.chan.op_class != op_class ||
-		    avail->band_chan[0].u.chan.chan_bitmap != cbm ||
-		    avail->band_chan[0].u.chan.pri_chan_bitmap != pri_cbm) {
-			int freq1, freq2;
-			u16 chan_bitmap, pri_chan_bitmap;
-
-			freq1 = nan_get_control_channel(op_class, cbm, pri_cbm);
-
-			chan_bitmap = le_to_host16(
-				avail->band_chan[0].u.chan.chan_bitmap);
-			pri_chan_bitmap = le_to_host16(
-				avail->band_chan[0].u.chan.pri_chan_bitmap);
-			freq2 = nan_get_control_channel(
-				avail->band_chan[0].u.chan.op_class,
-				chan_bitmap, pri_chan_bitmap);
-
-			if (freq2 == -1 || freq1 != freq2)
-				continue;
-
-			wpa_printf(MSG_DEBUG,
-				   "NAN: Availability entry channel is compatible. Control channel freq=%d MHz",
-				   freq1);
-		}
+		if (nan_chan_entry_to_sched_chan(&avail->band_chan[0].u.chan,
+						 &avail_chan) ||
+		    avail_chan.freq != chan.freq)
+			continue;
 
 		/* Convert the availability entry to a bitfield */
 		avail_bf = nan_tbm_to_bf(&avail->tbm);
