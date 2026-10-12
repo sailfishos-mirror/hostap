@@ -248,8 +248,7 @@ enum nan_ndl_ver {
  * @sched_len: Length of the &sched array
  * @common_bf: Bitfield representing the intersection of local and peer
  *     availability
- * @op_class: Local operating class
- * @cbm: Local channel bitmap
+ * @chan: Channel to match against, or %NULL to match any channel
  *
  * Returns one of enum nan_ndl_ver. In case of on an error
  * NAN_NDL_VER_SCHED_NONE is returned.
@@ -268,7 +267,7 @@ static enum nan_ndl_ver
 nan_ndl_match_sched_vs_common(struct dl_list *avail_entries,
 			      const u8 *sched, size_t sched_len,
 			      const struct bitfield *common_bf,
-			      u8 op_class, u16 cbm)
+			      const struct nan_sched_chan *chan)
 {
 	struct dl_list sched_entries;
 	struct bitfield *sched_bf;
@@ -298,7 +297,7 @@ nan_ndl_match_sched_vs_common(struct dl_list *avail_entries,
 	 * covered by the peer availability entries for the given channel.
 	 */
 	ret = nan_sched_bf_covered_by_avail_entries_and_chan(
-		avail_entries, sched_bf, map_id, op_class, cbm);
+		avail_entries, sched_bf, map_id, chan);
 	if (ret) {
 		int ret2;
 
@@ -630,7 +629,7 @@ static enum nan_ndl_status nan_ndl_determine_status(struct nan_data *nan,
 	verdict = nan_ndl_match_sched_vs_common(&peer->info.avail_entries,
 						peer->ndl->immut_sched,
 						peer->ndl->immut_sched_len,
-						common_bf, 0, 0);
+						common_bf, NULL);
 	if (verdict != NAN_NDL_VER_SCHED_IDENTICAL_OF_LOCAL &&
 	    verdict != NAN_NDL_VER_SCHED_SUBSET_OF_LOCAL) {
 		wpa_printf(MSG_DEBUG,
@@ -661,7 +660,7 @@ static enum nan_ndl_status nan_ndl_determine_status(struct nan_data *nan,
 	verdict = nan_ndl_match_sched_vs_common(&peer->info.avail_entries,
 						peer->ndl->ndc_sched,
 						peer->ndl->ndc_sched_len,
-						ndc_bf, 0, 0);
+						ndc_bf, NULL);
 	if (verdict != NAN_NDL_VER_SCHED_IDENTICAL_OF_LOCAL) {
 		wpa_printf(MSG_DEBUG,
 			   "NAN: Response NDC does not match req NDC");

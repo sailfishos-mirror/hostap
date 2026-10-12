@@ -1414,13 +1414,15 @@ bool nan_sched_covered_by_avail_entry(struct nan_avail_entry *avail,
 
 static struct bitfield *
 nan_sched_bf_from_avail_and_chan(const struct dl_list *avail_entries,
-				 u8 map_id, u8 op_class, u16 cbm)
+				 u8 map_id,
+				 const struct nan_sched_chan *chan)
 {
 	struct nan_avail_entry *avail;
 	struct bitfield *res_bf = NULL;
 
 	dl_list_for_each(avail, avail_entries, struct nan_avail_entry,
 			 list) {
+		struct nan_sched_chan avail_chan;
 		struct bitfield *avail_bf;
 
 		if (avail->map_id != map_id)
@@ -1431,12 +1433,13 @@ nan_sched_bf_from_avail_and_chan(const struct dl_list *avail_entries,
 		    avail->type != NAN_AVAIL_ENTRY_CTRL_TYPE_COND)
 			continue;
 
-		/* Now check channel, if it is given */
-		if (op_class && cbm &&
+		/* Now check the channel, if it is given */
+		if (chan &&
 		    (avail->n_band_chan < 1 ||
 		     avail->band_chan_type != NAN_TYPE_CHANNEL ||
-		     avail->band_chan[0].u.chan.op_class != op_class ||
-		     !(avail->band_chan[0].u.chan.chan_bitmap & cbm)))
+		     nan_chan_entry_to_sched_chan(&avail->band_chan[0].u.chan,
+						  &avail_chan) ||
+		     avail_chan.freq != chan->freq))
 			continue;
 
 		/* Convert the availability entry to bitfield */
@@ -1503,8 +1506,8 @@ bool nan_sched_covered_by_avail_entries(struct dl_list *avail_entries,
 
 	nan_flush_avail_entries(&sched_entries);
 
-	avail_bf = nan_sched_bf_from_avail_and_chan(avail_entries, map_id, 0,
-						    0);
+	avail_bf = nan_sched_bf_from_avail_and_chan(avail_entries, map_id,
+						    NULL);
 	if (avail_bf)
 		ret = bitfield_is_subset(avail_bf, sched_bf) ? true : false;
 
@@ -1525,13 +1528,13 @@ bool nan_sched_covered_by_avail_entries(struct dl_list *avail_entries,
  * @avail_entries: A list of availability entries. See &struct nan_avail_entry
  * @sched_bf: the bitfield representing the schedule
  * @map_id: Map ID associated with the schedule
- * @op_class: Operating class to match against
- * @cbm: Channel bitmap to match against
+ * @chan: Channel to match against, or %NULL to match any channel
  * Returns: true of schedule is covered by the entries; otherwise false
  */
 bool nan_sched_bf_covered_by_avail_entries_and_chan(
 	const struct dl_list *avail_entries,
-	struct bitfield *sched_bf, u8 map_id, u8 op_class, u16 cbm)
+	struct bitfield *sched_bf, u8 map_id,
+	const struct nan_sched_chan *chan)
 {
 	struct bitfield *avail_bf;
 	bool ret = false;
@@ -1541,7 +1544,7 @@ bool nan_sched_bf_covered_by_avail_entries_and_chan(
 	 * the map ID and channel configuration.
 	 */
 	avail_bf = nan_sched_bf_from_avail_and_chan(avail_entries,
-						    map_id, op_class, cbm);
+						    map_id, chan);
 
 	/*
 	 * If there is such a schedule, verify that it is a superset of the
