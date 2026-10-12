@@ -496,6 +496,10 @@ struct nan_ndl {
 
 	struct nan_qos peer_qos, local_qos;
 
+	/* The NDC proposed to the peer in the last transmitted NDL frame */
+	struct nan_time_bitmap local_ndc;
+	u8 local_ndc_map_id;
+
 	u8 *ndc_sched;
 	u16 ndc_sched_len;
 
