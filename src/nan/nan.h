@@ -198,6 +198,8 @@ struct nan_sched_qos {
  *     order.
  * @ndc: NDC bitmap schedule
  * @ndc_map_id: The NDC map ID
+ * @ndc_id: NDC ID to use for the schedule above; must be set by the caller
+ *     whenever @ndc is not empty
  * @sequence_id: Schedule sequence ID
  * @elems: Additional elements to be set in an element container attribute
  */
@@ -207,6 +209,7 @@ struct nan_schedule {
 	struct nan_chan_schedule chans[NAN_SCHEDULE_MAX_CHANNELS];
 	struct nan_time_bitmap ndc;
 	u8 ndc_map_id;
+	u8 ndc_id[ETH_ALEN];
 	u8 sequence_id;
 	struct wpabuf *elems;
 };
@@ -1028,6 +1031,7 @@ int nan_peer_get_conn_capa(struct nan_data *nan, const u8 *addr,
 int nan_peer_get_freq(struct nan_data *nan, const u8 *addr);
 int nan_peer_get_schedule_info(struct nan_data *nan, const u8 *addr,
 			       struct nan_peer_schedule *sched);
+int nan_peer_get_ndc_id(struct nan_data *nan, const u8 *addr, u8 *ndc_id);
 int nan_peer_dump_sched_to_buf(struct nan_peer_schedule *sched,
 			       char *buf, size_t buflen);
 int nan_peer_get_pot_avail(struct nan_data *nan, const u8 *addr,

@@ -3855,6 +3855,29 @@ int nan_peer_get_schedule_info(struct nan_data *nan, const u8 *addr,
 }
 
 
+/**
+ * nan_peer_get_ndc_id - Get the NDC ID established for a peer's NDL
+ * @nan: NAN module context from nan_init()
+ * @addr: NAN MAC address of the peer
+ * @ndc_id: On success, would hold the NDC ID
+ * Returns: 0 on success; -1 if the peer or its NDL/NDC ID is not found
+ */
+int nan_peer_get_ndc_id(struct nan_data *nan, const u8 *addr, u8 *ndc_id)
+{
+	struct nan_peer *peer;
+
+	if (!nan || !addr || !ndc_id)
+		return -1;
+
+	peer = nan_get_peer(nan, addr);
+	if (!peer || !peer->ndl || is_zero_ether_addr(peer->ndl->ndc_id))
+		return -1;
+
+	os_memcpy(ndc_id, peer->ndl->ndc_id, ETH_ALEN);
+	return 0;
+}
+
+
 /*
  * nan_peer_get_pot_avail - Get peer's potential availability entries
  * @nan: NAN module context from nan_init()

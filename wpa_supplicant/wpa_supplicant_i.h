@@ -1813,6 +1813,19 @@ struct wpa_supplicant {
 	struct nan_channels nan_override_potential_avail;
 	unsigned int nan_ndi_ndp_refcount; /* Active NDP count on this NDI */
 	struct nan_gtk ndi_gtk;
+	/*
+	 * Single NDC shared by all peers. The fields are set when the NDC is
+	 * selected or adopted, and @valid is set once an NDP using it connects.
+	 */
+	struct {
+		bool valid;
+		u8 id[ETH_ALEN];
+		u8 map_id;
+		int freq;
+		struct nan_time_bitmap tbm;
+		/* Peer of a locally selected NDC that didn't connect yet */
+		u8 pending_peer_nmi[ETH_ALEN];
+	} nan_ndc;
 #ifdef CONFIG_TESTING_OPTIONS
 	bool nan_force_conditional_sched;
 #endif /* CONFIG_TESTING_OPTIONS */

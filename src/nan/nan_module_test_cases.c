@@ -13,6 +13,9 @@
 #include "nan_module_tests.h"
 
 static u8 default_bitmap[] = { 0xfe, 0xff, 0xfe, 0xff };
+static const u8 default_ndc_id[ETH_ALEN] = {
+	0x02, 0x11, 0x22, 0x33, 0x44, 0x55
+};
 
 static void nan_test_schedule_cb(struct nan_schedule *sched, bool ndc,
 				 int freq, int center_freq1, int center_freq2,
@@ -47,6 +50,7 @@ static void nan_test_schedule_cb(struct nan_schedule *sched, bool ndc,
 	sched->ndc.offset = 0;
 	sched->ndc.len = 1;
 	sched->ndc.bitmap[0] = 0xfe;
+	os_memcpy(sched->ndc_id, default_ndc_id, ETH_ALEN);
 }
 
 

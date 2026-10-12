@@ -791,14 +791,18 @@ int nan_ndl_setup(struct nan_data *nan, struct nan_peer *peer,
 
 	nan_ndl_sched_print(&nan->sched);
 
+	/* The NDC ID is selected by the caller, not generated here */
 	if (is_zero_ether_addr(ndl->ndc_id)) {
-		if (os_get_random(ndl->ndc_id, ETH_ALEN) < 0) {
+		if (!is_zero_ether_addr(nan->sched.ndc_id)) {
+			os_memcpy(ndl->ndc_id, nan->sched.ndc_id, ETH_ALEN);
+			wpa_printf(MSG_DEBUG, "NAN: NDL: using NDC ID " MACSTR,
+				   MAC2STR(ndl->ndc_id));
+		} else if (nan->sched.ndc.len) {
+			wpa_printf(MSG_DEBUG,
+				   "NAN: NDL: Missing NDC ID for the NDC");
 			reason = NAN_REASON_UNSPECIFIED_REASON;
 			goto out_fail;
 		}
-		wpa_printf(MSG_DEBUG,
-			   "NAN: NDL: generated NDC ID " MACSTR,
-			   MAC2STR(ndl->ndc_id));
 	}
 
 	os_memcpy(&ndl->local_ndc, &nan->sched.ndc, sizeof(ndl->local_ndc));
@@ -1769,6 +1773,11 @@ int nan_ndl_add_ndc_attr(struct nan_data *nan, const struct nan_peer *peer,
 		}
 
 		return 0;
+	}
+
+	if (is_zero_ether_addr(ndl->ndc_id)) {
+		wpa_printf(MSG_DEBUG, "NAN: NDL: No NDC ID for the NDC");
+		return -1;
 	}
 
 	nan_write_ndc_attr(buf, ndl->ndc_id, sched->ndc_map_id, &sched->ndc,

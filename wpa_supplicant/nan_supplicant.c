@@ -184,6 +184,13 @@ static void clear_sched_config(struct nan_schedule_config *sched_cfg)
 }
 
 
+static void wpas_nan_release_ndc(struct wpa_supplicant *wpa_s)
+{
+	/* Also drops the state of an NDC that was selected but never used */
+	os_memset(&wpa_s->nan_ndc, 0, sizeof(wpa_s->nan_ndc));
+}
+
+
 static void wpas_nan_sched_update_done_timeout(void *eloop_ctx,
 					       void *timeout_ctx)
 {
@@ -203,6 +210,8 @@ static void wpas_nan_stop_cb(void *ctx)
 	/* A deferred update will never be completed by the driver now */
 	clear_sched_config(&wpa_s->nan_sched_update.sched);
 	nan_set_sched_update_pending(wpa_s->nan, false);
+
+	wpas_nan_release_ndc(wpa_s);
 
 	for (i = 0; i < MAX_NAN_RADIOS; i++) {
 		if (wpa_s->nan_sched[i].num_channels) {
@@ -902,6 +911,82 @@ static void wpas_nan_parse_gsp_ssi(const u8 *ssi, size_t ssi_len,
 }
 
 
+static int wpas_nan_get_ndc_map_id(struct wpa_supplicant *wpa_s,
+				   const struct nan_peer_schedule *peer_sched,
+				   u8 peer_map_id);
+
+static void wpas_nan_store_peer_ndc(struct wpa_supplicant *wpa_s,
+				    const u8 *peer_nmi)
+{
+	struct nan_peer_schedule peer_sched;
+	u8 ndc_id[ETH_ALEN];
+	u8 map_id;
+	int freq, local_map_id;
+
+	if (wpa_s->nan_ndc.valid) {
+		wpa_printf(MSG_DEBUG,
+			   "NAN: An NDC is already established. Keep using it");
+		return;
+	}
+
+	if (nan_peer_get_schedule_info(wpa_s->nan, peer_nmi, &peer_sched))
+		return;
+
+	for (map_id = 0; map_id < peer_sched.n_maps; map_id++) {
+		if (!peer_sched.maps[map_id].ndc.len)
+			continue;
+
+		freq = nan_get_peer_ndc_freq(&peer_sched, map_id);
+		if (freq < 0)
+			continue;
+
+		local_map_id = wpas_nan_get_ndc_map_id(wpa_s, &peer_sched,
+						       map_id);
+		if (local_map_id < 0)
+			continue;
+
+		/* Without the ID the NDC can't be proposed to other peers */
+		if (nan_peer_get_ndc_id(wpa_s->nan, peer_nmi, ndc_id)) {
+			wpa_printf(MSG_DEBUG,
+				   "NAN: Failed to get established NDC ID");
+			return;
+		}
+
+		os_memset(&wpa_s->nan_ndc, 0, sizeof(wpa_s->nan_ndc));
+		os_memcpy(wpa_s->nan_ndc.id, ndc_id, ETH_ALEN);
+		wpa_s->nan_ndc.map_id = local_map_id;
+		wpa_s->nan_ndc.freq = freq;
+		os_memcpy(&wpa_s->nan_ndc.tbm, &peer_sched.maps[map_id].ndc,
+			  sizeof(wpa_s->nan_ndc.tbm));
+		wpa_s->nan_ndc.valid = true;
+
+		wpa_printf(MSG_DEBUG,
+			   "NAN: Established single NDC: id=" MACSTR
+			   " map_id=%u freq=%d MHz",
+			   MAC2STR(wpa_s->nan_ndc.id), local_map_id, freq);
+
+		return;
+	}
+
+	/* We may have selected this NDC ourselves; just confirm it now */
+	if (!ether_addr_equal(wpa_s->nan_ndc.pending_peer_nmi, peer_nmi)) {
+		wpa_printf(MSG_DEBUG,
+			   "NAN: No NDC found for connected peer " MACSTR,
+			   MAC2STR(peer_nmi));
+		return;
+	}
+
+	wpa_s->nan_ndc.valid = true;
+	os_memset(wpa_s->nan_ndc.pending_peer_nmi, 0, ETH_ALEN);
+
+	wpa_printf(MSG_DEBUG,
+		   "NAN: Established single NDC (locally selected): id="
+		   MACSTR " map_id=%u freq=%d MHz",
+		   MAC2STR(wpa_s->nan_ndc.id), wpa_s->nan_ndc.map_id,
+		   wpa_s->nan_ndc.freq);
+}
+
+
 static int wpas_nan_ndp_connected_cb(void *ctx,
 				     struct nan_ndp_connection_params *params)
 {
@@ -933,7 +1018,9 @@ static int wpas_nan_ndp_connected_cb(void *ctx,
 				      params->interface_id,
 				      peer_trans_proto, peer_trans_port);
 
-       return 0;
+	wpas_nan_store_peer_ndc(wpa_s, params->ndp_id.peer_nmi);
+
+	return 0;
 }
 
 
@@ -951,6 +1038,9 @@ static void wpas_nan_ndp_disconnected_cb(void *ctx, struct nan_ndp_id *ndp_id,
 	wpas_notify_nan_ndp_disconnected(wpa_s, ndp_id->peer_nmi,
 					 ndp_id->id, local_ndi, peer_ndi,
 					 reason, locally_generated, failure);
+
+	if (!nan_has_active_ndp(wpa_s->nan))
+		wpas_nan_release_ndc(wpa_s);
 }
 
 
@@ -1864,6 +1954,8 @@ int wpas_nan_init(struct wpa_supplicant *wpa_s)
 			nan_pik_cache_init(WPAS_NAN_PIK_CACHE_SIZE);
 	nan_set_pik_cache(wpa_s->nan, wpa_s->nan_pik_cache);
 
+	wpas_nan_release_ndc(wpa_s);
+
 	/* Set the default configuration */
 	os_memset(&wpa_s->nan_cluster_config, 0,
 		  sizeof(wpa_s->nan_cluster_config));
@@ -1923,6 +2015,7 @@ void wpas_nan_deinit(struct wpa_supplicant *wpa_s)
 	for (i = 0; i < MAX_NAN_RADIOS; i++)
 		clear_sched_config(&wpa_s->nan_sched[i]);
 
+	wpas_nan_release_ndc(wpa_s);
 	nan_set_pik_cache(wpa_s->nan, NULL);
 	nan_deinit(wpa_s->nan);
 	os_free(wpa_s->nan_disallowed_freqs.range);
@@ -3567,6 +3660,7 @@ static int wpas_nan_select_ndc(struct wpa_supplicant *wpa_s,
 			       struct nan_ndp_params *ndp)
 {
 	struct nan_time_bitmap *tbm;
+	bool slot_selected = false;
 	int i;
 
 	/* NDC attribute in request is optional, let the peer decide */
@@ -3592,6 +3686,15 @@ static int wpas_nan_select_ndc(struct wpa_supplicant *wpa_s,
 	ndp->sched.ndc_map_id = ndp->sched.chans[0].map_id;
 
 	/*
+	 * Generate the new NDC's ID now, while we know everything else
+	 * about it.
+	 */
+	if (os_get_random(ndp->sched.ndc_id, sizeof(ndp->sched.ndc_id)) < 0) {
+		wpa_printf(MSG_INFO, "NAN: Failed to generate NDC ID");
+		return -1;
+	}
+
+	/*
 	 * For default NDC channels (6, 149, 44) take the first slot after DW.
 	 * Note that if the slot duration is 16 TUs we need to select the next
 	 * slot after DW. If the first channel is not one of default NDC
@@ -3608,24 +3711,41 @@ static int wpas_nan_select_ndc(struct wpa_supplicant *wpa_s,
 
 		if (tbm->bitmap[byte_idx] & BIT(bit_in_byte)) {
 			ndp->sched.ndc.bitmap[byte_idx] = BIT(bit_in_byte);
-			return 0;
+			slot_selected = true;
 		}
 	} else if (ndp->sched.chans[0].chan.freq == 2437 &&
 		   wpa_s->nan_capa.slot_duration == 16) {
 		if (tbm->bitmap[0] & 0x02) {
 			ndp->sched.ndc.bitmap[0] = 0x02;
-			return 0;
+			slot_selected = true;
 		}
 	}
 
-	/* For other cases, select the first available slot */
-	for (i = 0; i < NAN_TIME_BITMAP_MAX_LEN; i++) {
-		if (tbm->bitmap[i]) {
-			ndp->sched.ndc.bitmap[i] =
-				tbm->bitmap[i] & (~tbm->bitmap[i] + 1);
-			break;
+	/* Otherwise, select the first available slot */
+	if (!slot_selected) {
+		for (i = 0; i < NAN_TIME_BITMAP_MAX_LEN; i++) {
+			if (tbm->bitmap[i]) {
+				ndp->sched.ndc.bitmap[i] =
+					tbm->bitmap[i] & (~tbm->bitmap[i] + 1);
+				slot_selected = true;
+				break;
+			}
 		}
 	}
+
+	if (!slot_selected) {
+		wpa_printf(MSG_INFO, "NAN: No slot available for a new NDC");
+		return -1;
+	}
+
+	/* nan_ndc.valid stays false until the NDP actually connects */
+	os_memcpy(wpa_s->nan_ndc.pending_peer_nmi, ndp->ndp_id.peer_nmi,
+		  ETH_ALEN);
+	os_memcpy(wpa_s->nan_ndc.id, ndp->sched.ndc_id, ETH_ALEN);
+	wpa_s->nan_ndc.map_id = ndp->sched.ndc_map_id;
+	wpa_s->nan_ndc.freq = ndp->sched.chans[0].chan.freq;
+	os_memcpy(&wpa_s->nan_ndc.tbm, &ndp->sched.ndc,
+		  sizeof(wpa_s->nan_ndc.tbm));
 
 	return 0;
 }
@@ -4446,6 +4566,31 @@ int wpas_nan_status(struct wpa_supplicant *wpa_s, char *reply,
 	ret = nan_de_get_status(wpa_s->nan_de, pos, end - pos);
 	if (ret > 0)
 		pos += ret;
+
+	pos += wpa_scnprintf(pos, end - pos, "nan_ndc_valid=%d\n",
+			     wpa_s->nan_ndc.valid);
+
+	if (wpa_s->nan_ndc.valid) {
+		const struct nan_time_bitmap *tbm = &wpa_s->nan_ndc.tbm;
+
+		pos += wpa_scnprintf(pos, end - pos,
+				     "nan_ndc_id=" MACSTR "\n"
+				     "nan_ndc_freq=%d\n"
+				     "nan_ndc_map_id=%u\n"
+				     "nan_ndc_tbm_duration=%u\n"
+				     "nan_ndc_tbm_period=%u\n"
+				     "nan_ndc_tbm_offset=%u\n"
+				     "nan_ndc_tbm_bitmap=",
+				     MAC2STR(wpa_s->nan_ndc.id),
+				     wpa_s->nan_ndc.freq,
+				     wpa_s->nan_ndc.map_id,
+				     BIT(4 + tbm->duration),
+				     tbm->period ? BIT(6 + tbm->period) : 0,
+				     16 * tbm->offset);
+		pos += wpa_snprintf_hex(pos, end - pos, tbm->bitmap, tbm->len);
+		pos += wpa_scnprintf(pos, end - pos, "\n");
+	}
+
 	return pos - reply;
 }
 
