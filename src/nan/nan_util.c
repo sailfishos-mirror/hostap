@@ -1916,6 +1916,99 @@ int nan_get_peer_ndc_freq(const struct nan_peer_schedule *peer_sched,
 
 
 /**
+ * nan_peer_sched_conflicts_with_ndc - Check if a peer cannot host an NDC
+ * @peer_sched: Pointer to peer schedule struct
+ * @freq: Frequency of the NDC in MHz
+ * @ndc: NDC time bitmap
+ * Returns: Whether the peer schedule is known and cannot host the NDC
+ *
+ * The NDC has to be in the intersection of the local and the peer schedules,
+ * so an already established NDC can only be reused with a peer that is
+ * available on its channel in all of its slots. A peer that didn't advertise
+ * its schedule yet is not considered conflicting - it will counter or reject
+ * the proposal instead.
+ */
+bool
+nan_peer_sched_conflicts_with_ndc(const struct nan_peer_schedule *peer_sched,
+				  int freq, const struct nan_time_bitmap *ndc)
+{
+	struct bitfield *ndc_bf;
+	bool known = false, covered = false;
+	u8 map_idx;
+
+	ndc_bf = nan_tbm_to_bf(ndc);
+	if (!ndc_bf)
+		return false;
+
+	for (map_idx = 0; !covered && map_idx < peer_sched->n_maps; map_idx++) {
+		const struct nan_map *map = &peer_sched->maps[map_idx];
+		int i;
+
+		for (i = 0; i < map->n_chans; i++) {
+			struct bitfield *chan_bf;
+
+			known = true;
+			if (map->chans[i].chan.freq != freq)
+				continue;
+
+			chan_bf = nan_tbm_to_bf(&map->chans[i].tbm);
+			if (!chan_bf) {
+				/* Don't report a conflict that wasn't checked.
+				 */
+				wpa_printf(MSG_DEBUG,
+					   "NAN: Failed to convert peer channel bitmap");
+				bitfield_free(ndc_bf);
+				return false;
+			}
+
+			covered = bitfield_is_subset(chan_bf, ndc_bf) == 1;
+			bitfield_free(chan_bf);
+			if (covered)
+				break;
+		}
+	}
+
+	bitfield_free(ndc_bf);
+	return known && !covered;
+}
+
+
+/**
+ * nan_tbm_equal - Check if two time bitmaps describe the same slots
+ * @a: First time bitmap
+ * @b: Second time bitmap
+ * Returns: Whether both bitmaps cover exactly the same slots
+ *
+ * Different duration, period, offset, and length combinations can describe the
+ * same slots, so the comparison is done on the normalized bitmaps.
+ */
+bool nan_tbm_equal(const struct nan_time_bitmap *a,
+		   const struct nan_time_bitmap *b)
+{
+	struct bitfield *a_bf, *b_bf;
+	bool equal = false;
+
+	/* An empty bitmap is not a schedule, so never report it as a match */
+	if (!a->len || !b->len)
+		return false;
+
+	a_bf = nan_tbm_to_bf(a);
+	b_bf = nan_tbm_to_bf(b);
+
+	if (a_bf && b_bf)
+		equal = bitfield_is_subset(a_bf, b_bf) == 1 &&
+			bitfield_is_subset(b_bf, a_bf) == 1;
+	else
+		wpa_printf(MSG_DEBUG,
+			   "NAN: Failed to convert time bitmap for comparison");
+
+	bitfield_free(a_bf);
+	bitfield_free(b_bf);
+	return equal;
+}
+
+
+/**
  * nan_get_chan_entry - Get channel entry for a given NAN scheduled channel
  * @chan: NAN scheduled channel
  * @chan_entry: On successful return holds the channel entry.

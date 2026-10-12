@@ -911,9 +911,7 @@ static void wpas_nan_parse_gsp_ssi(const u8 *ssi, size_t ssi_len,
 }
 
 
-static int wpas_nan_get_ndc_map_id(struct wpa_supplicant *wpa_s,
-				   const struct nan_peer_schedule *peer_sched,
-				   u8 peer_map_id);
+static int wpas_nan_get_ndc_map_id(struct wpa_supplicant *wpa_s, int freq);
 
 static void wpas_nan_store_peer_ndc(struct wpa_supplicant *wpa_s,
 				    const u8 *peer_nmi)
@@ -940,8 +938,7 @@ static void wpas_nan_store_peer_ndc(struct wpa_supplicant *wpa_s,
 		if (freq < 0)
 			continue;
 
-		local_map_id = wpas_nan_get_ndc_map_id(wpa_s, &peer_sched,
-						       map_id);
+		local_map_id = wpas_nan_get_ndc_map_id(wpa_s, freq);
 		if (local_map_id < 0)
 			continue;
 
@@ -3585,20 +3582,9 @@ static void wpas_nan_fill_ndp_schedule(struct wpa_supplicant *wpa_s,
 }
 
 
-static int wpas_nan_get_ndc_map_id(struct wpa_supplicant *wpa_s,
-				   const struct nan_peer_schedule *peer_sched,
-				   u8 peer_map_id)
+static int wpas_nan_get_ndc_map_id(struct wpa_supplicant *wpa_s, int freq)
 {
 	int i;
-	int freq = nan_get_peer_ndc_freq(peer_sched, peer_map_id);
-
-	if (freq < 0) {
-		wpa_printf(MSG_DEBUG,
-			   "NAN: Failed to get NDC frequency from peer schedule");
-		return -1;
-	}
-
-	wpa_printf(MSG_DEBUG, "NAN: Peer NDC frequency is %d MHz", freq);
 
 	for (i = 0; i < MAX_NAN_RADIOS; i++) {
 		struct nan_schedule_config *sched_cfg = &wpa_s->nan_sched[i];
@@ -3618,12 +3604,16 @@ static int wpas_nan_get_ndc_map_id(struct wpa_supplicant *wpa_s,
 }
 
 
-
+/*
+ * Anything the peer could have done differently is reported as a rejection
+ * through the response status. -1 is returned only when the confirm cannot
+ * be built at all.
+ */
 static int wpas_nan_select_ndc_copy_peers(struct wpa_supplicant *wpa_s,
 					  struct nan_ndp_params *ndp)
 {
 	struct nan_peer_schedule peer_sched;
-	int ret;
+	int ret, freq;
 	u8 map_id;
 
 	wpa_printf(MSG_DEBUG, "NAN: NDP CONF - use the NDC from peer");
@@ -3635,24 +3625,104 @@ static int wpas_nan_select_ndc_copy_peers(struct wpa_supplicant *wpa_s,
 	}
 
 	for (map_id = 0; map_id < peer_sched.n_maps; map_id++) {
-		if (peer_sched.maps[map_id].ndc.len) {
-			ret = wpas_nan_get_ndc_map_id(wpa_s, &peer_sched,
-						      map_id);
-			if (ret < 0) {
-				wpa_printf(MSG_DEBUG,
-					   "NAN: No local NDC map_id found for peer NDC");
-				return -1;
-			}
+		if (!peer_sched.maps[map_id].ndc.len)
+			continue;
 
-			ndp->sched.ndc_map_id = ret;
-			os_memcpy(&ndp->sched.ndc, &peer_sched.maps[map_id].ndc,
-				  sizeof(ndp->sched.ndc));
-			return 0;
+		freq = nan_get_peer_ndc_freq(&peer_sched, map_id);
+		if (freq < 0) {
+			wpa_printf(MSG_DEBUG,
+				   "NAN: Failed to get NDC frequency from peer schedule");
+			goto reject;
 		}
+
+		/*
+		 * Must match our established NDC, or reject instead of
+		 * adopting a second one
+		 */
+		if (wpa_s->nan_ndc.valid &&
+		    (freq != wpa_s->nan_ndc.freq ||
+		     !nan_tbm_equal(&peer_sched.maps[map_id].ndc,
+				    &wpa_s->nan_ndc.tbm))) {
+			wpa_printf(MSG_DEBUG,
+				   "NAN: Peer's NDC does not match the already established NDC (freq=%d)",
+				   wpa_s->nan_ndc.freq);
+			goto reject;
+		}
+
+		ret = wpas_nan_get_ndc_map_id(wpa_s, freq);
+		if (ret < 0) {
+			wpa_printf(MSG_DEBUG,
+				   "NAN: No local NDC map_id found for peer NDC");
+			goto reject;
+		}
+
+		ndp->sched.ndc_map_id = ret;
+		os_memcpy(&ndp->sched.ndc, &peer_sched.maps[map_id].ndc,
+			  sizeof(ndp->sched.ndc));
+		return 0;
 	}
 
 	wpa_printf(MSG_DEBUG, "NAN: No NDC found in peer schedule");
-	return -1;
+
+reject:
+	ndp->u.resp.status = NAN_NDP_STATUS_REJECTED;
+	ndp->u.resp.reason_code = NAN_REASON_NDL_UNACCEPTABLE;
+	return 0;
+}
+
+
+static void wpas_nan_select_established_ndc(struct wpa_supplicant *wpa_s,
+					    struct nan_ndp_params *ndp)
+{
+	struct nan_peer_schedule peer_sched;
+	int i;
+
+	/* Only a channel advertised for this NDP can carry the NDC */
+	for (i = 0; i < ndp->sched.n_chans; i++) {
+		if (ndp->sched.chans[i].chan.freq == wpa_s->nan_ndc.freq)
+			break;
+	}
+
+	if (i == ndp->sched.n_chans) {
+		wpa_printf(MSG_DEBUG,
+			   "NAN: Established NDC (freq=%d) is not part of this NDP schedule",
+			   wpa_s->nan_ndc.freq);
+
+		/* The NDC attribute is optional in a Request */
+		if (ndp->type == NAN_NDP_ACTION_REQ)
+			return;
+
+		goto reject;
+	}
+
+	/*
+	 * The NDC has to be in the intersection of the local and the peer
+	 * schedules. When building a Response the peer availability is known
+	 * from the Request, so an NDC that the peer cannot host is rejected
+	 * right away. When sending a Request the peer availability may still
+	 * change, so propose the NDC and let the peer counter or reject.
+	 */
+	if (ndp->type != NAN_NDP_ACTION_REQ &&
+	    !nan_peer_get_schedule_info(wpa_s->nan, ndp->ndp_id.peer_nmi,
+					&peer_sched) &&
+	    nan_peer_sched_conflicts_with_ndc(&peer_sched,
+					      wpa_s->nan_ndc.freq,
+					      &wpa_s->nan_ndc.tbm)) {
+		wpa_printf(MSG_DEBUG,
+			   "NAN: Peer is not available on the established NDC (freq=%d)",
+			   wpa_s->nan_ndc.freq);
+		goto reject;
+	}
+
+	os_memcpy(&ndp->sched.ndc, &wpa_s->nan_ndc.tbm, sizeof(ndp->sched.ndc));
+	ndp->sched.ndc_map_id = ndp->sched.chans[i].map_id;
+	os_memcpy(ndp->sched.ndc_id, wpa_s->nan_ndc.id,
+		  sizeof(ndp->sched.ndc_id));
+	return;
+
+reject:
+	ndp->u.resp.status = NAN_NDP_STATUS_REJECTED;
+	ndp->u.resp.reason_code = NAN_REASON_NDL_UNACCEPTABLE;
 }
 
 
@@ -3663,14 +3733,31 @@ static int wpas_nan_select_ndc(struct wpa_supplicant *wpa_s,
 	bool slot_selected = false;
 	int i;
 
-	/* NDC attribute in request is optional, let the peer decide */
-	if (ndp->type == NAN_NDP_ACTION_REQ)
-		return 0;
+	if (ndp->type == NAN_NDP_ACTION_REQ) {
+		/*
+		 * The NDC attribute is optional in a Request, so propose an
+		 * established NDC if there is one and otherwise let the peer
+		 * decide.
+		 */
+		if (wpa_s->nan_ndc.valid)
+			wpas_nan_select_established_ndc(wpa_s, ndp);
 
-	/* For successfull confirm, copy peer's NDC */
+		return 0;
+	}
+
+	/* For a successful confirm, copy the peer's NDC */
 	if (ndp->type == NAN_NDP_ACTION_CONF &&
 	    ndp->u.resp.status == NAN_NDP_STATUS_ACCEPTED)
 		return wpas_nan_select_ndc_copy_peers(wpa_s, ndp);
+
+	/*
+	 * Building a Response: reuse an established NDC instead of picking
+	 * a new one
+	 */
+	if (wpa_s->nan_ndc.valid) {
+		wpas_nan_select_established_ndc(wpa_s, ndp);
+		return 0;
+	}
 
 	tbm = &ndp->sched.chans[0].committed;
 #ifdef CONFIG_TESTING_OPTIONS
@@ -3776,7 +3863,15 @@ static int wpas_nan_set_ndp_schedule(struct wpa_supplicant *wpa_s,
 	/* Mark schedule as valid */
 	ndp->sched_valid = true;
 
-	return wpas_nan_select_ndc(wpa_s, ndp);
+	if (wpas_nan_select_ndc(wpa_s, ndp))
+		return -1;
+
+	/* NDC selection can still reject; a rejection carries no schedule */
+	if (ndp->type != NAN_NDP_ACTION_REQ &&
+	    ndp->u.resp.status == NAN_NDP_STATUS_REJECTED)
+		ndp->sched_valid = false;
+
+	return 0;
 }
 
 
@@ -4430,6 +4525,12 @@ int wpas_nan_ndp_response(struct wpa_supplicant *wpa_s, char *cmd)
 		goto fail;
 	}
 
+	/* NDC selection can still reject the response, so decide it first */
+	if (wpas_nan_set_ndp_schedule(wpa_s, &ndp) < 0) {
+		wpa_printf(MSG_INFO, "NAN: Failed to set NDP schedule");
+		goto fail;
+	}
+
 	if (ndp.u.resp.status == NAN_NDP_STATUS_ACCEPTED && ndi_wpa_s &&
 	    wpas_nan_ndp_response_set_gtk(wpa_s, ndi_wpa_s, handle, &ndp) < 0) {
 		wpa_printf(MSG_DEBUG,
@@ -4442,12 +4543,6 @@ int wpas_nan_ndp_response(struct wpa_supplicant *wpa_s, char *cmd)
 		   ndp.u.resp.status == NAN_NDP_STATUS_ACCEPTED ?
 		   "Accepting" : "Rejecting",
 		   MAC2STR(ndp.ndp_id.peer_nmi), ndp.ndp_id.id);
-
-	if (wpas_nan_set_ndp_schedule(wpa_s, &ndp) < 0) {
-		wpa_printf(MSG_INFO,
-			   "NAN: Failed to set NDP schedule");
-		goto fail;
-	}
 
 	ndp.force_legacy_ndp = force_legacy_ndp;
 

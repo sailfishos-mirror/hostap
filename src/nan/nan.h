@@ -1075,6 +1075,11 @@ bool nan_peer_pairing_supported(struct nan_data *nan, const u8 *addr);
 bool nan_peer_npk_nik_caching_supported(struct nan_data *nan, const u8 *addr);
 int nan_get_peer_ndc_freq(const struct nan_peer_schedule *peer_sched,
 			  u8 map_idx);
+bool
+nan_peer_sched_conflicts_with_ndc(const struct nan_peer_schedule *peer_sched,
+				  int freq, const struct nan_time_bitmap *ndc);
+bool nan_tbm_equal(const struct nan_time_bitmap *a,
+		   const struct nan_time_bitmap *b);
 int nan_crypto_derive_nd_pmk(const char *pwd, const u8 *service_id,
 			     enum nan_cipher_suite_id csid,
 			     const u8 *peer_nmi, u8 *nd_pmk);
