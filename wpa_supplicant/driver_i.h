@@ -1369,6 +1369,15 @@ static inline int wpa_drv_nan_config_schedule(struct wpa_supplicant *wpa_s,
 }
 
 static inline int
+wpa_drv_nan_set_non_evac_channels(struct wpa_supplicant *wpa_s,
+				  struct nan_schedule_config *conf)
+{
+	if (!wpa_s->driver->nan_set_non_evac_channels)
+		return -1;
+	return wpa_s->driver->nan_set_non_evac_channels(wpa_s->drv_priv, conf);
+}
+
+static inline int
 wpa_drv_nan_config_peer_schedule(struct wpa_supplicant *wpa_s, const u8 *peer,
 				 u16 cdw, u8 sequence_id,
 				 u16 max_chan_switch_time,
