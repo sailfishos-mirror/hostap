@@ -16191,16 +16191,17 @@ static void wpa_driver_nl80211_nan_stop(void *priv)
 }
 
 
+/* @set_avail_attrs: also encode the availability-specific attributes */
 static int
 wpa_driver_nl80211_nan_set_channel(struct wpa_driver_nl80211_data *drv,
 				   struct nan_schedule_channel *chan,
-				   struct nl_msg *msg)
+				   struct nl_msg *msg, bool set_avail_attrs)
 {
 	struct nlattr *chan_attr;
 	enum nl80211_chan_width cw;
 
 	chan_attr = nla_nest_start(msg, NL80211_ATTR_NAN_CHANNEL);
-	if (!chan)
+	if (!chan_attr)
 		return -ENOBUFS;
 
 	if (nl80211_bw_to_nl(chan->bandwidth, &cw, chan->center_freq2))
@@ -16209,15 +16210,21 @@ wpa_driver_nl80211_nan_set_channel(struct wpa_driver_nl80211_data *drv,
 	if (nla_put_u32(msg, NL80211_ATTR_WIPHY_FREQ, chan->freq) ||
 	    nla_put_u32(msg, NL80211_ATTR_CENTER_FREQ1, chan->center_freq1) ||
 	    nla_put_u32(msg, NL80211_ATTR_CENTER_FREQ2, chan->center_freq2) ||
-	    nla_put_u32(msg, NL80211_ATTR_CHANNEL_WIDTH, cw) ||
-	    nla_put(msg, NL80211_ATTR_NAN_CHANNEL_ENTRY,
-		    sizeof(chan->chan_entry), chan->chan_entry)) {
+	    nla_put_u32(msg, NL80211_ATTR_CHANNEL_WIDTH, cw)) {
 		wpa_printf(MSG_INFO,
 			   "nl80211: NAN: Failed to put channel attributes");
 		return -EINVAL;
 	}
 
-	if (chan->rx_nss &&
+	if (set_avail_attrs &&
+	    nla_put(msg, NL80211_ATTR_NAN_CHANNEL_ENTRY,
+		    sizeof(chan->chan_entry), chan->chan_entry)) {
+		wpa_printf(MSG_INFO,
+			   "nl80211: NAN: Failed to put channel entry");
+		return -EINVAL;
+	}
+
+	if (set_avail_attrs && chan->rx_nss &&
 	    nla_put_u8(msg, NL80211_ATTR_NAN_RX_NSS, chan->rx_nss)) {
 		wpa_printf(MSG_INFO,
 			   "nl80211: NAN: Failed to put RX NSS attribute");
@@ -16282,7 +16289,7 @@ wpa_driver_nl80211_nan_set_schedule(struct wpa_driver_nl80211_data *drv,
 		int ret;
 
 		ret = wpa_driver_nl80211_nan_set_channel(
-			drv, &sched->channels[i], msg);
+			drv, &sched->channels[i], msg, true);
 		if (ret)
 			return ret;
 
@@ -16347,6 +16354,54 @@ wpa_driver_nl80211_nan_config_schedule(void *priv, u8 map_id,
 fail:
 	nlmsg_free(msg);
 	return -ENOBUFS;
+}
+
+
+static int
+wpa_driver_nl80211_nan_set_non_evac_channels(void *priv,
+					     struct nan_schedule_config *conf)
+{
+	struct i802_bss *bss = priv;
+	struct wpa_driver_nl80211_data *drv = bss->drv;
+	struct nl_msg *msg;
+	size_t i;
+	int ret;
+
+	if (drv->nlmode != NL80211_IFTYPE_NAN || !drv->nan_started)
+		return -EOPNOTSUPP;
+
+	if (!conf)
+		return -EINVAL;
+
+	msg = nl80211_cmd_msg(bss, 0, NL80211_CMD_NAN_SET_NON_EVAC_CHANNELS);
+	if (!msg) {
+		wpa_printf(MSG_INFO,
+			   "nl80211: Failed to alloc NAN non-evac channels command");
+		return -ENOMEM;
+	}
+
+	/* An empty list clears the previous set of non-evacuable channels */
+	for (i = 0; i < conf->num_channels; i++) {
+		if (!conf->channels[i].no_evacuate)
+			continue;
+
+		ret = wpa_driver_nl80211_nan_set_channel(
+			drv, &conf->channels[i], msg, false);
+		if (ret)
+			goto fail;
+	}
+
+	ret = send_and_recv_cmd(bss->drv, msg);
+	if (ret)
+		wpa_printf(MSG_INFO,
+			   "nl80211: Failed to send NAN non-evac channels command: %d",
+			   ret);
+
+	return ret;
+
+fail:
+	nlmsg_free(msg);
+	return ret;
 }
 
 
@@ -16439,7 +16494,7 @@ wpa_driver_nl80211_nan_config_peer_schedule(
 	for (chan_idx = 0; chan_idx < n_channels; chan_idx++) {
 		ret = wpa_driver_nl80211_nan_set_channel(drv,
 							 channels[chan_idx],
-							 msg);
+							 msg, true);
 		if (ret)
 			goto fail;
 	}
@@ -17155,6 +17210,8 @@ const struct wpa_driver_ops wpa_driver_nl80211_ops = {
 	.nan_change_config = wpa_driver_nl80211_nan_change_config,
 	.nan_config_schedule = wpa_driver_nl80211_nan_config_schedule,
 	.nan_config_peer_schedule = wpa_driver_nl80211_nan_config_peer_schedule,
+	.nan_set_non_evac_channels =
+	wpa_driver_nl80211_nan_set_non_evac_channels,
 #endif /* CONFIG_NAN */
 #ifdef CONFIG_PR
 	.pd_start = nl80211_pd_start,

@@ -3553,6 +3553,8 @@ struct nan_schedule_config {
 	 *     on the channel.
 	 * @rx_nss: Number of spatial streams supported for RX on the
 	 *     channel
+	 * @no_evacuate: The channel must not be evacuated for concurrent
+	 *     operations
 	 * @chan_entry: Channel Entry as defined in Wi-Fi Aware spec v4.0,
 	 *     Table 100 (Channel Entry format for the NAN Availability
 	 *     attribute).
@@ -3568,6 +3570,7 @@ struct nan_schedule_config {
 		int bandwidth;
 		struct wpabuf *time_bitmap;
 		u8 rx_nss;
+		bool no_evacuate;
 
 		u8 chan_entry[6];
 	} channels[MAX_NUM_NAN_SCHEDULE_CHANNELS];
@@ -6005,6 +6008,21 @@ struct wpa_driver_ops {
 					u16 max_chan_switch_time,
 					const struct wpabuf *ulw,
 					struct nan_peer_schedule_config *sched);
+
+	/**
+	 * nan_set_non_evac_channels - Set NAN non-evacuable channels
+	 * @priv: Private driver interface data
+	 * @conf: NAN schedule configuration. Channels whose %no_evacuate flag
+	 *	is set are reported to the kernel as non-evacuable; the reported
+	 *	list replaces the previous set of non-evacuable channels.
+	 * Returns 0 on success, -1 on failure
+	 *
+	 * This command sets the list of local schedule channels that must not
+	 * be evacuated for concurrent operations. It should be executed on the
+	 * NAN device interface after the local schedule has been configured.
+	 */
+	int (*nan_set_non_evac_channels)(void *priv,
+					 struct nan_schedule_config *conf);
 #endif /* CONFIG_NAN */
 
 #ifdef CONFIG_PR
