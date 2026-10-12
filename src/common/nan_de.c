@@ -906,7 +906,7 @@ static size_t nan_de_sdf_attrs_put(struct wpabuf *buf, struct nan_de *de,
 
 	/* Reserve some additional space for extra attributes */
 	if (de->cb.add_extra_attrs && !srv->publish.orig_id)
-		len += 256;
+		len += 512;
 
 	len += attrs ? wpabuf_len(attrs) : 0;
 
