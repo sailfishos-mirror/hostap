@@ -1078,6 +1078,8 @@ int nan_get_peer_ndc_freq(const struct nan_peer_schedule *peer_sched,
 bool
 nan_peer_sched_conflicts_with_ndc(const struct nan_peer_schedule *peer_sched,
 				  int freq, const struct nan_time_bitmap *ndc);
+bool nan_tbm_covers(const struct nan_time_bitmap *a,
+		    const struct nan_time_bitmap *b);
 bool nan_tbm_equal(const struct nan_time_bitmap *a,
 		   const struct nan_time_bitmap *b);
 void nan_write_ndc_attr(struct wpabuf *buf, const u8 *ndc_id, u8 map_id,

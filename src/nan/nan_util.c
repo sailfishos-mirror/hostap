@@ -1974,6 +1974,40 @@ nan_peer_sched_conflicts_with_ndc(const struct nan_peer_schedule *peer_sched,
 
 
 /**
+ * nan_tbm_covers - Check if a time bitmap covers all slots of another one
+ * @a: The covering time bitmap
+ * @b: The time bitmap that has to be covered
+ * Returns: Whether every slot set in @b is also set in @a
+ *
+ * Different duration, period, offset, and length combinations can describe the
+ * same slots, so the comparison is done on the normalized bitmaps.
+ */
+bool nan_tbm_covers(const struct nan_time_bitmap *a,
+		    const struct nan_time_bitmap *b)
+{
+	struct bitfield *a_bf, *b_bf;
+	bool covers = false;
+
+	/* An empty bitmap is not a schedule, so never report it as a match. */
+	if (!a->len || !b->len)
+		return false;
+
+	a_bf = nan_tbm_to_bf(a);
+	b_bf = nan_tbm_to_bf(b);
+
+	if (a_bf && b_bf)
+		covers = bitfield_is_subset(a_bf, b_bf) == 1;
+	else
+		wpa_printf(MSG_DEBUG,
+			   "NAN: Failed to convert time bitmap for comparison");
+
+	bitfield_free(a_bf);
+	bitfield_free(b_bf);
+	return covers;
+}
+
+
+/**
  * nan_tbm_equal - Check if two time bitmaps describe the same slots
  * @a: First time bitmap
  * @b: Second time bitmap

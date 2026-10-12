@@ -3183,6 +3183,62 @@ static void wpas_nan_update_local_schedule(struct wpa_supplicant *wpa_s)
 }
 
 
+/* The configured bitmaps use the slot duration and period of the local capa */
+static int wpas_nan_chan_to_tbm(struct wpa_supplicant *wpa_s,
+				const struct wpabuf *bitmap,
+				struct nan_time_bitmap *tbm)
+{
+	size_t len = wpabuf_len(bitmap);
+
+	if (len > NAN_TIME_BITMAP_MAX_LEN) {
+		wpa_printf(MSG_INFO,
+			   "NAN: Time bitmap length %zu exceeds maximum %d",
+			   len, NAN_TIME_BITMAP_MAX_LEN);
+		return -1;
+	}
+
+	os_memset(tbm, 0, sizeof(*tbm));
+	tbm->duration = wpa_s->nan_capa.slot_duration >> 5;
+	tbm->period = os_ffs(wpa_s->nan_capa.schedule_period) - 7;
+	tbm->offset = 0;
+	tbm->len = len;
+	os_memcpy(tbm->bitmap, wpabuf_head(bitmap), len);
+
+	return 0;
+}
+
+
+/*
+ * The NDC is the part of the schedule the connected peers rely on, so it must
+ * survive a local schedule update. Only a 3-way renegotiation, which is not
+ * supported, could move it.
+ */
+static bool wpas_nan_sched_covers_ndc(struct wpa_supplicant *wpa_s, u8 map_id,
+				      const struct nan_schedule_config *sched)
+{
+	int i;
+
+	if (!wpa_s->nan_ndc.valid || wpa_s->nan_ndc.map_id != map_id)
+		return true;
+
+	for (i = 0; i < sched->num_channels; i++) {
+		struct nan_time_bitmap tbm;
+
+		if (sched->channels[i].freq != wpa_s->nan_ndc.freq ||
+		    !sched->channels[i].time_bitmap)
+			continue;
+
+		if (wpas_nan_chan_to_tbm(wpa_s, sched->channels[i].time_bitmap,
+					 &tbm))
+			return false;
+
+		return nan_tbm_covers(&tbm, &wpa_s->nan_ndc.tbm);
+	}
+
+	return false;
+}
+
+
 /* Parse format NAN_SCHED_CONFIG_MAP map_id=<id> [freq:bitmap_hex]..
  * If no bitmaps provided - clear the map */
 int wpas_nan_sched_config_map(struct wpa_supplicant *wpa_s, char *cmd)
@@ -3243,6 +3299,14 @@ int wpas_nan_sched_config_map(struct wpa_supplicant *wpa_s, char *cmd)
 	if (!pos) {
 		wpa_printf(MSG_INFO,
 			   "NAN: Missing freq:timebitmap pairs - cleanup schedule");
+
+		if (wpa_s->nan_ndc.valid && wpa_s->nan_ndc.map_id == map_id) {
+			wpa_printf(MSG_INFO,
+				   "NAN: Cannot clear map %u - it holds the established NDC",
+				   map_id);
+			return -1;
+		}
+
 		ret = wpa_drv_nan_config_schedule(wpa_s, map_id, sched_cfg);
 		if (!ret) {
 			clear_sched_config(&wpa_s->nan_sched[map_id - 1]);
@@ -3400,6 +3464,13 @@ int wpas_nan_sched_config_map(struct wpa_supplicant *wpa_s, char *cmd)
 				   sched_cfg->channels[i].freq);
 			goto out;
 		}
+	}
+
+	if (!wpas_nan_sched_covers_ndc(wpa_s, map_id, sched_cfg)) {
+		wpa_printf(MSG_INFO,
+			   "NAN: New schedule for map %u doesn't cover the established NDC",
+			   map_id);
+		goto out;
 	}
 
 	sched_cfg->avail_attr = wpabuf_alloc(NAN_AVAIL_ATTR_MAX_LEN);
@@ -3563,9 +3634,7 @@ wpas_nan_fill_ndp_schedule_chan(struct wpa_supplicant *wpa_s,
 				const struct nan_schedule_channel *chan)
 {
 	struct nan_chan_schedule *chan_sched;
-	struct nan_time_bitmap *tbm;
-	const u8 *bitmap_data;
-	size_t bitmap_len;
+	struct nan_time_bitmap tbm, *dst;
 
 	/* None of these should happen */
 	if (!chan->time_bitmap) {
@@ -3575,14 +3644,8 @@ wpas_nan_fill_ndp_schedule_chan(struct wpa_supplicant *wpa_s,
 		return -1;
 	}
 
-	bitmap_len = wpabuf_len(chan->time_bitmap);
-	bitmap_data = wpabuf_head(chan->time_bitmap);
-	if (bitmap_len > NAN_TIME_BITMAP_MAX_LEN) {
-		wpa_printf(MSG_INFO,
-			   "NAN: Time bitmap length %zu exceeds maximum %d",
-			   bitmap_len, NAN_TIME_BITMAP_MAX_LEN);
+	if (wpas_nan_chan_to_tbm(wpa_s, chan->time_bitmap, &tbm))
 		return -1;
-	}
 
 	chan_sched = &sched->chans[sched->n_chans++];
 	chan_sched->map_id = map_id + 1;
@@ -3591,20 +3654,16 @@ wpas_nan_fill_ndp_schedule_chan(struct wpa_supplicant *wpa_s,
 	chan_sched->chan.center_freq2 = chan->center_freq2;
 	chan_sched->chan.bandwidth = chan->bandwidth;
 
-	tbm = &chan_sched->committed;
+	dst = &chan_sched->committed;
 #ifdef CONFIG_TESTING_OPTIONS
 	if (wpa_s->nan_force_conditional_sched) {
 		wpa_printf(MSG_DEBUG,
 			   "NAN: Using conditional TBM for schedule channel");
-		tbm = &chan_sched->conditional;
+		dst = &chan_sched->conditional;
 	}
 #endif /* CONFIG_TESTING_OPTIONS */
 
-	tbm->duration = wpa_s->nan_capa.slot_duration >> 5;
-	tbm->period = os_ffs(wpa_s->nan_capa.schedule_period) - 7;
-	tbm->offset = 0;
-	tbm->len = bitmap_len;
-	os_memcpy(tbm->bitmap, bitmap_data, bitmap_len);
+	os_memcpy(dst, &tbm, sizeof(*dst));
 
 	wpa_printf(MSG_DEBUG,
 		   "NAN: NDP schedule channel added: map_id=%d freq=%d center_freq1=%d center_freq2=%d bandwidth=%d",
