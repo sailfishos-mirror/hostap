@@ -1715,6 +1715,19 @@ fail:
 }
 
 
+/* Dump a labeled time bitmap of a map, advancing the output position */
+static void nan_dump_tbm_to_buf(char **pos, char *end, const char *label,
+				const struct nan_time_bitmap *tbm)
+{
+	*pos += wpa_scnprintf(*pos, end - *pos,
+			      "\t%s: period=%u duration=%u offset=%u bitmap=",
+			      label, BIT(6 + tbm->period),
+			      BIT(4 + tbm->duration), 16 * tbm->offset);
+	*pos += wpa_snprintf_hex(*pos, end - *pos, tbm->bitmap, tbm->len);
+	*pos += wpa_scnprintf(*pos, end - *pos, "\n");
+}
+
+
 /**
  * nan_peer_dump_sched_to_buf - Dump peer schedule to a buffer
  * @sched: Peer schedule
@@ -1764,25 +1777,20 @@ int nan_peer_dump_sched_to_buf(struct nan_peer_schedule *sched,
 			pos += wpa_scnprintf(pos, end - pos, "\n");
 		}
 
-		pos += wpa_scnprintf(pos, end - pos,
-				     "\tndc: period=%u duration=%u offset=%u bitmap=",
-				     BIT(6 + map->ndc.period),
-				     BIT(4 + map->ndc.duration),
-				     16 * map->ndc.offset);
+		nan_dump_tbm_to_buf(&pos, end, "ndc", &map->ndc);
 
-		pos += wpa_snprintf_hex(pos, end - pos, map->ndc.bitmap,
-					map->ndc.len);
+		for (j = 0; j < map->n_ndc_advertised; j++) {
+			char label[64];
 
-		pos += wpa_scnprintf(pos, end - pos,
-				     "\n\timmutable: period=%u duration=%u offset=%u bitmap=",
-				     1 << (6 + map->immutable.period),
-				     1 << (4 + map->immutable.duration),
-				     16 * map->immutable.offset);
+			os_snprintf(label, sizeof(label),
+				    "ndc_advertised[%u] id=" MACSTR, j,
+				    MAC2STR(map->ndc_advertised[j].id));
 
-		pos += wpa_snprintf_hex(pos, end - pos, map->immutable.bitmap,
-					map->immutable.len);
+			nan_dump_tbm_to_buf(&pos, end, label,
+					    &map->ndc_advertised[j].tbm);
+		}
 
-		pos += wpa_scnprintf(pos, end - pos, "\n");
+		nan_dump_tbm_to_buf(&pos, end, "immutable", &map->immutable);
 	}
 
 	pos += wpa_scnprintf(pos, end - pos, "max_idle_period=%u",

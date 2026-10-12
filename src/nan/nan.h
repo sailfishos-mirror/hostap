@@ -397,6 +397,7 @@ struct nan_ndp_action_notif_params {
 
 #define NAN_MAX_MAPS 8
 #define NAN_MAX_CHAN_ENTRIES 16
+#define NAN_MAX_NDC_ADVERTISED 4
 
 /**
  * struct nan_peer_schedule - NAN peer schedule information
@@ -410,7 +411,10 @@ struct nan_ndp_action_notif_params {
  *     channel
  * @chan: Channel information
  * @tbm: Time bitmap for the channel
- * @ndc: NDC time bitmap for the map
+ * @ndc: Negotiated NDC time bitmap for the map, if any
+ * @n_ndc_advertised: Number of entries in @ndc_advertised
+ * @ndc_advertised: NDCs the peer merely advertised for the map, each with its
+ *	ID and time bitmap
  * @immutable: Immutable time bitmap for the map
  * @max_idle_period: Maximal NDL idle period in seconds that the peer indicated
  */
@@ -427,6 +431,11 @@ struct nan_peer_schedule {
 		} chans[NAN_MAX_CHAN_ENTRIES];
 
 		struct nan_time_bitmap ndc;
+		u8 n_ndc_advertised;
+		struct nan_advertised_ndc {
+			u8 id[ETH_ALEN];
+			struct nan_time_bitmap tbm;
+		} ndc_advertised[NAN_MAX_NDC_ADVERTISED];
 		struct nan_time_bitmap immutable;
 	} maps[NAN_MAX_MAPS];
 

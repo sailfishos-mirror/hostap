@@ -365,6 +365,20 @@ struct nan_ulw_entry {
 };
 
 /**
+ * struct nan_ndc_entry - A NDC a peer merely advertised, e.g,. in a Publish SDF
+ * @list: Linked in struct nan_peer_info::ndc
+ * @ndc_id: NDC ID, for information only
+ * @len: Length of @sched
+ * @sched: Schedule entries payload
+ */
+struct nan_ndc_entry {
+	struct dl_list list;
+	u8 ndc_id[ETH_ALEN];
+	u16 len;
+	u8 sched[];
+};
+
+/**
  * struct nan_peer_sec_info_entry - NAN peer security information entry
  *
  * Maintains the latest security information for an NDI pair.
@@ -411,6 +425,8 @@ struct nan_peer_sec_info_entry {
  *	(struct nan_elem_container_entry::list entries)
  * @sec: List of security information entries of the peer
  *	(struct nan_peer_sec_info_entry::list entries)
+ * @ndc: List of NDC attributes seen in the peer's SDFs
+ *	(struct nan_ndc_entry::list entries)
  */
 struct nan_peer_info {
 	struct os_reltime last_seen;
@@ -423,6 +439,7 @@ struct nan_peer_info {
 	struct dl_list dev_capa;
 	struct dl_list element_container;
 	struct dl_list sec;
+	struct dl_list ndc;
 };
 
 /**

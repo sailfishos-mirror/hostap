@@ -129,6 +129,18 @@ static void nan_peer_flush_ulw(struct nan_peer_info *info)
 }
 
 
+static void nan_peer_flush_ndc(struct nan_peer_info *info)
+{
+	struct nan_ndc_entry *cur, *next;
+
+	dl_list_for_each_safe(cur, next, &info->ndc,
+			      struct nan_ndc_entry, list) {
+		dl_list_del(&cur->list);
+		os_free(cur);
+	}
+}
+
+
 static struct wpabuf *
 nan_peer_build_ulw_attrs(const struct nan_peer_info *info)
 {
@@ -265,6 +277,7 @@ static void nan_del_peer(struct nan_data *nan, struct nan_peer *peer)
 	nan_peer_flush_ulw(&peer->info);
 	nan_peer_flush_dev_capa(&peer->info);
 	nan_peer_flush_elem_container(&peer->info);
+	nan_peer_flush_ndc(&peer->info);
 	nan_remove_group_keys(nan, peer);
 
 	nan_cm_deinit_peer(nan, peer);
@@ -1157,6 +1170,7 @@ static void nan_merge_peer_info(struct nan_data *nan, struct nan_peer *peer,
 				struct nan_peer_info *old,
 				struct nan_peer_info *new)
 {
+	struct nan_ndc_entry *ndc, *tmp_ndc;
 	bool schedule_changed = false;
 
 	if (!dl_list_empty(&new->avail_entries)) {
@@ -1190,6 +1204,16 @@ static void nan_merge_peer_info(struct nan_data *nan, struct nan_peer *peer,
 	}
 
 	old->last_seen = new->last_seen;
+
+	/* NDCs the peer only advertises are informational, so just store them
+	 */
+	nan_peer_flush_ndc(old);
+
+	dl_list_for_each_safe(ndc, tmp_ndc, &new->ndc,
+			      struct nan_ndc_entry, list) {
+		dl_list_del(&ndc->list);
+		dl_list_add(&old->ndc, &ndc->list);
+	}
 
 	if (!schedule_changed)
 		return;
@@ -1412,6 +1436,51 @@ static int nan_parse_peer_ulw(const struct nan_attrs *attrs,
 }
 
 
+/*
+ * Selected NDCs are tracked via NDL negotiation instead; this is only for
+ * NDCs a peer merely advertises, e.g., in a Publish SDF.
+ */
+static int nan_parse_peer_ndc(const struct nan_attrs *attrs,
+			      struct nan_peer_info *info)
+{
+	const struct nan_attrs_entry *attr;
+
+	dl_list_for_each(attr, &attrs->ndc, struct nan_attrs_entry, list) {
+		const struct ieee80211_ndc *ndc_attr;
+		struct nan_ndc_entry *entry;
+		u16 sched_len;
+
+		if (attr->len < sizeof(*ndc_attr))
+			continue;
+
+		ndc_attr = (const struct ieee80211_ndc *) attr->ptr;
+
+		if (ndc_attr->ctrl & NAN_NDC_CTRL_SELECTED)
+			continue;
+
+		sched_len = attr->len - sizeof(*ndc_attr);
+		if (sched_len <= sizeof(struct nan_sched_entry))
+			continue;
+
+		entry = os_zalloc(sizeof(*entry) + sched_len);
+		if (!entry) {
+			wpa_printf(MSG_INFO,
+				   "NAN: Failed to allocate NDC entry");
+			nan_peer_flush_ndc(info);
+			return -1;
+		}
+
+		dl_list_init(&entry->list);
+		dl_list_add(&info->ndc, &entry->list);
+		os_memcpy(entry->ndc_id, ndc_attr->ndc_id, ETH_ALEN);
+		entry->len = sched_len;
+		os_memcpy(entry->sched, ndc_attr + 1, sched_len);
+	}
+
+	return 0;
+}
+
+
 void nan_parse_peer_dev_capa_ext(struct nan_peer *peer, struct nan_attrs *attrs)
 {
 	u8 cm_capa;
@@ -1581,6 +1650,7 @@ int nan_parse_device_attrs(struct nan_data *nan, struct nan_peer *peer,
 	os_memset(&info, 0, sizeof(info));
 	dl_list_init(&info.avail_entries);
 	dl_list_init(&info.ulw);
+	dl_list_init(&info.ndc);
 	os_get_reltime(&info.last_seen);
 
 	if (nan_parse_attrs(attrs_data, attrs_len, &attrs)) {
@@ -1596,6 +1666,11 @@ int nan_parse_device_attrs(struct nan_data *nan, struct nan_peer *peer,
 	}
 
 	if (nan_parse_peer_ulw(&attrs, &peer->info, &info)) {
+		ret = -1;
+		goto out;
+	}
+
+	if (nan_parse_peer_ndc(&attrs, &info)) {
 		ret = -1;
 		goto out;
 	}
@@ -1624,6 +1699,7 @@ int nan_parse_device_attrs(struct nan_data *nan, struct nan_peer *peer,
 out:
 	nan_peer_flush_avail(&info);
 	nan_peer_flush_ulw(&info);
+	nan_peer_flush_ndc(&info);
 	nan_attrs_clear(&attrs);
 	return ret;
 }
@@ -1669,6 +1745,7 @@ static struct nan_peer * nan_alloc_peer(struct nan_data *nan)
 	dl_list_init(&peer->info.dev_capa);
 	dl_list_init(&peer->info.element_container);
 	dl_list_init(&peer->info.sec);
+	dl_list_init(&peer->info.ndc);
 
 	dl_list_add(&nan->peer_list, &peer->list);
 	dl_list_init(&peer->ndps);
@@ -3625,10 +3702,16 @@ nan_peer_get_committed_avail(struct nan_data *nan, const struct nan_peer *peer,
 }
 
 
+enum nan_map_sched_dest {
+	NAN_MAP_SCHED_NDC,
+	NAN_MAP_SCHED_NDC_ADVERTISED,
+	NAN_MAP_SCHED_IMMUTABLE,
+};
+
 static void nan_peer_set_sched(struct nan_peer *peer,
 			       struct nan_peer_schedule *sched,
 			       const u8 *sched_buf, size_t sched_buf_len,
-			       bool ndc)
+			       enum nan_map_sched_dest dest, const u8 *ndc_id)
 {
 	struct dl_list sched_entries;
 	struct nan_avail_entry *cur;
@@ -3679,10 +3762,29 @@ static void nan_peer_set_sched(struct nan_peer *peer,
 			continue;
 		}
 
-		if (ndc)
+		switch (dest) {
+		case NAN_MAP_SCHED_NDC:
 			os_memcpy(&map->ndc, &cur->tbm, sizeof(cur->tbm));
-		else
+			break;
+		case NAN_MAP_SCHED_IMMUTABLE:
 			os_memcpy(&map->immutable, &cur->tbm, sizeof(cur->tbm));
+			break;
+		case NAN_MAP_SCHED_NDC_ADVERTISED: {
+			struct nan_advertised_ndc *adv;
+
+			if (map->n_ndc_advertised >= NAN_MAX_NDC_ADVERTISED) {
+				wpa_printf(MSG_DEBUG,
+					   "NAN: Too many advertised NDCs for map_id=%u",
+					   map->map_id);
+				break;
+			}
+
+			adv = &map->ndc_advertised[map->n_ndc_advertised++];
+			os_memcpy(adv->id, ndc_id, ETH_ALEN);
+			os_memcpy(&adv->tbm, &cur->tbm, sizeof(cur->tbm));
+			break;
+		}
+		}
 	}
 
 	nan_flush_avail_entries(&sched_entries);
@@ -3692,12 +3794,18 @@ static void nan_peer_set_sched(struct nan_peer *peer,
 static void nan_peer_get_ndc_sched(struct nan_peer *peer,
 				   struct nan_peer_schedule *sched)
 {
-	if (!peer->ndl)
-		return;
+	struct nan_ndc_entry *entry;
 
-	nan_peer_set_sched(peer, sched,
-			   peer->ndl->ndc_sched,
-			   peer->ndl->ndc_sched_len, true);
+	if (peer->ndl)
+		nan_peer_set_sched(peer, sched,
+				   peer->ndl->ndc_sched,
+				   peer->ndl->ndc_sched_len,
+				   NAN_MAP_SCHED_NDC, NULL);
+
+	/* Also dump any NDCs the peer merely advertises */
+	dl_list_for_each(entry, &peer->info.ndc, struct nan_ndc_entry, list)
+		nan_peer_set_sched(peer, sched, entry->sched, entry->len,
+				   NAN_MAP_SCHED_NDC_ADVERTISED, entry->ndc_id);
 }
 
 
@@ -3709,7 +3817,8 @@ static void nan_peer_get_immut_sched(struct nan_peer *peer,
 
 	nan_peer_set_sched(peer, sched,
 			   peer->ndl->immut_sched,
-			   peer->ndl->immut_sched_len, false);
+			   peer->ndl->immut_sched_len,
+			   NAN_MAP_SCHED_IMMUTABLE, NULL);
 }
 
 
