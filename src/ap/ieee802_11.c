@@ -7204,6 +7204,10 @@ rsnxe_done:
 		p = wpa_auth_write_assoc_resp_eppke(sta->wpa_sm, p,
 						    end - p,
 						    ap_sta_is_mld(hapd, sta));
+		if (!p) {
+			res = WLAN_STATUS_UNSPECIFIED_FAILURE;
+			goto done;
+		}
 	}
 #endif /* CONFIG_ENC_ASSOC */
 
