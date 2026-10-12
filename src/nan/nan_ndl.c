@@ -1707,9 +1707,17 @@ int nan_ndl_add_ndl_attr(struct nan_data *nan, const struct nan_peer *peer,
 }
 
 
-static void nan_write_ndc_attr(struct wpabuf *buf, const u8 *ndc_id,
-			       u8 map_id, const struct nan_time_bitmap *ndc,
-			       bool selected)
+/**
+ * nan_write_ndc_attr - Write an NDC attribute to a frame
+ * @buf: Frame buffer to which the attribute would be added
+ * @ndc_id: The NDC ID
+ * @map_id: The NDC map ID
+ * @ndc: The NDC time bitmap
+ * @selected: Whether to set the Selected NDC flag
+ */
+void nan_write_ndc_attr(struct wpabuf *buf, const u8 *ndc_id,
+			u8 map_id, const struct nan_time_bitmap *ndc,
+			bool selected)
 {
 	u16 sched_entry_ctrl = 0;
 

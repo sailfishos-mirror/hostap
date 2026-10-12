@@ -5038,6 +5038,12 @@ static void wpas_nan_de_add_extra_attrs(void *ctx, struct wpabuf *buf)
 					 map_ids, sched.n_chans,
 					 sched.chans, buf, true);
 
+	/* Selected flag is not set in SDFs */
+	if (wpa_s->nan_ndc.valid)
+		nan_write_ndc_attr(buf, wpa_s->nan_ndc.id,
+				   wpa_s->nan_ndc.map_id, &wpa_s->nan_ndc.tbm,
+				   false);
+
 	if (!wpa_s->nan_ulw_attr)
 		return;
 

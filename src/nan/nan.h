@@ -1080,6 +1080,8 @@ nan_peer_sched_conflicts_with_ndc(const struct nan_peer_schedule *peer_sched,
 				  int freq, const struct nan_time_bitmap *ndc);
 bool nan_tbm_equal(const struct nan_time_bitmap *a,
 		   const struct nan_time_bitmap *b);
+void nan_write_ndc_attr(struct wpabuf *buf, const u8 *ndc_id, u8 map_id,
+			const struct nan_time_bitmap *ndc, bool selected);
 int nan_crypto_derive_nd_pmk(const char *pwd, const u8 *service_id,
 			     enum nan_cipher_suite_id csid,
 			     const u8 *peer_nmi, u8 *nd_pmk);
