@@ -966,6 +966,7 @@ struct wpabuf * nan_crypto_derive_irsa_tag(const u8 *nik, size_t nik_len,
 					  const u8 *nmi_addr,
 					  const u8 *nira_nonce);
 
+struct nan_peer * nan_get_peer(struct nan_data *nan, const u8 *addr);
 int nan_add_peer(struct nan_data *nan, const u8 *addr,
 		 const u8 *a3, unsigned int freq,
 		 const u8 *device_attrs, size_t device_attrs_len);

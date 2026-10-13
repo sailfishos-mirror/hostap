@@ -906,7 +906,6 @@ static inline u8 nan_get_next_ndp_id(struct nan_data *nan)
 }
 
 
-struct nan_peer * nan_get_peer(struct nan_data *nan, const u8 *addr);
 void nan_pairing_add_peer(struct nan_data *nan, struct nan_peer *peer);
 int nan_irsa_get_peer_pkbst_tags(struct nan_data *nan, struct nan_peer *peer,
 				 u8 *irsa_nonce, u8 **irsa_tag_tlv,

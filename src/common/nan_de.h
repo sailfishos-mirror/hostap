@@ -48,6 +48,8 @@ struct nan_discovery_result {
 	const char *psi_model_name;
 	const char *psi_pairing_name;
 	u16 peer_max_ssi_len;
+	const u8 *raw_buf;
+	size_t raw_buf_len;
 };
 
 struct nan_callbacks {

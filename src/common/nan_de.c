@@ -2645,6 +2645,8 @@ send_event:
 	res.pmkid_list = pmkid_count > 0 ? pmkid_list : NULL;
 	res.pmkid_count = pmkid_count;
 	res.orig_addr = orig_addr;
+	res.raw_buf = buf;
+	res.raw_buf_len = buf_len;
 
 	if (de->cb.discovery_result) {
 		char *locale = NULL, *vendor_name = NULL;

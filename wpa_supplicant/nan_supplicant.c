@@ -5573,6 +5573,22 @@ wpas_nan_de_discovery_result(void *ctx, struct nan_discovery_result *res)
 {
 	struct wpa_supplicant *wpa_s = ctx;
 
+#ifdef CONFIG_NAN
+	if (wpa_s->nan && !nan_get_peer(wpa_s->nan, res->peer_addr)) {
+		wpa_printf(MSG_DEBUG,
+			   "NAN: Peer " MACSTR
+			   " not in list, adding it on discovery",
+			   MAC2STR(res->peer_addr));
+		if (res->raw_buf) {
+			nan_add_peer(wpa_s->nan, res->peer_addr, NULL, 0,
+				     res->raw_buf, res->raw_buf_len);
+		} else {
+			wpa_printf(MSG_DEBUG,
+				   "NAN: No raw buffer to add peer");
+		}
+	}
+#endif /* CONFIG_NAN */
+
 	wpas_notify_nan_discovery_result(wpa_s, res);
 }
 
