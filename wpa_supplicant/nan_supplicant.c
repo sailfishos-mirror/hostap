@@ -1462,10 +1462,23 @@ wpas_nan_pasn_pairing_request_cb(void *ctx, const u8 *peer_nmi, u8 csid,
 				 const struct wpa_ie_data *rsn_data)
 {
 	struct wpa_supplicant *wpa_s = ctx;
+	const struct nan_pairing_cfg *pairing_cfg;
+	const u8 *nonce = NULL;
+	const u8 *tag = NULL;
+
+	pairing_cfg = nan_peer_get_pairing_cfg(wpa_s->nan, peer_nmi,
+					       &nonce, &tag);
+	if (!pairing_cfg) {
+		wpa_printf(MSG_DEBUG,
+			   "NAN: No pairing config found for peer " MACSTR,
+			   MAC2STR(peer_nmi));
+		return;
+	}
 
 	wpas_notify_nan_pairing_request(wpa_s, peer_nmi, csid, instance_id,
 					rsn_data->key_mgmt,
-					!!rsn_data->num_pmkid);
+					!!rsn_data->num_pmkid,
+					nonce, tag);
 }
 
 #endif /* CONFIG_PASN */

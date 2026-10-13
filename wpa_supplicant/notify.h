@@ -250,7 +250,8 @@ void wpas_notify_nan_bootstrap_failure(struct wpa_supplicant *wpa_s,
 void wpas_notify_nan_pairing_request(struct wpa_supplicant *wpa_s,
 				     const u8 *peer_nmi, u8 csid,
 				     u8 instance_id, int key_mgmt,
-				     bool verify);
+				     bool verify, const u8 *nonce,
+				     const u8 *tag);
 void wpas_notify_nan_pkr_update(struct wpa_supplicant *wpa_s,
 				const u8 *peer_nmi, const u8 *iik,
 				bool revoked);
