@@ -213,6 +213,11 @@ struct hostapd_data {
 	void *msg_ctx; /* ctx for wpa_msg() calls */
 	void *msg_ctx_parent; /* parent interface ctx for wpa_msg() calls */
 
+	/* BSS Load element contents in the current Beacon frame */
+	bool beacon_bss_load_set;
+	int beacon_bss_load_num_sta;
+	u8 beacon_bss_load_chan_util;
+
 	int num_rates;
 	struct hostapd_rate_data *current_rates;
 	int *basic_rates;
