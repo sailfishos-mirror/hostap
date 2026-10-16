@@ -40,7 +40,8 @@
  * RADIUS_CLIENT_MAX_ENTRIES - RADIUS client maximum pending messages
  *
  * Maximum number of entries in retransmit list (oldest entries will be
- * removed, if this limit is exceeded).
+ * removed, if this limit is exceeded). Note that this must not be increased
+ * to be over 255 (see radius_client_get_id()).
  */
 #define RADIUS_CLIENT_MAX_ENTRIES 30
 
@@ -1590,37 +1591,27 @@ fail:
  * Returns: Allocated identifier
  *
  * This function is used to fetch a unique (among pending requests) identifier
- * for a new RADIUS message.
+ * for a new RADIUS message. Pending messages are not modified, so this can be
+ * called while iterating over the retransmit list.
  */
 u8 radius_client_get_id(struct radius_client_data *radius)
 {
-	struct radius_msg_list *entry, *prev, *_remove;
-	u8 id = radius->next_radius_identifier++;
+	struct radius_msg_list *entry;
+	unsigned int i;
+	u8 id;
 
-	/* remove entries with matching id from retransmit list to avoid
-	 * using new reply from the RADIUS server with an old request */
-	entry = radius->msgs;
-	prev = NULL;
-	while (entry) {
-		if (radius_msg_get_hdr(entry->msg)->identifier == id) {
-			hostapd_logger(radius->ctx, entry->addr,
-				       HOSTAPD_MODULE_RADIUS,
-				       HOSTAPD_LEVEL_DEBUG,
-				       "Removing pending RADIUS message, "
-				       "since its id (%d) is reused", id);
-			if (prev)
-				prev->next = entry->next;
-			else
-				radius->msgs = entry->next;
-			_remove = entry;
-		} else {
-			_remove = NULL;
-			prev = entry;
+	/* Skip identifiers that are in use in the retransmit list to avoid
+	 * using new reply from the RADIUS server with an old request. The list
+	 * is limited to RADIUS_CLIENT_MAX_ENTRIES (< 256) messages, so a free
+	 * identifier is always found. */
+	for (i = 0; i < 256; i++) {
+		id = radius->next_radius_identifier++;
+		for (entry = radius->msgs; entry; entry = entry->next) {
+			if (radius_msg_get_hdr(entry->msg)->identifier == id)
+				break;
 		}
-		entry = entry->next;
-
-		if (_remove)
-			radius_client_msg_free(_remove);
+		if (!entry)
+			break;
 	}
 
 	return id;
