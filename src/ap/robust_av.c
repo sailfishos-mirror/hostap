@@ -590,7 +590,7 @@ int hostapd_send_unsolicited_dscp_policy_request(struct hostapd_data *hapd,
 	struct wpabuf *frame = NULL;
 	u8 dialog_token;
 	size_t i;
-	size_t frame_len;
+	size_t frame_len, hdr_len;
 	bool more = false;
 
 	/* TODO: When sending a request, if this is not a resync (reset == 0),
@@ -609,7 +609,7 @@ int hostapd_send_unsolicited_dscp_policy_request(struct hostapd_data *hapd,
 	if (!frame)
 		return -1;
 
-	frame_len = wpabuf_len(frame);
+	hdr_len = frame_len = wpabuf_len(frame);
 
 	for (i = 0; i < num_policies; i++) {
 		struct hostapd_dscp_policy *policy;
@@ -645,9 +645,9 @@ int hostapd_send_unsolicited_dscp_policy_request(struct hostapd_data *hapd,
 		buf[7] |= DSCP_POLICY_CTRL_MORE;
 	}
 
-	/* Only send if the frame contains at least one QoS element beyond the
-	 * header */
-	if (frame && wpabuf_len(frame) > 5 &&
+	/* Without Reset, a request carries at least one QoS Management element
+	 * (Wi-Fi QoS Management spec v4.0, 3.4.3) */
+	if (frame && (reset || wpabuf_len(frame) > hdr_len) &&
 	    hostapd_drv_send_action(hapd, hapd->iface->freq, 0, sta->addr,
 				    wpabuf_head(frame), wpabuf_len(frame))) {
 		wpa_printf(MSG_DEBUG, "DSCP: Failed to send policy request to "
