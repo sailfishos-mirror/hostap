@@ -1458,7 +1458,18 @@ static void invalidate_policy_by_id(struct sta_info *sta, u8 policy_id)
 			wpa_printf(MSG_DEBUG, "DSCP: Invalidating policy %u",
 				   policy_id);
 			free_dscp_policy(policy);
-			sta->policies[i] = NULL;
+			os_free(policy);
+
+			/* Keep the array dense: its users do not expect holes
+			 */
+			if (sta->num_dscp_policies > i + 1) {
+				os_memmove(&sta->policies[i],
+					   &sta->policies[i + 1],
+					   (sta->num_dscp_policies - i - 1) *
+					   sizeof(sta->policies[0]));
+			}
+			sta->num_dscp_policies--;
+			sta->policies[sta->num_dscp_policies] = NULL;
 			break;
 		}
 	}
