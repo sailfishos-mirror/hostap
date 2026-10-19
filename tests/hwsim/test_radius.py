@@ -2297,6 +2297,616 @@ def test_radius_tls_acct_reconnect(dev, apdev):
             srv2.stop()
         srv.stop()
 
+RADIUS_TLS_PORT = 2084
+RADIUS_TLS_BACKEND_PORT = 18140
+
+def check_radius_tls_capa(apdev):
+    hapd = hostapd.add_ap(apdev, {"ssid": "radius-tls-capa",
+                                  "auth_server_addr": "127.0.0.1"},
+                          no_enable=True)
+    if "OK" not in hapd.request("SET auth_server_type TLS"):
+        raise HwsimSkip("RADIUS/TLS not supported in the hostapd build")
+
+def start_radius_tls_reverse_coa(dev, apdev, ssid, extra_params=None,
+                                 backend_params=None, server_params=None):
+    try:
+        import pyrad.packet
+        import pyrad.dictionary
+        import radius_das
+        import radius_tls_server
+    except ImportError:
+        raise HwsimSkip("No pyrad modules available")
+    check_radius_tls_capa(apdev[0])
+
+    # hostapd's RADIUS server cannot send DAS requests on the RADIUS/TLS
+    # connection of a client, so a small RADIUS/TLS server is used. It relays
+    # Access-Request messages unchanged to this RADIUS server for the EAP
+    # exchange, so this server uses the RADIUS/TLS shared secret.
+    params = {'ssid': 'as-radsec',
+              'beacon_int': '2000',
+              'radius_server_clients': 'auth_serv/radius_clients_radsec.conf',
+              'radius_server_auth_port': str(RADIUS_TLS_BACKEND_PORT),
+              'eap_server': '1',
+              'eap_user_file': 'auth_serv/eap_user.conf',
+              'ca_cert': 'auth_serv/ca.pem',
+              'server_cert': 'auth_serv/server.pem',
+              'private_key': 'auth_serv/server.key'}
+    if backend_params:
+        params.update(backend_params)
+    hostapd.add_ap(apdev[1], params)
+
+    dict = pyrad.dictionary.Dictionary("dictionary.radius")
+    srv = radius_tls_server.RadiusTlsServer(
+        dict, port=RADIUS_TLS_PORT, backend_port=RADIUS_TLS_BACKEND_PORT,
+        **(server_params or {}))
+    try:
+        srv.start()
+        params = hostapd.wpa2_eap_params(ssid=ssid)
+        for s in ["auth", "acct"]:
+            params[s + '_server_addr'] = "127.0.0.1"
+            params[s + '_server_port'] = str(RADIUS_TLS_PORT)
+            params[s + '_server_type'] = "TLS"
+            params[s + '_server_shared_secret'] = "radsec"
+            params[s + '_server_ca_cert'] = "auth_serv/ca.pem"
+            params[s + '_server_client_cert'] = "auth_serv/user.pem"
+            params[s + '_server_private_key'] = "auth_serv/user.key"
+        params['auth_server_reverse_coa'] = "1"
+        params['radius_das_require_event_timestamp'] = "1"
+        params['radius_das_require_message_authenticator'] = "1"
+        params['own_ip_addr'] = "127.0.0.1"
+        params['nas_identifier'] = "nas.example.com"
+        if extra_params:
+            params.update(extra_params)
+        hapd = hostapd.add_ap(apdev[0], params)
+    except:
+        srv.stop()
+        raise
+
+    return srv, hapd, dict
+
+def rcoa_req(dict, code=None, rid=None, proxy_state=None, **attrs):
+    import pyrad.packet
+    import radius_das
+    if code is None:
+        code = pyrad.packet.DisconnectRequest
+    if 'Event_Timestamp' not in attrs:
+        attrs['Event_Timestamp'] = int(time.time())
+    req = radius_das.DisconnectPacket(code=code, id=rid, dict=dict,
+                                      secret=b"radsec", **attrs)
+    for val in proxy_state or []:
+        req.AddAttribute("Proxy-State", val)
+    add_message_auth_req(req)
+    return req
+
+def rcoa_connect(dev, hapd, srv, ssid="radius-tls-rcoa"):
+    connect(dev, ssid)
+    addr = dev.own_addr()
+    hapd.wait_sta(addr=addr)
+    srv.wait_conn("auth")
+    return addr
+
+def test_radius_tls_reverse_coa_disconnect(dev, apdev):
+    """RADIUS/TLS reverse CoA - Disconnect-Request on the TLS connection"""
+    srv, hapd, dict = start_radius_tls_reverse_coa(dev, apdev,
+                                                   "radius-tls-rcoa")
+    try:
+        import pyrad.packet
+
+        addr = rcoa_connect(dev[0], hapd, srv)
+        sta = hapd.get_sta(addr)
+        start = srv.wait_acct(1)
+        acct_id = start['Acct-Session-Id'][0]
+        if acct_id != sta['dot1xAuthSessionId']:
+            raise Exception("Unexpected Acct-Session-Id: " + acct_id)
+
+        logger.info("Disconnect-Request with unknown Acct-Session-Id and Proxy-State")
+        proxy_state = [b"proxy-state-1", b"\x00\x01\x02\x03"]
+        req = rcoa_req(dict, Acct_Session_Id="0123456789abcdef",
+                       proxy_state=proxy_state)
+        check_das_reply(srv.send_das(req), pyrad.packet.DisconnectNAK,
+                        error_cause=503, proxy_state=proxy_state)
+
+        logger.info("Disconnect-Request with unknown User-Name")
+        req = rcoa_req(dict, User_Name="unknown@example.com",
+                       NAS_Identifier="nas.example.com")
+        check_das_reply(srv.send_das(req), pyrad.packet.DisconnectNAK,
+                        error_cause=503)
+        ev = dev[0].wait_event(["CTRL-EVENT-DISCONNECTED"], timeout=0.5)
+        if ev is not None:
+            raise Exception("Unexpected disconnection")
+
+        logger.info("Disconnect-Request with matching Acct-Session-Id")
+        req = rcoa_req(dict, Acct_Session_Id=acct_id)
+        check_das_reply(srv.send_das(req), pyrad.packet.DisconnectACK)
+        dev[0].wait_disconnected(timeout=10)
+        hapd.wait_sta_disconnect(addr=addr)
+        dev[0].wait_connected(timeout=15, error="Re-connection timed out")
+        hapd.wait_sta(addr=addr)
+
+        logger.info("Disconnect-Request with matching User-Name and NAS-Identifier")
+        req = rcoa_req(dict, User_Name="psk.user@example.com",
+                       NAS_Identifier="nas.example.com")
+        check_das_reply(srv.send_das(req), pyrad.packet.DisconnectACK)
+        dev[0].wait_disconnected(timeout=10)
+        hapd.wait_sta_disconnect(addr=addr)
+    finally:
+        srv.stop()
+
+def test_radius_tls_reverse_coa_time_window(dev, apdev):
+    """RADIUS/TLS reverse CoA - Event-Timestamp outside the time window"""
+    srv, hapd, dict = start_radius_tls_reverse_coa(
+        dev, apdev, "radius-tls-rcoa",
+        extra_params={'radius_das_time_window': "10"})
+    try:
+        import pyrad.packet
+
+        addr = rcoa_connect(dev[0], hapd, srv)
+
+        logger.info("Disconnect-Request with Event-Timestamp outside the time window")
+        req = rcoa_req(dict, NAS_IP_Address="127.0.0.1",
+                       NAS_Identifier="nas.example.com",
+                       Calling_Station_Id=addr,
+                       Event_Timestamp=int(time.time()) - 50)
+        reply = srv.send_das(req, timeout=1)
+        if reply is not None:
+            raise Exception("Unexpected response to Disconnect-Request: code %d" % reply.code)
+        ev = dev[0].wait_event(["CTRL-EVENT-DISCONNECTED"], timeout=0.5)
+        if ev is not None:
+            raise Exception("Unexpected disconnection")
+        if hapd.get_sta(addr).get('addr') != addr:
+            raise Exception("Station not associated after dropped request")
+
+        logger.info("Disconnect-Request with Event-Timestamp within the time window")
+        req = rcoa_req(dict, NAS_IP_Address="127.0.0.1",
+                       NAS_Identifier="nas.example.com",
+                       Calling_Station_Id=addr)
+        check_das_reply(srv.send_das(req), pyrad.packet.DisconnectACK)
+        dev[0].wait_disconnected(timeout=10)
+    finally:
+        srv.stop()
+
+def test_radius_tls_reverse_coa_coa(dev, apdev):
+    """RADIUS/TLS reverse CoA - CoA-Request on the TLS connection"""
+    srv, hapd, dict = start_radius_tls_reverse_coa(dev, apdev,
+                                                   "radius-tls-rcoa")
+    try:
+        import pyrad.packet
+
+        addr = rcoa_connect(dev[0], hapd, srv)
+        sta = hapd.get_sta(addr)
+
+        # Only the Hotspot 2.0 Terms and Conditions filtering change is
+        # supported for CoA and only with CONFIG_HS20=y: without it, the
+        # NAK is for an unsupported request type (406), otherwise for a
+        # request with no supported authorization change (402).
+        hs20 = "OK" in hapd.request("SET hs20 0")
+        logger.info("CoA-Request without a supported change (HS20 build: %s)" % hs20)
+        req = rcoa_req(dict, code=pyrad.packet.CoARequest,
+                       Acct_Session_Id=sta['dot1xAuthSessionId'])
+        check_das_reply(srv.send_das(req), pyrad.packet.CoANAK,
+                        error_cause=402 if hs20 else 406)
+        ev = dev[0].wait_event(["CTRL-EVENT-DISCONNECTED"], timeout=0.5)
+        if ev is not None:
+            raise Exception("Unexpected disconnection")
+    finally:
+        srv.stop()
+
+def test_radius_tls_reverse_coa_disabled(dev, apdev):
+    """RADIUS/TLS reverse CoA - option disabled, then enabled with RELOAD"""
+    srv, hapd, dict = start_radius_tls_reverse_coa(
+        dev, apdev, "radius-tls-rcoa",
+        extra_params={'auth_server_reverse_coa': "0"})
+    try:
+        import pyrad.packet
+
+        addr = rcoa_connect(dev[0], hapd, srv)
+        unknown = int(hapd.get_mib().get('radiusAuthClientUnknownTypes', '0'))
+
+        logger.info("Disconnect-Request without auth_server_reverse_coa")
+        req = rcoa_req(dict, Calling_Station_Id=addr,
+                       NAS_Identifier="nas.example.com")
+        reply = srv.send_das(req, timeout=1)
+        if reply is not None:
+            raise Exception("Unexpected response to Disconnect-Request: code %d" % reply.code)
+        ev = dev[0].wait_event(["CTRL-EVENT-DISCONNECTED"], timeout=0.5)
+        if ev is not None:
+            raise Exception("Unexpected disconnection")
+        val = int(hapd.get_mib().get('radiusAuthClientUnknownTypes', '0'))
+        if val != unknown + 1:
+            raise Exception("Dropped request not counted (%d -> %d)" %
+                            (unknown, val))
+
+        logger.info("Enable auth_server_reverse_coa with RELOAD")
+        # RELOAD opens new connections to the servers and the test server
+        # identifies a connection based on the first request on it, so make
+        # the station go through full EAP authentication again.
+        dev[0].request("PMKSA_FLUSH")
+        hapd.set("auth_server_reverse_coa", "1")
+        if "OK" not in hapd.request("RELOAD"):
+            raise Exception("RELOAD failed")
+        ev = dev[0].wait_event(["CTRL-EVENT-DISCONNECTED"], timeout=2)
+        if ev is not None:
+            dev[0].wait_connected(timeout=15)
+            hapd.wait_sta(addr=addr, timeout=5)
+        srv.wait_conn("auth")
+
+        req = rcoa_req(dict, Calling_Station_Id=addr,
+                       NAS_Identifier="nas.example.com")
+        check_das_reply(srv.send_das(req), pyrad.packet.DisconnectACK)
+        dev[0].wait_disconnected(timeout=10)
+    finally:
+        srv.stop()
+
+def test_radius_tls_reverse_coa_udp_das(dev, apdev):
+    """RADIUS/TLS reverse CoA together with the UDP DAS listener"""
+    srv, hapd, dict = start_radius_tls_reverse_coa(
+        dev, apdev, "radius-tls-rcoa",
+        extra_params={'radius_das_port': "3799",
+                      'radius_das_client': "127.0.0.1 secret"})
+    try:
+        import pyrad.client
+        import pyrad.packet
+        import radius_das
+
+        addr = rcoa_connect(dev[0], hapd, srv)
+        udp = pyrad.client.Client(server="127.0.0.1", acctport=3799,
+                                  secret=b"secret", dict=dict)
+        udp.retries = 1
+        udp.timeout = 1
+
+        logger.info("UDP DAS uses radius_das_client shared secret")
+        req = radius_das.DisconnectPacket(dict=dict, secret=b"secret",
+                                          User_Name="unknown@example.com",
+                                          Event_Timestamp=int(time.time()))
+        add_message_auth_req(req)
+        check_das_reply(udp.SendPacket(req), pyrad.packet.DisconnectNAK,
+                        error_cause=503)
+
+        logger.info("RADIUS/TLS uses the server shared secret")
+        req = radius_das.DisconnectPacket(dict=dict, secret=b"secret",
+                                          User_Name="unknown@example.com",
+                                          Event_Timestamp=int(time.time()))
+        add_message_auth_req(req)
+        if srv.send_das(req, timeout=1) is not None:
+            raise Exception("Unexpected response to a request with the UDP DAS shared secret")
+        req = rcoa_req(dict, Calling_Station_Id=addr,
+                       NAS_Identifier="nas.example.com")
+        check_das_reply(srv.send_das(req), pyrad.packet.DisconnectACK)
+        dev[0].wait_disconnected(timeout=10)
+    finally:
+        srv.stop()
+
+def test_radius_tls_reverse_coa_udp_server(dev, apdev):
+    """RADIUS/TLS reverse CoA - option on a RADIUS/UDP server"""
+    check_radius_tls_capa(apdev[0])
+    for s in ["auth", "acct"]:
+        params = hostapd.wpa2_eap_params(ssid="radius-tls-rcoa")
+        params['acct_server_addr'] = "127.0.0.1"
+        params['acct_server_port'] = "1813"
+        params['acct_server_shared_secret'] = "radius"
+        params[s + '_server_reverse_coa'] = "1"
+        hapd = hostapd.add_ap(apdev[0], params, no_enable=True)
+        if "FAIL" not in hapd.request("ENABLE"):
+            raise Exception("Unexpected ENABLE success with %s_server_reverse_coa=1 on a RADIUS/UDP server" % s)
+
+def test_radius_tls_reverse_coa_acct(dev, apdev):
+    """RADIUS/TLS reverse CoA - Disconnect-Request on the accounting connection"""
+    srv, hapd, dict = start_radius_tls_reverse_coa(
+        dev, apdev, "radius-tls-rcoa",
+        extra_params={'acct_server_reverse_coa': "1"})
+    try:
+        import pyrad.packet
+
+        addr = rcoa_connect(dev[0], hapd, srv)
+        start = srv.wait_acct(1)
+        srv.wait_conn("acct")
+
+        req = rcoa_req(dict, Acct_Session_Id=start['Acct-Session-Id'][0])
+        check_das_reply(srv.send_das(req, kind="acct"),
+                        pyrad.packet.DisconnectACK)
+        dev[0].wait_disconnected(timeout=10)
+        hapd.wait_sta_disconnect(addr=addr)
+        stop = srv.wait_acct(2)
+        if stop['Acct-Session-Id'][0] != start['Acct-Session-Id'][0]:
+            raise Exception("Unexpected Acct-Session-Id in Accounting-Stop")
+    finally:
+        srv.stop()
+
+def check_rcoa_replies(srv, ids, timeout=3):
+    import pyrad.packet
+    replies = srv.get_das_replies(len(ids), timeout=timeout)
+    got = [pkt[1] for pkt in replies]
+    logger.info("Replies received for ids " + str(got))
+    if sorted(got) != sorted(ids):
+        raise Exception("Replies for ids %s, expected %s" % (got, ids))
+    for pkt in replies:
+        if pkt[0] != pyrad.packet.DisconnectNAK:
+            raise Exception("Unexpected reply code %d" % pkt[0])
+
+def test_radius_tls_reverse_coa_two_records(dev, apdev):
+    """RADIUS/TLS reverse CoA - two requests in two TLS records in one TCP segment"""
+    srv, hapd, dict = start_radius_tls_reverse_coa(dev, apdev,
+                                                   "radius-tls-rcoa")
+    try:
+        rcoa_connect(dev[0], hapd, srv)
+        reqs = [rcoa_req(dict, rid=i, User_Name="unknown@example.com",
+                         NAS_Identifier="nas.example.com").RequestPacket()
+                for i in [101, 102]]
+        srv.clear_das_replies()
+        srv.send_raw(reqs, cork=True)
+        check_rcoa_replies(srv, [101, 102])
+    finally:
+        srv.stop()
+
+def test_radius_tls_reverse_coa_one_record(dev, apdev):
+    """RADIUS/TLS reverse CoA - two requests in one TLS record"""
+    srv, hapd, dict = start_radius_tls_reverse_coa(dev, apdev,
+                                                   "radius-tls-rcoa")
+    try:
+        rcoa_connect(dev[0], hapd, srv)
+        reqs = [rcoa_req(dict, rid=i, User_Name="unknown@example.com",
+                         NAS_Identifier="nas.example.com").RequestPacket()
+                for i in [111, 112]]
+        srv.clear_das_replies()
+        srv.send_raw([reqs[0] + reqs[1]])
+        check_rcoa_replies(srv, [111, 112])
+    finally:
+        srv.stop()
+
+def test_radius_tls_reverse_coa_split(dev, apdev):
+    """RADIUS/TLS reverse CoA - request split over several TLS records"""
+    srv, hapd, dict = start_radius_tls_reverse_coa(dev, apdev,
+                                                   "radius-tls-rcoa")
+    try:
+        rcoa_connect(dev[0], hapd, srv)
+        req = rcoa_req(dict, rid=121, User_Name="unknown@example.com",
+                       NAS_Identifier="nas.example.com").RequestPacket()
+        req2 = rcoa_req(dict, rid=122, User_Name="unknown@example.com",
+                        NAS_Identifier="nas.example.com").RequestPacket()
+        srv.clear_das_replies()
+        # Partial header, rest of the first request together with the start
+        # of the second one, and the rest of the second one
+        srv.send_raw([req[0:2], req[2:] + req2[0:30], req2[30:]], delay=0.2)
+        check_rcoa_replies(srv, [121, 122])
+    finally:
+        srv.stop()
+
+def test_radius_tls_reverse_coa_malformed(dev, apdev):
+    """RADIUS/TLS reverse CoA - malformed requests"""
+    srv, hapd, dict = start_radius_tls_reverse_coa(dev, apdev,
+                                                   "radius-tls-rcoa")
+    try:
+        rcoa_connect(dev[0], hapd, srv)
+        good = rcoa_req(dict, rid=131, User_Name="unknown@example.com",
+                        NAS_Identifier="nas.example.com").RequestPacket()
+        bad = []
+        # Invalid Message-Authenticator
+        b = bytearray(good)
+        b[-1] ^= 0xff
+        bad.append(bytes(b))
+        # Attribute with length 0
+        b = bytearray(good[0:20]) + bytes([1, 0])
+        b[2:4] = struct.pack('>H', len(b))
+        bad.append(bytes(b))
+        # Attribute extending beyond the end of the message
+        b = bytearray(good[0:20]) + bytes([1, 200, 0x41])
+        b[2:4] = struct.pack('>H', len(b))
+        bad.append(bytes(b))
+        srv.clear_das_replies()
+        for data in bad:
+            srv.send_raw([data])
+        srv.send_raw([good])
+        check_rcoa_replies(srv, [131])
+
+        logger.info("Invalid RADIUS Length field closes the connection")
+        b = bytearray(good)
+        b[2:4] = struct.pack('>H', 10)
+        srv.send_raw([bytes(b)])
+        srv.wait_conn_closed("auth")
+        if "PONG" not in hapd.request("PING"):
+            raise Exception("hostapd not responding")
+
+        logger.info("A new connection is used for the next authentication")
+        dev[0].request("REAUTHENTICATE")
+        ev = dev[0].wait_event(["CTRL-EVENT-EAP-SUCCESS"], timeout=15)
+        if ev is None:
+            raise Exception("Reauthentication timed out")
+        srv.wait_conn("auth")
+        req = rcoa_req(dict, rid=132, User_Name="unknown@example.com",
+                       NAS_Identifier="nas.example.com")
+        srv.clear_das_replies()
+        srv.send_raw([req.RequestPacket()])
+        check_rcoa_replies(srv, [132])
+    finally:
+        srv.stop()
+
+def test_radius_tls_reverse_coa_flood(dev, apdev):
+    """RADIUS/TLS reverse CoA - many requests back to back"""
+    srv, hapd, dict = start_radius_tls_reverse_coa(dev, apdev,
+                                                   "radius-tls-rcoa")
+    try:
+        addr = rcoa_connect(dev[0], hapd, srv)
+        num = 500
+        reqs = [rcoa_req(dict, rid=i % 256, User_Name="unknown@example.com",
+                         NAS_Identifier="nas.example.com").RequestPacket()
+                for i in range(num)]
+        srv.clear_das_replies()
+        start = time.time()
+        srv.send_raw(reqs)
+        replies = srv.get_das_replies(num, timeout=20)
+        logger.info("%d/%d replies in %.2f s" % (len(replies), num,
+                                                time.time() - start))
+        if len(replies) != num:
+            raise Exception("Only %d of %d requests answered" %
+                            (len(replies), num))
+        if hapd.get_sta(addr).get('addr') != addr:
+            raise Exception("Station not associated after the requests")
+
+        req = rcoa_req(dict, rid=200, User_Name="unknown@example.com",
+                       NAS_Identifier="nas.example.com")
+        srv.send_raw([req.RequestPacket()])
+        check_rcoa_replies(srv, [200])
+    finally:
+        srv.stop()
+
+def rcoa_fill_until(srv, dict, log, pattern, batch=10, max_reqs=2000):
+    """Send requests with large Proxy-State attributes, which hostapd copies
+    into its responses, while the server does not read the responses, until
+    pattern shows up in the hostapd debug log. Each batch is processed by
+    hostapd before the log is checked and the next batch is sent, so at
+    most one batch of responses is queued when the pattern is found, and
+    with batch=1 nothing is sent after hostapd closed the connection.
+    Returns the number of requests sent."""
+    proxy_state = 15 * [250 * b'p']
+    state = {'buf': '', 'processed': 0, 'found': False}
+
+    def scan():
+        state['buf'] += log.read()
+        lines = state['buf'].split('\n')
+        state['buf'] = lines.pop()
+        for line in lines:
+            if "RADIUS: Received DAS request" in line:
+                state['processed'] += 1
+            if pattern in line:
+                state['found'] = True
+
+    sent = 0
+    while sent < max_reqs:
+        reqs = [rcoa_req(dict, rid=(sent + i) % 256,
+                         User_Name="unknown@example.com",
+                         NAS_Identifier="nas.example.com",
+                         proxy_state=proxy_state).RequestPacket()
+                for i in range(batch)]
+        srv.send_raw(reqs)
+        sent += len(reqs)
+        for i in range(500):
+            scan()
+            if state['processed'] >= sent:
+                break
+            time.sleep(0.01)
+        time.sleep(0.05)
+        scan()
+        if state['found']:
+            return sent
+    raise Exception("'%s' not seen in hostapd log after %d requests" %
+                    (pattern, sent))
+
+def test_radius_tls_reverse_coa_backpressure(dev, apdev, params):
+    """RADIUS/TLS reverse CoA - responses while the server does not read"""
+    srv, hapd, dict = start_radius_tls_reverse_coa(
+        dev, apdev, "radius-tls-rcoa", server_params={'rcvbuf': 4096})
+    try:
+        addr = rcoa_connect(dev[0], hapd, srv)
+        log = open(os.path.join(params['logdir'], 'hostapd'), 'r',
+                   errors='ignore')
+        log.seek(0, os.SEEK_END)
+
+        logger.info("Responses are queued and sent when the server reads again")
+        srv.clear_das_replies()
+        srv.pause(True)
+        num = rcoa_fill_until(srv, dict, log, "RADIUS: Queue ")
+        logger.info("hostapd queued TLS data after %d requests" % num)
+        srv.pause(False)
+        replies = srv.get_das_replies(num, timeout=20)
+        if len(replies) != num:
+            raise Exception("Only %d of %d requests answered" %
+                            (len(replies), num))
+        if "RADIUS: Sent " not in log.read():
+            raise Exception("Queued TLS data not reported as sent")
+        req = rcoa_req(dict, rid=201, User_Name="unknown@example.com",
+                       NAS_Identifier="nas.example.com")
+        srv.send_raw([req.RequestPacket()])
+        check_rcoa_replies(srv, [201])
+
+        logger.info("TCP RST while responses are queued")
+        srv.pause(True)
+        rcoa_fill_until(srv, dict, log, "RADIUS: Queue ")
+        srv.send_raw([], reset=True)
+        srv.pause(False)
+        srv.wait_conn_closed("auth")
+        time.sleep(0.5)
+        if "PONG" not in hapd.request("PING"):
+            raise Exception("hostapd not responding after TCP RST")
+        dev[0].request("REAUTHENTICATE")
+        ev = dev[0].wait_event(["CTRL-EVENT-EAP-SUCCESS"], timeout=15)
+        if ev is None:
+            raise Exception("Reauthentication timed out")
+        srv.wait_conn("auth")
+
+        logger.info("Connection is closed when too much data is queued")
+        srv.pause(True)
+        rcoa_fill_until(srv, dict, log, "RADIUS: Queue ")
+        rcoa_fill_until(srv, dict, log, "No buffer space available", batch=1)
+        srv.pause(False)
+        srv.wait_conn_closed("auth")
+        if "PONG" not in hapd.request("PING"):
+            raise Exception("hostapd not responding")
+        if hapd.get_sta(addr).get('addr') != addr:
+            raise Exception("Station not associated")
+        dev[0].request("REAUTHENTICATE")
+        ev = dev[0].wait_event(["CTRL-EVENT-EAP-SUCCESS"], timeout=15)
+        if ev is None:
+            raise Exception("Reauthentication timed out")
+        srv.wait_conn("auth")
+        req = rcoa_req(dict, rid=202, User_Name="unknown@example.com",
+                       NAS_Identifier="nas.example.com")
+        srv.clear_das_replies()
+        srv.send_raw([req.RequestPacket()])
+        check_rcoa_replies(srv, [202])
+        log.close()
+    finally:
+        srv.stop()
+
+def test_radius_tls_reverse_coa_rst(dev, apdev):
+    """RADIUS/TLS reverse CoA - request followed by a TCP RST"""
+    srv, hapd, dict = start_radius_tls_reverse_coa(dev, apdev,
+                                                   "radius-tls-rcoa")
+    try:
+        rcoa_connect(dev[0], hapd, srv)
+        req = rcoa_req(dict, rid=141, User_Name="unknown@example.com",
+                       NAS_Identifier="nas.example.com")
+        srv.send_raw([req.RequestPacket()], reset=True)
+        time.sleep(1)
+        if "PONG" not in hapd.request("PING"):
+            raise Exception("hostapd not responding after TCP RST")
+
+        dev[0].request("REAUTHENTICATE")
+        ev = dev[0].wait_event(["CTRL-EVENT-EAP-SUCCESS"], timeout=15)
+        if ev is None:
+            raise Exception("Reauthentication timed out")
+        srv.wait_conn("auth")
+        req = rcoa_req(dict, rid=142, User_Name="unknown@example.com",
+                       NAS_Identifier="nas.example.com")
+        srv.clear_das_replies()
+        srv.send_raw([req.RequestPacket()])
+        check_rcoa_replies(srv, [142])
+    finally:
+        srv.stop()
+
+def test_radius_tls_reverse_coa_acct_rst(dev, apdev):
+    """RADIUS/TLS reverse CoA - request on the accounting connection followed by a TCP RST"""
+    srv, hapd, dict = start_radius_tls_reverse_coa(
+        dev, apdev, "radius-tls-rcoa",
+        extra_params={'acct_server_reverse_coa': "1"})
+    try:
+        addr = rcoa_connect(dev[0], hapd, srv)
+        srv.wait_acct(1)
+        srv.wait_conn("acct")
+
+        # The request matches the station, so hostapd sends Accounting-Stop
+        # and the response on the connection that was reset.
+        req = rcoa_req(dict, rid=151, User_Name="psk.user@example.com",
+                       NAS_Identifier="nas.example.com")
+        srv.send_raw([req.RequestPacket()], kind="acct", reset=True)
+        ev = dev[0].wait_event(["CTRL-EVENT-DISCONNECTED"], timeout=2)
+        if "PONG" not in hapd.request("PING"):
+            raise Exception("hostapd not responding after TCP RST")
+        if ev is not None:
+            dev[0].wait_connected(timeout=15)
+            hapd.wait_sta(addr=addr, timeout=5)
+    finally:
+        srv.stop()
+
 def test_radius_eapol_test(dev, apdev, test_params):
     """RADIUS testing with eapol_test"""
     et_path = "../../wpa_supplicant/eapol_test"
