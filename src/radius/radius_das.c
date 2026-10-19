@@ -48,6 +48,7 @@ static struct radius_msg * radius_das_disconnect(struct radius_das_data *das,
 		RADIUS_ATTR_EVENT_TIMESTAMP,
 		RADIUS_ATTR_MESSAGE_AUTHENTICATOR,
 		RADIUS_ATTR_CHARGEABLE_USER_IDENTITY,
+		RADIUS_ATTR_PROXY_STATE,
 #ifdef CONFIG_IPV6
 		RADIUS_ATTR_NAS_IPV6_ADDRESS,
 #endif /* CONFIG_IPV6 */
@@ -210,6 +211,7 @@ static struct radius_msg * radius_das_coa(struct radius_das_data *das,
 		RADIUS_ATTR_EVENT_TIMESTAMP,
 		RADIUS_ATTR_MESSAGE_AUTHENTICATOR,
 		RADIUS_ATTR_CHARGEABLE_USER_IDENTITY,
+		RADIUS_ATTR_PROXY_STATE,
 #ifdef CONFIG_HS20
 		RADIUS_ATTR_VENDOR_SPECIFIC,
 #endif /* CONFIG_HS20 */
@@ -486,6 +488,15 @@ static void radius_das_receive(int sock, void *eloop_ctx, void *sock_ctx)
 
 	if (reply) {
 		wpa_printf(MSG_DEBUG, "DAS: Reply to %s:%d", abuf, from_port);
+
+		/* RFC 5176, 3.1: Proxy-State attributes are copied unmodified
+		 * and in order from the request to the response. */
+		if (radius_msg_copy_attr(reply, msg,
+					 RADIUS_ATTR_PROXY_STATE) < 0) {
+			wpa_printf(MSG_INFO,
+				   "DAS: Failed to copy Proxy-State attributes - drop");
+			goto fail;
+		}
 
 		if (!radius_msg_add_attr_int32(reply,
 					       RADIUS_ATTR_EVENT_TIMESTAMP,

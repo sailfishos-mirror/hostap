@@ -425,6 +425,23 @@ def send_and_check_reply(srv, req, code, error_cause=0):
             if reply['Error-Cause'][0] != error_cause:
                 raise Exception("Unexpected Error-Cause: {}".format(reply['Error-Cause']))
 
+def check_das_reply(reply, code, error_cause=0, proxy_state=None):
+    if reply is None:
+        raise Exception("No response to DAS request")
+    if reply.code != code:
+        raise Exception("Unexpected response code %d (expected %d)" %
+                        (reply.code, code))
+    if error_cause:
+        if 'Error-Cause' not in reply:
+            raise Exception("Missing Error-Cause")
+        if reply['Error-Cause'][0] != error_cause:
+            raise Exception("Unexpected Error-Cause: {}".format(reply['Error-Cause']))
+    if proxy_state is not None:
+        if 'Proxy-State' not in reply:
+            raise Exception("Proxy-State not included in the response")
+        if reply['Proxy-State'] != proxy_state:
+            raise Exception("Unexpected Proxy-State: {}".format(reply['Proxy-State']))
+
 def test_radius_acct_psk(dev, apdev):
     """RADIUS Accounting - PSK"""
     as_hapd = hostapd.Hostapd("as")
@@ -953,6 +970,58 @@ def test_radius_das_disconnect_time_window(dev, apdev):
                                       Event_Timestamp=int(time.time()))
     add_message_auth_req(req)
     send_and_check_reply(srv, req, pyrad.packet.DisconnectACK)
+
+def test_radius_das_proxy_state(dev, apdev):
+    """RADIUS Dynamic Authorization Extensions - Proxy-State"""
+    try:
+        import pyrad.client
+        import pyrad.packet
+        import pyrad.dictionary
+        import radius_das
+    except ImportError:
+        raise HwsimSkip("No pyrad modules available")
+
+    params = hostapd.wpa2_eap_params(ssid="radius-das")
+    params['radius_das_port'] = "3799"
+    params['radius_das_client'] = "127.0.0.1 secret"
+    params['radius_das_require_event_timestamp'] = "1"
+    params['own_ip_addr'] = "127.0.0.1"
+    params['nas_identifier'] = "nas.example.com"
+    hapd = hostapd.add_ap(apdev[0], params)
+    connect(dev[0], "radius-das")
+    addr = dev[0].own_addr()
+    hapd.wait_sta(addr=addr)
+    sta = hapd.get_sta(addr)
+    id = sta['dot1xAuthSessionId']
+
+    dict = pyrad.dictionary.Dictionary("dictionary.radius")
+
+    srv = pyrad.client.Client(server="127.0.0.1", acctport=3799,
+                              secret=b"secret", dict=dict)
+    srv.retries = 1
+    srv.timeout = 1
+
+    proxy_state = [b"proxy-state-1", b"\x00\x01\x02\x03"]
+
+    logger.info("Disconnect-Request with Proxy-State for an unknown session")
+    req = radius_das.DisconnectPacket(dict=dict, secret=b"secret",
+                                      Acct_Session_Id="0123456789abcdef",
+                                      Event_Timestamp=int(time.time()))
+    for val in proxy_state:
+        req.AddAttribute("Proxy-State", val)
+    check_das_reply(srv.SendPacket(req), pyrad.packet.DisconnectNAK,
+                    error_cause=503, proxy_state=proxy_state)
+
+    logger.info("Disconnect-Request with Proxy-State for the session")
+    req = radius_das.DisconnectPacket(dict=dict, secret=b"secret",
+                                      Acct_Session_Id=id,
+                                      Event_Timestamp=int(time.time()))
+    for val in proxy_state:
+        req.AddAttribute("Proxy-State", val)
+    check_das_reply(srv.SendPacket(req), pyrad.packet.DisconnectACK,
+                    proxy_state=proxy_state)
+    dev[0].wait_disconnected(timeout=10)
+    hapd.wait_sta_disconnect(addr=addr)
 
 def test_radius_das_coa(dev, apdev):
     """RADIUS Dynamic Authorization Extensions - CoA"""
