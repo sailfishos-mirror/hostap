@@ -1320,6 +1320,7 @@ static bool
 hostapd_config_check_radius_tls(const struct hostapd_radius_server *servers,
 				int num_servers, const char *type)
 {
+	char abuf[50];
 	int i;
 
 	for (i = 0; i < num_servers; i++) {
@@ -1327,6 +1328,14 @@ hostapd_config_check_radius_tls(const struct hostapd_radius_server *servers,
 			wpa_printf(MSG_ERROR,
 				   "RADIUS/TLS server without %s_server_ca_cert is not allowed since the server would not be authenticated",
 				   type);
+			return false;
+		}
+		if (servers[i].reverse_coa && !servers[i].tls) {
+			wpa_printf(MSG_ERROR,
+				   "%s_server_reverse_coa=1 requires %s_server_type=TLS (server %s)",
+				   type, type,
+				   hostapd_ip_txt(&servers[i].addr, abuf,
+						  sizeof(abuf)));
 			return false;
 		}
 	}

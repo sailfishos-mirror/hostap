@@ -2882,6 +2882,9 @@ static int hostapd_config_fill(struct hostapd_config *conf,
 		bss->radius->auth_server->domain_match = os_strdup(pos);
 		if (!bss->radius->auth_server->domain_match)
 			return 1;
+	} else if (bss->radius->auth_server &&
+		   os_strcmp(buf, "auth_server_reverse_coa") == 0) {
+		bss->radius->auth_server->reverse_coa = !!atoi(pos);
 #endif /* CONFIG_RADIUS_TLS */
 	} else if (os_strcmp(buf, "acct_server_addr") == 0) {
 		if (hostapd_config_read_radius_addr(
@@ -2959,6 +2962,9 @@ static int hostapd_config_fill(struct hostapd_config *conf,
 		bss->radius->acct_server->domain_match = os_strdup(pos);
 		if (!bss->radius->acct_server->domain_match)
 			return 1;
+	} else if (bss->radius->acct_server &&
+		   os_strcmp(buf, "acct_server_reverse_coa") == 0) {
+		bss->radius->acct_server->reverse_coa = !!atoi(pos);
 #endif /* CONFIG_RADIUS_TLS */
 	} else if (os_strcmp(buf, "radius_retry_primary_interval") == 0) {
 		bss->radius->retry_primary_interval = atoi(pos);

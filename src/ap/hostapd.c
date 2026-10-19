@@ -125,6 +125,10 @@ void hostapd_reconfig_encryption(struct hostapd_data *hapd)
 }
 
 
+#if defined(CONFIG_RADIUS_TLS) && !defined(CONFIG_NO_RADIUS)
+static int hostapd_reverse_coa_init(struct hostapd_data *hapd);
+#endif /* CONFIG_RADIUS_TLS && !CONFIG_NO_RADIUS */
+
 static void hostapd_reload_bss(struct hostapd_data *hapd)
 {
 	struct hostapd_ssid *ssid;
@@ -138,6 +142,11 @@ static void hostapd_reload_bss(struct hostapd_data *hapd)
 
 #ifndef CONFIG_NO_RADIUS
 	radius_client_reconfig(hapd->radius, hapd->conf->radius);
+#ifdef CONFIG_RADIUS_TLS
+	if (hostapd_mld_is_first_bss(hapd) && hostapd_reverse_coa_init(hapd))
+		wpa_printf(MSG_ERROR,
+			   "Failed to enable reverse CoA after reloading configuration");
+#endif /* CONFIG_RADIUS_TLS */
 #endif /* CONFIG_NO_RADIUS */
 
 	ssid = &hapd->conf->ssid;
@@ -1388,6 +1397,86 @@ static int hostapd_start_beacon(struct hostapd_data *hapd,
 
 
 #ifndef CONFIG_NO_RADIUS
+
+static void hostapd_das_conf_init(struct hostapd_data *hapd,
+				  struct radius_das_conf *das_conf)
+{
+	struct hostapd_bss_config *conf = hapd->conf;
+
+	os_memset(das_conf, 0, sizeof(*das_conf));
+	das_conf->time_window = conf->radius_das_time_window;
+	das_conf->require_event_timestamp =
+		conf->radius_das_require_event_timestamp;
+	das_conf->require_message_authenticator =
+		conf->radius_das_require_message_authenticator;
+	das_conf->ctx = hapd;
+	das_conf->disconnect = hostapd_das_disconnect;
+	das_conf->coa = hostapd_das_coa;
+}
+
+
+#ifdef CONFIG_RADIUS_TLS
+
+static struct radius_msg *
+hostapd_das_tls_req(struct radius_msg *msg, const u8 *shared_secret,
+		    size_t shared_secret_len, const char *from_addr,
+		    int from_port, void *ctx)
+{
+	return radius_das_process(ctx, msg, shared_secret, shared_secret_len,
+				  from_addr, from_port);
+}
+
+
+static bool
+hostapd_reverse_coa_enabled(const struct hostapd_radius_servers *conf)
+{
+	int i;
+
+	for (i = 0; i < conf->num_auth_servers; i++) {
+		if (conf->auth_servers[i].reverse_coa)
+			return true;
+	}
+
+	for (i = 0; i < conf->num_acct_servers; i++) {
+		if (conf->acct_servers[i].reverse_coa)
+			return true;
+	}
+
+	return false;
+}
+
+
+/*
+ * Accept DAS requests on RADIUS/TLS connections (reverse CoA). This is called
+ * at initialization and on configuration reload, since the option can be
+ * enabled with a reload.
+ */
+static int hostapd_reverse_coa_init(struct hostapd_data *hapd)
+{
+	struct radius_das_conf das_conf;
+
+	if (!hapd->radius || !hostapd_reverse_coa_enabled(hapd->conf->radius))
+		return 0;
+
+	if (!hapd->radius_das) {
+		/* No UDP DAS listener: requests are validated with the shared
+		 * secret of the RADIUS/TLS server that sent them. */
+		hostapd_das_conf_init(hapd, &das_conf);
+		hapd->radius_das = radius_das_init(&das_conf);
+		if (!hapd->radius_das)
+			return -1;
+		wpa_printf(MSG_DEBUG,
+			   "DAS: Reverse CoA enabled without a UDP listener");
+	}
+
+	radius_client_set_das_handler(hapd->radius, hostapd_das_tls_req,
+				      hapd->radius_das);
+	return 0;
+}
+
+#endif /* CONFIG_RADIUS_TLS */
+
+
 static int hostapd_bss_radius_init(struct hostapd_data *hapd)
 {
 	struct hostapd_bss_config *conf;
@@ -1413,20 +1502,12 @@ static int hostapd_bss_radius_init(struct hostapd_data *hapd)
 	if (conf->radius_das_port) {
 		struct radius_das_conf das_conf;
 
-		os_memset(&das_conf, 0, sizeof(das_conf));
+		hostapd_das_conf_init(hapd, &das_conf);
 		das_conf.port = conf->radius_das_port;
 		das_conf.shared_secret = conf->radius_das_shared_secret;
 		das_conf.shared_secret_len =
 			conf->radius_das_shared_secret_len;
 		das_conf.client_addr = &conf->radius_das_client_addr;
-		das_conf.time_window = conf->radius_das_time_window;
-		das_conf.require_event_timestamp =
-			conf->radius_das_require_event_timestamp;
-		das_conf.require_message_authenticator =
-			conf->radius_das_require_message_authenticator;
-		das_conf.ctx = hapd;
-		das_conf.disconnect = hostapd_das_disconnect;
-		das_conf.coa = hostapd_das_coa;
 		hapd->radius_das = radius_das_init(&das_conf);
 		if (!hapd->radius_das) {
 			wpa_printf(MSG_ERROR,
@@ -1434,6 +1515,14 @@ static int hostapd_bss_radius_init(struct hostapd_data *hapd)
 			return -1;
 		}
 	}
+
+#ifdef CONFIG_RADIUS_TLS
+	if (hostapd_reverse_coa_init(hapd)) {
+		wpa_printf(MSG_ERROR,
+			   "RADIUS DAS initialization for reverse CoA failed.");
+		return -1;
+	}
+#endif /* CONFIG_RADIUS_TLS */
 
 	return 0;
 }
