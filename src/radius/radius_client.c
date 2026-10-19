@@ -21,6 +21,14 @@
 #define MSG_NOSIGNAL 0
 #endif /* MSG_NOSIGNAL */
 
+/**
+ * RADIUS_CLIENT_TLS_MAX_TX_QUEUE - Maximum amount of queued RADIUS/TLS data
+ *
+ * Data is queued when the server does not read what is sent to it; the
+ * connection is closed if more than this would be queued.
+ */
+#define RADIUS_CLIENT_TLS_MAX_TX_QUEUE 65536
+
 /* Defaults for RADIUS retransmit values (exponential backoff) */
 
 /**
@@ -245,6 +253,32 @@ struct radius_client_data {
 	struct wpabuf *acct_tls_rx;
 
 	/**
+	 * auth_tls_tx - TLS data waiting for the authentication connection to
+	 * become writable
+	 */
+	struct wpabuf *auth_tls_tx;
+
+	/**
+	 * acct_tls_tx - TLS data waiting for the accounting connection to
+	 * become writable
+	 */
+	struct wpabuf *acct_tls_tx;
+
+	/**
+	 * das_handler - Handler for DAS requests received on RADIUS/TLS
+	 */
+	struct radius_msg * (*das_handler)(struct radius_msg *msg,
+					   const u8 *shared_secret,
+					   size_t shared_secret_len,
+					   const char *from_addr,
+					   int from_port, void *ctx);
+
+	/**
+	 * das_handler_ctx - Context data for das_handler()
+	 */
+	void *das_handler_ctx;
+
+	/**
 	 * auth_handlers - Authentication message handlers
 	 */
 	struct radius_rx_handler *auth_handlers;
@@ -407,6 +441,92 @@ void radius_client_set_interim_error_cb(struct radius_client_data *radius,
 }
 
 
+#ifdef CONFIG_RADIUS_TLS
+/**
+ * radius_client_set_das_handler - Register a handler for reverse CoA requests
+ * @radius: RADIUS client context from radius_client_init()
+ * @handler: Handler for a Disconnect-Request or CoA-Request received from a
+ *	RADIUS/TLS server; returns the response to send or %NULL to drop the
+ *	request
+ * @ctx: Context pointer for handler callbacks
+ *
+ * The handler is called for Disconnect-Request and CoA-Request messages that
+ * a server with reverse_coa set sends on its RADIUS/TLS connection (reverse
+ * CoA, draft-ietf-radext-reverse-coa). The shared secret of that server is
+ * passed to the handler for validating the request and for authenticating the
+ * response, which is sent on the same connection.
+ */
+void radius_client_set_das_handler(struct radius_client_data *radius,
+				   struct radius_msg * (*handler)
+				   (struct radius_msg *msg,
+				    const u8 *shared_secret,
+				    size_t shared_secret_len,
+				    const char *from_addr, int from_port,
+				    void *ctx),
+				   void *ctx)
+{
+	radius->das_handler = handler;
+	radius->das_handler_ctx = ctx;
+}
+
+
+static void radius_client_tls_flush(int sock, void *eloop_ctx, void *sock_ctx);
+
+/*
+ * Send TLS data on a RADIUS/TLS connection. The socket is non-blocking and a
+ * partial TLS record would corrupt the stream, so data that cannot be sent
+ * right away is queued and sent when the socket becomes writable; later data
+ * is queued behind it. Returns 0 if the data was sent or queued, -1 on other
+ * errors or if the queue would grow too large (errno set). The caller is
+ * responsible for closing the connection on failure.
+ */
+static int radius_client_tls_send(struct radius_client_data *radius, int sock,
+				  bool acct, const struct wpabuf *data)
+{
+	struct wpabuf **pending = acct ? &radius->acct_tls_tx :
+		&radius->auth_tls_tx;
+	const u8 *pos = wpabuf_head(data);
+	size_t left = wpabuf_len(data);
+	ssize_t res;
+
+	if (!*pending) {
+		res = send(sock, pos, left, MSG_NOSIGNAL);
+		if (res < 0) {
+			if (errno != EAGAIN && errno != EWOULDBLOCK)
+				return -1;
+			res = 0;
+		}
+		pos += res;
+		left -= res;
+		if (!left)
+			return 0;
+		if (eloop_register_sock(sock, EVENT_TYPE_WRITE,
+					radius_client_tls_flush, radius,
+					acct ? (void *) RADIUS_ACCT :
+					(void *) RADIUS_AUTH) < 0) {
+			errno = ENOMEM;
+			return -1;
+		}
+	}
+
+	wpa_printf(MSG_DEBUG,
+		   "RADIUS: Queue %zu bytes of TLS data until the socket is writable",
+		   left);
+	if ((*pending ? wpabuf_len(*pending) : 0) + left >
+	    RADIUS_CLIENT_TLS_MAX_TX_QUEUE) {
+		errno = ENOBUFS;
+		return -1;
+	}
+	if (wpabuf_resize(pending, left) < 0) {
+		errno = ENOMEM;
+		return -1;
+	}
+	wpabuf_put_data(*pending, pos, left);
+	return 0;
+}
+#endif /* CONFIG_RADIUS_TLS */
+
+
 /*
  * Returns >0 if message queue was flushed (i.e., the message that triggered
  * the error is not available anymore)
@@ -439,15 +559,9 @@ static int radius_client_handle_send_error(struct radius_client_data *radius,
 
 #ifdef CONFIG_RADIUS_TLS
 static void radius_client_tls_send_failed(struct radius_client_data *radius,
-					  int s, bool acct, int res, size_t len)
+					  int s, bool acct)
 {
-	if (res < 0)
-		wpa_printf(MSG_INFO, "RADIUS: send[TLS,s=%d]: %s",
-			   s, strerror(errno));
-	else
-		wpa_printf(MSG_INFO,
-			   "RADIUS: Could not send all TLS data (s=%d): only %d/%zu bytes sent",
-			   s, res, len);
+	wpa_printf(MSG_INFO, "RADIUS: send[TLS,s=%d]: %s", s, strerror(errno));
 
 	/* The server cannot process any following TLS record after a missing or
 	 * a partial one, so a new connection is needed. The pending messages
@@ -640,18 +754,15 @@ static int radius_client_retransmit(struct radius_client_data *radius,
 
 	wpa_printf(MSG_DEBUG, "RADIUS: Send %zu bytes to the server",
 		   wpabuf_len(buf));
-	res = send(s, wpabuf_head(buf), wpabuf_len(buf), MSG_NOSIGNAL);
 #ifdef CONFIG_RADIUS_TLS
 	if (out) {
-		size_t len = wpabuf_len(out);
-
-		if (res < 0 || (size_t) res != len)
-			radius_client_tls_send_failed(radius, s, acct, res,
-						      len);
+		if (radius_client_tls_send(radius, s, acct, out) < 0)
+			radius_client_tls_send_failed(radius, s, acct);
 		wpabuf_free(out);
 		goto sent;
 	}
 #endif /* CONFIG_RADIUS_TLS */
+	res = send(s, wpabuf_head(buf), wpabuf_len(buf), MSG_NOSIGNAL);
 	if (res < 0 &&
 	    radius_client_handle_send_error(radius, s, entry->msg_type) > 0)
 		return 0;
@@ -1064,6 +1175,8 @@ static void radius_close_auth_socket(struct radius_client_data *radius)
 	radius->auth_tls_ready = false;
 	wpabuf_free(radius->auth_tls_rx);
 	radius->auth_tls_rx = NULL;
+	wpabuf_free(radius->auth_tls_tx);
+	radius->auth_tls_tx = NULL;
 }
 
 
@@ -1084,6 +1197,8 @@ static void radius_close_acct_socket(struct radius_client_data *radius)
 	radius->acct_tls_ready = false;
 	wpabuf_free(radius->acct_tls_rx);
 	radius->acct_tls_rx = NULL;
+	wpabuf_free(radius->acct_tls_tx);
+	radius->acct_tls_tx = NULL;
 }
 
 
@@ -1239,18 +1354,15 @@ int radius_client_send(struct radius_client_data *radius,
 #endif /* CONFIG_RADIUS_TLS */
 	wpa_printf(MSG_DEBUG, "RADIUS: Send %zu bytes to the server",
 		   wpabuf_len(buf));
-	res = send(s, wpabuf_head(buf), wpabuf_len(buf), MSG_NOSIGNAL);
 #ifdef CONFIG_RADIUS_TLS
 	if (out) {
-		size_t len = wpabuf_len(out);
-
-		if (res < 0 || (size_t) res != len)
-			radius_client_tls_send_failed(radius, s, acct, res,
-						      len);
+		if (radius_client_tls_send(radius, s, acct, out) < 0)
+			radius_client_tls_send_failed(radius, s, acct);
 		wpabuf_free(out);
 		goto skip_send;
 	}
 #endif /* CONFIG_RADIUS_TLS */
+	res = send(s, wpabuf_head(buf), wpabuf_len(buf), MSG_NOSIGNAL);
 	if (res < 0)
 		radius_client_handle_send_error(radius, s, msg_type);
 
@@ -1275,6 +1387,46 @@ static void radius_client_close_tcp(struct radius_client_data *radius,
 		radius_close_acct_socket(radius);
 	else
 		radius_close_auth_socket(radius);
+}
+
+
+static void radius_client_tls_flush(int sock, void *eloop_ctx, void *sock_ctx)
+{
+	struct radius_client_data *radius = eloop_ctx;
+	RadiusType msg_type = (uintptr_t) sock_ctx;
+	struct wpabuf **pending, *rest;
+	ssize_t res;
+
+	pending = radius_msg_type_acct(msg_type) ? &radius->acct_tls_tx :
+		&radius->auth_tls_tx;
+	if (*pending) {
+		res = send(sock, wpabuf_head(*pending), wpabuf_len(*pending),
+			   MSG_NOSIGNAL);
+		if (res < 0) {
+			if (errno == EAGAIN || errno == EWOULDBLOCK)
+				return;
+			wpa_printf(MSG_INFO,
+				   "RADIUS: send (queued TLS data, sock %d): %s",
+				   sock, strerror(errno));
+			radius_client_close_tcp(radius, sock, msg_type);
+			return;
+		}
+		wpa_printf(MSG_DEBUG,
+			   "RADIUS: Sent %zd of %zu bytes of queued TLS data",
+			   res, wpabuf_len(*pending));
+		if ((size_t) res < wpabuf_len(*pending)) {
+			rest = wpabuf_alloc_copy(wpabuf_head_u8(*pending) + res,
+						 wpabuf_len(*pending) - res);
+			wpabuf_free(*pending);
+			*pending = rest;
+			if (!rest)
+				radius_client_close_tcp(radius, sock, msg_type);
+			return;
+		}
+		wpabuf_free(*pending);
+		*pending = NULL;
+	}
+	eloop_unregister_sock(sock, EVENT_TYPE_WRITE);
 }
 
 
@@ -1503,6 +1655,18 @@ static void radius_client_handle_msg(struct radius_client_data *radius,
 	if (radius->conf->msg_dumps)
 		radius_msg_dump(msg);
 
+	if (hdr->code == RADIUS_CODE_DISCONNECT_REQUEST ||
+	    hdr->code == RADIUS_CODE_COA_REQUEST) {
+		/* Not a response to a pending request. Such a request from
+		 * the server is accepted only on a RADIUS/TLS connection with
+		 * reverse_coa enabled and it does not reach this point. */
+		wpa_printf(MSG_INFO,
+			   "RADIUS: Reverse CoA not enabled for this server - drop request (code=%d id=%d)",
+			   hdr->code, hdr->identifier);
+		rconf->unknown_types++;
+		goto fail;
+	}
+
 	switch (hdr->code) {
 	case RADIUS_CODE_ACCESS_ACCEPT:
 		rconf->access_accepts++;
@@ -1612,11 +1776,125 @@ static void radius_client_handle_msg(struct radius_client_data *radius,
  * several RADIUS messages or part of one. Collect it and process every
  * complete message, framed by its Length field.
  */
-static int radius_client_tls_rx(struct radius_client_data *radius,
-				RadiusType msg_type, const struct wpabuf *data)
+static bool radius_client_tls_conn_open(struct radius_client_data *radius,
+					int sock, RadiusType msg_type)
 {
-	struct wpabuf **rx = msg_type == RADIUS_ACCT ? &radius->acct_tls_rx :
-		&radius->auth_tls_rx;
+	if (radius_msg_type_acct(msg_type))
+		return radius->acct_sock == sock && radius->acct_tls_ready;
+	return radius->auth_sock == sock && radius->auth_tls_ready;
+}
+
+
+static void radius_client_tls_reopen(void *eloop_ctx, void *timeout_ctx)
+{
+	struct radius_client_data *radius = eloop_ctx;
+	RadiusType msg_type = (uintptr_t) timeout_ctx;
+
+	if (radius_msg_type_acct(msg_type)) {
+		if (radius->acct_sock < 0)
+			radius_client_init_acct(radius);
+	} else if (radius->auth_sock < 0) {
+		radius_client_init_auth(radius);
+	}
+}
+
+
+/*
+ * Process a Disconnect-Request or CoA-Request that a server with reverse_coa
+ * set sent on its RADIUS/TLS connection and send the response on the same
+ * connection (draft-ietf-radext-reverse-coa).
+ */
+static void radius_client_tls_das_req(struct radius_client_data *radius,
+				      int sock, RadiusType msg_type,
+				      struct tls_connection *conn,
+				      struct hostapd_radius_server *rconf,
+				      const u8 *buf, size_t len)
+{
+	struct radius_msg *msg, *reply;
+	struct radius_hdr *hdr;
+	struct wpabuf *out;
+	char abuf[50];
+
+	hostapd_ip_txt(&rconf->addr, abuf, sizeof(abuf));
+
+	msg = radius_msg_parse(buf, len);
+	if (!msg) {
+		wpa_printf(MSG_INFO,
+			   "RADIUS: Parsing incoming DAS request from %s:%d failed",
+			   abuf, rconf->port);
+		return;
+	}
+	hdr = radius_msg_get_hdr(msg);
+	wpa_printf(MSG_DEBUG,
+		   "RADIUS: Received DAS request (code=%d id=%d) from %s:%d over RADIUS/TLS",
+		   hdr->code, hdr->identifier, abuf, rconf->port);
+	if (radius->conf->msg_dumps)
+		radius_msg_dump(msg);
+
+	if (!rconf->shared_secret) {
+		wpa_printf(MSG_INFO,
+			   "RADIUS: No shared secret for server %s:%d - drop DAS request",
+			   abuf, rconf->port);
+		radius_msg_free(msg);
+		return;
+	}
+
+	reply = radius->das_handler(msg, rconf->shared_secret,
+				    rconf->shared_secret_len, abuf, rconf->port,
+				    radius->das_handler_ctx);
+	radius_msg_free(msg);
+	if (!reply)
+		return;
+
+	/* Processing the request may have closed the connection */
+	if (!radius_client_tls_conn_open(radius, sock, msg_type)) {
+		wpa_printf(MSG_INFO,
+			   "RADIUS: TLS connection closed before the DAS response could be sent");
+		radius_msg_free(reply);
+		return;
+	}
+
+	out = tls_connection_encrypt(radius_msg_type_acct(msg_type) ?
+				     radius->acct_tls_ctx :
+				     radius->auth_tls_ctx,
+				     conn, radius_msg_get_buf(reply));
+	radius_msg_free(reply);
+	if (!out) {
+		wpa_printf(MSG_INFO,
+			   "RADIUS: Failed to encrypt DAS response (TLS)");
+		radius_client_close_tcp(radius, sock, msg_type);
+		return;
+	}
+
+	if (radius_client_tls_send(radius, sock, radius_msg_type_acct(msg_type),
+				   out) < 0) {
+		wpa_printf(MSG_INFO, "RADIUS: send[TLS,s=%d]: %s",
+			   sock, strerror(errno));
+		radius_client_close_tcp(radius, sock, msg_type);
+		/* Reverse CoA needs a connection, so do not wait for the next
+		 * request to reconnect. Do it from a timeout so that the new
+		 * socket is not handled together with events for the old
+		 * one. */
+		eloop_register_timeout(0, 0, radius_client_tls_reopen, radius,
+				       (void *) (uintptr_t) msg_type);
+	} else {
+		wpa_printf(MSG_DEBUG,
+			   "RADIUS: Sent DAS response (%zu bytes of TLS data) to %s:%d",
+			   wpabuf_len(out), abuf, rconf->port);
+	}
+	wpabuf_free(out);
+}
+
+
+static int radius_client_tls_rx(struct radius_client_data *radius,
+				int sock, RadiusType msg_type,
+				struct tls_connection *conn,
+				const struct wpabuf *data)
+{
+	struct wpabuf **rx = radius_msg_type_acct(msg_type) ?
+		&radius->acct_tls_rx : &radius->auth_tls_rx;
+	struct hostapd_radius_server *rconf = radius_msg_type_acct(msg_type) ?
+		radius->conf->acct_server : radius->conf->auth_server;
 	u8 msg[RADIUS_MAX_MSG_LEN];
 	size_t len;
 
@@ -1643,7 +1921,13 @@ static int radius_client_tls_rx(struct radius_client_data *radius,
 			   wpabuf_len(*rx) - len);
 		(*rx)->used -= len;
 		/* The handler can close the connection and free *rx. */
-		radius_client_handle_msg(radius, msg_type, msg, len);
+		if ((msg[0] == RADIUS_CODE_DISCONNECT_REQUEST ||
+		     msg[0] == RADIUS_CODE_COA_REQUEST) &&
+		    rconf && rconf->reverse_coa && radius->das_handler)
+			radius_client_tls_das_req(radius, sock, msg_type, conn,
+						  rconf, msg, len);
+		else
+			radius_client_handle_msg(radius, msg_type, msg, len);
 	}
 
 	return 0;
@@ -1718,7 +2002,7 @@ static void radius_client_receive(int sock, void *eloop_ctx, void *sock_ctx)
 				   "RADIUS: Failed to decrypt TLS data");
 			goto close_tcp;
 		}
-		res = radius_client_tls_rx(radius, msg_type, out);
+		res = radius_client_tls_rx(radius, sock, msg_type, conn, out);
 		wpabuf_free(out);
 		if (res < 0)
 			goto close_tcp;
@@ -2376,6 +2660,7 @@ void radius_client_deinit(struct radius_client_data *radius)
 	eloop_cancel_timeout(radius_retry_primary_timer, radius, NULL);
 #ifdef CONFIG_RADIUS_TLS
 	eloop_cancel_timeout(radius_tls_reconnect, radius, ELOOP_ALL_CTX);
+	eloop_cancel_timeout(radius_client_tls_reopen, radius, ELOOP_ALL_CTX);
 #endif /* CONFIG_RADIUS_TLS */
 
 	radius_client_flush(radius, 0);
@@ -2599,6 +2884,7 @@ void radius_client_reconfig(struct radius_client_data *radius,
 	eloop_cancel_timeout(radius_retry_primary_timer, radius, NULL);
 #ifdef CONFIG_RADIUS_TLS
 	eloop_cancel_timeout(radius_tls_reconnect, radius, ELOOP_ALL_CTX);
+	eloop_cancel_timeout(radius_client_tls_reopen, radius, ELOOP_ALL_CTX);
 	os_memset(&radius->auth_tls_reconnect, 0,
 		  sizeof(radius->auth_tls_reconnect));
 	os_memset(&radius->acct_tls_reconnect, 0,

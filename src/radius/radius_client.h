@@ -79,6 +79,16 @@ struct hostapd_radius_server {
 	 */
 	char *domain_match;
 
+	/**
+	 * reverse_coa - Accept DAS requests on the RADIUS/TLS connection
+	 *
+	 * Whether Disconnect-Request and CoA-Request messages that this server
+	 * sends on its RADIUS/TLS connection are processed (reverse CoA,
+	 * draft-ietf-radext-reverse-coa); used only with tls=true. When not
+	 * set, such messages are discarded.
+	 */
+	bool reverse_coa;
+
 	/* Dynamic (not from configuration file) MIB data */
 
 	/**
@@ -283,6 +293,14 @@ int radius_client_register(struct radius_client_data *radius,
 void radius_client_set_interim_error_cb(struct radius_client_data *radius,
 					void (*cb)(const u8 *addr, void *ctx),
 					void *ctx);
+void radius_client_set_das_handler(struct radius_client_data *radius,
+				   struct radius_msg * (*handler)
+				   (struct radius_msg *msg,
+				    const u8 *shared_secret,
+				    size_t shared_secret_len,
+				    const char *from_addr, int from_port,
+				    void *ctx),
+				   void *ctx);
 int radius_client_send(struct radius_client_data *radius,
 		       struct radius_msg *msg,
 		       RadiusType msg_type, const u8 *addr);

@@ -577,11 +577,11 @@ radius_das_init(struct radius_das_conf *conf)
 {
 	struct radius_das_data *das;
 
-	if (conf->port == 0 || conf->shared_secret == NULL ||
-	    conf->client_addr == NULL)
+	if (conf->port &&
+	    (conf->shared_secret == NULL || conf->client_addr == NULL))
 		return NULL;
 
-	if (conf->client_addr->af != AF_INET) {
+	if (conf->port && conf->client_addr->af != AF_INET) {
 		wpa_printf(MSG_ERROR,
 			   "RADIUS DAS: Only IPv4 client address is supported");
 		return NULL;
@@ -599,6 +599,12 @@ radius_das_init(struct radius_das_conf *conf)
 	das->ctx = conf->ctx;
 	das->disconnect = conf->disconnect;
 	das->coa = conf->coa;
+
+	if (!conf->port) {
+		/* No UDP listener; requests are passed in with
+		 * radius_das_process() together with their shared secret. */
+		return das;
+	}
 
 	os_memcpy(&das->client_addr, conf->client_addr,
 		  sizeof(das->client_addr));

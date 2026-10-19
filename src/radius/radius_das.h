@@ -43,6 +43,9 @@ struct radius_das_attrs {
 };
 
 struct radius_das_conf {
+	/* UDP port for the DAS listener; 0 = no listener (requests are passed
+	 * in with radius_das_process() and shared_secret and client_addr are
+	 * not used) */
 	int port;
 	const u8 *shared_secret;
 	size_t shared_secret_len;
