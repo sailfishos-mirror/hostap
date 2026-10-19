@@ -1055,7 +1055,7 @@ def test_radius_das_coa(dev, apdev):
     req = radius_das.CoAPacket(dict=dict, secret=b"secret",
                                Acct_Session_Id=id,
                                Event_Timestamp=int(time.time()))
-    send_and_check_reply(srv, req, pyrad.packet.CoANAK, error_cause=405)
+    send_and_check_reply(srv, req, pyrad.packet.CoANAK, error_cause=406)
 
 def test_radius_ipv6(dev, apdev):
     """RADIUS connection over IPv6"""

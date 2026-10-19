@@ -233,6 +233,7 @@ static struct radius_msg * radius_das_coa(struct radius_das_data *das,
 
 	if (!das->coa) {
 		wpa_printf(MSG_INFO, "DAS: CoA not supported");
+		error = 406;
 		goto fail;
 	}
 
