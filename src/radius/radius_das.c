@@ -390,6 +390,98 @@ fail:
 }
 
 
+struct radius_msg * radius_das_process(struct radius_das_data *das,
+				       struct radius_msg *msg,
+				       const u8 *shared_secret,
+				       size_t shared_secret_len,
+				       const char *abuf, int from_port)
+{
+	struct radius_msg *reply = NULL;
+	struct radius_hdr *hdr;
+	u32 val;
+	int res;
+	struct os_time now;
+
+	if (radius_msg_verify_das_req(msg, shared_secret, shared_secret_len,
+				      das->require_message_authenticator)) {
+		wpa_printf(MSG_DEBUG,
+			   "DAS: Invalid authenticator or Message-Authenticator in packet from %s:%d - drop",
+			   abuf, from_port);
+		return NULL;
+	}
+
+	os_get_time(&now);
+	res = radius_msg_get_attr(msg, RADIUS_ATTR_EVENT_TIMESTAMP,
+				  (u8 *) &val, 4);
+	if (res == 4) {
+		u32 timestamp = ntohl(val);
+		if ((unsigned int) abs((int) (now.sec - timestamp)) >
+		    das->time_window) {
+			wpa_printf(MSG_DEBUG, "DAS: Unacceptable "
+				   "Event-Timestamp (%u; local time %u) in "
+				   "packet from %s:%d - drop",
+				   timestamp, (unsigned int) now.sec,
+				   abuf, from_port);
+			return NULL;
+		}
+	} else if (res >= 0 || das->require_event_timestamp) {
+		wpa_printf(MSG_DEBUG,
+			   "DAS: Missing or invalid Event-Timestamp in packet "
+			   "from %s:%d - drop", abuf, from_port);
+		return NULL;
+	}
+
+	hdr = radius_msg_get_hdr(msg);
+
+	switch (hdr->code) {
+	case RADIUS_CODE_DISCONNECT_REQUEST:
+		reply = radius_das_disconnect(das, msg, abuf, from_port);
+		break;
+	case RADIUS_CODE_COA_REQUEST:
+		reply = radius_das_coa(das, msg, abuf, from_port);
+		break;
+	default:
+		wpa_printf(MSG_DEBUG, "DAS: Unexpected RADIUS code %u in "
+			   "packet from %s:%d",
+			   hdr->code, abuf, from_port);
+	}
+
+	if (reply) {
+		wpa_printf(MSG_DEBUG, "DAS: Reply to %s:%d", abuf, from_port);
+
+		/* RFC 5176, 3.1: Proxy-State attributes are copied unmodified
+		 * and in order from the request to the response. */
+		if (radius_msg_copy_attr(reply, msg,
+					 RADIUS_ATTR_PROXY_STATE) < 0) {
+			wpa_printf(MSG_INFO,
+				   "DAS: Failed to copy Proxy-State attributes - drop");
+			radius_msg_free(reply);
+			return NULL;
+		}
+
+		if (!radius_msg_add_attr_int32(reply,
+					       RADIUS_ATTR_EVENT_TIMESTAMP,
+					       now.sec)) {
+			wpa_printf(MSG_DEBUG, "DAS: Failed to add "
+				   "Event-Timestamp attribute");
+		}
+
+		if (radius_msg_finish_das_resp(reply, shared_secret,
+					       shared_secret_len, hdr) < 0) {
+			wpa_printf(MSG_DEBUG, "DAS: Failed to add "
+				   "Message-Authenticator attribute");
+			radius_msg_free(reply);
+			return NULL;
+		}
+
+		if (wpa_debug_level <= MSG_MSGDUMP)
+			radius_msg_dump(reply);
+	}
+
+	return reply;
+}
+
+
 static void radius_das_receive(int sock, void *eloop_ctx, void *sock_ctx)
 {
 	struct radius_das_data *das = eloop_ctx;
@@ -405,12 +497,9 @@ static void radius_das_receive(int sock, void *eloop_ctx, void *sock_ctx)
 	int from_port = 0;
 	socklen_t fromlen;
 	int len;
-	struct radius_msg *msg, *reply = NULL;
-	struct radius_hdr *hdr;
+	struct radius_msg *msg, *reply;
 	struct wpabuf *rbuf;
-	u32 val;
 	int res;
-	struct os_time now;
 
 	fromlen = sizeof(from);
 	len = recvfrom(sock, buf, sizeof(buf), 0,
@@ -441,93 +530,20 @@ static void radius_das_receive(int sock, void *eloop_ctx, void *sock_ctx)
 	if (wpa_debug_level <= MSG_MSGDUMP)
 		radius_msg_dump(msg);
 
-	if (radius_msg_verify_das_req(msg, das->shared_secret,
-				       das->shared_secret_len,
-				       das->require_message_authenticator)) {
-		wpa_printf(MSG_DEBUG,
-			   "DAS: Invalid authenticator or Message-Authenticator in packet from %s:%d - drop",
-			   abuf, from_port);
-		goto fail;
-	}
-
-	os_get_time(&now);
-	res = radius_msg_get_attr(msg, RADIUS_ATTR_EVENT_TIMESTAMP,
-				  (u8 *) &val, 4);
-	if (res == 4) {
-		u32 timestamp = ntohl(val);
-		if ((unsigned int) abs((int) (now.sec - timestamp)) >
-		    das->time_window) {
-			wpa_printf(MSG_DEBUG, "DAS: Unacceptable "
-				   "Event-Timestamp (%u; local time %u) in "
-				   "packet from %s:%d - drop",
-				   timestamp, (unsigned int) now.sec,
-				   abuf, from_port);
-			goto fail;
-		}
-	} else if (res >= 0 || das->require_event_timestamp) {
-		wpa_printf(MSG_DEBUG,
-			   "DAS: Missing or invalid Event-Timestamp in packet "
-			   "from %s:%d - drop", abuf, from_port);
-		goto fail;
-	}
-
-	hdr = radius_msg_get_hdr(msg);
-
-	switch (hdr->code) {
-	case RADIUS_CODE_DISCONNECT_REQUEST:
-		reply = radius_das_disconnect(das, msg, abuf, from_port);
-		break;
-	case RADIUS_CODE_COA_REQUEST:
-		reply = radius_das_coa(das, msg, abuf, from_port);
-		break;
-	default:
-		wpa_printf(MSG_DEBUG, "DAS: Unexpected RADIUS code %u in "
-			   "packet from %s:%d",
-			   hdr->code, abuf, from_port);
-	}
-
-	if (reply) {
-		wpa_printf(MSG_DEBUG, "DAS: Reply to %s:%d", abuf, from_port);
-
-		/* RFC 5176, 3.1: Proxy-State attributes are copied unmodified
-		 * and in order from the request to the response. */
-		if (radius_msg_copy_attr(reply, msg,
-					 RADIUS_ATTR_PROXY_STATE) < 0) {
-			wpa_printf(MSG_INFO,
-				   "DAS: Failed to copy Proxy-State attributes - drop");
-			goto fail;
-		}
-
-		if (!radius_msg_add_attr_int32(reply,
-					       RADIUS_ATTR_EVENT_TIMESTAMP,
-					       now.sec)) {
-			wpa_printf(MSG_DEBUG, "DAS: Failed to add "
-				   "Event-Timestamp attribute");
-		}
-
-		if (radius_msg_finish_das_resp(reply, das->shared_secret,
-					       das->shared_secret_len, hdr) <
-		    0) {
-			wpa_printf(MSG_DEBUG, "DAS: Failed to add "
-				   "Message-Authenticator attribute");
-			goto fail;
-		}
-
-		if (wpa_debug_level <= MSG_MSGDUMP)
-			radius_msg_dump(reply);
-
-		rbuf = radius_msg_get_buf(reply);
-		res = sendto(das->sock, wpabuf_head(rbuf),
-			     wpabuf_len(rbuf), 0,
-			     (struct sockaddr *) &from.ss, fromlen);
-		if (res < 0) {
-			wpa_printf(MSG_ERROR, "DAS: sendto(to %s:%d): %s",
-				   abuf, from_port, strerror(errno));
-		}
-	}
-
-fail:
+	reply = radius_das_process(das, msg, das->shared_secret,
+				   das->shared_secret_len, abuf, from_port);
 	radius_msg_free(msg);
+	if (!reply)
+		return;
+
+	rbuf = radius_msg_get_buf(reply);
+	res = sendto(das->sock, wpabuf_head(rbuf), wpabuf_len(rbuf), 0,
+		     (struct sockaddr *) &from.ss, fromlen);
+	if (res < 0) {
+		wpa_printf(MSG_ERROR, "DAS: sendto(to %s:%d): %s",
+			   abuf, from_port, strerror(errno));
+	}
+
 	radius_msg_free(reply);
 }
 

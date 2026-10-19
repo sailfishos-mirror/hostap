@@ -10,6 +10,7 @@
 #define RADIUS_DAS_H
 
 struct radius_das_data;
+struct radius_msg;
 
 enum radius_das_res {
 	RADIUS_DAS_SUCCESS,
@@ -59,5 +60,27 @@ struct radius_das_data *
 radius_das_init(struct radius_das_conf *conf);
 
 void radius_das_deinit(struct radius_das_data *data);
+
+/**
+ * radius_das_process - Process a received Disconnect-Request or CoA-Request
+ * @das: DAS context from radius_das_init()
+ * @msg: The received request
+ * @shared_secret: Shared secret with the sender of the request
+ * @shared_secret_len: Length of shared_secret in octets
+ * @abuf: Address of the sender as text for log messages
+ * @from_port: Port of the sender for log messages
+ * Returns: The response to send (to be freed with radius_msg_free()) or %NULL
+ *	if the request is dropped
+ *
+ * The request is validated with the shared secret (Request Authenticator,
+ * Message-Authenticator, and Event-Timestamp) and passed to the disconnect or
+ * CoA callback. The response is authenticated with the same shared secret.
+ * The caller owns msg.
+ */
+struct radius_msg * radius_das_process(struct radius_das_data *das,
+				       struct radius_msg *msg,
+				       const u8 *shared_secret,
+				       size_t shared_secret_len,
+				       const char *abuf, int from_port);
 
 #endif /* RADIUS_DAS_H */
