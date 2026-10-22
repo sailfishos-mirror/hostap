@@ -190,6 +190,22 @@ def log_ip_macsec():
     out, err = cmd.communicate()
     logger.info("ip macsec:\n" + out.decode())
 
+def macsec_tx_an(ifname):
+    out = subprocess.check_output(["ip", "macsec", "show", ifname])
+    for line in out.decode().splitlines():
+        if line.strip().startswith("TXSC:"):
+            return int(line.rsplit(" on SA ", 1)[1])
+    raise Exception("MACsec TxSC not found for " + ifname)
+
+def wait_macsec_tx_an(ifname, old_an, timeout=20):
+    end = time.time() + timeout
+    while time.time() < end:
+        an = macsec_tx_an(ifname)
+        if an != old_an:
+            return an
+        time.sleep(0.25)
+    raise Exception("MACsec TxSC did not switch from AN %d" % old_an)
+
 def log_ip_link():
     cmd = subprocess.Popen(["ip", "link", "show"],
                            stdout=subprocess.PIPE)
@@ -822,6 +838,15 @@ def test_macsec_hostapd_eap(dev, apdev, params):
     finally:
         cleanup_macsec_hostapd()
 
+def test_macsec_hostapd_eap_reauth_rekey(dev, apdev, params):
+    """MACsec EAP reauthentication followed by a Tx-SA rekey"""
+    try:
+        run_macsec_hostapd_eap(dev, apdev, params,
+                               "macsec_hostapd_eap_reauth_rekey",
+                               reauth_rekey=True)
+    finally:
+        cleanup_macsec_hostapd()
+
 def test_macsec_hostapd_eap_psk(dev, apdev, params):
     """MACsec EAP-PSK with hostapd"""
     try:
@@ -832,7 +857,7 @@ def test_macsec_hostapd_eap_psk(dev, apdev, params):
 
 def run_macsec_hostapd_eap(dev, apdev, params, prefix, integ_only=False,
                            port0=None, port1=None, expect_failure=False,
-                           eap_psk=False):
+                           eap_psk=False, reauth_rekey=False):
     add_veth()
 
     cap_veth0 = os.path.join(params['logdir'], prefix + ".veth0.pcap")
@@ -889,6 +914,29 @@ def run_macsec_hostapd_eap(dev, apdev, params, prefix, integ_only=False,
 
     macsec_ifname0 = wpas0.get_driver_status_field("parent_ifname")
     macsec_ifname1 = hapd.get_driver_status_field("parent_ifname")
+
+    if reauth_rekey:
+        wpas0.dump_monitor()
+        sta_addr = wpas0.get_status_field("address")
+        res = hapd.request("EAPOL_REAUTH " + sta_addr)
+        if "OK" not in res:
+            raise Exception("Hostapd failed to start EAP reauthentication: " +
+                            res)
+        if wpas0.wait_event(["CTRL-EVENT-EAP-STARTED"], timeout=10) is None:
+            raise Exception("EAP reauthentication did not start")
+        if wpas0.wait_event(["CTRL-EVENT-EAP-SUCCESS"], timeout=15) is None:
+            raise Exception("EAP reauthentication did not succeed")
+        wait_mka_done(wpa, hostapd=True)
+
+        # MKA removes the old participant after its six-second lifetime.
+        time.sleep(7)
+        old_an = macsec_tx_an(macsec_ifname1)
+        subprocess.check_call(["ip", "macsec", "set", macsec_ifname1,
+                               "tx", "sa", str(old_an), "pn", "0xC1000000"])
+        new_an = wait_macsec_tx_an(macsec_ifname1, old_an)
+        logger.info("MACsec TxSC changed from AN %d to AN %d after rekey",
+                    old_an, new_an)
+        wait_mka_done(wpa, hostapd=True)
 
     cmd[2] = WlantestCapture(macsec_ifname0, cap_macsec0)
     cmd[3] = WlantestCapture(macsec_ifname1, cap_macsec1)

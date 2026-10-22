@@ -66,6 +66,8 @@ struct macsec_drv_data {
 	int use_pae_group_addr;
 
 	bool created_link;
+	unsigned int txsc_users;
+	u64 txsc_sci;
 
 	bool controlled_port_enabled;
 	bool controlled_port_enabled_set;
@@ -186,8 +188,11 @@ static int try_commit(struct macsec_drv_data *drv)
 	if (!drv->sk)
 		return 0;
 
-	if (!drv->link)
+	if (!drv->link) {
+		if (drv->encoding_sa_set)
+			return -ENODEV;
 		return 0;
+	}
 
 	if (drv->controlled_port_enabled_set) {
 		struct rtnl_link *change = rtnl_link_alloc();
@@ -1144,6 +1149,36 @@ static struct rtnl_link * lookup_sc(struct nl_cache *cache, int parent, u64 sci,
 }
 
 
+static int macsec_drv_release_transmit_sc(struct macsec_drv_data *drv)
+{
+	int err = 0;
+
+	if (!drv->txsc_users)
+		return -EINVAL;
+
+	if (--drv->txsc_users)
+		return 0;
+
+	if (drv->created_link) {
+		if (!drv->link || !drv->sk)
+			err = -ENODEV;
+		else
+			err = rtnl_link_delete(drv->sk, drv->link);
+		if (err < 0)
+			wpa_printf(MSG_ERROR, DRV_PREFIX "couldn't delete link: %d",
+				   err);
+	}
+
+	rtnl_link_put(drv->link);
+	drv->link = NULL;
+	drv->created_link = false;
+	drv->txsc_sci = 0;
+	drv->encoding_sa_set = false;
+
+	return err;
+}
+
+
 /**
  * macsec_drv_create_transmit_sc - Create secure connection for transmit
  * @priv: private driver interface data from init()
@@ -1172,19 +1207,38 @@ static int macsec_drv_create_transmit_sc(
 		return -1;
 	}
 
+	sci = mka_sci_u64(&sc->sci);
+	if (drv->txsc_users) {
+		if (drv->txsc_sci != sci || !drv->link) {
+			wpa_printf(MSG_ERROR, DRV_PREFIX
+				   "transmit SC conflicts with existing link state");
+			return -EBUSY;
+		}
+
+		drv->txsc_users++;
+		wpa_printf(MSG_DEBUG, DRV_PREFIX
+			   "sharing transmit SC (users=%u)", drv->txsc_users);
+		err = try_commit(drv);
+		if (err < 0)
+			macsec_drv_release_transmit_sc(drv);
+		return err;
+	}
+
 	link = rtnl_link_macsec_alloc();
 	if (!link) {
 		wpa_printf(MSG_ERROR, DRV_PREFIX "couldn't allocate link");
 		return -1;
 	}
+	drv->link = rtnl_link_macsec_alloc();
+	if (!drv->link) {
+		rtnl_link_put(link);
+		wpa_printf(MSG_ERROR, DRV_PREFIX "couldn't allocate link handle");
+		return -1;
+	}
 
 	rtnl_link_set_link(link, drv->parent_ifi);
 
-	sci = mka_sci_u64(&sc->sci);
 	rtnl_link_macsec_set_sci(link, sci);
-
-	drv->created_link = true;
-
 	if (drv->cipher_suite_set) {
 		cs = drv->cipher_suite;
 		drv->cipher_suite_set = false;
@@ -1195,13 +1249,16 @@ static int macsec_drv_create_transmit_sc(
 	if (err == -NLE_BUSY) {
 		wpa_printf(MSG_INFO,
 			   DRV_PREFIX "link already exists, using it");
-		drv->created_link = false;
 	} else if (err < 0) {
 		rtnl_link_put(link);
+		rtnl_link_put(drv->link);
+		drv->link = NULL;
 		wpa_printf(MSG_ERROR, DRV_PREFIX "couldn't create link: err %d",
 			   err);
 		drv->created_link = false;
 		return err;
+	} else {
+		drv->created_link = true;
 	}
 
 	rtnl_link_put(link);
@@ -1209,6 +1266,12 @@ static int macsec_drv_create_transmit_sc(
 	nl_cache_refill(drv->sk, drv->link_cache);
 	link = lookup_sc(drv->link_cache, drv->parent_ifi, sci, cs);
 	if (!link) {
+		rtnl_link_put(drv->link);
+		drv->link = NULL;
+		if (drv->created_link)
+			wpa_printf(MSG_ERROR, DRV_PREFIX
+				   "created MACsec link but couldn't find it to manage");
+		drv->created_link = false;
 		wpa_printf(MSG_ERROR, DRV_PREFIX "couldn't find link");
 		return -1;
 	}
@@ -1221,18 +1284,17 @@ static int macsec_drv_create_transmit_sc(
 	os_strlcpy(drv->ifname, ifname, sizeof(drv->ifname));
 	rtnl_link_put(link);
 
-	drv->link = rtnl_link_macsec_alloc();
-	if (!drv->link) {
-		wpa_printf(MSG_ERROR, DRV_PREFIX "couldn't allocate link");
-		drv->created_link = false;
-		return -1;
-	}
-
 	rtnl_link_set_name(drv->link, drv->ifname);
+	drv->txsc_sci = sci;
+	drv->txsc_users = 1;
 
 	/* In case some settings have already been done but we couldn't apply
 	 * them. */
-	return try_commit(drv);
+	err = try_commit(drv);
+	if (err < 0)
+		macsec_drv_release_transmit_sc(drv);
+
+	return err;
 }
 
 
@@ -1245,34 +1307,29 @@ static int macsec_drv_create_transmit_sc(
 static int macsec_drv_delete_transmit_sc(void *priv, struct transmit_sc *sc)
 {
 	struct macsec_drv_data *drv = priv;
-	int err;
+	u64 sci = mka_sci_u64(&sc->sci);
 
 	wpa_printf(MSG_DEBUG, DRV_PREFIX "%s: delete_transmit_sc -> " SCISTR,
 		   drv->ifname, SCI2STR(sc->sci.addr, sc->sci.port));
 
-	if (!drv->sk)
-		return 0;
+	if (!drv->txsc_users || drv->txsc_sci != sci) {
+		wpa_printf(MSG_ERROR, DRV_PREFIX
+			   "transmit SC release does not match active link");
+		return -EINVAL;
+	}
 
-	if (!drv->created_link) {
-		rtnl_link_put(drv->link);
-		drv->link = NULL;
+	if (drv->txsc_users > 1) {
+		wpa_printf(MSG_DEBUG, DRV_PREFIX
+			   "keeping shared transmit SC (users=%u)",
+			   drv->txsc_users - 1);
+		return macsec_drv_release_transmit_sc(drv);
+	}
+
+	if (!drv->created_link)
 		wpa_printf(MSG_DEBUG, DRV_PREFIX
 			   "we didn't create the link, leave it alone");
-		return 0;
-	}
 
-	if (!drv->link) {
-		wpa_printf(MSG_ERROR, DRV_PREFIX "no link to delete");
-		return -1;
-	}
-
-	err = rtnl_link_delete(drv->sk, drv->link);
-	if (err < 0)
-		wpa_printf(MSG_ERROR, DRV_PREFIX "couldn't delete link");
-	rtnl_link_put(drv->link);
-	drv->link = NULL;
-
-	return err;
+	return macsec_drv_release_transmit_sc(drv);
 }
 
 
