@@ -311,12 +311,20 @@ static struct ieee802_1x_mka_participant *
 ieee802_1x_kay_get_principal_participant(struct ieee802_1x_kay *kay)
 {
 	struct ieee802_1x_mka_participant *participant;
+	struct ieee802_1x_mka_participant *fallback = NULL;
 
 	dl_list_for_each(participant, &kay->participant_list,
 			 struct ieee802_1x_mka_participant, list) {
-		if (participant->principal)
+		if (!participant->principal)
+			continue;
+		if (!dl_list_empty(&participant->live_peers))
 			return participant;
+		if (!fallback)
+			fallback = participant;
 	}
+
+	if (fallback)
+		return fallback;
 
 	wpa_printf(MSG_DEBUG, "KaY: principal participant is not found");
 	return NULL;

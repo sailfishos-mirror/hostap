@@ -847,6 +847,81 @@ def test_macsec_hostapd_eap_reauth_rekey(dev, apdev, params):
     finally:
         cleanup_macsec_hostapd()
 
+def test_macsec_hostapd_eap_reauth_overlap_rekey(dev, apdev, params):
+    """MACsec rekey while EAP reauthentication participants overlap"""
+    try:
+        run_macsec_hostapd_eap(dev, apdev, params,
+                               "macsec_hostapd_eap_reauth_overlap_rekey")
+        wpas = WpaSupplicant('veth0', '/tmp/wpas-wlan5')
+        hapd = hostapd.Hostapd('veth1')
+        supp_ifname = wpas.get_driver_status_field("parent_ifname")
+        auth_ifname = hapd.get_driver_status_field("parent_ifname")
+        supp_an = macsec_tx_an(supp_ifname)
+        auth_an = macsec_tx_an(auth_ifname)
+        old_ckn = wpas.get_status_field("ckn")
+        if not old_ckn:
+            raise Exception("Initial MKA participant CKN is unavailable")
+
+        time.sleep(7)
+        with open(os.path.join(params['logdir'], 'hostapd'),
+                  encoding='utf-8', errors='replace') as auth_log:
+            auth_log.seek(0, os.SEEK_END)
+            wpas.dump_monitor()
+            hapd.dump_monitor()
+            sta_addr = wpas.get_status_field("address")
+            res = hapd.request("EAPOL_REAUTH " + sta_addr)
+            if "OK" not in res:
+                raise Exception("Hostapd rejected reauthentication: " + res)
+            if wpas.wait_event(["CTRL-EVENT-EAP-STARTED"], timeout=10) is None:
+                raise Exception("EAP reauthentication did not start")
+            if wpas.wait_event(["CTRL-EVENT-EAP-SUCCESS"], timeout=15) is None:
+                raise Exception("EAP reauthentication did not succeed")
+            if hapd.wait_event(["CTRL-EVENT-EAP-SUCCESS2"], timeout=5) is None:
+                raise Exception("Hostapd did not report EAP success")
+
+            subprocess.check_call(["ip", "macsec", "set", supp_ifname,
+                                   "tx", "sa", str(supp_an), "pn",
+                                   "0xC1000000"])
+            hwsim_utils.test_connectivity(wpas, hapd,
+                                          ifname1=supp_ifname,
+                                          ifname2=auth_ifname, send_len=1400)
+
+            overlap_log = ""
+            deadline = time.monotonic() + 20
+            while time.monotonic() < deadline:
+                overlap_log += auth_log.read()
+                if "KaY: lki related sak not found" in overlap_log:
+                    log_ip_macsec()
+                    raise Exception("Reproduced MKA participant/key mismatch: "
+                                    "hostapd could not install its SAK during "
+                                    "reauthentication overlap")
+                if macsec_tx_an(auth_ifname) != auth_an:
+                    break
+                time.sleep(0.1)
+            else:
+                log_ip_macsec()
+                raise Exception("No Tx AN switch after overlap rekey; "
+                                "the expected SAK-lookup error was not seen")
+
+            if "KaY: Create MKA" not in overlap_log:
+                raise Exception("Replacement MKA participant was not observed")
+            if "KaY: generated new SAK" not in overlap_log:
+                raise Exception("Overlap did not trigger a new SAK")
+            if wpas.get_status_field("ckn") != old_ckn:
+                raise Exception("Principal participant changed; original "
+                                "participant overlap was not reproduced")
+
+            time.sleep(8)
+            overlap_log += auth_log.read()
+            if "KaY: lki related sak not found" in overlap_log:
+                raise Exception("Hostapd SAK lookup failed after overlap rekey")
+            hwsim_utils.test_connectivity(wpas, hapd,
+                                          ifname1=supp_ifname,
+                                          ifname2=auth_ifname, send_len=1400)
+            log_ip_macsec()
+    finally:
+        cleanup_macsec_hostapd()
+
 def test_macsec_hostapd_eap_psk(dev, apdev, params):
     """MACsec EAP-PSK with hostapd"""
     try:
