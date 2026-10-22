@@ -325,6 +325,13 @@ static int wpas_nan_set_peer_schedule_cb(void *ctx, const u8 *nmi_addr,
 		}
 	}
 
+	/* Create the station now; counter negotiation supplies its schedule
+	 * later. */
+	if (!sched && new_sta) {
+		ret = 0;
+		goto out;
+	}
+
 	ret = wpa_drv_nan_config_peer_schedule(wpa_s, nmi_addr,
 					       cdw, sequence_id,
 					       max_channel_switch_time,
@@ -3863,6 +3870,9 @@ int wpas_nan_ndp_response(struct wpa_supplicant *wpa_s, char *cmd)
 		ndp.u.resp.status = NAN_NDP_STATUS_ACCEPTED;
 	} else if (os_strcmp(token, "reject") == 0) {
 		ndp.u.resp.status = NAN_NDP_STATUS_REJECTED;
+	} else if (os_strcmp(token, "continued") == 0) {
+		ndp.u.resp.status = NAN_NDP_STATUS_CONTINUED;
+		ndp.force_ndl_continued = true;
 	} else {
 		wpa_printf(MSG_INFO, "NAN: Invalid accept/reject parameter: %s",
 			   token);

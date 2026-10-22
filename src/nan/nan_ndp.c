@@ -202,9 +202,9 @@ int nan_ndp_setup_req(struct nan_data *nan, struct nan_peer *peer,
  * @params: NDP setup parameters
  * Returns: 0 on success, negative on failure
  *
- * The response status can be either ACCEPTED or REJECTED. The internal logic of
- * the NDP state machine adjusts its own state according to the response status
- * and its internal state.
+ * The response status can be ACCEPTED, REJECTED, or CONTINUED. The internal
+ * logic of the NDP state machine adjusts its own state according to the
+ * response status and its internal state.
  */
 int nan_ndp_setup_resp(struct nan_data *nan, struct nan_peer *peer,
 		       struct nan_ndp_params *params)
@@ -227,7 +227,8 @@ int nan_ndp_setup_resp(struct nan_data *nan, struct nan_peer *peer,
 	}
 
 	if (params->u.resp.status != NAN_NDP_STATUS_ACCEPTED &&
-	    params->u.resp.status != NAN_NDP_STATUS_REJECTED) {
+	    params->u.resp.status != NAN_NDP_STATUS_REJECTED &&
+	    params->u.resp.status != NAN_NDP_STATUS_CONTINUED) {
 		wpa_printf(MSG_DEBUG,
 			   "NAN: NDP: Unexpected response status=%u",
 			params->u.resp.status);
@@ -237,12 +238,14 @@ int nan_ndp_setup_resp(struct nan_data *nan, struct nan_peer *peer,
 	peer->ndp_setup.status = params->u.resp.status;
 	peer->ndp_setup.reason = params->u.resp.reason_code;
 
+	/* The responder NDI is also needed for a Continued response. */
+	if (!is_zero_ether_addr(params->u.resp.resp_ndi))
+		os_memcpy(peer->ndp_setup.ndp->resp_ndi,
+			  params->u.resp.resp_ndi, ETH_ALEN);
+
 	if (peer->ndp_setup.status == NAN_NDP_STATUS_ACCEPTED) {
 		if (peer->ndp_setup.conf_req)
 			peer->ndp_setup.status = NAN_NDP_STATUS_CONTINUED;
-
-		os_memcpy(peer->ndp_setup.ndp->resp_ndi,
-			  params->u.resp.resp_ndi, ETH_ALEN);
 
 		if (!peer->ndp_setup.sec.present && params->sec.csid) {
 			wpa_printf(MSG_DEBUG,

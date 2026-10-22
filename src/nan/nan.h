@@ -298,6 +298,10 @@ struct nan_ndp_params {
 	bool sched_valid;
 	struct nan_schedule sched;
 	const u8 *interface_id;
+
+	/* Force the NDL attribute in the NDP Response to carry Continued
+	 * status. */
+	bool force_ndl_continued;
 	bool nd_tk_rekey;
 };
 

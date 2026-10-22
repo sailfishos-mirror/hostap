@@ -1960,6 +1960,42 @@ int nan_configure_peer_schedule(struct nan_data *nan, struct nan_peer *peer,
 }
 
 
+static int nan_prepare_peer_station(struct nan_data *nan, struct nan_peer *peer)
+{
+	struct nan_dev_capa_entry *cur;
+	struct nan_device_capabilities *capa = NULL;
+	int ret;
+
+	if (peer->configured)
+		return 0;
+
+	dl_list_for_each(cur, &peer->info.dev_capa, struct nan_dev_capa_entry,
+			 list) {
+		capa = &cur->capa;
+		break;
+	}
+	if (!capa) {
+		wpa_printf(MSG_DEBUG,
+			   "NAN: Cannot prepare peer NMI STA - no device capabilities");
+		return -1;
+	}
+
+	ret = nan->cfg->set_peer_schedule(nan->cfg->cb_ctx, peer->nmi_addr,
+					  true, capa->cdw_info,
+					  peer->info.seq_id,
+					  capa->channel_switch_time, NULL,
+					  NULL);
+	if (ret) {
+		wpa_printf(MSG_DEBUG, "NAN: Failed to prepare peer NMI STA");
+		return ret;
+	}
+
+	peer->configured = true;
+	eloop_cancel_timeout(nan_transient_peer_timeout, nan, peer);
+	return 0;
+}
+
+
 int nan_clear_peer_schedule(struct nan_data *nan, struct nan_peer *peer)
 {
 	int ret;
@@ -3036,11 +3072,27 @@ int nan_handle_ndp_setup(struct nan_data *nan, struct nan_ndp_params *params)
 			ret = nan_ndl_setup(nan, peer, params,
 					    peer->ndp_setup.dialog_token);
 			if (!ret) {
-				ret = nan_configure_peer_schedule(nan, peer,
-								  &nan->sched,
-								  false);
-				if (ret)
-					peer->ndl->send_naf_on_error = 1;
+				if (params->force_ndl_continued &&
+				    peer->ndl &&
+				    peer->ndl->status ==
+				    NAN_NDL_STATUS_ACCEPTED)
+					peer->ndl->status =
+						NAN_NDL_STATUS_CONTINUED;
+
+				if (peer->ndl->status ==
+				    NAN_NDL_STATUS_CONTINUED) {
+					ret = nan_prepare_peer_station(nan,
+								       peer);
+					if (ret)
+						peer->ndl->send_naf_on_error =
+							1;
+				} else {
+					ret = nan_configure_peer_schedule(
+						nan, peer, &nan->sched, false);
+					if (ret)
+						peer->ndl->send_naf_on_error =
+							1;
+				}
 			}
 
 			if (ret) {
@@ -3071,7 +3123,7 @@ int nan_handle_ndp_setup(struct nan_data *nan, struct nan_ndp_params *params)
 	case NAN_NDP_ACTION_CONF:
 		ret = nan_ndl_setup(nan, peer, params,
 				    peer->ndp_setup.dialog_token);
-		if (!ret) {
+		if (!ret && peer->ndl->status != NAN_NDL_STATUS_CONTINUED) {
 			ret = nan_configure_peer_schedule(nan, peer,
 							  &nan->sched, false);
 			if (ret)
