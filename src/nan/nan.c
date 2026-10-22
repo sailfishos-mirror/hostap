@@ -3044,10 +3044,23 @@ int nan_handle_ndp_setup(struct nan_data *nan, struct nan_ndp_params *params)
 	 * Otherwise, make sure that PASN CSIDs are not used.
 	 */
 	if (peer->pairing.flags & NAN_PAIRING_FLAG_PAIRED) {
+		static const u8 zero_pmk[PMK_LEN];
+
 		params->sec.csid = peer->pairing.pairing_csid;
 		wpa_printf(MSG_DEBUG,
 			   "NAN: Paired peer, selected CSID=%d from pairing",
 			   params->sec.csid);
+
+		/* Use the ND-PMK derived during pairing when no PMK was
+		 * supplied. */
+		if (os_memcmp(params->sec.pmk, zero_pmk, PMK_LEN) == 0) {
+			if (peer->pairing.nd_pmk_valid)
+				os_memcpy(params->sec.pmk, peer->pairing.nd_pmk,
+					  PMK_LEN);
+			else
+				wpa_printf(MSG_DEBUG,
+					   "NAN: Paired peer, no ND-PMK available");
+		}
 	} else if (NAN_CS_IS_PASN(params->sec.csid)) {
 		wpa_printf(MSG_DEBUG,
 			   "NAN: PASN CSID %d requires peer to be paired",

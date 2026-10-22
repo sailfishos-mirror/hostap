@@ -670,6 +670,9 @@ struct nan_pairing_peer_data {
 	/* TK from the most recent successful pairing PASN exchange */
 	u8 tk[NAN_TK_MAX_LEN];
 	size_t tk_len;
+	/* ND-PMK derived from the most recent successful pairing */
+	u8 nd_pmk[PMK_LEN];
+	bool nd_pmk_valid;
 	/* True when the NM-TK was installed before M2 transmission. */
 	bool nm_tk_installed;
 	bool auto_nik_exchange;

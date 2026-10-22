@@ -410,6 +410,13 @@ int nan_pairing_add_attrs(struct nan_data *nan, struct wpabuf *buf)
 }
 
 
+static void nan_pairing_clear_nd_pmk(struct nan_peer *peer)
+{
+	forced_memzero(peer->pairing.nd_pmk, PMK_LEN);
+	peer->pairing.nd_pmk_valid = false;
+}
+
+
 void nan_pairing_deinit_peer(struct nan_data *nan_data, struct nan_peer *peer,
 			     bool remove_nm_tk)
 {
@@ -437,8 +444,10 @@ void nan_pairing_deinit_peer(struct nan_data *nan_data, struct nan_peer *peer,
 	    nan_data->cfg->install_nm_tk)
 		nan_data->cfg->install_nm_tk(nan_data->cfg->cb_ctx,
 					     peer->nmi_addr, 0, NULL, 0);
-	if (remove_nm_tk)
+	if (remove_nm_tk) {
 		peer->pairing.nm_tk_installed = false;
+		nan_pairing_clear_nd_pmk(peer);
+	}
 
 	if (!peer->pairing.pasn)
 		return;
@@ -1876,10 +1885,18 @@ static int nan_pairing_derive_nd_pmk(struct nan_data *nan_data,
 						pasn->ptk.kdk_len, csid,
 						initiator_nmi, responder_nmi,
 						nd_pmk);
-	if (ret)
+	if (ret) {
 		wpa_printf(MSG_INFO,
 			   "NAN: Pairing: Failed to derive ND PMK");
-	return ret;
+		nan_pairing_clear_nd_pmk(peer);
+		return ret;
+	}
+
+	/* Cache the ND-PMK for NDP setup with the paired peer. */
+	os_memcpy(peer->pairing.nd_pmk, nd_pmk, PMK_LEN);
+	peer->pairing.nd_pmk_valid = true;
+
+	return 0;
 }
 
 
