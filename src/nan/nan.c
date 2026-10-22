@@ -2585,6 +2585,15 @@ static int nan_action_rx_ndp(struct nan_data *nan, struct nan_peer *peer,
 			return -1;
 		}
 
+		/* Propagate an early NDP rejection into the NDL response path.
+		 */
+		if (peer->ndp_setup.status == NAN_NDP_STATUS_REJECTED &&
+		    peer->ndl->status != NAN_NDL_STATUS_REJECTED) {
+			peer->ndl->status = NAN_NDL_STATUS_REJECTED;
+			peer->ndl->reason = peer->ndp_setup.reason;
+			peer->ndl->send_naf_on_error = 1;
+		}
+
 		if (peer->ndl->status == NAN_NDL_STATUS_REJECTED) {
 			nan_ndp_setup_failure(nan, peer,
 					      NAN_REASON_NDL_UNACCEPTABLE,
@@ -2772,6 +2781,21 @@ int nan_action_rx(struct nan_data *nan, const struct ieee80211_mgmt *mgmt,
 	if (ret) {
 		os_free(mgmt_copy);
 		return ret;
+	}
+
+	/*
+	 * Each NDP Request carries a fresh availability proposal, except a
+	 * request without NAN Availability over an established NDL (e.g.,
+	 * ND-TK rekey), which reuses the negotiated schedule.
+	 */
+	if (msg.oui_subtype == NAN_SUBTYPE_DATA_PATH_REQUEST) {
+		struct nan_peer *existing = nan_get_peer(nan, mgmt->sa);
+		bool ndl_established = existing && existing->ndl &&
+			existing->ndl->state == NAN_NDL_STATE_DONE;
+
+		if (existing &&
+		    (!dl_list_empty(&msg.attrs.avail) || !ndl_established))
+			nan_peer_flush_avail(&existing->info);
 	}
 
 	ret = nan_add_peer(nan, mgmt->sa, NULL, 0,

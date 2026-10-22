@@ -424,7 +424,26 @@ static int nan_ndp_attr_handle_req(struct nan_data *nan, struct nan_peer *peer,
 		wpa_printf(MSG_DEBUG,
 			   "NAN: NDP: req: Invalid publish instance ID=%u",
 			publish_inst_id);
-		return -1;
+		/*
+		 * Allocate rejected NDP setup state for an invalid publish
+		 * instance, copy the dialog token of the request, and use the
+		 * reason NDP_REJECTED. Propagate the status to NDL setup. This
+		 * allows the rjection Response NAF to be transmitted through
+		 * the normal state machine path with the dialog token of the
+		 * request.
+		 */
+		ndp_setup->ndp = nan_ndp_alloc(nan, peer, 0,
+					       ndp_attr->initiator_ndi,
+					       ndp_attr->ndp_id,
+					       NAN_QOS_MIN_SLOTS_NO_PREF,
+					       NAN_QOS_MAX_LATENCY_NO_PREF);
+		if (!ndp_setup->ndp)
+			return -1;
+		nan_ndp_set_state(nan, ndp_setup, NAN_NDP_STATE_REQ_RECV);
+		ndp_setup->dialog_token = ndp_attr->dialog_token;
+		ndp_setup->status = NAN_NDP_STATUS_REJECTED;
+		ndp_setup->reason = NAN_REASON_NDP_REJECTED;
+		return 0;
 	}
 
 	/* Note: The QoS setting should be set in the response. */
