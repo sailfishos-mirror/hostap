@@ -3488,6 +3488,14 @@ static int wpas_nan_fill_nd_pmk(struct wpa_supplicant *wpa_s,
 		return -1;
 	}
 
+	/* Paired peers use the ND-PMK selected in nan_handle_ndp_setup(). */
+	if (!pwd && !pmk &&
+	    nan_pairing_is_peer_paired(wpa_s->nan, ndp->ndp_id.peer_nmi)) {
+		wpa_printf(MSG_DEBUG,
+			   "NAN: Paired peer, use ND-PMK from pairing");
+		return 0;
+	}
+
 	/*
 	 * For NDP response (publisher side), check if the requested CSID
 	 * is supported by the service (including open/NAN_CS_NONE).
