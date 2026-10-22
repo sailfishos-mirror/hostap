@@ -1916,6 +1916,56 @@ int nan_get_peer_ndc_freq(const struct nan_peer_schedule *peer_sched,
 
 
 /**
+ * nan_peer_map_covers - Check if a peer is on a channel in all slots of a
+ * bitmap
+ * @map: Map of the peer schedule
+ * @freq: Frequency of the channel in MHz
+ * @tbm: Time bitmap
+ * Returns: 1 if the entries of the channel in the map cover all slots of @tbm,
+ *	0 if they do not, -1 on failure
+ *
+ * The peer can have the channel in several entries of a map, for example in a
+ * committed and in a conditional one, so the slots of all of them are used.
+ */
+static int nan_peer_map_covers(const struct nan_map *map, int freq,
+			       const struct nan_time_bitmap *tbm)
+{
+	struct bitfield *tbm_bf, *chan_bf;
+	bool on_chan = false;
+	int i, ret = -1;
+
+	tbm_bf = nan_tbm_to_bf(tbm);
+	chan_bf = bitfield_alloc(NAN_MAX_TIME_BITMAP_SLOTS);
+	if (!tbm_bf || !chan_bf)
+		goto out;
+
+	for (i = 0; i < map->n_chans; i++) {
+		struct bitfield *entry_bf;
+		int res;
+
+		if (map->chans[i].chan.freq != freq)
+			continue;
+
+		entry_bf = nan_tbm_to_bf(&map->chans[i].tbm);
+		res = bitfield_union_in_place(chan_bf, entry_bf);
+		bitfield_free(entry_bf);
+		if (res)
+			goto out;
+		on_chan = true;
+	}
+
+	ret = on_chan && bitfield_is_subset(chan_bf, tbm_bf) == 1;
+out:
+	if (ret < 0)
+		wpa_printf(MSG_DEBUG,
+			   "NAN: Failed to convert peer channel bitmap");
+	bitfield_free(chan_bf);
+	bitfield_free(tbm_bf);
+	return ret;
+}
+
+
+/**
  * nan_peer_sched_conflicts_with_ndc - Check if a peer cannot host an NDC
  * @peer_sched: Pointer to peer schedule struct
  * @freq: Frequency of the NDC in MHz
@@ -1932,44 +1982,22 @@ bool
 nan_peer_sched_conflicts_with_ndc(const struct nan_peer_schedule *peer_sched,
 				  int freq, const struct nan_time_bitmap *ndc)
 {
-	struct bitfield *ndc_bf;
-	bool known = false, covered = false;
+	bool known = false;
 	u8 map_idx;
 
-	ndc_bf = nan_tbm_to_bf(ndc);
-	if (!ndc_bf)
-		return false;
-
-	for (map_idx = 0; !covered && map_idx < peer_sched->n_maps; map_idx++) {
+	for (map_idx = 0; map_idx < peer_sched->n_maps; map_idx++) {
 		const struct nan_map *map = &peer_sched->maps[map_idx];
-		int i;
 
-		for (i = 0; i < map->n_chans; i++) {
-			struct bitfield *chan_bf;
+		if (!map->n_chans)
+			continue;
+		known = true;
 
-			known = true;
-			if (map->chans[i].chan.freq != freq)
-				continue;
-
-			chan_bf = nan_tbm_to_bf(&map->chans[i].tbm);
-			if (!chan_bf) {
-				/* Don't report a conflict that wasn't checked.
-				 */
-				wpa_printf(MSG_DEBUG,
-					   "NAN: Failed to convert peer channel bitmap");
-				bitfield_free(ndc_bf);
-				return false;
-			}
-
-			covered = bitfield_is_subset(chan_bf, ndc_bf) == 1;
-			bitfield_free(chan_bf);
-			if (covered)
-				break;
-		}
+		/* Don't report a conflict that wasn't checked. */
+		if (nan_peer_map_covers(map, freq, ndc) != 0)
+			return false;
 	}
 
-	bitfield_free(ndc_bf);
-	return known && !covered;
+	return known;
 }
 
 

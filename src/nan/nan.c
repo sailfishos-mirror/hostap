@@ -3606,7 +3606,7 @@ nan_peer_get_committed_avail_add(struct nan_data *nan,
 	struct nan_map_chan *chan;
 	struct nan_sched_chan schan;
 	bool committed;
-	u8 i;
+	u8 i, j;
 	const struct nan_band_chan *band_chan;
 
 	if (avail->type != NAN_AVAIL_ENTRY_CTRL_TYPE_COMMITTED &&
@@ -3657,29 +3657,38 @@ nan_peer_get_committed_avail_add(struct nan_data *nan,
 
 	map->map_id = avail->map_id;
 
-	/* Find channel entry if already exists */
+	/*
+	 * A channel can be in several entries of a map. Combine the slots of
+	 * the entries that have the same type, RX NSS and time bitmap
+	 * parameters, and keep the other ones as separate entries.
+	 */
 	for (i = 0; i < map->n_chans; i++) {
-		if (map->chans[i].committed != committed)
-			return;
+		chan = &map->chans[i];
 
-		if (map->chans[i].chan.freq == schan.freq &&
-		    map->chans[i].chan.bandwidth == schan.bandwidth &&
-		    map->chans[i].chan.center_freq1 == schan.center_freq1 &&
-		    map->chans[i].chan.center_freq2 == schan.center_freq2)
-			break;
-	}
-
-	chan = &map->chans[i];
-	if (i == map->n_chans) {
-		if (map->n_chans == NAN_MAX_CHAN_ENTRIES) {
-			wpa_printf(MSG_DEBUG,
-				   "NAN: Too many channel entries in schedule map_id=%u",
-				   map->map_id);
+		if (chan->committed == committed &&
+		    chan->rx_nss == avail->rx_nss &&
+		    chan->chan.freq == schan.freq &&
+		    chan->chan.bandwidth == schan.bandwidth &&
+		    chan->chan.center_freq1 == schan.center_freq1 &&
+		    chan->chan.center_freq2 == schan.center_freq2 &&
+		    chan->tbm.duration == avail->tbm.duration &&
+		    chan->tbm.period == avail->tbm.period &&
+		    chan->tbm.offset == avail->tbm.offset &&
+		    chan->tbm.len == avail->tbm.len) {
+			for (j = 0; j < chan->tbm.len; j++)
+				chan->tbm.bitmap[j] |= avail->tbm.bitmap[j];
 			return;
 		}
-		map->n_chans++;
 	}
 
+	if (map->n_chans == NAN_MAX_CHAN_ENTRIES) {
+		wpa_printf(MSG_DEBUG,
+			   "NAN: Too many channel entries in schedule map_id=%u",
+			   map->map_id);
+		return;
+	}
+
+	chan = &map->chans[map->n_chans++];
 	chan->committed = committed;
 	chan->rx_nss = avail->rx_nss;
 	chan->chan = schan;
