@@ -147,6 +147,8 @@ int nan_ndp_setup_req(struct nan_data *nan, struct nan_peer *peer,
 		  NAN_SERVICE_ID_LEN);
 
 	peer->ndp_setup.force_legacy_ndp = params->force_legacy_ndp;
+	peer->ndp_setup.ndpe_requested =
+		!params->force_legacy_ndp && nan_is_ndpe_supported(nan, peer);
 	peer->ndp_setup.dialog_token = nan_get_next_dialog_token(nan);
 	peer->ndp_setup.publish_inst_id = params->u.req.publish_inst_id;
 	os_memcpy(peer->ndp_setup.service_id, params->u.req.service_id,
@@ -910,6 +912,27 @@ int nan_ndp_handle_ndp_attr(struct nan_data *nan, struct nan_peer *peer,
 	wpa_printf(MSG_DEBUG,
 		   "NAN: NDP: Handle NDP attribute. ndpe_supported=%u",
 		   ndpe_supported);
+
+	/*
+	 * The response format must match the request: NDPE only for an NDPE
+	 * request and NDP only for a legacy request. The response may arrive
+	 * before the request TX status is processed.
+	 */
+	if (msg->oui_subtype == NAN_SUBTYPE_DATA_PATH_RESPONSE &&
+	    (peer->ndp_setup.state == NAN_NDP_STATE_REQ_SENT ||
+	     peer->ndp_setup.state == NAN_NDP_STATE_START)) {
+		bool received_ndpe = msg->attrs.ndpe && msg->attrs.ndpe_len;
+		bool received_ndp = msg->attrs.ndp && msg->attrs.ndp_len;
+
+		if ((peer->ndp_setup.ndpe_requested &&
+		     (!received_ndpe || received_ndp)) ||
+		    (!peer->ndp_setup.ndpe_requested &&
+		     (!received_ndp || received_ndpe))) {
+			wpa_printf(MSG_DEBUG,
+				   "NAN: NDP: Request/response attribute format mismatch");
+			return -1;
+		}
+	}
 
 	/*
 	 * The NDP attribute and the NDPE attribute are very similar in
