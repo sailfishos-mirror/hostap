@@ -137,6 +137,8 @@ struct nan_de {
 	u8 nmi[ETH_ALEN];
 	u8 cluster_id[ETH_ALEN];
 	bool cluster_id_set;
+	u8 usd_cluster_id[ETH_ALEN];
+	bool usd_cluster_id_set;
 	bool offload;
 	bool ap;
 	unsigned int max_listen;
@@ -291,6 +293,31 @@ static void nan_de_service_deinit(struct nan_de *de, struct nan_de_service *srv,
 	if (srv->type == NAN_DE_SUBSCRIBE && de->cb.subscribe_terminated)
 		de->cb.subscribe_terminated(de->cb.ctx, srv->id, reason);
 	nan_de_service_free(srv);
+}
+
+
+static bool nan_de_get_usd_cluster_id(struct nan_de *de)
+{
+	/* Pick a NAN Cluster ID only if the device does not have one */
+	if (de->cluster_id_set) {
+		os_memcpy(de->usd_cluster_id, de->cluster_id, ETH_ALEN);
+		return true;
+	}
+
+	if (de->usd_cluster_id_set)
+		return true;
+
+	de->usd_cluster_id[0] = 0x50;
+	de->usd_cluster_id[1] = 0x6f;
+	de->usd_cluster_id[2] = 0x9a;
+	de->usd_cluster_id[3] = 0x01;
+	if (os_get_random(&de->usd_cluster_id[4], 2) < 0) {
+		wpa_printf(MSG_DEBUG, "NAN: Failed to generate USD cluster ID");
+		return false;
+	}
+
+	de->usd_cluster_id_set = true;
+	return true;
 }
 
 
@@ -1395,7 +1422,18 @@ static void nan_de_tx_multicast(struct nan_de *de, struct nan_de_service *srv,
 		bssid = wildcard_bssid;
 	} else {
 		network_id = nan_network_id;
-		bssid = nan_network_id;
+		if (srv->type == NAN_DE_SUBSCRIBE && !srv->sync) {
+			if (!nan_de_get_usd_cluster_id(de)) {
+				wpa_printf(MSG_DEBUG,
+					   "NAN: USD cluster ID is not available - skip subscribe TX");
+				return;
+			}
+			bssid = de->usd_cluster_id;
+			os_memcpy(srv->a3, bssid, ETH_ALEN);
+			srv->a3_set = true;
+		} else {
+			bssid = nan_network_id;
+		}
 	}
 
 	if (srv->sync) {
