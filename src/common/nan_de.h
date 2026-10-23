@@ -116,6 +116,7 @@ struct nan_callbacks {
 	bool (*is_peer_paired)(void *ctx, const u8 *addr);
 	void (*transmit_req_status)(void *ctx, u32 cookie, bool ack);
 	void (*update_awake_dw_interval)(void *ctx, u8 awake_dw_int);
+	void (*cancel_tx)(void *ctx, int handle);
 };
 
 extern const u8 nan_network_id[ETH_ALEN];

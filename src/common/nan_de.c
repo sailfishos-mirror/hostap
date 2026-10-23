@@ -532,6 +532,8 @@ static void nan_de_pause_state(struct nan_de *de, struct nan_de_service *srv,
 	 * rather than waiting for the asynchronous cancel event.
 	 */
 	de->tx_wait_end_freq = 0;
+	if (de->cb.cancel_tx)
+		de->cb.cancel_tx(de->cb.ctx, srv->id);
 
 	/* Run the timer only on the initial pauseState entry. If the service
 	 * is already paused, the listen ROC may already be active, and

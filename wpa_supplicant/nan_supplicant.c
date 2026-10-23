@@ -5462,6 +5462,27 @@ static void wpas_nan_usd_tx_work_done(struct wpa_supplicant *wpa_s)
 }
 
 
+/*
+ * Cancel the started USD TX radio work of a service. Queued work is kept, as it
+ * includes the solicited Publish that is queued just before pauseState starts.
+ */
+static void wpas_nan_de_cancel_tx(void *ctx, int handle)
+{
+	struct wpa_supplicant *wpa_s = ctx;
+	struct wpas_nan_usd_tx_work *twork;
+
+	if (!wpa_s->nan_usd_tx_work)
+		return;
+
+	twork = wpa_s->nan_usd_tx_work->ctx;
+	if (twork->handle != handle)
+		return;
+
+	offchannel_send_action_done(wpa_s);
+	wpas_nan_usd_tx_work_done(wpa_s);
+}
+
+
 static int wpas_nan_de_tx_send(struct wpa_supplicant *wpa_s, unsigned int freq,
 			       unsigned int wait_time, const u8 *dst,
 			       const u8 *src, const u8 *bssid,
@@ -5918,6 +5939,7 @@ int wpas_nan_de_init(struct wpa_supplicant *wpa_s)
 	cb.offload_cancel_subscribe = wpas_nan_usd_offload_cancel_subscribe;
 	cb.receive = wpas_nan_de_receive;
 	cb.transmit_req_status = wpas_nan_de_transmit_req_status;
+	cb.cancel_tx = wpas_nan_de_cancel_tx;
 #ifdef CONFIG_P2P
 	cb.process_p2p_usd_elems = wpas_nan_process_p2p_usd_elems;
 #endif /* CONFIG_P2P */
