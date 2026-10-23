@@ -238,6 +238,7 @@ int nan_ndp_setup_resp(struct nan_data *nan, struct nan_peer *peer,
 
 	peer->ndp_setup.status = params->u.resp.status;
 	peer->ndp_setup.reason = params->u.resp.reason_code;
+	peer->ndp_setup.force_legacy_ndp = params->force_legacy_ndp;
 
 	/* The responder NDI is also needed for a Continued response. */
 	if (!is_zero_ether_addr(params->u.resp.resp_ndi))

@@ -3979,6 +3979,7 @@ int wpas_nan_ndp_response(struct wpa_supplicant *wpa_s, char *cmd)
 	char *pos;
 	const char *pwd = NULL, *pmk = NULL, *pwd_hex = NULL;
 	char *pwd_decoded = NULL;
+	bool force_legacy_ndp = false;
 	int handle = -1;
 	int ret = -1;
 	u8 *interface_id = NULL;
@@ -4094,6 +4095,10 @@ int wpas_nan_ndp_response(struct wpa_supplicant *wpa_s, char *cmd)
 			pwd_hex = pos;
 		} else if (os_strcmp(token, "pmk") == 0) {
 			pmk = pos;
+#ifdef CONFIG_TESTING_OPTIONS
+		} else if (os_strcmp(token, "force_legacy_ndp") == 0) {
+			force_legacy_ndp = !!atoi(pos);
+#endif /* CONFIG_TESTING_OPTIONS */
 		} else if (os_strcmp(token, "interface_id") == 0) {
 			os_free(interface_id);
 			interface_id =
@@ -4199,6 +4204,7 @@ int wpas_nan_ndp_response(struct wpa_supplicant *wpa_s, char *cmd)
 		goto fail;
 	}
 
+	ndp.force_legacy_ndp = force_legacy_ndp;
 	ret = nan_handle_ndp_setup(wpa_s->nan, &ndp);
 	if (ret < 0)
 		wpa_printf(MSG_INFO, "NAN: Failed to handle NDP response");
