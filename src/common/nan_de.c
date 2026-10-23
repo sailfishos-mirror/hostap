@@ -1325,6 +1325,15 @@ static void nan_de_tx_sdf(struct nan_de *de, struct nan_de_service *srv,
 
 	/* Use per-service source address if configured, otherwise use NMI */
 	forced_addr = srv->forced_addr_set ? srv->forced_addr : de->nmi;
+
+	/* FSD completion can race with a queued solicited Publish response. */
+	if (srv->type == NAN_DE_PUBLISH &&
+	    type != NAN_SRV_CTRL_FOLLOW_UP &&
+	    !srv->publish.unsolicited && !srv->publish.solicited) {
+		wpabuf_free(buf);
+		return;
+	}
+
 	allow_retransmit = type != NAN_SRV_CTRL_FOLLOW_UP &&
 		nan_de_usd_retransmit_allowed(de, srv) &&
 		is_multicast_ether_addr(dst);
@@ -2825,6 +2834,19 @@ static bool nan_de_rx_follow_up(struct nan_de *de, struct nan_de_service *srv,
 
 	if (srv->type == NAN_DE_PUBLISH && !ssi && !srv->sync)
 		nan_de_pause_state(de, srv, peer_addr, instance_id, freq);
+
+	if (srv->type == NAN_DE_PUBLISH && ssi && srv->publish.fsd &&
+	    !srv->sync) {
+		nan_de_pause_state(de, srv, peer_addr, instance_id, freq);
+		/*
+		 * A bootstrapping Follow-up does not complete FSD; keep
+		 * publishing so that the publisher stays reachable for pairing.
+		 */
+		if (!nan_de_get_attr(buf, len, NAN_ATTR_NPBA, 0)) {
+			srv->publish.unsolicited = false;
+			srv->publish.solicited = false;
+		}
+	}
 
 	os_memcpy(srv->a3, a3, ETH_ALEN);
 	srv->a3_set = true;
