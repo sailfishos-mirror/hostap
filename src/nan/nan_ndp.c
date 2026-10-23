@@ -1054,6 +1054,13 @@ int nan_ndp_add_ndp_attr(struct nan_data *nan, struct nan_peer *peer,
 	if (ndp_ctrl & NAN_NDP_CTRL_RESPONDER_NDI_PRESENT)
 		wpabuf_put_data(buf, ndp_setup->ndp->resp_ndi, ETH_ALEN);
 
+	if (ndpe_supported && ndp_setup->local_interface_id_valid) {
+		wpabuf_put_u8(buf, NAN_NDPE_TLV_IPV6_LINK_LOCAL);
+		wpabuf_put_le16(buf, NAN_NDPE_TLV_IPV6_LINK_LOCAL_LEN);
+		wpabuf_put_data(buf, ndp_setup->local_interface_id,
+				NAN_NDPE_TLV_IPV6_LINK_LOCAL_LEN);
+	}
+
 	if (add_srv_info) {
 		if (!ndpe_supported) {
 			wpabuf_put_data(buf, ndp_setup->ssi,
@@ -1071,13 +1078,6 @@ int nan_ndp_add_ndp_attr(struct nan_data *nan, struct nan_peer *peer,
 			wpabuf_put_data(buf, ndp_setup->ssi,
 					ndp_setup->ssi_len);
 		}
-	}
-
-	if (ndpe_supported && ndp_setup->local_interface_id_valid) {
-		wpabuf_put_u8(buf, NAN_NDPE_TLV_IPV6_LINK_LOCAL);
-		wpabuf_put_le16(buf, NAN_NDPE_TLV_IPV6_LINK_LOCAL_LEN);
-		wpabuf_put_data(buf, ndp_setup->local_interface_id,
-				NAN_NDPE_TLV_IPV6_LINK_LOCAL_LEN);
 	}
 
 	WPA_PUT_LE16(len_ptr, (u8 *) wpabuf_put(buf, 0) - len_ptr - 2);
