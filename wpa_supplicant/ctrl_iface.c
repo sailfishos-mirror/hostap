@@ -13266,6 +13266,11 @@ static int wpas_ctrl_nan_publish(struct wpa_supplicant *wpa_s, char *cmd,
 			continue;
 		}
 
+		if (os_strcmp(token, "fsd_gas=1") == 0) {
+			params.fsd_gas = true;
+			continue;
+		}
+
 		if (os_strcmp(token, "pr=1") == 0) {
 			params.proximity_ranging = true;
 			continue;

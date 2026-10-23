@@ -2423,7 +2423,18 @@ int wpas_nan_set(struct wpa_supplicant *wpa_s, char *cmd)
 
 	NAN_PARSE_INT(scan_period, 0, 0xffff);
 	NAN_PARSE_INT(scan_dwell_time, 10, 150);
-	NAN_PARSE_INT(discovery_beacon_interval, 50, 200);
+	if (os_strcmp("discovery_beacon_interval", cmd) == 0) {
+		int val = atoi(param);
+
+		/* 0 selects the default interval */
+		if (val != 0 && (val < 50 || val > 200)) {
+			wpa_printf(MSG_INFO,
+				   "NAN: Invalid value for discovery_beacon_interval");
+			return -1;
+		}
+		config->discovery_beacon_interval = val;
+		return 0;
+	}
 	NAN_PARSE_INT(instant_comm, 0, 1);
 
 	NAN_PARSE_BAND(low_band_cfg);
