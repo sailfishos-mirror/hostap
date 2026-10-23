@@ -9875,6 +9875,7 @@ int ieee802_11_mgmt(struct hostapd_data *hapd, const u8 *buf, size_t len,
 	if (!is_broadcast_ether_addr(mgmt->bssid) &&
 #ifdef CONFIG_NAN_USD
 	    !nan_de_is_nan_network_id(mgmt->bssid) &&
+	    !nan_de_is_nan_cluster_id(mgmt->bssid) &&
 	    !nan_de_is_p2p_network_id(mgmt->bssid) &&
 #endif /* CONFIG_NAN_USD */
 #ifdef CONFIG_P2P

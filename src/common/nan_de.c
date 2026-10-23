@@ -213,6 +213,14 @@ bool nan_de_is_nan_network_id(const u8 *addr)
 }
 
 
+bool nan_de_is_nan_cluster_id(const u8 *addr)
+{
+	static const u8 prefix[] = { 0x50, 0x6f, 0x9a, 0x01 };
+
+	return addr && os_memcmp(addr, prefix, sizeof(prefix)) == 0;
+}
+
+
 bool nan_de_is_p2p_network_id(const u8 *addr)
 {
 	return ether_addr_equal(addr, p2p_network_id);

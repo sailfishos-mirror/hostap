@@ -1973,6 +1973,28 @@ static void hostapd_rx_from_unknown_sta(struct hostapd_data *hapd,
 }
 
 
+#ifdef CONFIG_NAN_USD
+static bool is_nan_sdf(const u8 *frame, size_t len)
+{
+	const struct ieee80211_mgmt *mgmt;
+	u16 fc;
+
+	mgmt = (const struct ieee80211_mgmt *) frame;
+	fc = le_to_host16(mgmt->frame_control);
+	return WLAN_FC_GET_TYPE(fc) == WLAN_FC_TYPE_MGMT &&
+		WLAN_FC_GET_STYPE(fc) == WLAN_FC_STYPE_ACTION &&
+		len >= IEEE80211_HDRLEN + 6 &&
+		mgmt->u.action.category == WLAN_ACTION_PUBLIC &&
+		mgmt->u.action.u.vs_public_action.action ==
+		WLAN_PA_VENDOR_SPECIFIC &&
+		WPA_GET_BE24(mgmt->u.action.u.vs_public_action.oui) ==
+		OUI_WFA &&
+		mgmt->u.action.u.vs_public_action.variable[0] ==
+		NAN_SDF_OUI_TYPE;
+}
+#endif /* CONFIG_NAN_USD */
+
+
 static int hostapd_mgmt_rx(struct hostapd_data *hapd, struct rx_mgmt *rx_mgmt)
 {
 	struct hostapd_iface *iface;
@@ -2011,14 +2033,30 @@ static int hostapd_mgmt_rx(struct hostapd_data *hapd, struct rx_mgmt *rx_mgmt)
 	if (!hapd) {
 		u16 fc = le_to_host16(hdr->frame_control);
 
+#ifdef CONFIG_NAN_USD
+		/* Unicast NAN SDFs may use a cluster ID instead of the BSSID.
+		 */
+		if (is_nan_sdf(rx_mgmt->frame, rx_mgmt->frame_len)) {
+			unsigned int i;
+
+			for (i = 0; i < iface->num_bss; i++) {
+				if (ether_addr_equal(hdr->addr1,
+						     iface->bss[i]->own_addr)) {
+					hapd = iface->bss[i];
+					break;
+				}
+			}
+		}
+#endif /* CONFIG_NAN_USD */
+
 		/*
 		 * Drop frames to unknown BSSIDs except for Beacon frames which
 		 * could be used to update neighbor information.
 		 */
-		if (WLAN_FC_GET_TYPE(fc) == WLAN_FC_TYPE_MGMT &&
+		if (!hapd && WLAN_FC_GET_TYPE(fc) == WLAN_FC_TYPE_MGMT &&
 		    WLAN_FC_GET_STYPE(fc) == WLAN_FC_STYPE_BEACON)
 			hapd = iface->bss[0];
-		else
+		else if (!hapd)
 			return 0;
 	}
 

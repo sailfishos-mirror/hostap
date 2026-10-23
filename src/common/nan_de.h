@@ -122,6 +122,7 @@ extern const u8 nan_network_id[ETH_ALEN];
 extern const u8 p2p_network_id[ETH_ALEN];
 
 bool nan_de_is_nan_network_id(const u8 *addr);
+bool nan_de_is_nan_cluster_id(const u8 *addr);
 bool nan_de_is_p2p_network_id(const u8 *addr);
 const u8 * nan_de_get_attr(const u8 *buf, size_t len, enum nan_attr_id id,
 			   unsigned int skip);
