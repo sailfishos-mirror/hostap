@@ -1480,6 +1480,20 @@ void ieee802_1x_new_station(struct hostapd_data *hapd, struct sta_info *sta)
 	}
 #endif /* CONFIG_FILS */
 
+	/*
+	 * With WPA, the port becomes valid only after the 4-way handshake of
+	 * this association. On reassociation, portValid and keyDone may still
+	 * be set from the previous association. A stale portValid would
+	 * authorize the port as soon as EAP or PMKSA caching succeeds, before
+	 * the new TK is configured; with portValid cleared, a stale keyDone
+	 * would make AUTH_PAE fail the PMKSA caching case. Start from the same
+	 * state as a new EAPOL state machine.
+	 */
+	if (hapd->conf->wpa) {
+		sta->eapol_sm->portValid = false;
+		sta->eapol_sm->keyDone = false;
+	}
+
 	pmksa = wpa_auth_sta_get_pmksa(sta->wpa_sm);
 	if (pmksa) {
 		hostapd_logger(hapd, sta->addr, HOSTAPD_MODULE_IEEE8021X,
