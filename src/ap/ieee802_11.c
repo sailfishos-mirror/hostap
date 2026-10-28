@@ -10490,7 +10490,7 @@ static void handle_assoc_cb(struct hostapd_data *hapd,
 	u16 status;
 	struct sta_info *sta;
 	int new_assoc = 1;
-	bool epp_sta = false;
+	bool epp_sta = false, fils_auth;
 
 	sta = ap_get_sta(hapd, mgmt->da);
 	if (!sta) {
@@ -10689,7 +10689,19 @@ skip_update:
 			goto handle_ml;
 	}
 
-	hostapd_set_sta_flags(hapd, sta);
+	fils_auth = sta->auth_alg == WLAN_AUTH_FILS_SK ||
+		sta->auth_alg == WLAN_AUTH_FILS_SK_PFS ||
+		sta->auth_alg == WLAN_AUTH_FILS_PK;
+
+	/*
+	 * With FT and FILS and many Linux drivers, the TK can only be
+	 * configured after the STA entry in the driver got associated. Delay
+	 * marking the STA authorized in the driver until the TK has been
+	 * configured below to avoid transmitting unprotected Data frames to it
+	 * in between.
+	 */
+	if (sta->auth_alg != WLAN_AUTH_FT && !fils_auth)
+		hostapd_set_sta_flags(hapd, sta);
 
 	if (!(sta->flags & WLAN_STA_WDS) && sta->pending_wds_enable) {
 		wpa_printf(MSG_DEBUG, "Enable 4-address WDS mode for STA "
@@ -10733,22 +10745,30 @@ skip_update:
 			hostapd_set_wds_encryption(hapd, sta, ifname_wds);
 	}
 
-	if (sta->auth_alg == WLAN_AUTH_FT)
+	if (sta->auth_alg == WLAN_AUTH_FT) {
 		wpa_auth_sm_event(sta->wpa_sm, WPA_ASSOC_FT);
-	else
+		if (!wpa_auth_sta_ft_tk_already_set(sta->wpa_sm)) {
+			wpa_printf(MSG_DEBUG, "FT: TK configuration failed");
+			ap_sta_disconnect(hapd, sta, sta->addr,
+					  WLAN_REASON_UNSPECIFIED);
+			return;
+		}
+		hostapd_set_sta_flags(hapd, sta);
+	} else {
 		wpa_auth_sm_event(sta->wpa_sm, WPA_ASSOC);
+	}
 	hapd->new_assoc_sta_cb(hapd, sta, !new_assoc);
 	ieee802_1x_notify_port_enabled(sta->eapol_sm, 1);
 
 #ifdef CONFIG_FILS
-	if ((sta->auth_alg == WLAN_AUTH_FILS_SK ||
-	     sta->auth_alg == WLAN_AUTH_FILS_SK_PFS ||
-	     sta->auth_alg == WLAN_AUTH_FILS_PK) &&
-	    fils_set_tk(sta->wpa_sm) < 0) {
-		wpa_printf(MSG_DEBUG, "FILS: TK configuration failed");
-		ap_sta_disconnect(hapd, sta, sta->addr,
-				  WLAN_REASON_UNSPECIFIED);
-		return;
+	if (fils_auth) {
+		if (fils_set_tk(sta->wpa_sm) < 0) {
+			wpa_printf(MSG_DEBUG, "FILS: TK configuration failed");
+			ap_sta_disconnect(hapd, sta, sta->addr,
+					  WLAN_REASON_UNSPECIFIED);
+			return;
+		}
+		hostapd_set_sta_flags(hapd, sta);
 	}
 #endif /* CONFIG_FILS */
 
