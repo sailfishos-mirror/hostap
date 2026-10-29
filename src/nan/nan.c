@@ -4050,16 +4050,20 @@ int nan_set_bootstrap_configuration(struct nan_data *nan,
 
 
 /**
- * nan_is_ndpe_supported - Check if NDPE attribute is supported with peer
+ * nan_is_ndpe_supported - Check local and peer NDPE attribute support
  * @nan: NAN module context from nan_init()
  * @peer: NAN peer
- * Returns: true if the peer supports NDPE attribute; false otherwise.
+ * Returns: true if NDPE attribute is supported by both the local device
+ * and the peer; false otherwise.
  */
 bool nan_is_ndpe_supported(struct nan_data *nan, const struct nan_peer *peer)
 {
 	struct nan_dev_capa_entry *cur;
 
 	if (!nan || !peer)
+		return false;
+
+	if (!(nan->cfg->dev_capa.capa & NAN_DEV_CAPA_NDPE_ATTR_SUPP))
 		return false;
 
 	dl_list_for_each(cur, &peer->info.dev_capa,
