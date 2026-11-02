@@ -675,6 +675,11 @@ CONFIG_DPP2=y
 # Disable support for WMM admission control
 #CONFIG_NO_WMM_AC=y
 
+# Disable support for the 6 GHz band
+# This should be used only on systems where the drivers never report support for
+# 6 GHz channels.
+#CONFIG_NO_6GHZ=y
+
 # Wi-Fi Aware unsynchronized service discovery (NAN USD)
 #CONFIG_NAN_USD=y
 
