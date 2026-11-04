@@ -890,10 +890,11 @@ void wpa_supplicant_ctrl_iface_deinit(struct wpa_supplicant *wpa_s,
 			dir = buf;
 
 		if (rmdir(dir) < 0) {
-			if (errno == ENOTEMPTY) {
-				wpa_printf(MSG_DEBUG, "Control interface "
-					   "directory not empty - leaving it "
-					   "behind");
+			if (errno == ENOTEMPTY || errno == EACCES ||
+			    errno == EPERM) {
+				wpa_printf(MSG_DEBUG,
+					   "Control interface directory %s not removed (%s) - leaving it behind",
+					   dir, strerror(errno));
 			} else {
 				wpa_printf(MSG_ERROR,
 					   "rmdir[ctrl_interface=%s]: %s",

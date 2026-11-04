@@ -5384,9 +5384,11 @@ void hostapd_mld_ctrl_iface_deinit(struct hostapd_mld *mld)
 
 		if (mld->ctrl_interface &&
 		    rmdir(mld->ctrl_interface) < 0) {
-			if (errno == ENOTEMPTY) {
+			if (errno == ENOTEMPTY || errno == EACCES ||
+			    errno == EPERM) {
 				wpa_printf(MSG_DEBUG,
-					   "MLD control interface directory not empty - leaving it behind");
+					   "MLD control interface directory %s not removed (%s) - leaving it behind",
+					   mld->ctrl_interface, strerror(errno));
 			} else {
 				wpa_printf(MSG_ERROR,
 					   "rmdir[ctrl_interface=%s]: %s",
@@ -5732,10 +5734,12 @@ void hostapd_ctrl_iface_deinit(struct hostapd_data *hapd)
 
 		if (hapd->conf->ctrl_interface &&
 		    rmdir(hapd->conf->ctrl_interface) < 0) {
-			if (errno == ENOTEMPTY) {
-				wpa_printf(MSG_DEBUG, "Control interface "
-					   "directory not empty - leaving it "
-					   "behind");
+			if (errno == ENOTEMPTY || errno == EACCES ||
+			    errno == EPERM) {
+				wpa_printf(MSG_DEBUG,
+					   "Control interface directory %s not removed (%s) - leaving it behind",
+					   hapd->conf->ctrl_interface,
+					   strerror(errno));
 			} else {
 				wpa_printf(MSG_ERROR,
 					   "rmdir[ctrl_interface=%s]: %s",
@@ -6523,10 +6527,12 @@ void hostapd_global_ctrl_iface_deinit(struct hapd_interfaces *interfaces)
 
 		if (interfaces->global_iface_path &&
 		    rmdir(interfaces->global_iface_path) < 0) {
-			if (errno == ENOTEMPTY) {
-				wpa_printf(MSG_DEBUG, "Control interface "
-					   "directory not empty - leaving it "
-					   "behind");
+			if (errno == ENOTEMPTY || errno == EACCES ||
+			    errno == EPERM) {
+				wpa_printf(MSG_DEBUG,
+					   "Control interface directory %s not removed (%s) - leaving it behind",
+					   interfaces->global_iface_path,
+					   strerror(errno));
 			} else {
 				wpa_printf(MSG_ERROR,
 					   "rmdir[ctrl_interface=%s]: %s",
