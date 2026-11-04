@@ -88,6 +88,29 @@ static u8 ieee802_11_erp_info(struct hostapd_data *hapd)
 }
 
 
+/* SSID element; hide_ssid applies ignore_broadcast_ssid as in Beacon frames */
+static u8 * hostapd_eid_ssid(struct hostapd_data *hapd, u8 *pos,
+			     bool hide_ssid)
+{
+	*pos++ = WLAN_EID_SSID;
+	if (hide_ssid && hapd->conf->ignore_broadcast_ssid == 2) {
+		/* clear the data, but keep the correct length of the SSID */
+		*pos++ = hapd->conf->ssid.ssid_len;
+		os_memset(pos, 0, hapd->conf->ssid.ssid_len);
+		pos += hapd->conf->ssid.ssid_len;
+	} else if (hide_ssid && hapd->conf->ignore_broadcast_ssid) {
+		*pos++ = 0; /* empty SSID */
+	} else {
+		*pos++ = hapd->conf->ssid.ssid_len;
+		os_memcpy(pos, hapd->conf->ssid.ssid,
+			  hapd->conf->ssid.ssid_len);
+		pos += hapd->conf->ssid.ssid_len;
+	}
+
+	return pos;
+}
+
+
 static u8 * hostapd_eid_ds_params(struct hostapd_data *hapd, u8 *eid)
 {
 	enum hostapd_hw_mode hw_mode = hapd->iconf->hw_mode;
@@ -738,6 +761,8 @@ static size_t he_elem_len(struct hostapd_data *hapd)
 struct probe_resp_params {
 	const struct ieee80211_mgmt *req;
 	bool is_p2p;
+	/* Unsolicited broadcast Probe Response template */
+	bool unsol_bcast;
 
 	/* Generated IEs will be included inside an ML element */
 	struct hostapd_data *mld_ap;
@@ -874,11 +899,9 @@ static u8 * hostapd_probe_resp_fill_elems(struct hostapd_data *hapd,
 	hapd = hostapd_mbssid_get_tx_bss(hapd);
 	epos = pos + len;
 
-	*pos++ = WLAN_EID_SSID;
-	*pos++ = hapd->conf->ssid.ssid_len;
-	os_memcpy(pos, hapd->conf->ssid.ssid,
-		  hapd->conf->ssid.ssid_len);
-	pos += hapd->conf->ssid.ssid_len;
+	/* An unsolicited broadcast Probe Response frame is sent to all, like
+	 * a Beacon frame, so it must not show the SSID a Beacon frame hides. */
+	pos = hostapd_eid_ssid(hapd, pos, params->unsol_bcast);
 
 	/* Supported rates */
 	pos = hostapd_eid_supp_rates(hapd, pos);
@@ -1922,6 +1945,7 @@ u8 * hostapd_unsol_bcast_probe_resp(struct hostapd_data *hapd,
 	os_memset(&probe_params, 0, sizeof(probe_params));
 	probe_params.req = NULL;
 	probe_params.is_p2p = false;
+	probe_params.unsol_bcast = true;
 	probe_params.known_bss = NULL;
 	probe_params.known_bss_len = 0;
 	probe_params.mld_ap = NULL;
@@ -2394,20 +2418,7 @@ int ieee802_11_build_ap_params(struct hostapd_data *hapd,
 	pos = &head->u.beacon.variable[0];
 
 	/* SSID */
-	*pos++ = WLAN_EID_SSID;
-	if (hapd->conf->ignore_broadcast_ssid == 2) {
-		/* clear the data, but keep the correct length of the SSID */
-		*pos++ = hapd->conf->ssid.ssid_len;
-		os_memset(pos, 0, hapd->conf->ssid.ssid_len);
-		pos += hapd->conf->ssid.ssid_len;
-	} else if (hapd->conf->ignore_broadcast_ssid) {
-		*pos++ = 0; /* empty SSID */
-	} else {
-		*pos++ = hapd->conf->ssid.ssid_len;
-		os_memcpy(pos, hapd->conf->ssid.ssid,
-			  hapd->conf->ssid.ssid_len);
-		pos += hapd->conf->ssid.ssid_len;
-	}
+	pos = hostapd_eid_ssid(hapd, pos, true);
 
 	/* Supported rates */
 	pos = hostapd_eid_supp_rates(hapd, pos);
