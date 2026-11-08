@@ -1826,6 +1826,7 @@ struct wpa_supplicant {
 		/* Peer of a locally selected NDC that didn't connect yet */
 		u8 pending_peer_nmi[ETH_ALEN];
 	} nan_ndc;
+	bool nan_ndc_in_req;
 #ifdef CONFIG_TESTING_OPTIONS
 	bool nan_force_conditional_sched;
 #endif /* CONFIG_TESTING_OPTIONS */

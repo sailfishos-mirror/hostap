@@ -2928,6 +2928,11 @@ int wpas_nan_set(struct wpa_supplicant *wpa_s, char *cmd)
 	if (cm_capa)
 		return wpas_nan_set_cm_capa(wpa_s, cmd, param, cm_capa);
 
+	if (os_strcmp("ndc_in_req", cmd) == 0) {
+		wpa_s->nan_ndc_in_req = !!atoi(param);
+		return 0;
+	}
+
 #ifdef CONFIG_TESTING_OPTIONS
 	if (os_strcmp("tx_mcast_follow_up_prot", cmd) == 0) {
 		bool val = !!atoi(param);
@@ -3857,11 +3862,12 @@ static int wpas_nan_select_ndc(struct wpa_supplicant *wpa_s,
 	bool slot_selected = false;
 	int i;
 
-	if (ndp->type == NAN_NDP_ACTION_REQ) {
+	if (ndp->type == NAN_NDP_ACTION_REQ && !wpa_s->nan_ndc_in_req) {
 		/*
 		 * The NDC attribute is optional in a Request, so propose an
 		 * established NDC if there is one and otherwise let the peer
-		 * decide.
+		 * decide, unless configured to always include an NDC in
+		 * Request frames.
 		 */
 		if (wpa_s->nan_ndc.valid)
 			wpas_nan_select_established_ndc(wpa_s, ndp);
