@@ -858,6 +858,23 @@ static int nan_ndp_attr_handle_term(struct nan_data *nan, struct nan_peer *peer,
 }
 
 
+/*
+ * An NDL counter Confirm carries no NDP/NDPE attribute. It follows a Continued
+ * response to a request without NDP Confirm Required and without security.
+ */
+static bool nan_ndp_is_ndl_counter_confirm(const struct nan_peer *peer,
+					   const struct nan_msg *msg)
+{
+	const struct nan_ndp_setup *ndp_setup = &peer->ndp_setup;
+
+	return msg->oui_subtype == NAN_SUBTYPE_DATA_PATH_CONFIRM &&
+		ndp_setup->ndp &&
+		ndp_setup->state == NAN_NDP_STATE_RES_SENT &&
+		ndp_setup->status == NAN_NDP_STATUS_CONTINUED &&
+		!ndp_setup->conf_req && !ndp_setup->sec.present;
+}
+
+
 /**
  * nan_ndp_handle_ndp_attr - Handle NDP attribute and update local state
  * @nan: NAN module context from nan_init()
@@ -876,8 +893,16 @@ int nan_ndp_handle_ndp_attr(struct nan_data *nan, struct nan_peer *peer,
 	u8 type, status;
 	int ret;
 
-	if (!msg || !peer || (!msg->attrs.ndp && !msg->attrs.ndpe))
+	if (!msg || !peer)
 		return -1;
+
+	/* The caller processes the NDL attribute of an NDL counter Confirm */
+	if (!msg->attrs.ndp && !msg->attrs.ndpe) {
+		if (!nan_ndp_is_ndl_counter_confirm(peer, msg))
+			return -1;
+		nan_ndp_set_state(nan, &peer->ndp_setup, NAN_NDP_STATE_DONE);
+		return 0;
+	}
 
 	ndpe_supported = nan_is_ndpe_supported(nan, peer);
 	wpa_printf(MSG_DEBUG,
