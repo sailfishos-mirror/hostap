@@ -6250,6 +6250,13 @@ void wpa_sm_external_pmksa_cache_flush(struct wpa_sm *sm, void *network_ctx)
 }
 
 
+void wpa_sm_pmksa_cache_update_spa(struct wpa_sm *sm, void *network_ctx,
+				   const u8 *spa, bool flush_others)
+{
+	pmksa_cache_update_spa(sm->pmksa, network_ctx, spa, flush_others);
+}
+
+
 #ifdef CONFIG_WNM
 int wpa_wnmsleep_install_key(struct wpa_sm *sm, u8 subelem_id, u8 *buf)
 {

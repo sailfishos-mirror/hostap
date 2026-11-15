@@ -5012,6 +5012,49 @@ out:
 }
 
 
+#ifdef CONFIG_PMKSA_PRIVACY
+static void wpas_pmksa_privacy_assoc(struct wpa_supplicant *wpa_s)
+{
+	struct rsn_pmksa_cache *t = wpa_sm_get_pmksa_cache(wpa_s->wpa);
+	const u8 *addr = wpa_s->valid_links ?
+		wpa_s->ap_mld_addr : wpa_s->bssid;
+	struct rsn_pmksa_cache_entry *e;
+	u8 pmkid[PMKID_LEN];
+	bool privacy;
+
+	privacy = wpa_s->pmkid_anonce_set && wpa_s->pmkid_snonce_set &&
+		wpa_s->assoc_resp_encrypted &&
+		wpa_sm_pmksa_privacy_supported(wpa_s->wpa) &&
+		(wpa_s->drv_flags2 &
+		 WPA_DRIVER_FLAGS2_ASSOCIATION_FRAME_ENCRYPTION) &&
+		((wpa_s->drv_flags & WPA_DRIVER_FLAGS_SME) ||
+		 (wpa_s->drv_flags2 & WPA_DRIVER_FLAGS2_PMKSA_PRIVACY));
+
+	e = pmksa_cache_get(t, addr, NULL, NULL, 0, wpa_s->key_mgmt);
+	if (e && (e->auth_alg == WLAN_AUTH_EPPKE ||
+		  e->auth_alg == WLAN_AUTH_802_1X)) {
+		/* Allow the PMKSA to be retained over a MAC address change
+		 * only if PMKSA caching privacy was used with the AP. */
+		e->pmksa_caching_privacy = privacy;
+		/* Update the entry through the PMKSA cache so that the driver
+		 * and the external PMKSA store (e.g., Android framework) get
+		 * the new PMKID as well. */
+		if (privacy &&
+		    rsn_pmkid_privacy(wpa_s->pmkid_anonce, wpa_s->pmkid_snonce,
+				      wpa_s->key_mgmt, e->pmk_len, pmkid) == 0)
+			pmksa_cache_update_pmkid(t, e, pmkid);
+	} else if (privacy) {
+		wpa_printf(MSG_DEBUG,
+			   "PMKID privacy: PMKSA cache entry not found for "
+			   MACSTR, MAC2STR(addr));
+	}
+
+	wpa_s->pmkid_anonce_set = false;
+	wpa_s->pmkid_snonce_set = false;
+}
+#endif /* CONFIG_PMKSA_PRIVACY */
+
+
 static int wpa_supplicant_event_assoc(struct wpa_supplicant *wpa_s,
 				      union wpa_event_data *data)
 {
@@ -5176,38 +5219,7 @@ static int wpa_supplicant_event_assoc(struct wpa_supplicant *wpa_s,
 	wpa_sm_notify_assoc(wpa_s->wpa, bssid);
 
 #ifdef CONFIG_PMKSA_PRIVACY
-	if (wpa_s->pmkid_anonce_set && wpa_s->pmkid_snonce_set &&
-	    wpa_s->assoc_resp_encrypted &&
-	    wpa_sm_pmksa_privacy_supported(wpa_s->wpa) &&
-	    (wpa_s->drv_flags2 &
-	     WPA_DRIVER_FLAGS2_ASSOCIATION_FRAME_ENCRYPTION) &&
-	    ((wpa_s->drv_flags & WPA_DRIVER_FLAGS_SME) ||
-	     (wpa_s->drv_flags2 & WPA_DRIVER_FLAGS2_PMKSA_PRIVACY))) {
-		struct rsn_pmksa_cache *t = wpa_sm_get_pmksa_cache(wpa_s->wpa);
-		const u8 *addr = wpa_s->valid_links ?
-			wpa_s->ap_mld_addr : wpa_s->bssid;
-		struct rsn_pmksa_cache_entry *e;
-		u8 pmkid[PMKID_LEN];
-
-		e = pmksa_cache_get(t, addr, NULL, NULL, 0, wpa_s->key_mgmt);
-		if (e && (e->auth_alg == WLAN_AUTH_EPPKE ||
-			  e->auth_alg == WLAN_AUTH_802_1X)) {
-			/* Update the entry through the PMKSA cache so that the
-			 * driver and the external PMKSA store (e.g., Android
-			 * framework) get the new PMKID as well. */
-			if (rsn_pmkid_privacy(wpa_s->pmkid_anonce,
-					      wpa_s->pmkid_snonce,
-					      wpa_s->key_mgmt, e->pmk_len,
-					      pmkid) == 0)
-				pmksa_cache_update_pmkid(t, e, pmkid);
-		} else {
-			wpa_printf(MSG_DEBUG,
-				   "PMKID privacy: PMKSA cache entry not found for "
-				   MACSTR, MAC2STR(addr));
-		}
-	}
-	wpa_s->pmkid_anonce_set = false;
-	wpa_s->pmkid_snonce_set = false;
+	wpas_pmksa_privacy_assoc(wpa_s);
 #endif /* CONFIG_PMKSA_PRIVACY */
 
 	if (wpa_sm_set_ml_info(wpa_s)) {

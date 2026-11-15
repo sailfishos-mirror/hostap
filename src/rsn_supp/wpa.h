@@ -283,6 +283,8 @@ void wpa_sm_pmksa_cache_flush(struct wpa_sm *sm, void *network_ctx);
 void wpa_sm_pmksa_cache_flush_addr(struct wpa_sm *sm, void *network_ctx,
 				   const u8 *addr);
 void wpa_sm_external_pmksa_cache_flush(struct wpa_sm *sm, void *network_ctx);
+void wpa_sm_pmksa_cache_update_spa(struct wpa_sm *sm, void *network_ctx,
+				   const u8 *spa, bool flush_others);
 
 int wpa_sm_get_p2p_ip_addr(struct wpa_sm *sm, u8 *buf);
 
@@ -539,6 +541,13 @@ static inline void wpa_sm_external_pmksa_cache_flush_addr(struct wpa_sm *sm,
 
 static inline void wpa_sm_pmksa_cache_flush(struct wpa_sm *sm,
 					    void *network_ctx)
+{
+}
+
+static inline void wpa_sm_pmksa_cache_update_spa(struct wpa_sm *sm,
+						 void *network_ctx,
+						 const u8 *spa,
+						 bool flush_others)
 {
 }
 

@@ -569,6 +569,64 @@ void pmksa_cache_flush(struct rsn_pmksa_cache *pmksa, void *network_ctx,
 
 
 /**
+ * pmksa_cache_update_spa - Update SPA of PMKSA entries after MAC address change
+ * @pmksa: Pointer to PMKSA cache data from pmksa_cache_init()
+ * @network_ctx: Network configuration context
+ * @spa: New supplicant address
+ * @flush_others: Whether to flush the entries that cannot be updated
+ *
+ * PMKSA entries for which PMKSA caching privacy (IEEE Std 802.11bi-2026,
+ * 12.16.7) was negotiated with the AP use an anonymized PMKID. Such entries can
+ * be used with a new (randomized) MAC address without allowing the STA to be
+ * tracked based on the PMKID, so update the SPA of these entries to the new
+ * address. The other entries of the network are flushed if requested.
+ */
+void pmksa_cache_update_spa(struct rsn_pmksa_cache *pmksa, void *network_ctx,
+			    const u8 *spa, bool flush_others)
+{
+	struct rsn_pmksa_cache_entry *entry, *prev = NULL, *tmp;
+	int removed = 0;
+
+	entry = pmksa->pmksa;
+	while (entry) {
+		if (entry->network_ctx != network_ctx) {
+			prev = entry;
+			entry = entry->next;
+			continue;
+		}
+
+		if (entry->pmksa_caching_privacy) {
+			wpa_printf(MSG_DEBUG,
+				   "RSN: Update SPA of PMKSA cache entry for AA "
+				   MACSTR " from " MACSTR " to " MACSTR,
+				   MAC2STR(entry->aa), MAC2STR(entry->spa),
+				   MAC2STR(spa));
+			os_memcpy(entry->spa, spa, ETH_ALEN);
+			prev = entry;
+			entry = entry->next;
+		} else if (flush_others) {
+			wpa_printf(MSG_DEBUG,
+				   "RSN: Flush PMKSA cache entry for " MACSTR,
+				   MAC2STR(entry->aa));
+			if (prev)
+				prev->next = entry->next;
+			else
+				pmksa->pmksa = entry->next;
+			tmp = entry;
+			entry = entry->next;
+			pmksa_cache_free_entry(pmksa, tmp, PMKSA_FREE);
+			removed++;
+		} else {
+			prev = entry;
+			entry = entry->next;
+		}
+	}
+	if (removed)
+		pmksa_cache_set_expiration(pmksa);
+}
+
+
+/**
  * pmksa_cache_deinit - Free all entries in PMKSA cache
  * @pmksa: Pointer to PMKSA cache data from pmksa_cache_init()
  */
@@ -1052,6 +1110,12 @@ int pmksa_cache_set_current(struct wpa_sm *sm, const u8 *pmkid, const u8 *bssid,
 void pmksa_cache_flush(struct rsn_pmksa_cache *pmksa, void *network_ctx,
 		       const u8 *pmk, size_t pmk_len, bool external_only,
 		       const u8 *addr)
+{
+}
+
+
+void pmksa_cache_update_spa(struct rsn_pmksa_cache *pmksa, void *network_ctx,
+			    const u8 *spa, bool flush_others)
 {
 }
 

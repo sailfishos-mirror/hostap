@@ -55,6 +55,16 @@ struct rsn_pmksa_cache_entry {
 	 */
 	bool sae_reauth_scheduled;
 	u16 auth_alg;
+
+	/**
+	 * pmksa_caching_privacy - PMKSA caching privacy used with the AP
+	 *
+	 * This is set when PMKSA caching privacy (IEEE Std 802.11bi-2026,
+	 * 12.16.7) was negotiated with the AP in the last association using
+	 * this entry, i.e., the PMKID of this entry has been anonymized and is
+	 * not bound to the MAC address that was used.
+	 */
+	bool pmksa_caching_privacy;
 };
 
 struct rsn_pmksa_cache;
@@ -108,6 +118,8 @@ pmksa_cache_get_opportunistic(struct rsn_pmksa_cache *pmksa,
 void pmksa_cache_flush(struct rsn_pmksa_cache *pmksa, void *network_ctx,
 		       const u8 *pmk, size_t pmk_len, bool external_only,
 		       const u8 *addr);
+void pmksa_cache_update_spa(struct rsn_pmksa_cache *pmksa, void *network_ctx,
+			    const u8 *spa, bool flush_others);
 void pmksa_cache_remove(struct rsn_pmksa_cache *pmksa,
 			struct rsn_pmksa_cache_entry *entry);
 void pmksa_cache_update_pmkid(struct rsn_pmksa_cache *pmksa,

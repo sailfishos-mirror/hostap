@@ -3685,9 +3685,11 @@ void wpa_supplicant_associate(struct wpa_supplicant *wpa_s,
 
 		if (status < 0)
 			return;
-		if (rand_style != WPAS_MAC_ADDR_STYLE_DEDICATED_PER_ESS &&
-		    status > 0) /* MAC changed */
-			wpa_sm_pmksa_cache_flush(wpa_s->wpa, ssid);
+		if (status > 0) /* MAC changed */
+			wpa_sm_pmksa_cache_update_spa(
+				wpa_s->wpa, ssid, wpa_s->own_addr,
+				rand_style !=
+				WPAS_MAC_ADDR_STYLE_DEDICATED_PER_ESS);
 	} else if (rand_style == WPAS_MAC_ADDR_STYLE_PERMANENT &&
 		   wpa_s->mac_addr_changed) {
 		if (wpas_restore_permanent_mac_addr(wpa_s) < 0)
