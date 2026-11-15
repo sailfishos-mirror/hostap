@@ -2623,10 +2623,6 @@ static bool nan_de_rx_publish(struct nan_de *de, struct nan_de_service *srv,
 	if (!nan_de_filter_match(srv, matching_filter, matching_filter_len))
 		return false;
 
-	/* Skip USD logic */
-	if (srv->sync)
-		goto send_event;
-
 	if ((range_limit || srv->close_proximity) &&
 	    de->rssi_threshold && rssi) {
 		if (rssi < de->rssi_threshold) {
@@ -2636,6 +2632,10 @@ static bool nan_de_rx_publish(struct nan_de *de, struct nan_de_service *srv,
 			return false;
 		}
 	}
+
+	/* Skip USD response logic for synchronized discovery. */
+	if (srv->sync)
+		goto send_event;
 
 	/* Subscribe function processing of a receive Publish message */
 	if (!os_reltime_initialized(&srv->first_discovered)) {
