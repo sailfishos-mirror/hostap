@@ -1422,6 +1422,8 @@ static void nan_de_tx_multicast(struct nan_de *de, struct nan_de_service *srv,
 		}
 	} else if (srv->type == NAN_DE_SUBSCRIBE) {
 		type = NAN_SRV_CTRL_SUBSCRIBE;
+		if (nan_de_usd_retransmit_allowed(de, srv))
+			wait_time = de->max_listen;
 	} else {
 		return;
 	}
