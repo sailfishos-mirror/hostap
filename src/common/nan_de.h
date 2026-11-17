@@ -253,6 +253,12 @@ struct nan_publish_params {
 
 	/* Awake DW Interval: 1, 2, 4, 8, or 16 (0 = every DW) */
 	u8 awake_dw_int;
+
+	/*
+	 * Carry SSI in the SDEA Service Info field (with WFA OUI and Service
+	 * Protocol Type) even when it fits in the SDA Service Info field.
+	 */
+	bool ssi_in_sdea;
 };
 
 /* Returns -1 on failure or >0 publish_id */
@@ -364,6 +370,12 @@ struct nan_subscribe_params {
 
 	/* Awake DW Interval: 1, 2, 4, 8, or 16 (0 = every DW) */
 	u8 awake_dw_int;
+
+	/*
+	 * Carry SSI in the SDEA Service Info field (with WFA OUI and Service
+	 * Protocol Type) even when it fits in the SDA Service Info field.
+	 */
+	bool ssi_in_sdea;
 };
 
 /* Returns -1 on failure or >0 subscribe_id */

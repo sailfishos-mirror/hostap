@@ -81,6 +81,7 @@ struct nan_de_service {
 	bool listen_stopped;
 	bool sync;
 	bool discover_sync;
+	bool ssi_in_sdea;
 
 	/* Filters */
 	struct wpabuf *matching_filter_tx;
@@ -852,6 +853,17 @@ static size_t nan_de_sdf_attrs_put(struct wpabuf *buf, struct nan_de *de,
 	u8 rsid_ctrl = 0; /* b0-b1: 00 = 48 bit RSID by SipHash-2-4 method */
 	u8 rsid_num = 0, rsid_list_len = 0;
 	bool zero_rsid = false;
+	bool sda_ssi = false;
+	bool sdea_ssi = false;
+
+	if (!srv->sync) {
+		sdea_ssi = ssi != NULL;
+	} else if (ssi && wpabuf_len(ssi)) {
+		if (wpabuf_len(ssi) > 255 || srv->ssi_in_sdea)
+			sdea_ssi = true;
+		else
+			sda_ssi = true;
+	}
 
 	/* Proxy attribute, proxy attribute length, and NMI address */
 	if (srv->publish.orig_id)
@@ -868,6 +880,12 @@ static size_t nan_de_sdf_attrs_put(struct wpabuf *buf, struct nan_de *de,
 		/* SRF length + SRF control */
 		sda_len += 1 + 1 + wpabuf_len(srv->srf);
 		ctrl |= NAN_SRV_CTRL_RESP_FILTER;
+	}
+
+	if (sda_ssi) {
+		/* Service Info length + Service Info */
+		sda_len += 1 + wpabuf_len(ssi);
+		ctrl |= NAN_SRV_CTRL_SRV_INFO;
 	}
 
 	if ((srv->type == NAN_DE_SUBSCRIBE || srv->type == NAN_DE_PUBLISH) &&
@@ -902,19 +920,23 @@ static size_t nan_de_sdf_attrs_put(struct wpabuf *buf, struct nan_de *de,
 
 	/* Service Descriptor Extension attribute */
 	sdea_len = 1 + 2;
-	if (ssi)
+	if (sdea_ssi)
 		sdea_len += 2 + 4 + wpabuf_len(ssi);
 	if (srv->type == NAN_DE_PUBLISH) {
 		if (srv->publish.fsd)
 			sdea_ctrl |= NAN_SDEA_CTRL_FSD_REQ;
 		if (srv->publish.fsd_gas)
 			sdea_ctrl |= NAN_SDEA_CTRL_FSD_GAS;
+		if (srv->gtk_required)
+			sdea_ctrl |= NAN_SDEA_CTRL_GTK_REQ;
 		if (srv->data_path || srv->pbm || srv->publish.extended_pbm)
 			sdea_ctrl |= NAN_SDEA_CTRL_DATA_PATH_REQ;
 		if (srv->publish.dp_type)
 			sdea_ctrl |= NAN_SDEA_CTRL_DATA_PATH_TYPE;
 		if (srv->publish.security_required || srv->pbm ||
-		    srv->publish.extended_pbm)
+		    srv->publish.extended_pbm ||
+		    (srv->data_path && srv->cipher_suites_list &&
+		     srv->security_required))
 			sdea_ctrl |= NAN_SDEA_CTRL_SECURITY_REQ;
 	}
 
@@ -928,7 +950,7 @@ static size_t nan_de_sdf_attrs_put(struct wpabuf *buf, struct nan_de *de,
 		    srv->subscribe.extended_pbm)
 			sdea_ctrl |= NAN_SDEA_CTRL_SECURITY_REQ;
 	}
-	if (ssi || sdea_ctrl)
+	if (sdea_ssi || sdea_ctrl)
 		len += NAN_ATTR_HDR_LEN + sdea_len;
 
 	/* Element Container attribute */
@@ -1009,26 +1031,20 @@ static size_t nan_de_sdf_attrs_put(struct wpabuf *buf, struct nan_de *de,
 		wpabuf_put_buf(buf, srv->srf);
 	}
 
-	/* Service Descriptor Extension attribute */
-	if (srv->type == NAN_DE_PUBLISH) {
-		if (srv->gtk_required)
-			sdea_ctrl |= NAN_SDEA_CTRL_GTK_REQ;
-		if (srv->data_path) {
-			sdea_ctrl |= NAN_SDEA_CTRL_DATA_PATH_REQ;
-			if (srv->cipher_suites_list &&
-			    srv->security_required)
-				sdea_ctrl |= NAN_SDEA_CTRL_SECURITY_REQ;
-		}
+	if (ctrl & NAN_SRV_CTRL_SRV_INFO) {
+		wpabuf_put_u8(buf, wpabuf_len(ssi));
+		wpabuf_put_buf(buf, ssi);
 	}
 
-	if (sdea_ctrl || ssi) {
+	/* Service Descriptor Extension attribute */
+	if (sdea_ctrl || sdea_ssi) {
 		wpabuf_put_u8(buf, NAN_ATTR_SDEA);
 		wpabuf_put_le16(buf, sdea_len);
 		/* Instance ID */
 		wpabuf_put_u8(buf, srv->publish.orig_id ?
 			      srv->publish.orig_id : srv->id);
 		wpabuf_put_le16(buf, sdea_ctrl);
-		if (ssi) {
+		if (sdea_ssi) {
 			wpabuf_put_le16(buf, 4 + wpabuf_len(ssi));
 			wpabuf_put_be24(buf, OUI_WFA);
 			wpabuf_put_u8(buf, srv->srv_proto_type);
@@ -3934,6 +3950,7 @@ int nan_de_publish(struct nan_de *de, const char *service_name,
 
 	srv->sync = params->sync;
 	srv->discover_sync = params->discover_sync;
+	srv->ssi_in_sdea = params->ssi_in_sdea;
 
 	if (addr && params->forced_addr) {
 		os_memcpy(srv->forced_addr, addr, ETH_ALEN);
@@ -4254,6 +4271,7 @@ int nan_de_subscribe(struct nan_de *de, const char *service_name,
 	srv->is_pr = params->proximity_ranging && params->active;
 	srv->sync = params->sync;
 	srv->discover_sync = params->discover_sync;
+	srv->ssi_in_sdea = params->ssi_in_sdea;
 	srv->close_proximity = params->close_proximity;
 	srv->pbm = params->pbm;
 	srv->gtk_required = params->gtk_required;

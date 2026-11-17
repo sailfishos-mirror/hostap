@@ -136,7 +136,8 @@ class NanDevice:
                 close_proximity=0, pbm=0, nd_pmk=None, cipher_suites=None,
                 ttl=None, data_path=False, pairing_setup_info=None,
                 randomized_service_id=0, orig_nmi=None, instance_id=None,
-                dp_type=None, security_required=0, extended_pbm=0):
+                dp_type=None, security_required=0, extended_pbm=0,
+                ssi_in_sdea=False):
 
         cmd = f"NAN_PUBLISH service_name={service_name} sync={sync} srv_proto_type=2 fsd=0"
 
@@ -190,6 +191,9 @@ class NanDevice:
 
         if extended_pbm:
             cmd += f" extended_pbm={extended_pbm}"
+
+        if ssi_in_sdea:
+            cmd += " ssi_in_sdea=1"
 
         return self.wpas.request(cmd)
 
@@ -267,7 +271,7 @@ class NanDevice:
                   srf_bf_idx=0, close_proximity=0, pbm=0,
                   pairing_setup_info=None, randomized_service_id=0,
                   dp_required=0, dp_type=None, security_required=0,
-                  cipher_suites=None, extended_pbm=0):
+                  cipher_suites=None, extended_pbm=0, ssi_in_sdea=False):
 
         cmd = f"NAN_SUBSCRIBE service_name={service_name} sync={sync} srv_proto_type=2"
 
@@ -318,6 +322,9 @@ class NanDevice:
 
         if extended_pbm:
             cmd += f" extended_pbm={extended_pbm}"
+
+        if ssi_in_sdea:
+            cmd += " ssi_in_sdea=1"
 
         return self.wpas.request(cmd)
 
@@ -411,10 +418,14 @@ def _check_discovery_result_field(ev, field, expected):
     if data[field] != expected:
         raise Exception(f"Field '{field}': expected '{expected}', got '{data[field]}' in: {ev}")
 
-def nan_sync_verify_event(ev, addr, pid, sid, ssi, data_path=None):
+def nan_sync_verify_event(ev, addr, pid, sid, ssi, data_path=None,
+                          srv_proto_type=None):
     data = split_nan_event(ev)
 
-    if data['srv_proto_type'] != '2':
+    if srv_proto_type is None:
+        srv_proto_type = '2' if ssi and len(ssi) > 255 * 2 else '0'
+
+    if data['srv_proto_type'] != srv_proto_type:
         raise Exception("Unexpected srv_proto_type: " + ev)
 
     if data['ssi'] != ssi:
@@ -484,23 +495,27 @@ def nan_check_same_cluster(*nan_devs, timeout=1):
 def nan_sync_discovery(pub, sub, service_name, pssi, sssi,
                        unsolicited=1, solicited=1, active=1,
                        expect_discovery=True,
-                       timeout=2, cipher_suites=None):
+                       timeout=2, cipher_suites=None, ssi_in_sdea=False):
     nan_check_same_cluster(pub, sub)
 
     paddr = pub.wpas.own_addr()
     saddr = sub.wpas.own_addr()
 
     pid = pub.publish(service_name, ssi=pssi, unsolicited=unsolicited,
-                      solicited=solicited, cipher_suites=cipher_suites)
-    sid = sub.subscribe(service_name, ssi=sssi, active=active)
+                      solicited=solicited, cipher_suites=cipher_suites,
+                      ssi_in_sdea=ssi_in_sdea)
+    sid = sub.subscribe(service_name, ssi=sssi, active=active,
+                        ssi_in_sdea=ssi_in_sdea)
 
     logger.info(f"Publish ID: {pid}, Subscribe ID: {sid}")
 
+    srv_proto_type = '2' if ssi_in_sdea else None
     ev = sub.wpas.wait_event(["NAN-DISCOVERY-RESULT"], timeout=timeout)
     if expect_discovery:
         if ev is None:
             raise Exception("NAN-DISCOVERY-RESULT event not seen")
-        nan_sync_verify_event(ev, paddr, pid, sid, pssi)
+        nan_sync_verify_event(ev, paddr, pid, sid, pssi,
+                              srv_proto_type=srv_proto_type)
     else:
         if ev is not None:
             raise Exception("Unexpected NAN-DISCOVERY-RESULT event")
@@ -509,12 +524,56 @@ def nan_sync_discovery(pub, sub, service_name, pssi, sssi,
     if active and solicited:
         if ev is None:
             raise Exception("NAN-REPLIED event not seen")
-        nan_sync_verify_event(ev, saddr, pid, sid, sssi)
+        nan_sync_verify_event(ev, saddr, pid, sid, sssi,
+                              srv_proto_type=srv_proto_type)
     else:
         if ev is not None:
             raise Exception("Unexpected NAN-REPLIED event")
 
     return pid, sid, paddr, saddr
+
+def test_nan_sync_ssi_placement(dev, apdev, params):
+    """NAN synchronized discovery SSI placement in SDA vs SDEA"""
+    long_ssi = "ab" * 256
+    with hwsim_nan_radios(count=2) as [wpas1, wpas2], \
+        NanDevice(wpas1, "nan0") as pub, NanDevice(wpas2, "nan1") as sub:
+        pid, sid, _, _ = nan_sync_discovery(pub, sub, "test_sda",
+                                            pssi="aabbccdd", sssi="ddbbccaa",
+                                            unsolicited=0)
+        pub.cancel_publish(pid)
+        sub.cancel_subscribe(sid)
+        pub.wpas.dump_monitor()
+        sub.wpas.dump_monitor()
+        pid, sid, _, _ = nan_sync_discovery(pub, sub, "test_sdea_opt",
+                                            pssi="11223344", sssi="44332211",
+                                            unsolicited=0, ssi_in_sdea=True)
+        pub.cancel_publish(pid)
+        sub.cancel_subscribe(sid)
+        pub.wpas.dump_monitor()
+        sub.wpas.dump_monitor()
+        nan_sync_discovery(pub, sub, "test_sdea_long",
+                           pssi=long_ssi, sssi="55667788",
+                           unsolicited=0)
+
+    capfile = os.path.join(params['logdir'], "hwsim0.pcapng")
+    sda = run_tshark(capfile, "wifi_nan.sda.service_info",
+                     ["wifi_nan.sda.service_info"])
+    sda = sda.replace(':', '').replace('-', '').split()
+    sdea = run_tshark(capfile, "wifi_nan.sdea.service_info_specific",
+                      ["wifi_nan.sdea.service_info_specific"])
+    sdea = sdea.replace(':', '').replace('-', '').split()
+
+    for ssi in ["aabbccdd", "ddbbccaa", "55667788"]:
+        if ssi not in sda:
+            raise Exception("SSI %s not seen in SDA Service Info" % ssi)
+        if ssi in sdea:
+            raise Exception("SSI %s unexpectedly seen in SDEA Service Info" % ssi)
+
+    for ssi in ["11223344", "44332211", long_ssi]:
+        if ssi not in sdea:
+            raise Exception("SSI %s not seen in SDEA Service Info" % ssi)
+        if ssi in sda:
+            raise Exception("SSI %s unexpectedly seen in SDA Service Info" % ssi)
 
 def test_nan_sync_active_subscribe(dev, apdev, params):
     """NAN synchronized active subscribe and solicited publish"""
