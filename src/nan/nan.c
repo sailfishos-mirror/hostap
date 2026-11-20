@@ -3636,7 +3636,7 @@ nan_peer_get_committed_avail_add(struct nan_data *nan,
 
 	/* Assume committed for conditional slots if setup is done */
 	committed = (avail->type == NAN_AVAIL_ENTRY_CTRL_TYPE_COMMITTED) ||
-		(avail->type == NAN_AVAIL_ENTRY_CTRL_TYPE_COND &&
+		(avail->type == NAN_AVAIL_ENTRY_CTRL_TYPE_COND && peer->ndl &&
 		 peer->ndl->state == NAN_NDL_STATE_DONE &&
 		 peer->ndl->status == NAN_NDL_STATUS_ACCEPTED);
 
