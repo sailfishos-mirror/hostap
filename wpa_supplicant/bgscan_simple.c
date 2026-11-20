@@ -153,6 +153,11 @@ static int bgscan_simple_get_params(struct bgscan_simple_data *data,
 	if (pos) {
 		pos++;
 		data->use_btm_query = atoi(pos);
+		pos = os_strchr(pos, ':');
+		if (pos) {
+			pos++;
+			data->max_short_scans = atoi(pos);
+		}
 	}
 
 	return 0;
@@ -178,11 +183,14 @@ static void * bgscan_simple_init(struct wpa_supplicant *wpa_s,
 		data->short_interval = 30;
 	if (data->long_interval <= 0)
 		data->long_interval = 30;
+	if (data->max_short_scans <= 0)
+		data->max_short_scans =
+			data->long_interval / data->short_interval + 1;
 
-	wpa_printf(MSG_DEBUG, "bgscan simple: Signal strength threshold %d  "
-		   "Short bgscan interval %d  Long bgscan interval %d",
+	wpa_printf(MSG_DEBUG,
+		   "bgscan simple: Signal strength threshold %d  Short bgscan interval %d  Long bgscan interval %d  Max short scans %d",
 		   data->signal_threshold, data->short_interval,
-		   data->long_interval);
+		   data->long_interval, data->max_short_scans);
 
 	if (data->signal_threshold &&
 	    wpa_drv_signal_monitor(wpa_s, data->signal_threshold, 4) < 0) {
@@ -191,7 +199,6 @@ static void * bgscan_simple_init(struct wpa_supplicant *wpa_s,
 	}
 
 	data->scan_interval = data->short_interval;
-	data->max_short_scans = data->long_interval / data->short_interval + 1;
 	if (data->signal_threshold) {
 		wpa_s->signal_threshold = data->signal_threshold;
 		/* Poll for signal info to set initial scan interval */
