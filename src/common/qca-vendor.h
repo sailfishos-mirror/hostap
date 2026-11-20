@@ -256,6 +256,12 @@ enum qca_radiotap_vendor_ids {
  *	from offloaded key management operation. Uses
  *	enum qca_wlan_vendor_attr_roam_auth attributes. Only used
  *	if device supports QCA_WLAN_VENDOR_FEATURE_KEY_MGMT_OFFLOAD.
+ *	This is also used to report an SMD BSS transition (ST) between AP MLDs
+ *	within the same seamless mobility domain (SMD) that was performed
+ *	entirely by the driver, e.g., in response to a BSS Transition
+ *	Management Request frame. See
+ *	%QCA_WLAN_VENDOR_ATTR_ROAM_AUTH_ST_PREP_REQ_IE for the attributes
+ *	carried in that case.
  *
  * @QCA_NL80211_VENDOR_SUBCMD_DO_ACS: ACS command/event which is used to
  *	invoke the ACS function in device and pass selected channels to
@@ -2254,6 +2260,22 @@ enum qca_wlan_vendor_attr {
 	 */
 	QCA_WLAN_VENDOR_ATTR_SUPPORTED_SEC_PROFILES = 49,
 
+	/* An array of unsigned 16-bit values used by
+	 * QCA_NL80211_VENDOR_SUBCMD_GET_FEATURES to indicate the finite cyclic
+	 * groups supported by the driver for the Diffie-Hellman exchange in
+	 * the ST preparation procedure of an SMD BSS transition (ST) performed
+	 * by the driver (see IEEE P802.11bn/D2.1, 37.16.6). These are host byte
+	 * order values used in the Finite Cyclic Group field (see IEEE
+	 * P802.11-REVmf/D4.0, 9.4.1.40).
+	 *
+	 * This attribute is applicable only if the driver indicates
+	 * %QCA_WLAN_VENDOR_FEATURE_SMD_ST_OFFLOAD. If the SMD is using Per-AP
+	 * MLD PTK mode, the supplicant shall select the finite cyclic group
+	 * for the authentication with the SMD-ME from this list (see
+	 * %QCA_WLAN_VENDOR_ATTR_EXTERNAL_AUTH_FINITE_CYCLIC_GROUP).
+	 */
+	QCA_WLAN_VENDOR_ATTR_SMD_ST_FINITE_CYCLIC_GROUPS = 50,
+
 	/* keep last */
 	QCA_WLAN_VENDOR_ATTR_AFTER_LAST,
 	QCA_WLAN_VENDOR_ATTR_MAX	= QCA_WLAN_VENDOR_ATTR_AFTER_LAST - 1,
@@ -2417,6 +2439,66 @@ enum qca_wlan_vendor_attr_roam_auth {
 	 * for the subsequent SAE connections.
 	 */
 	QCA_WLAN_VENDOR_ATTR_ROAM_AUTH_AP_KDE_INFO = 17,
+	/* NLA_BINARY attribute. Elements of the ST preparation request (see
+	 * IEEE P802.11bn/D2.1, 37.16.6). This is included only when reporting
+	 * an SMD BSS transition (ST) between AP MLDs within the same seamless
+	 * mobility domain (SMD) that was performed entirely by the driver,
+	 * e.g., in response to a BSS Transition Management Request frame that
+	 * recommends another AP MLD within the SMD. The driver shall perform
+	 * such an ST only if it indicates
+	 * %QCA_WLAN_VENDOR_FEATURE_SMD_ST_OFFLOAD and the supplicant set
+	 * %QCA_CONNECT_EXT_FEATURE_SMD in
+	 * %QCA_NL80211_VENDOR_SUBCMD_CONNECT_EXT.
+	 *
+	 * For a driver-initiated ST, the elements of the ST preparation
+	 * request, ST preparation response, ST execution request, and ST
+	 * execution response are reported using
+	 * %QCA_WLAN_VENDOR_ATTR_ROAM_AUTH_ST_PREP_REQ_IE,
+	 * %QCA_WLAN_VENDOR_ATTR_ROAM_AUTH_ST_PREP_RESP_IE,
+	 * %QCA_WLAN_VENDOR_ATTR_ROAM_AUTH_ST_EXEC_REQ_IE, and
+	 * %QCA_WLAN_VENDOR_ATTR_ROAM_AUTH_ST_EXEC_RESP_IE, respectively. These
+	 * are used instead of %QCA_WLAN_VENDOR_ATTR_ROAM_AUTH_REQ_IE and
+	 * %QCA_WLAN_VENDOR_ATTR_ROAM_AUTH_RESP_IE which remain specific to
+	 * (Re)Association Request/Response frames.
+	 *
+	 * For a driver-initiated ST, %QCA_WLAN_VENDOR_ATTR_ROAM_AUTH_BSSID
+	 * carries the MLD MAC address of the target AP MLD and
+	 * %QCA_WLAN_VENDOR_ATTR_ROAM_AUTH_MLO_LINKS carries the per-link
+	 * information of the links set up with the target AP MLD.
+	 *
+	 * If the SMD is using Per-AP MLD PTK mode, a new PTK for the target
+	 * AP MLD is derived from the existing SMD_KDK as part of the ST
+	 * preparation procedure and the driver reports the KCK and KEK of the
+	 * new PTK using %QCA_WLAN_VENDOR_ATTR_ROAM_AUTH_PTK_KCK and
+	 * %QCA_WLAN_VENDOR_ATTR_ROAM_AUTH_PTK_KEK. If the SMD is using Per-SMD
+	 * PTK mode, the existing PTK is used to protect the communications
+	 * with the target AP MLD and these attributes are not included.
+	 */
+	QCA_WLAN_VENDOR_ATTR_ROAM_AUTH_ST_PREP_REQ_IE = 18,
+	/* NLA_BINARY attribute. Elements of the ST preparation response.
+	 * See %QCA_WLAN_VENDOR_ATTR_ROAM_AUTH_ST_PREP_REQ_IE.
+	 */
+	QCA_WLAN_VENDOR_ATTR_ROAM_AUTH_ST_PREP_RESP_IE = 19,
+	/* NLA_BINARY attribute. Elements of the ST execution request.
+	 * See %QCA_WLAN_VENDOR_ATTR_ROAM_AUTH_ST_PREP_REQ_IE.
+	 */
+	QCA_WLAN_VENDOR_ATTR_ROAM_AUTH_ST_EXEC_REQ_IE = 20,
+	/* NLA_BINARY attribute. Elements of the ST execution response.
+	 * See %QCA_WLAN_VENDOR_ATTR_ROAM_AUTH_ST_PREP_REQ_IE.
+	 */
+	QCA_WLAN_VENDOR_ATTR_ROAM_AUTH_ST_EXEC_RESP_IE = 21,
+	/* NLA_BINARY attribute. SMD_KDK (see IEEE P802.11bn/D2.1, 37.16.4.2)
+	 * derived by the driver at the time of (re)association to the
+	 * seamless mobility domain management entity (SMD-ME) when the SMD is
+	 * using Per-AP MLD PTK mode, e.g., when the driver performs a
+	 * (re)association to the SMD-ME using FT (see IEEE P802.11bn/D2.1,
+	 * 37.16.3.2). The length of the SMD_KDK is equal to the length of the
+	 * PMK. The supplicant uses this SMD_KDK for subsequent PTK rekeying
+	 * with the AP MLD indicated in this event (see
+	 * %QCA_WLAN_VENDOR_FEATURE_SMD_ST_OFFLOAD). This attribute is included
+	 * only when the SMD_KDK was derived by the driver.
+	 */
+	QCA_WLAN_VENDOR_ATTR_ROAM_AUTH_SMD_KDK = 22,
 
 	/* keep last */
 	QCA_WLAN_VENDOR_ATTR_ROAM_AUTH_AFTER_LAST,
@@ -2873,6 +2955,54 @@ enum qca_wlan_vendor_acs_hw_mode {
  *	configured through the
  *	QCA_WLAN_VENDOR_ATTR_CONFIG_OPTIMIZED_POWER_MANAGEMENT attribute.
  *
+ * @QCA_WLAN_VENDOR_FEATURE_SMD_ST_OFFLOAD: Indicates that the driver supports
+ *	SMD-level association with the seamless mobility domain management
+ *	entity (SMD-ME) of a seamless mobility domain (SMD) and SMD BSS
+ *	transition (ST) offload in station mode (see IEEE P802.11bn/D2.1,
+ *	37.16) with the following QCA vendor interface extensions:
+ *	- %QCA_NL80211_VENDOR_SUBCMD_EXTERNAL_AUTH: request for authentication
+ *	  with the SMD-ME using %QCA_WLAN_VENDOR_ATTR_EXTERNAL_AUTH_SMD_ID, and
+ *	  indication of the SMD_KDK and the finite cyclic group used in the
+ *	  authentication by the supplicant using
+ *	  %QCA_WLAN_VENDOR_ATTR_EXTERNAL_AUTH_SMD_KDK and
+ *	  %QCA_WLAN_VENDOR_ATTR_EXTERNAL_AUTH_FINITE_CYCLIC_GROUP.
+ *	- %QCA_NL80211_VENDOR_SUBCMD_KEY_MGMT_ROAM_AUTH: reporting of an ST
+ *	  performed entirely by the driver using
+ *	  %QCA_WLAN_VENDOR_ATTR_ROAM_AUTH_ST_PREP_REQ_IE,
+ *	  %QCA_WLAN_VENDOR_ATTR_ROAM_AUTH_ST_PREP_RESP_IE,
+ *	  %QCA_WLAN_VENDOR_ATTR_ROAM_AUTH_ST_EXEC_REQ_IE, and
+ *	  %QCA_WLAN_VENDOR_ATTR_ROAM_AUTH_ST_EXEC_RESP_IE, and reporting of
+ *	  the SMD_KDK derived by the driver using
+ *	  %QCA_WLAN_VENDOR_ATTR_ROAM_AUTH_SMD_KDK.
+ *	- %QCA_NL80211_VENDOR_SUBCMD_GET_FEATURES: indication of the finite
+ *	  cyclic groups supported by the driver for the Diffie-Hellman
+ *	  exchange in the ST preparation procedure using
+ *	  %QCA_WLAN_VENDOR_ATTR_SMD_ST_FINITE_CYCLIC_GROUPS.
+ *
+ *	The supplicant shall enable SMD support with the driver (i.e., set
+ *	%QCA_CONNECT_EXT_FEATURE_SMD) only if the driver indicates this
+ *	feature flag.
+ *
+ *	SMD-level association is supported with this interface only when the
+ *	(Re)Association Request/Response frames are encrypted, so the PTK, and
+ *	if the SMD is using Per-AP MLD PTK mode, the SMD_KDK, are derived as
+ *	part of the Authentication frame exchange and no 4-way handshake is
+ *	performed for the association. The driver indicates that the
+ *	(Re)Association Request/Response frames were encrypted with
+ *	%NL80211_ATTR_ASSOC_ENCRYPTED in the %NL80211_CMD_CONNECT event or with
+ *	%QCA_WLAN_VENDOR_ATTR_ROAM_AUTH_ASSOC_ENCRYPTED in the
+ *	%QCA_NL80211_VENDOR_SUBCMD_KEY_MGMT_ROAM_AUTH event.
+ *
+ *	If the SMD is using Per-AP MLD PTK mode, the supplicant shall use the
+ *	SMD_KDK derived in the most recent external authentication with the AP
+ *	MLD indicated in the %NL80211_CMD_CONNECT or
+ *	%QCA_NL80211_VENDOR_SUBCMD_KEY_MGMT_ROAM_AUTH event for subsequent PTK
+ *	rekeying with that AP MLD. For the
+ *	%QCA_NL80211_VENDOR_SUBCMD_KEY_MGMT_ROAM_AUTH event, this applies only
+ *	if the event does not include %QCA_WLAN_VENDOR_ATTR_ROAM_AUTH_SMD_KDK;
+ *	if the event includes %QCA_WLAN_VENDOR_ATTR_ROAM_AUTH_SMD_KDK, the
+ *	supplicant shall use the SMD_KDK indicated by the driver instead.
+ *
  * @NUM_QCA_WLAN_VENDOR_FEATURES: Number of assigned feature bits
  */
 enum qca_wlan_vendor_features {
@@ -2916,6 +3046,7 @@ enum qca_wlan_vendor_features {
 	QCA_WLAN_VENDOR_FEATURE_SUPPORT_PMKSA_CACHING_PRIVACY = 37,
 	QCA_WLAN_VENDOR_FEATURE_OKC_PMKID_IN_ASSOC = 38,
 	QCA_WLAN_VENDOR_FEATURE_LATENCY_BASED_OPM = 39,
+	QCA_WLAN_VENDOR_FEATURE_SMD_ST_OFFLOAD = 40,
 	NUM_QCA_WLAN_VENDOR_FEATURES /* keep last */
 };
 
@@ -21562,6 +21693,23 @@ enum qca_wlan_vendor_attr_audio_transport_switch {
  * driver/firmware shall use %QCA_NL80211_VENDOR_SUBCMD_ROAM_STATUS only if this
  * flag is set.
  *
+ * @QCA_CONNECT_EXT_FEATURE_SMD: Indicates that the supplicant supports
+ * SMD-level association with the seamless mobility domain management entity
+ * (SMD-ME) of a seamless mobility domain (SMD) (see IEEE P802.11bn/D2.1,
+ * 37.16.3) and SMD BSS transition (ST) offload to the driver, i.e., all of the
+ * following:
+ * - Authentication with the SMD-ME via external authentication
+ *   (%QCA_NL80211_VENDOR_SUBCMD_EXTERNAL_AUTH) when requested by the driver
+ *   with %QCA_WLAN_VENDOR_ATTR_EXTERNAL_AUTH_SMD_ID.
+ * - Handling of an ST performed by the driver and reported with
+ *   %QCA_NL80211_VENDOR_SUBCMD_KEY_MGMT_ROAM_AUTH (see
+ *   %QCA_WLAN_VENDOR_ATTR_ROAM_AUTH_ST_PREP_REQ_IE).
+ *
+ * The driver shall not perform SMD-level association or ST if this flag is not
+ * set. The supplicant shall set this flag only when SMD support is enabled in
+ * the supplicant and the driver indicates
+ * %QCA_WLAN_VENDOR_FEATURE_SMD_ST_OFFLOAD.
+ *
  * @NUM_QCA_WLAN_VENDOR_FEATURES: Number of assigned feature bits.
  */
 enum qca_wlan_connect_ext_features {
@@ -21570,6 +21718,7 @@ enum qca_wlan_connect_ext_features {
 	QCA_CONNECT_EXT_FEATURE_EXT_AUTH_8021X = 2,
 	QCA_CONNECT_EXT_FEATURE_OKC_PMKID_IN_ASSOC = 3,
 	QCA_CONNECT_EXT_FEATURE_ROAM_STATUS = 4,
+	QCA_CONNECT_EXT_FEATURE_SMD = 5,
 	NUM_QCA_CONNECT_EXT_FEATURES /* keep last */
 };
 
@@ -25226,6 +25375,52 @@ enum qca_wlan_vendor_external_auth_action {
  *	and profiles implicitly derived from the RSN parameters and capabilities
  *	provided in the connect request through %NL80211_CMD_CONNECT and
  *	%QCA_NL80211_VENDOR_SUBCMD_CONNECT_EXT.
+ *
+ * @QCA_WLAN_VENDOR_ATTR_EXTERNAL_AUTH_SMD_ID: Optional 6-byte attribute for
+ *	the authentication request event interface. This specifies the SMD
+ *	identifier (in the format of a 48-bit MAC address, see IEEE
+ *	P802.11bn/D2.1, 9.4.2.363) of the seamless mobility domain (SMD) to
+ *	which the AP MLD belongs. When present, the driver requests the
+ *	supplicant to perform authentication with the seamless mobility domain
+ *	management entity (SMD-ME) identified by this SMD identifier for
+ *	SMD-level association (see IEEE P802.11bn/D2.1, 37.16.3), i.e., to
+ *	establish a PMKSA with the SMD-ME whose context includes the SMD
+ *	identifier. When not present, the supplicant shall not perform
+ *	authentication with the SMD-ME.
+ *
+ *	The driver shall include this attribute only when the supplicant set
+ *	%QCA_CONNECT_EXT_FEATURE_SMD in %QCA_NL80211_VENDOR_SUBCMD_CONNECT_EXT.
+ *	This attribute is used only together with
+ *	%QCA_WLAN_VENDOR_ATTR_EXTERNAL_AUTH_AP_MLD_ADDR.
+ *
+ * @QCA_WLAN_VENDOR_ATTR_EXTERNAL_AUTH_SMD_KDK: Optional binary attribute for
+ *	the authentication response command interface. The supplicant indicates
+ *	the SMD_KDK (see IEEE P802.11bn/D2.1, 37.16.4.2) derived together with
+ *	the PTK as part of the Authentication frame exchange (e.g., EPPKE)
+ *	with the SMD-ME. The length of the SMD_KDK is equal to the length of
+ *	the PMK. This attribute is present only when authentication with the
+ *	SMD-ME is performed (see %QCA_WLAN_VENDOR_ATTR_EXTERNAL_AUTH_SMD_ID)
+ *	and the SMD is using Per-AP MLD PTK mode. The driver uses the SMD_KDK
+ *	to derive new PTKs in subsequent SMD BSS transitions (STs) within the
+ *	SMD.
+ *
+ * @QCA_WLAN_VENDOR_ATTR_EXTERNAL_AUTH_FINITE_CYCLIC_GROUP: Optional u16
+ *	attribute for the authentication response command interface. The
+ *	supplicant indicates the finite cyclic group (using the values defined
+ *	for the Finite Cyclic Group field, see IEEE P802.11-REVmf/D4.0,
+ *	9.4.1.40; in host byte order) used for the Diffie-Hellman exchange in
+ *	the Authentication frame exchange with the SMD-ME. This attribute is
+ *	present only when %QCA_WLAN_VENDOR_ATTR_EXTERNAL_AUTH_SMD_KDK is
+ *	present.
+ *
+ *	The driver shall use this finite cyclic group in the Diffie-Hellman
+ *	Parameter element (see IEEE P802.11-REVmf/D4.0, 9.4.2.312) of the ST
+ *	preparation requests (see IEEE P802.11bn/D2.1, 37.16.6.2) it transmits
+ *	for subsequent STs within the SMD while the association with the
+ *	SMD-ME is maintained. The supplicant shall select the finite cyclic
+ *	group for the authentication with the SMD-ME from the finite cyclic
+ *	groups indicated by the driver with
+ *	%QCA_WLAN_VENDOR_ATTR_SMD_ST_FINITE_CYCLIC_GROUPS.
  */
 enum qca_wlan_vendor_attr_external_auth {
 	QCA_WLAN_VENDOR_ATTR_EXTERNAL_AUTH_INVALID = 0,
@@ -25244,6 +25439,9 @@ enum qca_wlan_vendor_attr_external_auth {
 	QCA_WLAN_VENDOR_ATTR_EXTERNAL_AUTH_RSNXE_DATA = 13,
 	QCA_WLAN_VENDOR_ATTR_EXTERNAL_AUTH_PTK_KCK = 14,
 	QCA_WLAN_VENDOR_ATTR_EXTERNAL_AUTH_SEC_PROFILE = 15,
+	QCA_WLAN_VENDOR_ATTR_EXTERNAL_AUTH_SMD_ID = 16,
+	QCA_WLAN_VENDOR_ATTR_EXTERNAL_AUTH_SMD_KDK = 17,
+	QCA_WLAN_VENDOR_ATTR_EXTERNAL_AUTH_FINITE_CYCLIC_GROUP = 18,
 
 	/* keep last */
 	QCA_WLAN_VENDOR_ATTR_EXTERNAL_AUTH_AFTER_LAST,
