@@ -1185,7 +1185,7 @@ static u32 nl80211_to_pd_preamble_bitmap(u32 nl_bitmap)
 static void pmsr_type_ftm_handler(struct wpa_driver_nl80211_data *drv,
 				  struct nlattr *capa)
 {
-	u32 max_rx_sts, max_tx_sts;
+	u32 max_rx_sts, max_tx_sts, max_bursts_exp;
 	struct nlattr *tb[NL80211_PMSR_FTM_CAPA_ATTR_MAX + 1];
 	struct nlattr *ista_caps[NL80211_PMSR_FTM_CAPA_ATTR_MAX + 1];
 	struct nlattr *type_caps[NL80211_PMSR_FTM_TYPE_CAPA_ATTR_MAX + 1];
@@ -1251,6 +1251,16 @@ static void pmsr_type_ftm_handler(struct wpa_driver_nl80211_data *drv,
 	if (tb[NL80211_PMSR_FTM_CAPA_ATTR_MAX_FTMS_PER_BURST])
 		drv->capa.max_ftms_per_burst =
 			nla_get_u32(tb[NL80211_PMSR_FTM_CAPA_ATTR_MAX_FTMS_PER_BURST]);
+	/* If not present, any bursts exponent is valid */
+	if (tb[NL80211_PMSR_FTM_CAPA_ATTR_MAX_BURSTS_EXPONENT]) {
+		max_bursts_exp =
+			nla_get_u32(tb[NL80211_PMSR_FTM_CAPA_ATTR_MAX_BURSTS_EXPONENT]);
+		drv->capa.max_bursts_exp_present = true;
+		/* Clamp to the 4-bit Number of Bursts Exponent field */
+		drv->capa.max_bursts_exp =
+			max_bursts_exp > PR_MAX_NUM_BURSTS_EXP ?
+			PR_MAX_NUM_BURSTS_EXP : max_bursts_exp;
+	}
 
 	/* Parse RSTA capabilities */
 	if (tb[NL80211_PMSR_FTM_CAPA_ATTR_RSTA_SUPPORT] &&

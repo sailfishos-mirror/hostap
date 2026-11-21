@@ -780,6 +780,8 @@ int wpas_pr_init(struct wpa_global *global, struct wpa_supplicant *wpa_s,
 	pr.pr_max_peer_ista_role = capa->ista.max_peers;
 	pr.pr_max_peer_rsta_role = capa->rsta.max_peers;
 	pr.max_ftms_per_burst = capa->max_ftms_per_burst;
+	pr.max_bursts_exp_present = capa->max_bursts_exp_present;
+	pr.max_bursts_exp = capa->max_bursts_exp;
 
 	pr.pasn_send_mgmt = wpas_pr_pasn_send_mgmt;
 	pr.negotiation_started = wpas_pr_pasn_negotiation_started;
@@ -1582,6 +1584,26 @@ wpas_pr_validate_ranging_request(struct wpa_supplicant *wpa_s,
 		if (!is_ista && !cfg->edca_rsta_support) {
 			wpa_printf(MSG_INFO,
 				   "PR: EDCA RSTA ranging not supported by device");
+			return -1;
+		}
+
+		/*
+		 * Number of Bursts Exponent is a 4-bit field, IEEE Std
+		 * 802.11-2024, 9.4.2.166 (FTM Parameters element).
+		 */
+		if (pr_pasn_params->num_bursts_exp > PR_MAX_NUM_BURSTS_EXP) {
+			wpa_printf(MSG_INFO, "PR: Invalid num_bursts_exp=%u",
+				   pr_pasn_params->num_bursts_exp);
+			return -1;
+		}
+
+		/* Must not exceed the device max, if one is advertised */
+		if (cfg->max_bursts_exp_present &&
+		    pr_pasn_params->num_bursts_exp > cfg->max_bursts_exp) {
+			wpa_printf(MSG_INFO,
+				   "PR: num_bursts_exp=%u exceeds device max %u",
+				   pr_pasn_params->num_bursts_exp,
+				   cfg->max_bursts_exp);
 			return -1;
 		}
 	}

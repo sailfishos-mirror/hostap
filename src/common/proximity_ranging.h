@@ -247,6 +247,12 @@ enum pr_attr_id {
 #define PR_NTB_SECURE_LTF_BASED_RANGING BIT(1)
 #define PR_NTB_OPEN_BASED_RANGING BIT(2)
 
+/*
+ * Maximum value of the Number of Bursts Exponent field,
+ * IEEE Std 802.11-2024, 9.4.2.166 (FTM Parameters element)
+ */
+#define PR_MAX_NUM_BURSTS_EXP 15
+
 /**
  * Ranging Role field in EDCA capabilities
  * Proximity Ranging Implementation Considerations for P2P Operation Draft 1.8,
@@ -510,6 +516,11 @@ struct pr_config {
 	u32 pr_max_peer_rsta_role;
 
 	u8 max_ftms_per_burst;
+
+	/* Max FTM bursts exponent; valid only if max_bursts_exp_present */
+	bool max_bursts_exp_present;
+
+	u8 max_bursts_exp;
 
 	bool secure_he_ltf;
 

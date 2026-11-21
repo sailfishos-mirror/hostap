@@ -2724,6 +2724,9 @@ struct wpa_driver_capa {
 	/* Peer measurement capabilities */
 	u32 pmsr_max_peers;
 	u8 max_ftms_per_burst;
+	/* Max FTM bursts exponent; valid only if max_bursts_exp_present */
+	bool max_bursts_exp_present;
+	u8 max_bursts_exp;
 	bool concurrent_ista_rsta;
 	bool support_6ghz;
 	bool asap_support;
