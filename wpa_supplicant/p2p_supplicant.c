@@ -127,7 +127,8 @@ static struct wpa_supplicant *
 wpas_p2p_get_group_iface(struct wpa_supplicant *wpa_s, int addr_allocated,
 			 int go);
 static int wpas_p2p_join_start(struct wpa_supplicant *wpa_s, int freq,
-			       const u8 *ssid, size_t ssid_len);
+			       const u8 *ssid, size_t ssid_len,
+			       const u8 *go_bssid);
 static int wpas_p2p_setup_freqs(struct wpa_supplicant *wpa_s, int freq,
 				int *force_freq, int *pref_freq, int go,
 				struct weighted_pcl *pref_freq_list,
@@ -2019,7 +2020,7 @@ static int wpas_copy_go_neg_results(struct wpa_supplicant *wpa_s,
 
 
 static void wpas_start_gc(struct wpa_supplicant *wpa_s,
-			  struct p2p_go_neg_results *res)
+			  struct p2p_go_neg_results *res, bool bssid_set)
 {
 	struct os_reltime now;
 	struct wpa_ssid *ssid;
@@ -2057,6 +2058,11 @@ static void wpas_start_gc(struct wpa_supplicant *wpa_s,
 	ssid->ssid_len = res->ssid_len;
 
 	os_memcpy(ssid->bssid, res->peer_interface_addr, ETH_ALEN);
+	if (bssid_set && !is_zero_ether_addr(res->peer_interface_addr))
+		ssid->bssid_set = 1;
+	if (!is_zero_ether_addr(res->peer_device_addr))
+		os_memcpy(ssid->go_p2p_dev_addr, res->peer_device_addr,
+			  ETH_ALEN);
 
 	if (res->akmp == WPA_KEY_MGMT_PASN && res->sae_password[0]) {
 		ssid->auth_alg = WPA_AUTH_ALG_SAE;
@@ -3129,7 +3135,7 @@ static void wpas_go_neg_completed(void *ctx, struct p2p_go_neg_results *res)
 	} else {
 		os_get_reltime(&group_wpa_s->scan_min_time);
 		if (res->p2p2)
-			wpas_start_gc(group_wpa_s, res);
+			wpas_start_gc(group_wpa_s, res, false);
 		else
 			wpas_start_wps_enrollee(group_wpa_s, res);
 	}
@@ -3532,7 +3538,7 @@ static void wpas_prov_disc_resp(void *ctx, const u8 *peer, u16 config_methods)
 		wpa_s->pending_pd_before_join = 0;
 		wpa_printf(MSG_DEBUG, "P2P: Starting pending "
 			   "join-existing-group operation");
-		wpas_p2p_join_start(wpa_s, 0, NULL, 0);
+		wpas_p2p_join_start(wpa_s, 0, NULL, 0, NULL);
 		return;
 	}
 
@@ -3591,7 +3597,7 @@ static void wpas_prov_disc_fail(void *ctx, const u8 *peer,
 		wpa_printf(MSG_DEBUG, "P2P: Starting pending "
 			   "join-existing-group operation (no ACK for PD "
 			   "Req attempts)");
-		wpas_p2p_join_start(wpa_s, 0, NULL, 0);
+		wpas_p2p_join_start(wpa_s, 0, NULL, 0, NULL);
 		return;
 	}
 
@@ -6710,7 +6716,7 @@ static void wpas_p2p_scan_res_join(struct wpa_supplicant *wpa_s,
 start:
 	/* Start join operation immediately */
 	wpas_p2p_join_start(wpa_s, 0, wpa_s->p2p_join_ssid,
-			    wpa_s->p2p_join_ssid_len);
+			    wpa_s->p2p_join_ssid_len, NULL);
 }
 
 
@@ -6862,12 +6868,14 @@ static int wpas_p2p_join(struct wpa_supplicant *wpa_s, const u8 *iface_addr,
 
 
 static int wpas_p2p_join_start(struct wpa_supplicant *wpa_s, int freq,
-			       const u8 *ssid, size_t ssid_len)
+			       const u8 *ssid, size_t ssid_len,
+			       const u8 *go_bssid)
 {
 	struct wpa_supplicant *group;
 	struct p2p_go_neg_results res;
 	struct wpa_bss *bss;
 	const u8 *iface_addr = NULL;
+	bool bssid_set = false;
 
 	group = wpas_p2p_get_group_iface(wpa_s, 0, 0);
 	if (group == NULL)
@@ -6890,6 +6898,10 @@ static int wpas_p2p_join_start(struct wpa_supplicant *wpa_s, int freq,
 
 	group->p2p_in_provisioning = 1;
 	group->p2p_fallback_to_go_neg = wpa_s->p2p_fallback_to_go_neg;
+	if (go_bssid && !is_zero_ether_addr(go_bssid)) {
+		os_memcpy(wpa_s->pending_join_iface_addr, go_bssid, ETH_ALEN);
+		bssid_set = true;
+	}
 
 	os_memset(&res, 0, sizeof(res));
 	os_memcpy(res.peer_device_addr, wpa_s->pending_join_dev_addr, ETH_ALEN);
@@ -6948,7 +6960,7 @@ static int wpas_p2p_join_start(struct wpa_supplicant *wpa_s, int freq,
 		wpa_s->roc_waiting_drv_freq = 0;
 	}
 	if (res.p2p2)
-		wpas_start_gc(group, &res);
+		wpas_start_gc(group, &res, bssid_set);
 	else
 		wpas_start_wps_enrollee(group, &res);
 
@@ -7338,9 +7350,16 @@ int wpas_p2p_connect(struct wpa_supplicant *wpa_s, const u8 *peer_addr,
 					   "P2P: Join without provisioning not supported");
 				return -1;
 			}
+
+			/* Do not reuse target addresses from a previous join.
+			 */
+			os_memcpy(wpa_s->pending_join_iface_addr, iface_addr,
+				  ETH_ALEN);
+			os_memcpy(wpa_s->pending_join_dev_addr, dev_addr,
+				  ETH_ALEN);
 			/* Start join operation immediately */
 			return wpas_p2p_join_start(wpa_s, 0, group_ssid,
-						   group_ssid_len);
+						   group_ssid_len, NULL);
 		}
 		if (wpas_p2p_join(wpa_s, iface_addr, dev_addr, wps_method,
 				  auto_join, freq,
@@ -8536,12 +8555,21 @@ int wpas_p2p_group_add_persistent(struct wpa_supplicant *wpa_s,
 		freq = neg_freq;
 
 		if (wpa_s->p2p2 && join) {
+			/* Persistent P2P bssid stores the GO Device Address. */
+			os_memset(wpa_s->pending_join_dev_addr, 0, ETH_ALEN);
+			os_memset(wpa_s->pending_join_iface_addr, 0, ETH_ALEN);
+			if (ssid->bssid_set)
+				os_memcpy(wpa_s->pending_join_dev_addr,
+					  ssid->bssid, ETH_ALEN);
+			else if (!is_zero_ether_addr(ssid->go_p2p_dev_addr))
+				os_memcpy(wpa_s->pending_join_dev_addr,
+					  ssid->go_p2p_dev_addr, ETH_ALEN);
 			if (ssid->passphrase)
 				os_strlcpy(wpa_s->pending_join_password,
 					   ssid->passphrase,
 					   sizeof(wpa_s->pending_join_password));
 			return wpas_p2p_join_start(wpa_s, freq, ssid->ssid,
-						   ssid->ssid_len);
+						   ssid->ssid_len, go_bssid);
 		}
 
 		if (freq <= 0 || !freq_included(wpa_s, channels, freq)) {
@@ -10841,7 +10869,7 @@ static int wpas_p2p_nfc_join_group(struct wpa_supplicant *wpa_s,
 			  ETH_ALEN);
 		return wpas_p2p_join_start(wpa_s, params->go_freq,
 					   params->go_ssid,
-					   params->go_ssid_len);
+					   params->go_ssid_len, NULL);
 	}
 
 	return wpas_p2p_connect(wpa_s, params->peer->p2p_device_addr, NULL,
