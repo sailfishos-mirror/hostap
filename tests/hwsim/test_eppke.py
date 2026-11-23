@@ -1288,6 +1288,40 @@ def test_eppke_without_base_akm_noauth_disabled(dev, apdev):
     if ev and "CTRL-EVENT-CONNECTED" in ev:
         raise Exception("Unexpected connection succeeded with eppke_unauth=0")
 
+def test_eppke_owe_mixed(dev, apdev):
+    """EPPKE preferred over OWE when AP and station profile enable both"""
+    check_eppke_capab(dev[0])
+    check_owe_capab(dev[0])
+    ssid = "test-eppke-owe-mixed"
+    params = hostapd.wpa2_params(ssid=ssid, wpa_key_mgmt="OWE EPPKE",
+                                 ieee80211w="2")
+    params['assoc_frame_encryption'] = '1'
+    params['pmksa_caching_privacy'] = '1'
+    params['eppke_unauth'] = '1'
+    hapd = hostapd.add_ap(apdev[0], params)
+    bssid = hapd.own_addr()
+
+    dev[0].scan_for_bss(bssid, freq="2412")
+    # Verify the AP advertises both the OWE (00-0f-ac-18) and the EPPKE
+    # (00-0f-ac-29) AKM suite selectors in its RSNE
+    ie = dev[0].get_bss(bssid)['ie']
+    if '000fac12' not in ie or '000fac1d' not in ie:
+        raise Exception("AP did not advertise both OWE and EPPKE AKMs: " + ie)
+
+    dev[0].connect(ssid, scan_freq="2412", key_mgmt="OWE EPPKE",
+                   ieee80211w="2", beacon_prot="1", pairwise="CCMP")
+    hapd.wait_sta()
+
+    status = dev[0].get_status()
+    if status['key_mgmt'] != 'EPPKE':
+        raise Exception("EPPKE not preferred over OWE; key_mgmt: " +
+                        status['key_mgmt'])
+    sta = hapd.get_sta(dev[0].own_addr())
+    if sta['AKMSuiteSelector'] != '00-0f-ac-29' or sta['auth_alg'] != '9':
+        raise Exception("Incorrect Auth Algo/AKMSuiteSelector value: " +
+                        sta['auth_alg'] + " " + sta['AKMSuiteSelector'])
+    hwsim_utils.test_connectivity(dev[0], hapd)
+
 def test_eppke_without_base_akm_mld_ap(dev, apdev):
     """EPPKE authentication without base AKM on an MLD AP (eppke_unauth=1)"""
     check_eppke_capab(dev[0])
