@@ -137,7 +137,7 @@ class NanDevice:
                 ttl=None, data_path=False, pairing_setup_info=None,
                 randomized_service_id=0, orig_nmi=None, instance_id=None,
                 dp_type=None, security_required=0, extended_pbm=0,
-                ssi_in_sdea=False):
+                ssi_in_sdea=False, awake_dw_int=None):
 
         cmd = f"NAN_PUBLISH service_name={service_name} sync={sync} srv_proto_type=2 fsd=0"
 
@@ -194,6 +194,9 @@ class NanDevice:
 
         if ssi_in_sdea:
             cmd += " ssi_in_sdea=1"
+
+        if awake_dw_int is not None:
+            cmd += f" awake_dw_int={awake_dw_int}"
 
         return self.wpas.request(cmd)
 
@@ -276,7 +279,8 @@ class NanDevice:
                   srf_bf_idx=0, close_proximity=0, pbm=0,
                   pairing_setup_info=None, randomized_service_id=0,
                   dp_required=0, dp_type=None, security_required=0,
-                  cipher_suites=None, extended_pbm=0, ssi_in_sdea=False):
+                  cipher_suites=None, extended_pbm=0, ssi_in_sdea=False,
+                  awake_dw_int=None):
 
         cmd = f"NAN_SUBSCRIBE service_name={service_name} sync={sync} srv_proto_type=2"
 
@@ -330,6 +334,9 @@ class NanDevice:
 
         if ssi_in_sdea:
             cmd += " ssi_in_sdea=1"
+
+        if awake_dw_int is not None:
+            cmd += f" awake_dw_int={awake_dw_int}"
 
         return self.wpas.request(cmd)
 
@@ -1698,6 +1705,55 @@ def test_nan_sched(dev, apdev, params):
                 raise Exception("Too short schedule bitmap accepted")
     finally:
         set_country("00")
+
+def _nan_peer_cdw_info(dev, peer_addr):
+    info = dev.wpas.request(f"NAN_PEER_INFO {peer_addr} capa")
+    match = re.search(r"^cdw_info=0x([0-9a-fA-F]+)$", info, re.M)
+    if not match:
+        raise Exception(f"Peer Committed DW Info not found: {info}")
+    return int(match.group(1), 16)
+
+def test_nan_awake_dw_int(dev, apdev, params):
+    """NAN publish services select the minimum Awake DW Interval"""
+    with hwsim_nan_radios() as (wpas1, wpas2), \
+         NanDevice(wpas1, "nan0") as pub, \
+         NanDevice(wpas2, "nan1") as sub:
+        paddr = pub.wpas.own_addr()
+
+        pid1 = pub.publish("awake_dw_int_8", awake_dw_int=8, ttl=30)
+        sid1 = sub.subscribe("awake_dw_int_8", active=0)
+        if sub.wpas.wait_event(["NAN-DISCOVERY-RESULT"], timeout=10) is None:
+            raise Exception("NAN-DISCOVERY-RESULT not seen for first service")
+
+        cdw_info = _nan_peer_cdw_info(sub, paddr)
+        if cdw_info & 0x7 != 4:
+            raise Exception(f"Awake DW Interval 8 encoded incorrectly: cdw_info=0x{cdw_info:04x}")
+
+        sub.wpas.dump_monitor()
+        pid2 = pub.publish("awake_dw_int_2", awake_dw_int=2, ttl=30)
+        sid2 = sub.subscribe("awake_dw_int_2", active=0)
+        ev = sub.wpas.wait_event([f"NAN-DISCOVERY-RESULT subscribe_id={sid2} "],
+                                 timeout=5)
+        if ev is None:
+            raise Exception("NAN-DISCOVERY-RESULT not seen for second service")
+
+        cdw_info = _nan_peer_cdw_info(sub, paddr)
+        if cdw_info & 0x7 != 2:
+            raise Exception(f"Minimum Awake DW Interval was not selected: cdw_info=0x{cdw_info:04x}")
+
+        pub.cancel_publish(pid2)
+        sub.cancel_subscribe(sid2)
+
+        for _ in range(40):
+            cdw_info = _nan_peer_cdw_info(sub, paddr)
+            if cdw_info & 0x7 == 4:
+                break
+            time.sleep(0.25)
+        else:
+            raise Exception(f"Removing the faster service did not restore the slower interval: cdw_info=0x{cdw_info:04x}")
+
+        pub.cancel_publish(pid1)
+        sub.cancel_subscribe(sid1)
 
 def _nan_discover_service(pub, sub, service_name, pssi, sssi, ttl=None,
                           csid=None, gtk_csid=None, data_path=False):
