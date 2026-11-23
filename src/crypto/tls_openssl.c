@@ -1194,7 +1194,7 @@ static int tls_engine_path_trusted(const char *path, char *real_path)
 
 	os_strlcpy(dir, real_path, sizeof(dir));
 	slash = dir;
-	while ((next = os_strchr(slash + 1, '/')) {
+	while ((next = os_strchr(slash + 1, '/'))) {
 		*next = '\0';
 		if (stat(dir, &st) != 0 || !S_ISDIR(st.st_mode) ||
 		    st.st_uid != 0 || (st.st_mode & (S_IWGRP | S_IWOTH))) {
