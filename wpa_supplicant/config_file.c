@@ -2000,11 +2000,11 @@ int wpa_config_write(const char *name, struct wpa_config *config)
 		    ssid->ro)
 			continue; /* do not save temporary networks */
 		if (wpa_key_mgmt_wpa_psk_no_sae(ssid->key_mgmt) &&
-		    !ssid->psk_set && !ssid->passphrase)
+		    !ssid->psk_set && !ssid->passphrase && !ssid->ext_psk)
 			continue; /* do not save invalid network */
 		if (wpa_key_mgmt_sae(ssid->key_mgmt) &&
 		    !ssid->passphrase && !ssid->sae_password &&
-		    !ssid->pmk_valid)
+		    !ssid->pmk_valid && !ssid->ext_psk)
 			continue; /* do not save invalid network */
 		fprintf(f, "\nnetwork={\n");
 		wpa_config_write_network(f, ssid, config);
