@@ -1879,9 +1879,13 @@ static int nan_action_build(struct nan_data *nan, struct nan_peer *peer,
 	nan_add_dev_capa_attr(nan, buf);
 	nan_add_dev_capa_ext_attr(nan, buf);
 
-	ret = nan_ndp_add_ndp_attr(nan, peer, buf);
-	if (ret)
-		return ret;
+	/* The NDP attribute is only included in Data Path frames */
+	if (subtype >= NAN_SUBTYPE_DATA_PATH_REQUEST &&
+	    subtype <= NAN_SUBTYPE_DATA_PATH_TERMINATION) {
+		ret = nan_ndp_add_ndp_attr(nan, peer, buf);
+		if (ret)
+			return ret;
+	}
 
 	ret = nan_sec_add_attrs(nan, peer, subtype, buf);
 	if (ret)
