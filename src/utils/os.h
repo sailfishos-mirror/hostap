@@ -268,6 +268,29 @@ char * os_readfile(const char *name, size_t *len);
  */
 int os_file_exists(const char *fname);
 
+#ifdef CONFIG_TLS_ENGINE_TRUSTED_PATH
+/**
+ * os_lib_path_trusted - Check that a shared library path is safe to load
+ * @path: Shared library path from the configuration or from D-Bus
+ * @real_path: Buffer for the real path (PATH_MAX bytes)
+ * Returns: 0 if the path is trusted and real_path is set, -1 otherwise
+ *
+ * Shared libraries, such as the PKCS#11 and OpenSC engines and the PKCS#11
+ * modules, are loaded with dlopen() into this process. The process may run
+ * with high privileges, so the path must not let it load a library that an
+ * attacker controls. The path is trusted only when all of these are true:
+ * - the real path is under the trusted path (/usr/lib/)
+ * - the file is a regular file owned by root, and group and others cannot
+ *   write to it
+ * - every parent directory is owned by root, and group and others cannot
+ *   write to it. Otherwise, whoever controls a parent directory could
+ *   replace the file.
+ * The file is checked with lstat(), so a symlink is never followed, even
+ * though realpath() already resolved the path.
+ */
+int os_lib_path_trusted(const char *path, char *real_path);
+#endif /* CONFIG_TLS_ENGINE_TRUSTED_PATH */
+
 /**
  * os_fdatasync - Sync a file's (for a given stream) state with storage device
  * @stream: the stream to be flushed
