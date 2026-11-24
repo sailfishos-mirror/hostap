@@ -21094,8 +21094,8 @@ enum qca_wlan_vendor_attr_usd_status {
  *
  * @QCA_WLAN_VENDOR_ATTR_USD_ELEMENT_CONTAINER: u8 array containing a USD
  *	element container buffer that has to be conveyed in publish/subscribe
- *	message.
- *	Required for type %QCA_WLAN_VENDOR_USD_OP_TYPE_PUBLISH and
+ *	message. Optional for standalone USD offload requests of type
+ *	%QCA_WLAN_VENDOR_USD_OP_TYPE_PUBLISH and
  *	%QCA_WLAN_VENDOR_USD_OP_TYPE_SUBSCRIBE.
  *
  * @QCA_WLAN_VENDOR_ATTR_USD_TTL: u16 attribute. Indicates the timeout
