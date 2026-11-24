@@ -2703,9 +2703,12 @@ static int nan_action_rx_ndp(struct nan_data *nan, struct nan_peer *peer,
  * @len: Length of the management frame in octets
  *
  * NAFs can be sent and received on NDIs. In such cases, the source address
- * in the 802.11 header would be the NDI address. This function checks if
- * the source address matches any known NDI address and if so, substitutes
- * it with the NMI address of the corresponding peer.
+ * in the 802.11 header would be the NDI address. Per Wi-Fi Aware
+ * Specification v4.0, section 7.3.2, this is allowed only for an NDI pair with
+ * an ND-TKSA and such frames are protected with the ND-TK. Thus, if the frame
+ * is protected and its source and destination addresses match the NDI pair of
+ * a security association with a peer, substitute the source address with the
+ * NMI address of that peer.
  */
 static const u8 * nan_action_substitute_src(struct nan_data *nan,
 					    const struct ieee80211_mgmt *mgmt,
@@ -2718,27 +2721,20 @@ static const u8 * nan_action_substitute_src(struct nan_data *nan,
 	if (peer)
 		return mgmt->sa;
 
-	/*
-	 * Find a peer with which we have an NDI that matches the source address
-	 * in the frame, and if found, substitute the frames source address with
-	 * the peer NMI
-	 */
+	if (!(le_to_host16(mgmt->frame_control) & WLAN_FC_PROTECTED))
+		return mgmt->sa;
+
 	dl_list_for_each(peer, &nan->peer_list, struct nan_peer, list) {
-		struct nan_ndp *pndp;
+		struct nan_peer_sec_info_entry *sec;
 
 		/* When a peer is paired, NAFs are not allowed on NDIs */
 		if (peer->pairing.flags & NAN_PAIRING_FLAG_PAIRED)
 			continue;
 
-		dl_list_for_each(pndp, &peer->ndps, struct nan_ndp, list) {
-			const u8 *addr;
-
-			if (pndp->initiator)
-				addr = pndp->resp_ndi;
-			else
-				addr = pndp->init_ndi;
-
-			if (!ether_addr_equal(addr, mgmt->sa))
+		dl_list_for_each(sec, &peer->info.sec,
+				 struct nan_peer_sec_info_entry, list) {
+			if (!ether_addr_equal(sec->peer_ndi, mgmt->sa) ||
+			    !ether_addr_equal(sec->local_ndi, mgmt->da))
 				continue;
 
 			wpa_printf(MSG_DEBUG,
