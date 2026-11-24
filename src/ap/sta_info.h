@@ -354,6 +354,7 @@ struct sta_info {
 	struct pasn_data *pasn;
 	bool sec_prof_used;
 #endif /* CONFIG_PASN */
+	bool sec_prof_in_auth;
 
 #ifdef CONFIG_IEEE80211BE
 	struct mld_info mld_info;

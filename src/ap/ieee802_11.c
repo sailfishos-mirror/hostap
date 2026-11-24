@@ -467,6 +467,9 @@ static u16 validate_security_profile(
 	if (!hapd->conf->security_profiles)
 		return WLAN_STATUS_SUCCESS;
 
+	if (!assoc)
+		sta->sec_prof_in_auth = !!elems->security_profile;
+
 	if (!elems->security_profile) {
 		/* No Security Profile element present - validation not needed
 		 */
@@ -3955,6 +3958,9 @@ static void handle_auth_802_1x(struct hostapd_data *hapd, struct sta_info *sta,
 		}
 
 		/* Validate Security Profile element, if present */
+		if (hapd->conf->security_profiles)
+			sta->sec_prof_in_auth = !!elems.security_profile;
+
 		if (hapd->conf->security_profiles && elems.security_profile) {
 			const struct security_profile_entry *sp = NULL;
 
@@ -7324,6 +7330,19 @@ static int __check_assoc_ies(struct hostapd_data *hapd, struct sta_info *sta,
 		sta->p2p_ie = NULL;
 	}
 #endif /* CONFIG_P2P */
+
+	/*
+	 * A station that used a Security Profile element in Authentication has
+	 * security profiles activated and needs to include it here as well
+	 */
+	if (!assoc_wpa_sm && hapd->conf->security_profiles &&
+	    sta->sec_prof_in_auth && !elems->security_profile) {
+		wpa_printf(MSG_INFO,
+			   "Missing Security Profile element in (Re)Association Request frame");
+
+		resp = WLAN_STATUS_REJECTED_INVALID_SECURITY_PROFILE;
+		goto out;
+	}
 
 #ifdef CONFIG_IEEE8021X_AUTH
 	/* Per IEEE Std 802.11bi-2026, 12.16.6 ((Re)Association Request/Response
