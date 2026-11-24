@@ -4718,19 +4718,20 @@ void wpas_nan_chan_evacuation(struct wpa_supplicant *wpa_s,
 
 #ifdef CONFIG_PASN
 
-static int wpas_nan_pasn_update_station(struct wpa_supplicant *wpa_s,
-					const u8 *nmi_addr)
+static int wpas_nan_pasn_update_mfp_sta(struct wpa_supplicant *wpa_s,
+					const u8 *nmi_addr, bool mfp)
 {
 	struct hostapd_sta_add_params params;
 
 	os_memset(&params, 0, sizeof(params));
 	params.addr = nmi_addr;
-	params.flags = WPA_STA_MFP;
+	params.flags = mfp ? WPA_STA_MFP : 0;
+	params.flags_mask = WPA_STA_MFP;
 	params.set = 1;
 
 	if (wpa_drv_sta_add(wpa_s, &params) < 0) {
-		wpa_printf(MSG_INFO, "NAN PASN: Failed to update PASN station "
-			   MACSTR, MAC2STR(nmi_addr));
+		wpa_printf(MSG_INFO, "NAN PASN: Failed to %s MFP for station "
+			   MACSTR, mfp ? "set" : "clear", MAC2STR(nmi_addr));
 		return -1;
 	}
 
@@ -4757,6 +4758,7 @@ int wpas_nan_pair(struct wpa_supplicant *wpa_s, const u8 *peer_addr,
 {
 	int ret;
 	struct nan_schedule sched;
+	bool paired;
 
 	if (nan_peer_no_shared_cluster(wpa_s->nan, peer_addr)) {
 		wpa_printf(MSG_DEBUG, "NAN: Non-cluster (USD) pairing path");
@@ -4775,16 +4777,28 @@ int wpas_nan_pair(struct wpa_supplicant *wpa_s, const u8 *peer_addr,
 	}
 
 	/* Clustered / NDP-capable path */
+
+	/*
+	 * The NM-TK may be installed before PASN start returns (pending M1),
+	 * so the NMI station must exist and have MFP set already.
+	 */
+	if (nan_setup_transient_peer(wpa_s->nan, peer_addr) < 0 ||
+	    wpas_nan_pasn_update_mfp_sta(wpa_s, peer_addr, true) < 0)
+		return -1;
+
+	paired = wpas_nan_is_peer_paired(wpa_s, peer_addr);
 	wpas_nan_fill_ndp_schedule(wpa_s, &sched);
 	ret = nan_pairing_initiate_pasn_auth(wpa_s->nan, peer_addr, auth_mode,
 					     cipher, handle, peer_instance_id,
 					     responder, password, &sched,
 					     auto_nik_exchange);
-	if (!ret)
-		ret = wpas_nan_pasn_update_station(wpa_s, peer_addr);
-	else
+	if (ret) {
 		wpa_printf(MSG_INFO,
 			   "NAN PASN: Failed to start PASN authentication");
+		/* An existing pairing still relies on MFP */
+		if (!paired)
+			wpas_nan_pasn_update_mfp_sta(wpa_s, peer_addr, false);
+	}
 
 	return ret;
 }
