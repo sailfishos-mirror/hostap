@@ -772,10 +772,13 @@ static int nan_test_send_naf_cb(void *ctx, const u8 *dst, const u8 *src,
 		IEEE80211_FC(WLAN_FC_TYPE_MGMT, WLAN_FC_STYPE_ACTION);
 
 	os_memcpy(hdr->addr1, dst, ETH_ALEN);
-	if (!src)
+	if (!src) {
 		os_memcpy(hdr->addr2, dev->nmi, ETH_ALEN);
-	else
+	} else {
+		/* NAFs sent on NDIs are always protected with the ND-TK */
 		os_memcpy(hdr->addr2, src, ETH_ALEN);
+		hdr->frame_control |= host_to_le16(WLAN_FC_PROTECTED);
+	}
 	if (cluster_id)
 		os_memcpy(hdr->addr3, cluster_id, ETH_ALEN);
 
