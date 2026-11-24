@@ -264,6 +264,16 @@ static void hostapd_wpa_auth_conf(struct hostapd_iface *iface,
 			  wpabuf_head(conf->rsnxe_override_eapol),
 			  wconf->rsnxe_override_eapol_len);
 	}
+	if (conf->sec_profile_override_eapol &&
+	    wpabuf_len(conf->sec_profile_override_eapol) <=
+	    MAX_OWN_IE_OVERRIDE) {
+		wconf->sec_profile_override_eapol_set = 1;
+		wconf->sec_profile_override_eapol_len =
+			wpabuf_len(conf->sec_profile_override_eapol);
+		os_memcpy(wconf->sec_profile_override_eapol,
+			  wpabuf_head(conf->sec_profile_override_eapol),
+			  wconf->sec_profile_override_eapol_len);
+	}
 	if (conf->rsne_override_ft &&
 	    wpabuf_len(conf->rsne_override_ft) <= MAX_OWN_IE_OVERRIDE) {
 		wconf->rsne_override_ft_set = 1;

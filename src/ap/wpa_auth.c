@@ -5063,9 +5063,18 @@ SM_STATE(WPA_PTK, PTKINITNEGOTIATING)
 #ifdef CONFIG_SAE
 	bool sae_pw_ids = false;
 #endif /* CONFIG_SAE */
+	const u8 *sec_prof = conf->security_profile;
+	size_t sec_prof_len = conf->security_profile_len;
 
 	SM_ENTRY_MA(WPA_PTK, PTKINITNEGOTIATING, wpa_ptk);
 	sm->TimeoutEvt = false;
+
+#ifdef CONFIG_TESTING_OPTIONS
+	if (conf->sec_profile_override_eapol_set) {
+		sec_prof = conf->sec_profile_override_eapol;
+		sec_prof_len = conf->sec_profile_override_eapol_len;
+	}
+#endif /* CONFIG_TESTING_OPTIONS */
 
 	sm->TimeoutCtr++;
 	if (conf->wpa_disable_eapol_key_retries && sm->TimeoutCtr > 1) {
@@ -5280,7 +5289,7 @@ SM_STATE(WPA_PTK, PTKINITNEGOTIATING)
 #endif /* CONFIG_TESTING_OPTIONS */
 
 	if (sm->security_profile)
-		kde_len += conf->security_profile_len;
+		kde_len += sec_prof_len;
 
 	kde = os_malloc(kde_len);
 	if (!kde)
@@ -5440,9 +5449,8 @@ SM_STATE(WPA_PTK, PTKINITNEGOTIATING)
 	 * profile for the association.
 	 */
 	if (sm->security_profile) {
-		os_memcpy(pos, conf->security_profile,
-			  conf->security_profile_len);
-		pos += conf->security_profile_len;
+		os_memcpy(pos, sec_prof, sec_prof_len);
+		pos += sec_prof_len;
 	}
 
 	wpa_send_eapol(sm->wpa_auth, sm,
