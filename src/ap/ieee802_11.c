@@ -240,6 +240,41 @@ static bool hostapd_sec_prof_enabled(const struct hostapd_bss_config *conf,
 }
 
 
+static bool
+sec_prof_check_rsnx_capab(const struct security_profile_entry *entry,
+			  const u8 *capab, size_t capab_len, const char *src)
+{
+	if (entry->ieee8021x_auth_frame &&
+	    !ieee802_11_rsnx_capab_len(capab, capab_len,
+				       WLAN_RSNX_CAPAB_802_1X_IN_AUTH_FRAMES)) {
+		wpa_printf(MSG_DEBUG,
+			   "Security profile=%d: 8021x_auth_frame capab missing in %s",
+			   entry->number, src);
+		return false;
+	}
+
+	if (entry->assoc_frame_encrypt &&
+	    !ieee802_11_rsnx_capab_len(capab, capab_len,
+				       WLAN_RSNX_CAPAB_ASSOC_FRAME_ENCRYPTION)) {
+		wpa_printf(MSG_DEBUG,
+			   "Security profile=%d: assoc_frame_encrypt capab missing in %s",
+			   entry->number, src);
+		return false;
+	}
+
+	if (entry->pmksa_caching_privacy &&
+	    !ieee802_11_rsnx_capab_len(capab, capab_len,
+				       WLAN_RSNX_CAPAB_PMKSA_CACHING_PRIVACY)) {
+		wpa_printf(MSG_DEBUG,
+			   "Security profile=%d: pmksa_caching_privacy capab missing in %s",
+			   entry->number, src);
+		return false;
+	}
+
+	return true;
+}
+
+
 /**
  * find_and_validate_profile - Find and validate a matching security profile
  * @hapd: AP data
@@ -249,6 +284,8 @@ static bool hostapd_sec_prof_enabled(const struct hostapd_bss_config *conf,
  * @rsne_data: Parsed RSNE data from STA
  * @rsnxe: STA's RSNXE data
  * @rsnxe_len: STA's RSNXE data len
+ * @sp_rsnx: Extended RSN Capabilities field of STA's Security Profile element
+ * @sp_rsnx_len: Length of sp_rsnx
  * @profile_matched: On success, returns the matched profile entry
  * Returns: true if a matching security profile is found and validated, false
  * otherwise
@@ -258,6 +295,7 @@ static bool find_and_validate_profile(
 	int sta_profile_num,
 	const struct wpa_ie_data *rsne_data,
 	const u8 *rsnxe, size_t rsnxe_len,
+	const u8 *sp_rsnx, size_t sp_rsnx_len,
 	const struct security_profile_entry **profile_matched)
 {
 	const struct security_profile_entry *entry;
@@ -317,24 +355,10 @@ static bool find_and_validate_profile(
 	}
 
 	/* Validate RSNXE fields */
-	if (entry->ieee8021x_auth_frame &&
-	    !ieee802_11_rsnx_capab_len(rsnxe, rsnxe_len,
-				       WLAN_RSNX_CAPAB_802_1X_IN_AUTH_FRAMES)) {
-		wpa_printf(MSG_DEBUG,
-			   "Security profile number %d 8021x_auth_frame capab missing",
-			   sta_profile_num);
+	if (!sec_prof_check_rsnx_capab(entry, rsnxe, rsnxe_len, "RSNXE") ||
+	    !sec_prof_check_rsnx_capab(entry, sp_rsnx, sp_rsnx_len,
+				       "Security Profile element"))
 		return false;
-	}
-
-	if (entry->assoc_frame_encrypt &&
-	    !ieee802_11_rsnx_capab_len(rsnxe, rsnxe_len,
-				       WLAN_RSNX_CAPAB_ASSOC_FRAME_ENCRYPTION))
-	{
-		wpa_printf(MSG_DEBUG,
-			   "Security profile number %d assoc_frame_encrypt capab missing",
-			   sta_profile_num);
-		return false;
-	}
 
 	if (entry->assoc_frame_encrypt && !ap_sta_is_epp(sta)) {
 		wpa_printf(MSG_DEBUG,
@@ -350,15 +374,6 @@ static bool find_and_validate_profile(
 	    rsne_data->key_mgmt != WPA_KEY_MGMT_EPPKE) {
 		wpa_printf(MSG_DEBUG,
 			   "Security profile number %d requires EPPKE[SAE], but STA used SAE-EXT-KEY without EPPKE",
-			   sta_profile_num);
-		return false;
-	}
-
-	if (entry->pmksa_caching_privacy &&
-	    !ieee802_11_rsnx_capab_len(rsnxe, rsnxe_len,
-				       WLAN_RSNX_CAPAB_PMKSA_CACHING_PRIVACY)) {
-		wpa_printf(MSG_DEBUG,
-			   "Security profile number %d pmksa_caching_privacy capab missing",
 			   sta_profile_num);
 		return false;
 	}
@@ -400,6 +415,8 @@ static bool validate_sta_security_profile(
 {
 	struct wpa_ie_data data;
 	int sta_profile_num;
+	const u8 *sp_rsnx = NULL;
+	size_t sp_rsnx_len = 0, offset;
 
 	if (!hapd->conf->security_profiles)
 		return true; /* No profiles configured, allow */
@@ -434,9 +451,17 @@ static bool validate_sta_security_profile(
 	wpa_printf(MSG_DEBUG, "STA " MACSTR " profile number: %d",
 		   MAC2STR(sta->addr), sta_profile_num);
 
+	/* Extended RSN Capabilities follow the Bitmap (no vendor profiles) */
+	offset = 2 + (sec_prof[1] & 0x0f);
+	if (offset < sec_prof_len) {
+		sp_rsnx = sec_prof + offset;
+		sp_rsnx_len = sec_prof_len - offset;
+	}
+
 	/* Use the helper function to find and validate the profile */
 	return find_and_validate_profile(hapd, sta, assoc, sta_profile_num,
 					 &data, rsnxe, rsnxe_len,
+					 sp_rsnx, sp_rsnx_len,
 					 profile_matched);
 }
 
