@@ -1851,6 +1851,27 @@ static int wpas_eppke_initialize(struct wpa_supplicant *wpa_s,
 	pasn_set_rsne(pasn, rsne);
 	wpa_hexdump(MSG_DEBUG, "EPPKE: Set own RSNE default",
 		    pasn->rsn_ie, pasn->rsn_ie_len);
+
+#ifdef CONFIG_TESTING_OPTIONS
+	if (wpa_s->rsne_override_auth &&
+	    wpabuf_len(wpa_s->rsne_override_auth) >= 2 &&
+	    wpabuf_len(wpa_s->rsne_override_auth) ==
+	    2U + wpabuf_head_u8(wpa_s->rsne_override_auth)[1]) {
+		pasn_set_rsne(pasn, wpabuf_head(wpa_s->rsne_override_auth));
+		wpa_hexdump(MSG_DEBUG, "TESTING: EPPKE RSNE override",
+			    pasn->rsn_ie, pasn->rsn_ie_len);
+	}
+	if (wpa_s->rsnxe_override_auth &&
+	    wpabuf_len(wpa_s->rsnxe_override_auth) >= 2 &&
+	    wpabuf_len(wpa_s->rsnxe_override_auth) ==
+	    2U + wpabuf_head_u8(wpa_s->rsnxe_override_auth)[1]) {
+		pasn_set_rsnxe_ie(pasn,
+				  wpabuf_head(wpa_s->rsnxe_override_auth));
+		wpa_hexdump_buf(MSG_DEBUG, "TESTING: EPPKE RSNXE override",
+				wpa_s->rsnxe_override_auth);
+	}
+#endif /* CONFIG_TESTING_OPTIONS */
+
 	pasn->akmp = wpa_s->key_mgmt;
 	pasn->cipher = wpa_s->pairwise_cipher;
 	pasn->group = group;
