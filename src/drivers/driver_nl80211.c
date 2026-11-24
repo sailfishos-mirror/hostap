@@ -16895,18 +16895,17 @@ static int nl80211_start_peer_measurement(void *priv, const u8 *peer_addr,
 		wpa_printf(MSG_DEBUG,
 			   "nl80211: Adding EDCA ranging parameters");
 
-		/* ASAP and BURST_PERIOD are always set for EDCA */
+		/* Set ASAP, burst period, and num bursts exp for all roles */
 		if (nla_put_flag(msg, NL80211_PMSR_FTM_REQ_ATTR_ASAP) ||
 		    nla_put_u16(msg, NL80211_PMSR_FTM_REQ_ATTR_BURST_PERIOD,
-				params->burst_period))
+				params->burst_period) ||
+		    nla_put_u8(msg, NL80211_PMSR_FTM_REQ_ATTR_NUM_BURSTS_EXP,
+			       params->num_bursts_exp))
 			goto fail;
 
 		/* Other EDCA parameters are only set for ISTA */
 		if (params->ranging_role == PR_ISTA_SUPPORT &&
 		    (nla_put_u8(msg,
-				NL80211_PMSR_FTM_REQ_ATTR_NUM_BURSTS_EXP,
-				params->num_bursts_exp) ||
-		     nla_put_u8(msg,
 				NL80211_PMSR_FTM_REQ_ATTR_FTMS_PER_BURST,
 				params->ftms_per_burst) ||
 		     nla_put_u8(msg,
