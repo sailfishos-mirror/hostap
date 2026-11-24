@@ -3072,6 +3072,18 @@ int wpa_supplicant_set_suites(struct wpa_supplicant *wpa_s,
 	}
 no_valid_sp:
 
+	/* Table 9-bb18 sets these to exactly 0 or 1 for each profile */
+	if (wpa_s->sel_security_profile) {
+		if (!wpa_s->sel_security_profile->assoc_frame_encrypt)
+			wpa_sm_set_param(wpa_s->wpa, WPA_PARAM_ASSOC_ENC,
+					 false);
+#ifdef CONFIG_PMKSA_PRIVACY
+		wpa_sm_set_param(
+			wpa_s->wpa, WPA_PARAM_PMKSA_CACHING_PRIVACY,
+			wpa_s->sel_security_profile->pmksa_caching_privacy);
+#endif /* CONFIG_PMKSA_PRIVACY */
+	}
+
 	if (!skip_default_rsne) {
 		if (wpa_sm_set_assoc_wpa_ie_default(wpa_s->wpa, wpa_ie,
 						    wpa_ie_len)) {
