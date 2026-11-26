@@ -497,6 +497,8 @@ static int hostapd_global_init(struct hapd_interfaces *interfaces,
 		return -1;
 	}
 
+	wpa_printf(MSG_DEBUG, "hostapd v%s", VERSION_STR);
+
 	if (eloop_init()) {
 		wpa_printf(MSG_ERROR, "Failed to initialize event loop");
 		return -1;
