@@ -3517,10 +3517,9 @@ static int wpas_nan_fill_nd_pmk(struct wpa_supplicant *wpa_s,
 		return 0;
 
 	if (!(wpa_s->nan_supported_csids & BIT(ndp->sec.csid))) {
-			wpa_printf(MSG_INFO,
-				   "NAN: Requested CSID %d not supported",
-				   ndp->sec.csid);
-			return -1;
+		wpa_printf(MSG_INFO, "NAN: Requested CSID %d not supported",
+			   ndp->sec.csid);
+		return -1;
 	}
 
 	if ((!pwd || os_strlen(pwd) == 0) && (!pmk || os_strlen(pmk) == 0)) {
