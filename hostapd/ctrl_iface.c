@@ -1377,6 +1377,8 @@ static int hostapd_ctrl_iface_set(struct hostapd_data *hapd, char *cmd)
 		wpa_printf(MSG_DEBUG,
 			   "TESTING: association_response_status_code=%d",
 			   hapd->conf->association_response_status_code);
+	} else if (os_strcasecmp(cmd, "sa_query_timeout_deauth_class2") == 0) {
+		hapd->conf->sa_query_timeout_deauth_class2 = atoi(value);
 	} else if (os_strcasecmp(cmd, "force_backlog_bytes") == 0) {
 		hapd->force_backlog_bytes = atoi(value);
 #ifdef CONFIG_DPP

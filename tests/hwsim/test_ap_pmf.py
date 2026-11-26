@@ -1811,3 +1811,44 @@ def test_ap_pmf_eapol_logoff(dev, apdev):
     ev = dev[0].wait_disconnected(timeout=1)
     if "reason=23" not in ev:
         raise Exception("Unexpected disconnection reason: " + ev)
+
+def test_ap_pmf_deauth_class2_after_sa_query_timeout(dev, apdev):
+    """AP sends unprotected deauth (reason 6) to reassociating STA after SA query timeout"""
+    ssid = "deauth-class2"
+    params = hostapd.wpa2_params(ssid=ssid, passphrase="12345678")
+    params["wpa_key_mgmt"] = "WPA-PSK-SHA256"
+    params["ieee80211w"] = "2"
+    params["sa_query_timeout_deauth_class2"] = "1"
+    hapd = hostapd.add_ap(apdev[0], params)
+    Wlantest.setup(hapd)
+    wt = Wlantest()
+    wt.flush()
+    wt.add_passphrase("12345678")
+
+    dev[0].connect(ssid, psk="12345678", ieee80211w="2",
+                   key_mgmt="WPA-PSK-SHA256", proto="WPA2",
+                   scan_freq="2412")
+    hapd.wait_sta(wait_4way_hs=True)
+
+    # drop SA locally without notifying the AP
+    if "OK" not in dev[0].request("DROP_SA"):
+        raise Exception("DROP_SA failed")
+
+    # 1. STA tries to connect (auth + assoc)
+    # 2. AP sees assoc from MFP STA with stale session and starts SA Query
+    # 3. AP does not receive SA Query response and times out
+    # 4. STA sends another assoc req; AP responds with unprotected deauth
+    #    reason 6 since the STA is no longer authenticated
+    # 5. STA accepts the deauth, clears the session, and reconnects (auth + assoc)
+    dev[0].request("REASSOCIATE")
+    ev = dev[0].wait_event(["CTRL-EVENT-DISCONNECTED"], timeout=30)
+    if ev is None:
+        raise Exception("Deauth after SA Query timeout not received")
+    if "reason=6" not in ev:
+        raise Exception("Unexpected reason code: " + ev)
+    dev[0].wait_connected(timeout=30)
+    hapd.wait_4way_hs()
+    hwsim_utils.test_connectivity(dev[0], hapd)
+    if wt.get_sta_counter("reassocresp_comeback", apdev[0]['bssid'],
+                          dev[0].own_addr()) < 1:
+        raise Exception("AP did not use association comeback")

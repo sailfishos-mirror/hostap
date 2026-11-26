@@ -733,6 +733,7 @@ struct hostapd_bss_config {
 	bool eapol_m3_no_encrypt;
 	bool eapol_key_reserved_random;
 	int test_assoc_comeback_type;
+	int sa_query_timeout_deauth_class2;
 	struct wpabuf *presp_elements;
 	int association_response_status_code;
 

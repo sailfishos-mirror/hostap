@@ -8036,7 +8036,7 @@ int hostapd_process_assoc_ml_info(struct hostapd_data *hapd,
 
 
 static void send_deauth(struct hostapd_data *hapd, const u8 *addr,
-			u16 reason_code)
+			u16 reason_code, int no_encrypt)
 {
 	int send_len;
 	struct ieee80211_mgmt reply;
@@ -8051,7 +8051,8 @@ static void send_deauth(struct hostapd_data *hapd, const u8 *addr,
 	send_len = IEEE80211_HDRLEN + sizeof(reply.u.deauth);
 	reply.u.deauth.reason_code = host_to_le16(reason_code);
 
-	if (hostapd_drv_send_mlme(hapd, &reply, send_len, 0, NULL, 0, 0) < 0)
+	if (hostapd_drv_send_mlme(hapd, &reply, send_len, 0,
+				  NULL, 0, no_encrypt) < 0)
 		wpa_printf(MSG_INFO, "Failed to send deauth: %s",
 			   strerror(errno));
 }
@@ -8994,7 +8995,8 @@ static void handle_assoc(struct hostapd_data *hapd,
 				       sta ? sta->aid : -1,
 				       sta ? sta->flags : 0);
 			send_deauth(hapd, mgmt->sa,
-				    WLAN_REASON_CLASS2_FRAME_FROM_NONAUTH_STA);
+				    WLAN_REASON_CLASS2_FRAME_FROM_NONAUTH_STA,
+				    0);
 			return;
 		}
 	}
@@ -9164,6 +9166,21 @@ static void handle_assoc(struct hostapd_data *hapd,
 	sta->flags |= WLAN_STA_ASSOC_REQ_OK;
 
 	if ((sta->flags & WLAN_STA_MFP) && sta->sa_query_timed_out) {
+#ifdef CONFIG_TESTING_OPTIONS
+		/* Send an unprotected Deauthentication frame with reason
+		 * CLASS2_FRAME_FROM_NONAUTH_STA upon receiving an
+		 * association request from a STA whose SA Query has
+		 * timed out, instead of allowing reassociation.
+		 */
+		if (hapd->conf->sa_query_timeout_deauth_class2) {
+			hapd->conf->sa_query_timeout_deauth_class2 = 0;
+			send_deauth(hapd, mgmt->sa,
+				    WLAN_REASON_CLASS2_FRAME_FROM_NONAUTH_STA,
+				    1);
+			hostapd_drv_sta_remove(hapd, sta->addr);
+			return;
+		}
+#endif /* CONFIG_TESTING_OPTIONS */
 		wpa_printf(MSG_DEBUG, "Allowing %sassociation after timed out "
 			   "SA Query procedure", reassoc ? "re" : "");
 		/* TODO: Send a protected Disassociate frame to the STA using
