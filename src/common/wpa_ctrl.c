@@ -100,6 +100,9 @@ struct wpa_ctrl * wpa_ctrl_open2(const char *ctrl_path,
 	size_t res;
 	int tries = 0;
 	int flags;
+#ifndef ANDROID
+	struct stat ctrl_stat;
+#endif /* ANDROID */
 
 	if (ctrl_path == NULL)
 		return NULL;
@@ -203,6 +206,17 @@ try_again:
 		}
 		return ctrl;
 	}
+#else /* ANDROID */
+	/* Change ownership of our local socket to that of wpa_supplicant or
+	 * hostapd control socket. This is needed if wpa_supplicant or hostapd
+	 * isn't running as root. Set group even if we do not have privileges
+	 * to change owner. */
+	if (stat(ctrl_path, &ctrl_stat) == 0 &&
+	    (lchown(ctrl->local.sun_path, ctrl_stat.st_uid,
+		    ctrl_stat.st_gid) == 0 ||
+	     lchown(ctrl->local.sun_path, -1, ctrl_stat.st_gid) == 0))
+		chmod(ctrl->local.sun_path,
+		      S_IRUSR | S_IWUSR | S_IRGRP | S_IWGRP);
 #endif /* ANDROID */
 
 	ctrl->dest.sun_family = AF_UNIX;
