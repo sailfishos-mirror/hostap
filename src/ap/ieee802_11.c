@@ -6475,7 +6475,8 @@ static u32 hostapd_get_aid_word(struct hostapd_data *hapd,
 				continue;
 			}
 
-			aid_word |= link_bss->sta_aid[i];
+			aid_word |=
+				hostapd_mbssid_get_tx_bss(link_bss)->sta_aid[i];
 		}
 
 		return aid_word;
@@ -6549,11 +6550,12 @@ static int hostapd_get_wds_mld_ifname_id(struct hostapd_data *hapd,
 
 int hostapd_get_aid(struct hostapd_data *hapd, struct sta_info *sta)
 {
-	int i, j = 32, aid;
+	int i, j, aid, first;
 
 	/* Transmitted and non-transmitted BSSIDs share the same AID pool, so
 	 * use the shared storage in the transmitted BSS to find the next
-	 * available value. */
+	 * available value. Bit (AID - 1) of sta_aid[] stands for each AID, as
+	 * everywhere the pool is marked or released. */
 	hapd = hostapd_mbssid_get_tx_bss(hapd);
 
 	/* get a unique AID */
@@ -6565,21 +6567,15 @@ int hostapd_get_aid(struct hostapd_data *hapd, struct sta_info *sta)
 	if (TEST_FAIL())
 		return -1;
 
-	for (i = 0; i < AID_WORDS; i++) {
-		u32 aid_word = hostapd_get_aid_word(hapd, sta, i);
-
-		if (aid_word == (u32) -1)
-			continue;
-		for (j = 0; j < 32; j++) {
-			if (!(aid_word & BIT(j)))
-				break;
-		}
-		if (j < 32)
+	/* In the TIM, bits 1 to 2^n - 1 stand for the nontransmitted BSSIDs
+	 * of the set, so the first AID for a STA is 2^n. */
+	first = 1 << hostapd_max_bssid_indicator(hapd);
+	for (aid = first; aid <= 2007; aid++) {
+		i = (aid - 1) / 32;
+		j = (aid - 1) % 32;
+		if (!(hostapd_get_aid_word(hapd, sta, i) & BIT(j)))
 			break;
 	}
-	if (j == 32)
-		return -1;
-	aid = i * 32 + j + (1 << hostapd_max_bssid_indicator(hapd));
 	if (aid > 2007)
 		return -1;
 
@@ -8410,7 +8406,8 @@ int ieee80211_ml_process_link(struct hostapd_data *hapd,
 			status = WLAN_STATUS_UNSPECIFIED_FAILURE;
 			goto out;
 		}
-		hapd->sta_aid[(sta->aid - 1) / 32] |= BIT((sta->aid - 1) % 32);
+		hostapd_mbssid_get_tx_bss(hapd)->sta_aid[(sta->aid - 1) / 32] |=
+			BIT((sta->aid - 1) % 32);
 		sta->listen_interval = origin_sta->listen_interval;
 		if (update_ht_state(hapd, sta) > 0 && set_beacon)
 			*set_beacon = true;
