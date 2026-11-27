@@ -3072,6 +3072,7 @@ fail:
 	wpabuf_free(ssi_buf);
 	os_free(interface_id);
 	str_clear_free(pwd_decoded);
+	forced_memzero(ndp.sec.pmk, sizeof(ndp.sec.pmk));
 
 	return ret;
 }
@@ -3335,6 +3336,7 @@ fail:
 	wpabuf_free(ssi_buf);
 	os_free(interface_id);
 	str_clear_free(pwd_decoded);
+	forced_memzero(ndp.sec.pmk, sizeof(ndp.sec.pmk));
 
 	return ret;
 }
