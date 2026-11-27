@@ -2362,6 +2362,8 @@ static void nan_ndp_action_notif(struct nan_data *nan, struct nan_peer *peer)
 
 	notify.ssi = peer->ndp_setup.ssi;
 	notify.ssi_len = peer->ndp_setup.ssi_len;
+	if (notify.is_request && peer->ndp_setup.peer_interface_id_valid)
+		notify.interface_id = peer->ndp_setup.peer_interface_id;
 
 	if (peer->ndp_setup.sec.present) {
 		notify.csid = peer->ndp_setup.sec.i_csid;

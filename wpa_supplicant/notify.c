@@ -1429,9 +1429,11 @@ void wpas_notify_nan_pkr_update(struct wpa_supplicant *wpa_s,
 void wpas_notify_nan_ndp_request(struct wpa_supplicant *wpa_s,
 				 const u8 *peer_nmi, const u8 *init_ndi,
 				 u32 ndp_id, u8 publish_inst_id,
-				 const u8 *ssi, size_t ssi_len, u32 csid)
+				 const u8 *ssi, size_t ssi_len, u32 csid,
+				 const u8 *interface_id)
 {
 	char *ssi_hex = NULL;
+	char interface_id_hex[2 * NAN_NDPE_TLV_IPV6_LINK_LOCAL_LEN + 1];
 
 	if (ssi) {
 		ssi_hex = os_zalloc(2 * ssi_len + 1);
@@ -1441,12 +1443,19 @@ void wpas_notify_nan_ndp_request(struct wpa_supplicant *wpa_s,
 		wpa_snprintf_hex(ssi_hex, 2 * ssi_len + 1, ssi, ssi_len);
 	}
 
+	if (interface_id)
+		wpa_snprintf_hex(interface_id_hex, sizeof(interface_id_hex),
+				 interface_id,
+				 NAN_NDPE_TLV_IPV6_LINK_LOCAL_LEN);
+
 	wpa_msg_global(wpa_s, MSG_INFO, NAN_NDP_REQUEST "peer_nmi=" MACSTR
 		       " init_ndi=" MACSTR
-		       " ndp_id=%u publish_inst_id=%u ssi=%s csid=%u",
+		       " ndp_id=%u publish_inst_id=%u ssi=%s csid=%u%s%s",
 		       MAC2STR(peer_nmi), MAC2STR(init_ndi),
 		       ndp_id, publish_inst_id,
-		       ssi_hex ? ssi_hex : "", csid);
+		       ssi_hex ? ssi_hex : "", csid,
+		       interface_id ? " interface_id=" : "",
+		       interface_id ? interface_id_hex : "");
 
 	os_free(ssi_hex);
 }

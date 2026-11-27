@@ -258,7 +258,8 @@ void wpas_notify_nan_pkr_update(struct wpa_supplicant *wpa_s,
 void wpas_notify_nan_ndp_request(struct wpa_supplicant *wpa_s,
 				 const u8 *peer_nmi, const u8 *init_ndi,
 				 u32 ndp_id, u8 publish_inst_id,
-				 const u8 *ssi, size_t ssi_len, u32 csid);
+				 const u8 *ssi, size_t ssi_len, u32 csid,
+				 const u8 *interface_id);
 void wpas_notify_nan_ndp_counter_request(struct wpa_supplicant *wpa_s,
 					 const u8 *peer_nmi,
 					 const u8 *init_ndi, u32 ndp_id,

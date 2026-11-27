@@ -389,6 +389,10 @@ struct nan_ndp_connection_params {
  * @ssi_len: Service specific information length
  * @csid: NAN cipher suite identifier
  * @pmkid: NAN PMK identifier; can be NULL if security is not negotiated
+ * @interface_id: Peer IPv6 interface identifier from the NDPE attribute of the
+ *    NDP request, or %NULL if not present. It is used to derive the IPv6
+ *    link-local address of the peer on the NDI, as specified in
+ *    Wi-Fi Aware specification v4.0, Table 90 (IPv6 Link Local TLV format).
  */
 struct nan_ndp_action_notif_params {
 	struct nan_ndp_id ndp_id;
@@ -402,6 +406,7 @@ struct nan_ndp_action_notif_params {
 	size_t ssi_len;
 	enum nan_cipher_suite_id csid;
 	const u8 *pmkid;
+	const u8 *interface_id;
 };
 
 #define NAN_MAX_MAPS 8

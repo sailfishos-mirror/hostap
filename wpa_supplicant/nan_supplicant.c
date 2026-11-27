@@ -455,7 +455,7 @@ wpas_nan_ndp_action_notif_cb(void *ctx,
 					    params->ndp_id.id,
 					    params->publish_inst_id,
 					    params->ssi, params->ssi_len,
-					    params->csid);
+					    params->csid, params->interface_id);
 	} else {
 		wpas_notify_nan_ndp_counter_request(wpa_s,
 						    params->ndp_id.peer_nmi,
