@@ -194,7 +194,8 @@ static void wpas_nan_stop_cb(void *ctx)
 	}
 
 	wpa_drv_nan_stop(wpa_s);
-	nan_de_set_cluster_id(wpa_s->nan_de, NULL);
+	if (wpa_s->nan_de)
+		nan_de_set_cluster_id(wpa_s->nan_de, NULL);
 	wpas_notify_nan_stopped(wpa_s);
 }
 
