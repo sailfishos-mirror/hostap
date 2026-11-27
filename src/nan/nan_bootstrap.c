@@ -85,12 +85,10 @@ void nan_bootstrap_reset(struct nan_data *nan, struct nan_peer *peer)
 
 /**
  * nan_bootstrap_build_npba - Build NAN Pairing Bootstrap attribute
- * @nan: NAN module context from nan_init()
  * @peer: Peer for which to build the attribute
  * Returns: The constructed NPBA or %NULL on failure
  */
-static struct wpabuf * nan_bootstrap_build_npba(struct nan_data *nan,
-						struct nan_peer *peer)
+static struct wpabuf * nan_bootstrap_build_npba(struct nan_peer *peer)
 {
 	struct wpabuf *buf;
 	u16 pbm = peer->bootstrap.requested_pbm;
@@ -210,7 +208,7 @@ static void nan_bootstrap_timeout(void *eloop_data, void *user_ctx)
 	wpa_printf(MSG_DEBUG, "NAN: Bootstrap: timeout. status=%u",
 		   peer->bootstrap.status);
 
-	attr = nan_bootstrap_build_npba(nan, peer);
+	attr = nan_bootstrap_build_npba(peer);
 	if (!attr) {
 		wpa_printf(MSG_DEBUG,
 			   "NAN: Bootstrap: Failed to build attribute");
@@ -427,7 +425,7 @@ static void nan_bootstrap_handle_rx_request(struct nan_data *nan,
 	}
 
 send_response:
-	attr = nan_bootstrap_build_npba(nan, peer);
+	attr = nan_bootstrap_build_npba(peer);
 	if (!attr) {
 		wpa_printf(MSG_DEBUG,
 			   "NAN: Bootstrap: Failed to build bootstrap attribute");
@@ -727,7 +725,7 @@ static int nan_bootstrap_request_pkbst(struct nan_data *nan,
 	peer->bootstrap.handle = handle;
 	peer->bootstrap.req_instance_id = req_instance_id;
 
-	peer->bootstrap.npba = nan_bootstrap_build_npba(nan, peer);
+	peer->bootstrap.npba = nan_bootstrap_build_npba(peer);
 	pbea = nan_bootstrap_build_pbea(nan, handle);
 	if (peer->bootstrap.npba)
 		buf = wpabuf_alloc(wpabuf_len(peer->bootstrap.npba) +
@@ -873,7 +871,7 @@ int nan_bootstrap_request(struct nan_data *nan, int handle,
 	peer->bootstrap.handle = handle;
 	peer->bootstrap.req_instance_id = req_instance_id;
 
-	peer->bootstrap.npba = nan_bootstrap_build_npba(nan, peer);
+	peer->bootstrap.npba = nan_bootstrap_build_npba(peer);
 	if (!peer->bootstrap.npba) {
 		nan_bootstrap_reset(nan, peer);
 		return -1;

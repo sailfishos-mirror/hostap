@@ -426,14 +426,14 @@ static int test_dcea_cm_capa(void)
 	/* Only the Connection Management capabilities are stored */
 	attrs.dev_capa_ext = wpabuf_head_u8(buf) + NAN_ATTR_HDR_LEN;
 	attrs.dev_capa_ext_len = wpabuf_len(buf) - NAN_ATTR_HDR_LEN;
-	nan_parse_peer_dev_capa_ext(&nan, &peer, &attrs);
+	nan_parse_peer_dev_capa_ext(&peer, &attrs);
 	if (peer.info.cm_capa != NAN_DEV_CAPA_EXT_INFO_2_CM_MASK)
 		goto out;
 
 	/* No Connection Management capabilities without b16-b23 */
 	attrs.dev_capa_ext = capa_info_no_ext;
 	attrs.dev_capa_ext_len = sizeof(capa_info_no_ext);
-	nan_parse_peer_dev_capa_ext(&nan, &peer, &attrs);
+	nan_parse_peer_dev_capa_ext(&peer, &attrs);
 	if (peer.info.cm_capa)
 		goto out;
 

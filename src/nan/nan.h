@@ -1041,8 +1041,7 @@ int nan_cm_peer_info(struct nan_data *nan, const u8 *addr, char *buf,
 void nan_set_ndpe_support(struct nan_data *nan, bool enable);
 bool nan_peer_pairing_supported(struct nan_data *nan, const u8 *addr);
 bool nan_peer_npk_nik_caching_supported(struct nan_data *nan, const u8 *addr);
-int nan_get_peer_ndc_freq(struct nan_data *nan,
-			  const struct nan_peer_schedule *peer_sched,
+int nan_get_peer_ndc_freq(const struct nan_peer_schedule *peer_sched,
 			  u8 map_idx);
 int nan_crypto_derive_nd_pmk(const char *pwd, const u8 *service_id,
 			     enum nan_cipher_suite_id csid,
@@ -1062,7 +1061,7 @@ int nan_add_csia(struct wpabuf *buf, u8 capab, size_t cs_list_len,
 		 const struct nan_cipher_suite *cs_list);
 int nan_add_nira(struct wpabuf *buf, const u8 *tag, const u8 *nonce);
 int nan_peer_del_all_ndps(struct nan_data *nan, const u8 *addr);
-int nan_get_chan_entry(struct nan_data *nan, const struct nan_sched_chan *chan,
+int nan_get_chan_entry(const struct nan_sched_chan *chan,
 		       struct nan_chan_entry *chan_entry);
 int nan_get_peer_elems(struct nan_data *nan, const u8 *addr, u8 **elems);
 int nan_set_bootstrap_configuration(struct nan_data *nan,

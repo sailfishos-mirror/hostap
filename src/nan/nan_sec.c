@@ -14,17 +14,15 @@
 
 /*
  * nan_sec_reset - Reset security state
- * @nan: NAN module context from nan_init()
  * @ndp_sec: NDP security context to reset
  */
-void nan_sec_reset(struct nan_data *nan, struct nan_ndp_sec *ndp_sec)
+void nan_sec_reset(struct nan_ndp_sec *ndp_sec)
 {
 	os_memset(ndp_sec, 0, sizeof(*ndp_sec));
 }
 
 
-static void nan_sec_dump(const struct nan_data *nan,
-			 const struct nan_peer *peer)
+static void nan_sec_dump(const struct nan_peer *peer)
 {
 	const struct nan_ndp_sec *s = &peer->ndp_setup.sec;
 
@@ -37,8 +35,7 @@ static void nan_sec_dump(const struct nan_data *nan,
 }
 
 
-static int nan_sec_rx_m1_verify(struct nan_data *nan,
-				const struct nan_attrs *attrs)
+static int nan_sec_rx_m1_verify(const struct nan_attrs *attrs)
 {
 	const struct nan_sec_ctxt *sc;
 	size_t expected_len;
@@ -143,7 +140,7 @@ static int nan_sec_parse_csia(const u8 *csia, size_t csia_len, u8 *instance_id,
 }
 
 
-static int nan_sec_rx_m1(struct nan_data *nan, struct nan_peer *peer,
+static int nan_sec_rx_m1(struct nan_peer *peer,
 			 const struct nan_msg *msg,
 			 const struct wpa_eapol_key *key)
 {
@@ -157,7 +154,7 @@ static int nan_sec_rx_m1(struct nan_data *nan, struct nan_peer *peer,
 		return -1;
 	}
 
-	ret = nan_sec_rx_m1_verify(nan, &msg->attrs);
+	ret = nan_sec_rx_m1_verify(&msg->attrs);
 	if (ret)
 		return ret;
 
@@ -194,7 +191,7 @@ static int nan_sec_rx_m1(struct nan_data *nan, struct nan_peer *peer,
 }
 
 
-static int nan_sec_key_mic_ver(struct nan_data *nan, const u8 *buf, size_t len,
+static int nan_sec_key_mic_ver(const u8 *buf, size_t len,
 			       const struct wpa_eapol_key *key,
 			       const u8 *kck, size_t kck_len, u8 csid)
 {
@@ -228,8 +225,7 @@ static int nan_sec_key_mic_ver(struct nan_data *nan, const u8 *buf, size_t len,
 }
 
 
-static int nan_sec_rx_m2(struct nan_data *nan, struct nan_peer *peer,
-			 const struct nan_msg *msg,
+static int nan_sec_rx_m2(struct nan_peer *peer, const struct nan_msg *msg,
 			 const struct wpa_eapol_key *key)
 {
 	struct nan_ndp_sec *ndp_sec = &peer->ndp_setup.sec;
@@ -280,7 +276,7 @@ static int nan_sec_rx_m2(struct nan_data *nan, struct nan_peer *peer,
 	/* Verify MIC */
 	if (msg->len < 24)
 		return -1;
-	ret = nan_sec_key_mic_ver(nan, (const u8 *) &msg->mgmt->u,
+	ret = nan_sec_key_mic_ver((const u8 *) &msg->mgmt->u,
 				  msg->len - 24, key,
 				  tptk.kck, tptk.kck_len,
 				  ndp_sec->i_csid);
@@ -298,8 +294,7 @@ static int nan_sec_rx_m2(struct nan_data *nan, struct nan_peer *peer,
 }
 
 
-static int nan_sec_rx_m3(struct nan_data *nan, struct nan_peer *peer,
-			 const struct nan_msg *msg,
+static int nan_sec_rx_m3(struct nan_peer *peer, const struct nan_msg *msg,
 			 const struct wpa_eapol_key *key)
 {
 	struct nan_ndp_sec *ndp_sec = &peer->ndp_setup.sec;
@@ -376,8 +371,7 @@ static int nan_sec_rx_m3(struct nan_data *nan, struct nan_peer *peer,
 }
 
 
-static int nan_sec_rx_m4(struct nan_data *nan, struct nan_peer *peer,
-			 const struct nan_msg *msg,
+static int nan_sec_rx_m4(struct nan_peer *peer, const struct nan_msg *msg,
 			 const struct wpa_eapol_key *key)
 {
 	struct nan_ndp_sec *ndp_sec = &peer->ndp_setup.sec;
@@ -406,7 +400,7 @@ static int nan_sec_rx_m4(struct nan_data *nan, struct nan_peer *peer,
 	/* Verify MIC */
 	if (msg->len < 24)
 		return -1;
-	ret = nan_sec_key_mic_ver(nan, (const u8 *) &msg->mgmt->u,
+	ret = nan_sec_key_mic_ver((const u8 *) &msg->mgmt->u,
 				  msg->len - 24, key,
 				  ndp_sec->ptk.kck, ndp_sec->ptk.kck_len,
 				  ndp_sec->i_csid);
@@ -601,7 +595,7 @@ int nan_sec_rx(struct nan_data *nan, struct nan_peer *peer,
 	int ret;
 
 	wpa_printf(MSG_DEBUG, "NAN: SEC: NDP security Rx");
-	nan_sec_dump(nan, peer);
+	nan_sec_dump(peer);
 
 	if (!ndp_sec->present) {
 		if (!ndp_sec->valid)
@@ -750,7 +744,7 @@ int nan_sec_rx(struct nan_data *nan, struct nan_peer *peer,
 		ndp_sec->i_capab = capab;
 		ndp_sec->i_csid = cipher;
 		ndp_sec->i_instance_id = instance_id;
-		ret = nan_sec_rx_m1(nan, peer, msg, key);
+		ret = nan_sec_rx_m1(peer, msg, key);
 		break;
 	case NAN_SUBTYPE_DATA_PATH_RESPONSE:
 		if (!(info & WPA_KEY_INFO_MIC))
@@ -759,14 +753,14 @@ int nan_sec_rx(struct nan_data *nan, struct nan_peer *peer,
 		ndp_sec->r_capab = capab;
 		ndp_sec->r_csid = cipher;
 		ndp_sec->r_instance_id = instance_id;
-		ret = nan_sec_rx_m2(nan, peer, msg, key);
+		ret = nan_sec_rx_m2(peer, msg, key);
 		break;
 	case NAN_SUBTYPE_DATA_PATH_CONFIRM:
 		if (!(info & WPA_KEY_INFO_MIC) ||
 		    !(info & WPA_KEY_INFO_ACK) ||
 		    !(info & WPA_KEY_INFO_SECURE))
 			return -1;
-		ret = nan_sec_rx_m3(nan, peer, msg, key);
+		ret = nan_sec_rx_m3(peer, msg, key);
 
 		/* Ignore unencrypted key data */
 		if (!ret && key_data_len > 0 &&
@@ -779,7 +773,7 @@ int nan_sec_rx(struct nan_data *nan, struct nan_peer *peer,
 		if (!(info & WPA_KEY_INFO_MIC) ||
 		    !(info & WPA_KEY_INFO_SECURE))
 			return -1;
-		ret = nan_sec_rx_m4(nan, peer, msg, key);
+		ret = nan_sec_rx_m4(peer, msg, key);
 
 		/* Ignore unencrypted key data */
 		if (!ret && key_data_len > 0 &&
@@ -911,13 +905,11 @@ static int nan_sec_add_m1_attrs(struct nan_data *nan, struct nan_peer *peer,
 
 /*
  * nan_sec_add_m2_attrs - Add security attributes to NAN message 2
- * @nan: NAN module context from nan_init()
  * @peer: Peer which is the recipient of the message
  * @buf: Buffer to which the attribute should be added
  * Returns: 0 on success, negative on failure
  */
-static int nan_sec_add_m2_attrs(struct nan_data *nan, struct nan_peer *peer,
-				struct wpabuf *buf)
+static int nan_sec_add_m2_attrs(struct nan_peer *peer, struct wpabuf *buf)
 {
 	struct nan_ndp_sec *ndp_sec = &peer->ndp_setup.sec;
 	struct wpa_eapol_key *key;
@@ -1041,8 +1033,7 @@ static int nan_sec_bigtk_kde(struct nan_data *nan, struct nan_ndp_sec *ndp_sec,
 }
 
 
-static int nan_sec_gtk_kde(struct nan_data *nan, struct wpabuf *buf,
-			   struct nan_ndp_sec *ndp_sec)
+static int nan_sec_gtk_kde(struct wpabuf *buf, struct nan_ndp_sec *ndp_sec)
 {
 	if (!ndp_sec->local_gtk.gtk.gtk_len)
 		return 0;
@@ -1113,7 +1104,7 @@ static int nan_sec_add_kdes(struct nan_data *nan, struct nan_ndp_sec *ndp_sec,
 	if (nan_sec_bigtk_kde(nan, ndp_sec, kde_buf) < 0)
 		goto fail;
 
-	if (nan_sec_gtk_kde(nan, kde_buf, ndp_sec) < 0)
+	if (nan_sec_gtk_kde(kde_buf, ndp_sec) < 0)
 		goto fail;
 
 	enc_kde = nan_crypto_encrypt_key_data(kde_buf, ndp_sec->ptk.kek,
@@ -1275,7 +1266,7 @@ int nan_sec_add_attrs(struct nan_data *nan, struct nan_peer *peer,
 		return 0;
 
 	wpa_printf(MSG_DEBUG, "NAN: SEC: Add security attributes");
-	nan_sec_dump(nan, peer);
+	nan_sec_dump(peer);
 
 	/* No security configuration */
 	if (!NAN_CS_IS_VALID_NDP(peer->ndp_setup.sec.i_csid))
@@ -1285,7 +1276,7 @@ int nan_sec_add_attrs(struct nan_data *nan, struct nan_peer *peer,
 	case NAN_SUBTYPE_DATA_PATH_REQUEST:
 		return nan_sec_add_m1_attrs(nan, peer, buf);
 	case NAN_SUBTYPE_DATA_PATH_RESPONSE:
-		return nan_sec_add_m2_attrs(nan, peer, buf);
+		return nan_sec_add_m2_attrs(peer, buf);
 	case NAN_SUBTYPE_DATA_PATH_CONFIRM:
 		return nan_sec_add_m3_attrs(nan, peer, buf);
 	case NAN_SUBTYPE_DATA_PATH_KEY_INSTALL:
@@ -1430,7 +1421,7 @@ int nan_sec_pre_tx(struct nan_data *nan, struct nan_peer *peer,
 	 * First get a pointer to the shared key descriptor attribute and
 	 * validate it.
 	 */
-	ret = nan_parse_attrs(nan, data + 7, len - 7, &attrs);
+	ret = nan_parse_attrs(data + 7, len - 7, &attrs);
 	if (ret)
 		return ret;
 
@@ -1445,7 +1436,7 @@ int nan_sec_pre_tx(struct nan_data *nan, struct nan_peer *peer,
 	shared_key_desc = (struct nan_shared_key *) attrs.shared_key_desc;
 	key = (struct wpa_eapol_key *) shared_key_desc->key;
 	mic_ptr = (u8 *) (key + 1);
-	nan_attrs_clear(nan, &attrs);
+	nan_attrs_clear(&attrs);
 
 	switch (subtype) {
 	case NAN_SUBTYPE_DATA_PATH_REQUEST:
@@ -1547,14 +1538,13 @@ static int nan_sec_get_strength(enum nan_cipher_suite_id csid, int pairing_akmp)
  * nan_sec_ndp_store_keys - Store the NDP keys after successful NDP
  * establishment
  *
- * @nan: NAN module context from nan_init()
  * @peer: NAN peer for which the NDP was established
  * @peer_ndi: NDI address of the peer for the NDP that was just established
  * @local_ndi: Local NDI address for the NDP that was just established
  *
  * Returns: true if keys were stored, false otherwise
  */
-bool nan_sec_ndp_store_keys(struct nan_data *nan, struct nan_peer *peer,
+bool nan_sec_ndp_store_keys(struct nan_peer *peer,
 			    const u8 *peer_ndi, const u8 *local_ndi)
 {
 	struct nan_ndp *ndp = peer->ndp_setup.ndp;
@@ -1631,9 +1621,9 @@ store:
 }
 
 
-int nan_sec_get_tk(struct nan_data *nan, struct nan_peer *peer,
-		     const u8 *peer_ndi, const u8 *local_ndi,
-		     u8 *tk, size_t *tk_len, enum nan_cipher_suite_id *csid)
+int nan_sec_get_tk(struct nan_peer *peer,
+		   const u8 *peer_ndi, const u8 *local_ndi,
+		   u8 *tk, size_t *tk_len, enum nan_cipher_suite_id *csid)
 {
 	struct nan_peer_sec_info_entry *cur;
 

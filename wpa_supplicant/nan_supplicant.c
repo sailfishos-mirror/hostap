@@ -243,7 +243,7 @@ static int wpas_nan_set_peer_sched_chan(struct wpa_supplicant *wpa_s,
 	chan_entry = (struct nan_chan_entry *)
 		sched_cfg->channels[ch_idx].chan_entry;
 
-	if (nan_get_chan_entry(wpa_s->nan, &src_chan->chan, chan_entry)) {
+	if (nan_get_chan_entry(&src_chan->chan, chan_entry)) {
 		wpa_printf(MSG_INFO,
 			   "NAN: Failed to get chan entry for freq %d",
 			   src_chan->chan.freq);
@@ -2994,7 +2994,7 @@ int wpas_nan_sched_config_map(struct wpa_supplicant *wpa_s, char *cmd)
 		chan.bandwidth = sched_cfg->channels[i].bandwidth;
 		chan_entry = (struct nan_chan_entry *)
 			&sched_cfg->channels[i].chan_entry;
-		if (nan_get_chan_entry(wpa_s->nan, &chan, chan_entry)) {
+		if (nan_get_chan_entry(&chan, chan_entry)) {
 			wpa_printf(MSG_INFO,
 				   "NAN: Failed to get channel entry for freq %d",
 				   sched_cfg->channels[i].freq);
@@ -3251,7 +3251,7 @@ static int wpas_nan_get_ndc_map_id(struct wpa_supplicant *wpa_s,
 				   u8 peer_map_id)
 {
 	int i;
-	int freq = nan_get_peer_ndc_freq(wpa_s->nan, peer_sched, peer_map_id);
+	int freq = nan_get_peer_ndc_freq(peer_sched, peer_map_id);
 
 	if (freq < 0) {
 		wpa_printf(MSG_DEBUG,

@@ -906,11 +906,10 @@ int nan_irsa_get_peer_pkbst_tags(struct nan_data *nan, struct nan_peer *peer,
 int nan_pairing_rx_pt(struct nan_data *nan, struct nan_peer *peer,
 		      const struct ieee80211_mgmt *mgmt, size_t len);
 bool nan_is_naf(const struct ieee80211_mgmt *mgmt, size_t len);
-int nan_parse_attrs(struct nan_data *nan, const u8 *data, size_t len,
-		    struct nan_attrs *attrs);
-int nan_parse_naf(struct nan_data *nan, const struct ieee80211_mgmt *mgmt,
-		  size_t len, struct nan_msg *msg);
-void nan_attrs_clear(struct nan_data *nan, struct nan_attrs *attrs);
+int nan_parse_attrs(const u8 *data, size_t len, struct nan_attrs *attrs);
+int nan_parse_naf(const struct ieee80211_mgmt *mgmt, size_t len,
+		  struct nan_msg *msg);
+void nan_attrs_clear(struct nan_attrs *attrs);
 
 int nan_ndp_setup_req(struct nan_data *nan, struct nan_peer *peer,
 		      struct nan_ndp_params *params);
@@ -940,28 +939,23 @@ int nan_ndl_add_ndl_attr(struct nan_data *nan, const struct nan_peer *peer,
 			 struct wpabuf *buf);
 int nan_ndl_add_ndc_attr(struct nan_data *nan, const struct nan_peer *peer,
 			 struct wpabuf *buf);
-int nan_ndl_add_qos_attr(struct nan_data *nan, const struct nan_peer *peer,
-			 struct wpabuf *buf);
-int nan_chan_to_chan_idx_map(struct nan_data *nan,
-			     u8 op_class, u8 channel, u16 *chan_idx_map);
-int nan_ndl_naf_sent(struct nan_data *nan, struct nan_peer *peer,
-		     enum nan_subtype subtype);
+int nan_ndl_add_qos_attr(const struct nan_peer *peer, struct wpabuf *buf);
+int nan_chan_to_chan_idx_map(u8 op_class, u8 channel, u16 *chan_idx_map);
+int nan_ndl_naf_sent(struct nan_peer *peer, enum nan_subtype subtype);
 int nan_ndl_add_avail_attrs(struct nan_data *nan, const struct nan_peer *peer,
 			    struct wpabuf *buf);
 void nan_ndl_add_elem_container_attr(const struct nan_data *nan,
 				     const struct nan_peer *peer,
 				     struct wpabuf *buf);
 struct bitfield * nan_peer_schedule_intersection(
-	struct nan_data *nan, const struct nan_peer *peer,
-	const struct nan_schedule *sched);
-bool nan_ndl_meets_qos(struct nan_data *nan, const struct nan_peer *peer,
+	const struct nan_peer *peer, const struct nan_schedule *sched);
+bool nan_ndl_meets_qos(const struct nan_peer *peer,
 		       const struct bitfield *common_bf);
-bool nan_ndl_validate_peer_avail(struct nan_data *nan, struct nan_peer *peer);
-int nan_convert_chan_sched_to_bf(struct nan_data *nan,
-				 const struct nan_chan_schedule *chan,
+bool nan_ndl_validate_peer_avail(struct nan_peer *peer);
+int nan_convert_chan_sched_to_bf(const struct nan_chan_schedule *chan,
 				 struct bitfield **avail_bf, u8 *map_id,
 				 u8 *op_class, u16 *cbm, u16 *pcbm);
-int nan_get_chan_bm(struct nan_data *nan, const struct nan_sched_chan *chan,
+int nan_get_chan_bm(const struct nan_sched_chan *chan,
 		    u8 *op_class, u16 *chan_bm, u16 *pri_chan_bm);
 int nan_add_avail_attrs(struct nan_data *nan, u8 sequence_id,
 			u32 map_ids_bitmap, u8 type_for_conditional,
@@ -969,25 +963,20 @@ int nan_add_avail_attrs(struct nan_data *nan, u8 sequence_id,
 			struct wpabuf *buf, bool include_potential);
 void nan_del_avail_entry(struct nan_avail_entry *entry);
 void nan_flush_avail_entries(struct dl_list *avail_entries);
-int nan_sched_entries_to_avail_entries(struct nan_data *nan,
-				       struct dl_list *avail_entries,
+int nan_sched_entries_to_avail_entries(struct dl_list *avail_entries,
 				       const u8 *sched_entries,
 				       u16 sched_entries_len);
-struct bitfield * nan_tbm_to_bf(struct nan_data *nan,
-				const struct nan_time_bitmap *tbm);
-struct bitfield * nan_sched_to_bf(struct nan_data *nan, struct dl_list *sched,
+struct bitfield * nan_tbm_to_bf(const struct nan_time_bitmap *tbm);
+struct bitfield * nan_sched_to_bf(struct dl_list *sched,
 				  u8 *map_id, enum nan_reason *reason);
-bool nan_sched_covered_by_avail_entry(struct nan_data *nan,
-				      struct nan_avail_entry *avail,
+bool nan_sched_covered_by_avail_entry(struct nan_avail_entry *avail,
 				      struct bitfield *sched_bf, u8 map_id);
-bool nan_sched_covered_by_avail_entries(struct nan_data *nan,
-					struct dl_list *avail_entries,
+bool nan_sched_covered_by_avail_entries(struct dl_list *avail_entries,
 					const u8 *sched, size_t sched_len);
 bool nan_sched_bf_covered_by_avail_entries_and_chan(
-	struct nan_data *nan, const struct dl_list *avail_entries,
+	const struct dl_list *avail_entries,
 	struct bitfield *sched_bf, u8 map_id, u8 op_class, u16 cbm);
-struct bitfield * nan_avail_entries_to_bf(struct nan_data *nan,
-					  const struct dl_list *avail_entries,
+struct bitfield * nan_avail_entries_to_bf(const struct dl_list *avail_entries,
 					  u8 op_class, u16 cbm, u16 pri_cbm);
 void nan_ndp_terminated(struct nan_data *nan, struct nan_peer *peer,
 			struct nan_ndp_id *ndp_id, const u8 *local_ndi,
@@ -1039,7 +1028,7 @@ struct wpabuf * nan_crypto_decrypt_key_data(const u8 *kek, size_t kek_len,
 					    size_t encrypted_len);
 void nan_parse_pbea(struct nan_data *nan, struct nan_peer *peer,
 		    struct nan_attrs *attrs);
-void nan_sec_reset(struct nan_data *nan, struct nan_ndp_sec *ndp_sec);
+void nan_sec_reset(struct nan_ndp_sec *ndp_sec);
 int nan_sec_rx(struct nan_data *nan, struct nan_peer *peer,
 	       struct nan_msg *msg);
 int nan_sec_add_attrs(struct nan_data *nan, struct nan_peer *peer,
@@ -1047,9 +1036,9 @@ int nan_sec_add_attrs(struct nan_data *nan, struct nan_peer *peer,
 int nan_sec_init_resp(struct nan_data *nan, struct nan_peer *peer);
 int nan_sec_pre_tx(struct nan_data *nan, struct nan_peer *peer,
 		   struct wpabuf *buf);
-bool nan_sec_ndp_store_keys(struct nan_data *nan, struct nan_peer *peer,
+bool nan_sec_ndp_store_keys(struct nan_peer *peer,
 			    const u8 *peer_ndi, const u8 *local_ndi);
-int nan_sec_get_tk(struct nan_data *nan, struct nan_peer *peer,
+int nan_sec_get_tk(struct nan_peer *peer,
 		   const u8 *peer_ndi, const u8 *local_ndi,
 		   u8 *tk, size_t *tk_len, enum nan_cipher_suite_id *csid);
 
@@ -1058,7 +1047,7 @@ bool nan_bootstrap_handle_rx(struct nan_data *nan, const u8 *peer_nmi,
 			     const u8 *npba, u16 npba_len,
 			     const u8 *buf, size_t len,
 			     int handle, u8 req_instance_id);
-void nan_parse_peer_dev_capa_ext(struct nan_data *nan, struct nan_peer *peer,
+void nan_parse_peer_dev_capa_ext(struct nan_peer *peer,
 				 struct nan_attrs *attrs);
 int nan_configure_peer_schedule(struct nan_data *nan, struct nan_peer *peer,
 				const struct nan_schedule *local_sched,

@@ -2090,12 +2090,11 @@ static int nan_pairing_process_elems(struct nan_data *nan_data,
 		return -1;
 
 	buf = wpabuf_head(ie_buf);
-	ret = nan_parse_attrs(nan_data, &buf[4], wpabuf_len(ie_buf) - 4,
-			      &attrs);
+	ret = nan_parse_attrs(&buf[4], wpabuf_len(ie_buf) - 4, &attrs);
 	if (ret)
 		goto fail;
 
-	nan_parse_peer_dev_capa_ext(nan_data, peer, &attrs);
+	nan_parse_peer_dev_capa_ext(peer, &attrs);
 	nan_parse_pbea(nan_data, peer, &attrs);
 
 	if (!attrs.cipher_suite_info || !attrs.cipher_suite_info_len ||
@@ -2106,7 +2105,7 @@ static int nan_pairing_process_elems(struct nan_data *nan_data,
 	}
 
 
-	nan_attrs_clear(nan_data, &attrs);
+	nan_attrs_clear(&attrs);
 fail:
 	wpabuf_free(ie_buf);
 	return ret;

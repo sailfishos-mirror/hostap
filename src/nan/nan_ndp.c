@@ -162,7 +162,7 @@ int nan_ndp_setup_req(struct nan_data *nan, struct nan_peer *peer,
 		return ret;
 	}
 
-	nan_sec_reset(nan, &peer->ndp_setup.sec);
+	nan_sec_reset(&peer->ndp_setup.sec);
 
 	if (params->sec.csid) {
 		peer->ndp_setup.sec.i_csid = params->sec.csid;
@@ -442,7 +442,7 @@ static int nan_ndp_attr_handle_req(struct nan_data *nan, struct nan_peer *peer,
 	os_memcpy(ndp_setup->ndp->service_id, ndp_setup->service_id,
 		  NAN_SERVICE_ID_LEN);
 
-	nan_sec_reset(nan, &peer->ndp_setup.sec);
+	nan_sec_reset(&peer->ndp_setup.sec);
 	nan_ndp_set_state(nan, ndp_setup, NAN_NDP_STATE_REQ_RECV);
 
 	ndp_setup->status = NAN_NDP_STATUS_CONTINUED;

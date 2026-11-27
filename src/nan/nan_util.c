@@ -14,8 +14,7 @@
 #include "nan_i.h"
 
 
-static void nan_attrs_clear_list(struct nan_data *nan,
-				 struct dl_list *list)
+static void nan_attrs_clear_list(struct dl_list *list)
 {
 	struct nan_attrs_entry *entry, *pentry;
 
@@ -29,17 +28,16 @@ static void nan_attrs_clear_list(struct nan_data *nan,
 
 /*
  * nan_attrs_clear - Free data from NAN parsing
- * @nan: NAN module context from nan_init()
  * @attrs: Parsed nan_attrs
  */
-void nan_attrs_clear(struct nan_data *nan, struct nan_attrs *attrs)
+void nan_attrs_clear(struct nan_attrs *attrs)
 {
-	nan_attrs_clear_list(nan, &attrs->serv_desc_ext);
-	nan_attrs_clear_list(nan, &attrs->avail);
-	nan_attrs_clear_list(nan, &attrs->ndc);
-	nan_attrs_clear_list(nan, &attrs->ulw);
-	nan_attrs_clear_list(nan, &attrs->dev_capa);
-	nan_attrs_clear_list(nan, &attrs->element_container);
+	nan_attrs_clear_list(&attrs->serv_desc_ext);
+	nan_attrs_clear_list(&attrs->avail);
+	nan_attrs_clear_list(&attrs->ndc);
+	nan_attrs_clear_list(&attrs->ulw);
+	nan_attrs_clear_list(&attrs->dev_capa);
+	nan_attrs_clear_list(&attrs->element_container);
 
 	os_memset(attrs, 0, sizeof(*attrs));
 }
@@ -47,7 +45,6 @@ void nan_attrs_clear(struct nan_data *nan, struct nan_attrs *attrs)
 
 /*
  * nan_parse_attrs - Parse NAN attributes
- * @nan: NAN module context from nan_init()
  * @data: Buffer holding the attributes
  * @len: Length of &data
  * @attrs: On return would hold the parsed attributes
@@ -56,8 +53,7 @@ void nan_attrs_clear(struct nan_data *nan, struct nan_attrs *attrs)
  * Note: In case of success, the caller must free temporary memory allocations
  * by calling nan_attrs_clear() when the parsed data is not needed anymore.
  */
-int nan_parse_attrs(struct nan_data *nan, const u8 *data, size_t len,
-		    struct nan_attrs *attrs)
+int nan_parse_attrs(const u8 *data, size_t len, struct nan_attrs *attrs)
 {
 	struct nan_attrs_entry *entry;
 	const u8 *pos = data;
@@ -363,7 +359,7 @@ int nan_parse_attrs(struct nan_data *nan, const u8 *data, size_t len,
 		return 0;
 
 fail:
-	nan_attrs_clear(nan, attrs);
+	nan_attrs_clear(attrs);
 	return -1;
 }
 
@@ -412,7 +408,6 @@ bool nan_is_naf(const struct ieee80211_mgmt *mgmt, size_t len)
 
 /*
  * nan_parse_naf - Parse a NAN Action frame content
- * @nan: NAN module context from nan_init()
  * @mgmt: NAN action frame
  * @len: Length of the management frame in octets
  * @msg: Buffer for returning parsed attributes
@@ -424,7 +419,7 @@ bool nan_is_naf(const struct ieee80211_mgmt *mgmt, size_t len)
  * must ensure that the frame buffer remains valid and unmodified as long as the
  * &msg object is used.
  */
-int nan_parse_naf(struct nan_data *nan, const struct ieee80211_mgmt *mgmt,
+int nan_parse_naf(const struct ieee80211_mgmt *mgmt,
 		  size_t len, struct nan_msg *msg)
 {
 	if (!nan_is_naf(mgmt, len))
@@ -438,8 +433,7 @@ int nan_parse_naf(struct nan_data *nan, const struct ieee80211_mgmt *mgmt,
 	msg->mgmt = mgmt;
 	msg->len = len;
 
-	return nan_parse_attrs(nan,
-			       mgmt->u.action.u.naf.variable,
+	return nan_parse_attrs(mgmt->u.action.u.naf.variable,
 			       len - IEEE80211_MIN_ACTION_LEN(naf),
 			       &msg->attrs);
 }
@@ -593,14 +587,12 @@ int nan_add_nira(struct wpabuf *buf, const u8 *tag, const u8 *nonce)
 
 /**
  * nan_chan_to_chan_idx_map - Convert an op_class and chan to channel bitmap
- * @nan: NAN module context from nan_init()
  * @op_class: the operating class
  * @channel: channel number
  * @chan_idx_map: On success, would hold the channel index bitmap
  * Returns: 0 on success, otherwise a negative value
  */
-int nan_chan_to_chan_idx_map(struct nan_data *nan,
-			     u8 op_class, u8 channel, u16 *chan_idx_map)
+int nan_chan_to_chan_idx_map(u8 op_class, u8 channel, u16 *chan_idx_map)
 {
 	int ret;
 	const struct oper_class_map *op_c;
@@ -678,7 +670,7 @@ static u16 nan_add_avail_entry(struct nan_data *nan,
 }
 
 
-int nan_get_chan_bm(struct nan_data *nan, const struct nan_sched_chan *chan,
+int nan_get_chan_bm(const struct nan_sched_chan *chan,
 		    u8 *op_class, u16 *chan_bm, u16 *pri_chan_bm)
 {
 	u8 channel;
@@ -743,7 +735,7 @@ int nan_get_chan_bm(struct nan_data *nan, const struct nan_sched_chan *chan,
 	wpa_printf(MSG_DEBUG, "NAN: Derived op_class=%u, channel=%u",
 		   *op_class, channel);
 
-	ret = nan_chan_to_chan_idx_map(nan, *op_class, channel, chan_bm);
+	ret = nan_chan_to_chan_idx_map(*op_class, channel, chan_bm);
 	if (ret) {
 		wpa_printf(MSG_DEBUG, "NAN: Failed to derive channel bitmap");
 		return -1;
@@ -836,7 +828,7 @@ nan_build_pot_avail_entry_with_chans(struct nan_data *nan,
 			n_entries = 0;
 		}
 
-		ret = nan_chan_to_chan_idx_map(nan, chan->op_class,
+		ret = nan_chan_to_chan_idx_map(chan->op_class,
 					       chan->channel, &cbm);
 		if (ret)
 			continue;
@@ -937,7 +929,7 @@ int nan_add_avail_attrs(struct nan_data *nan, u8 sequence_id,
 			continue;
 		}
 
-		ret = nan_get_chan_bm(nan, &chan->chan, &op_class,
+		ret = nan_get_chan_bm(&chan->chan, &op_class,
 				      &chan_bm, &pri_chan_bm);
 		if (ret)
 			continue;
@@ -1111,15 +1103,13 @@ void nan_flush_avail_entries(struct dl_list *avail_entries)
  * nan_sched_entries_to_avail_entries - Convert NAN schedule entries to NAN
  * availability entries
  *
- * @nan: NAN module context from nan_init()
  * @avail_entries: On successful return would hold a valid list of availability
  *     entries
  * @sched_entries: Buffer holding the schedule entries, each of type
  *     &struct nan_sched_entry
  * @sched_entries_len: Length of the sched_entries buffer
  */
-int nan_sched_entries_to_avail_entries(struct nan_data *nan,
-				       struct dl_list *avail_entries,
+int nan_sched_entries_to_avail_entries(struct dl_list *avail_entries,
 				       const u8 *sched_entries,
 				       u16 sched_entries_len)
 {
@@ -1195,7 +1185,6 @@ fail:
 
 /**
  * nan_tbm_to_bf - Convert a time bitmap to bitfield
- * @nan: NAN module context from nan_init()
  * @tbm: Time bitmap
  * Returns: The converted bitfield on success; otherwise, NULL
  *
@@ -1204,8 +1193,7 @@ fail:
  * The conversion takes into account the duration, period, and offset fields of
  * the time bitmap.
  */
-struct bitfield * nan_tbm_to_bf(struct nan_data *nan,
-				const struct nan_time_bitmap *tbm)
+struct bitfield * nan_tbm_to_bf(const struct nan_time_bitmap *tbm)
 {
 	struct bitfield *bf, *base;
 	u32 slot_duration, period, len;
@@ -1287,7 +1275,6 @@ done:
 
 /**
  * nan_sched_to_bf - Convert schedule to bitfield
- * @nan: NAN module context from nan_init()
  * @sched: List of availability entries representing the schedule entries
  * @map_id: On return holds the map_id covered by the schedule entries
  * @reason: In case of failure contains the reason
@@ -1296,7 +1283,7 @@ done:
  * Note: The function only supports converting a schedule where all map IDs are
  * identical. There is no support for a schedule that uses different maps.
  */
-struct bitfield * nan_sched_to_bf(struct nan_data *nan, struct dl_list *sched,
+struct bitfield * nan_sched_to_bf(struct dl_list *sched,
 				  u8 *map_id, enum nan_reason *reason)
 {
 	struct bitfield *sched_bf = NULL;
@@ -1317,7 +1304,7 @@ struct bitfield * nan_sched_to_bf(struct nan_data *nan, struct dl_list *sched,
 			goto fail;
 		}
 
-		tmp = nan_tbm_to_bf(nan, &cur->tbm);
+		tmp = nan_tbm_to_bf(&cur->tbm);
 		if (!tmp) {
 			wpa_printf(MSG_DEBUG,
 				   "NAN: Failed to convert sched to bf");
@@ -1364,14 +1351,12 @@ fail:
  * nan_sched_covered_by_avail_entry - Check if schedule is covered by the
  * availability entry
  *
- * @nan: NAN module context from nan_init()
  * @avail: Availability entry
  * @sched_bf: A bitfield representing the schedule
  * @map_id: Map ID corresponding to the schedule
  * Returns true of schedule is covered by the entry; false otherwise
  */
-bool nan_sched_covered_by_avail_entry(struct nan_data *nan,
-				      struct nan_avail_entry *avail,
+bool nan_sched_covered_by_avail_entry(struct nan_avail_entry *avail,
 				      struct bitfield *sched_bf, u8 map_id)
 {
 	struct bitfield *avail_bf = NULL;
@@ -1393,7 +1378,7 @@ bool nan_sched_covered_by_avail_entry(struct nan_data *nan,
 		return false;
 
 	/* Convert the availability entry to bf */
-	avail_bf = nan_tbm_to_bf(nan, &avail->tbm);
+	avail_bf = nan_tbm_to_bf(&avail->tbm);
 	if (!avail_bf)
 		return false;
 
@@ -1409,8 +1394,7 @@ bool nan_sched_covered_by_avail_entry(struct nan_data *nan,
 
 
 static struct bitfield *
-nan_sched_bf_from_avail_and_chan(struct nan_data *nan,
-				 const struct dl_list *avail_entries,
+nan_sched_bf_from_avail_and_chan(const struct dl_list *avail_entries,
 				 u8 map_id, u8 op_class, u16 cbm)
 {
 	struct nan_avail_entry *avail;
@@ -1437,7 +1421,7 @@ nan_sched_bf_from_avail_and_chan(struct nan_data *nan,
 			continue;
 
 		/* Convert the availability entry to bitfield */
-		avail_bf = nan_tbm_to_bf(nan, &avail->tbm);
+		avail_bf = nan_tbm_to_bf(&avail->tbm);
 		if (!avail_bf)
 			goto fail;
 
@@ -1470,14 +1454,12 @@ fail:
  * nan_sched_covered_by_avail_entries - Check if schedule is covered by the
  * list of availability attributes
  *
- * @nan: NAN module context from nan_init()
  * @avail_entries: A list of availability entries (see &struct nan_avail_entry)
  * @sched: An array with 0 or more &struct nan_sched_entry entries
  * @sched_len: Length of the &sched array
  * Returns: true if schedule is covered by the entries; otherwise false.
  */
-bool nan_sched_covered_by_avail_entries(struct nan_data *nan,
-					struct dl_list *avail_entries,
+bool nan_sched_covered_by_avail_entries(struct dl_list *avail_entries,
 					const u8 *sched, size_t sched_len)
 {
 	struct dl_list sched_entries;
@@ -1490,12 +1472,11 @@ bool nan_sched_covered_by_avail_entries(struct nan_data *nan,
 		return true;
 
 	dl_list_init(&sched_entries);
-	if (nan_sched_entries_to_avail_entries(nan,
-					       &sched_entries,
+	if (nan_sched_entries_to_avail_entries(&sched_entries,
 					       sched, sched_len))
 		return false;
 
-	sched_bf = nan_sched_to_bf(nan, &sched_entries, &map_id, &reason);
+	sched_bf = nan_sched_to_bf(&sched_entries, &map_id, &reason);
 	if (!sched_bf) {
 		nan_flush_avail_entries(&sched_entries);
 		return false;
@@ -1503,8 +1484,8 @@ bool nan_sched_covered_by_avail_entries(struct nan_data *nan,
 
 	nan_flush_avail_entries(&sched_entries);
 
-	avail_bf = nan_sched_bf_from_avail_and_chan(nan, avail_entries,
-						    map_id, 0, 0);
+	avail_bf = nan_sched_bf_from_avail_and_chan(avail_entries, map_id, 0,
+						    0);
 	if (avail_bf)
 		ret = bitfield_is_subset(avail_bf, sched_bf) ? true : false;
 
@@ -1522,7 +1503,6 @@ bool nan_sched_covered_by_avail_entries(struct nan_data *nan,
  * nan_sched_bf_covered_by_avail_entries_and_chan - Check if schedule is covered
  * by the list of availability attributes matching the channel configurations
  *
- * @nan: NAN module context from nan_init()
  * @avail_entries: A list of availability entries. See &struct nan_avail_entry
  * @sched_bf: the bitfield representing the schedule
  * @map_id: Map ID associated with the schedule
@@ -1531,7 +1511,7 @@ bool nan_sched_covered_by_avail_entries(struct nan_data *nan,
  * Returns: true of schedule is covered by the entries; otherwise false
  */
 bool nan_sched_bf_covered_by_avail_entries_and_chan(
-	struct nan_data *nan, const struct dl_list *avail_entries,
+	const struct dl_list *avail_entries,
 	struct bitfield *sched_bf, u8 map_id, u8 op_class, u16 cbm)
 {
 	struct bitfield *avail_bf;
@@ -1541,7 +1521,7 @@ bool nan_sched_bf_covered_by_avail_entries_and_chan(
 	 * Build a schedule bitfield from all the availability entries matching
 	 * the map ID and channel configuration.
 	 */
-	avail_bf = nan_sched_bf_from_avail_and_chan(nan, avail_entries,
+	avail_bf = nan_sched_bf_from_avail_and_chan(avail_entries,
 						    map_id, op_class, cbm);
 
 	/*
@@ -1559,8 +1539,7 @@ bool nan_sched_bf_covered_by_avail_entries_and_chan(
 }
 
 
-static int nan_get_control_channel(struct nan_data *nan, u8 op_class,
-				   u16 cbm, u16 pri_cbm)
+static int nan_get_control_channel(u8 op_class, u16 cbm, u16 pri_cbm)
 {
 	const struct oper_class_map *op = get_oper_class(NULL, op_class);
 	int freq = 0, idx;
@@ -1621,7 +1600,6 @@ static int nan_get_control_channel(struct nan_data *nan, u8 op_class,
  * nan_avail_entries_to_bf - Convert availability entries that match the given
  * channel configuration to a bitfield.
  *
- * @nan: NAN module context from nan_init()
  * @avail_entries: A list of availability entries. See &struct nan_avail_entry
  * @op_class: Operating class to match against
  * @cbm: Channel bitmap to match against
@@ -1629,8 +1607,7 @@ static int nan_get_control_channel(struct nan_data *nan, u8 op_class,
  * Returns: NULL on error or no match; otherwise returns a bitfield describing
  * all the available slots.
  */
-struct bitfield * nan_avail_entries_to_bf(struct nan_data *nan,
-					  const struct dl_list *avail_entries,
+struct bitfield * nan_avail_entries_to_bf(const struct dl_list *avail_entries,
 					  u8 op_class, u16 cbm, u16 pri_cbm)
 {
 	struct nan_avail_entry *avail;
@@ -1664,15 +1641,14 @@ struct bitfield * nan_avail_entries_to_bf(struct nan_data *nan,
 			int freq1, freq2;
 			u16 chan_bitmap, pri_chan_bitmap;
 
-			freq1 = nan_get_control_channel(nan, op_class,
-							cbm, pri_cbm);
+			freq1 = nan_get_control_channel(op_class, cbm, pri_cbm);
 
 			chan_bitmap = le_to_host16(
 				avail->band_chan[0].u.chan.chan_bitmap);
 			pri_chan_bitmap = le_to_host16(
 				avail->band_chan[0].u.chan.pri_chan_bitmap);
 			freq2 = nan_get_control_channel(
-				nan, avail->band_chan[0].u.chan.op_class,
+				avail->band_chan[0].u.chan.op_class,
 				chan_bitmap, pri_chan_bitmap);
 
 			if (freq2 == -1 || freq1 != freq2)
@@ -1684,7 +1660,7 @@ struct bitfield * nan_avail_entries_to_bf(struct nan_data *nan,
 		}
 
 		/* Convert the availability entry to a bitfield */
-		avail_bf = nan_tbm_to_bf(nan, &avail->tbm);
+		avail_bf = nan_tbm_to_bf(&avail->tbm);
 		if (!avail_bf)
 			goto fail;
 
@@ -1888,7 +1864,6 @@ err:
 
 /**
  * nan_get_peer_ndc_freq - Get peer NDC frequency from schedule
- * @nan: Pointer to NAN data struct
  * @peer_sched: Pointer to peer schedule struct
  * @map_idx: Index of the availability map to check
  * Returns: Frequency of the peer channel that intersects with NDC,
@@ -1897,8 +1872,7 @@ err:
  * In case NDC bitmap spans across multiple channels, only one channel is
  * returned (that corresponds to the first NDC bit).
  */
-int nan_get_peer_ndc_freq(struct nan_data *nan,
-			  const struct nan_peer_schedule *peer_sched,
+int nan_get_peer_ndc_freq(const struct nan_peer_schedule *peer_sched,
 			  u8 map_idx)
 {
 	struct bitfield *ndc_bf;
@@ -1911,7 +1885,7 @@ int nan_get_peer_ndc_freq(struct nan_data *nan,
 		return -1;
 	}
 
-	ndc_bf = nan_tbm_to_bf(nan, &peer_sched->maps[map_idx].ndc);
+	ndc_bf = nan_tbm_to_bf(&peer_sched->maps[map_idx].ndc);
 	if (!ndc_bf)
 		return -1;
 
@@ -1923,8 +1897,7 @@ int nan_get_peer_ndc_freq(struct nan_data *nan,
 		 * Potential entries are not part of the peer schedule.
 		 */
 		peer_chan_map =
-			nan_tbm_to_bf(nan,
-				      &peer_sched->maps[map_idx].chans[i].tbm);
+			nan_tbm_to_bf(&peer_sched->maps[map_idx].chans[i].tbm);
 		if (!peer_chan_map) {
 			wpa_printf(MSG_DEBUG,
 				   "NAN: Failed to convert peer channel TBM to bitfield");
@@ -1948,12 +1921,11 @@ int nan_get_peer_ndc_freq(struct nan_data *nan,
 
 /**
  * nan_get_chan_entry - Get channel entry for a given NAN scheduled channel
- * @nan: NAN module context from nan_init()
  * @chan: NAN scheduled channel
  * @chan_entry: On successful return holds the channel entry.
  * Returns: 0 on success; otherwise -1
  */
-int nan_get_chan_entry(struct nan_data *nan, const struct nan_sched_chan *chan,
+int nan_get_chan_entry(const struct nan_sched_chan *chan,
 		       struct nan_chan_entry *chan_entry)
 {
 	u8 op_class;
@@ -1963,7 +1935,7 @@ int nan_get_chan_entry(struct nan_data *nan, const struct nan_sched_chan *chan,
 	if (!chan || !chan_entry)
 		return -1;
 
-	ret = nan_get_chan_bm(nan, chan, &op_class, &chan_bm, &pri_chan_bm);
+	ret = nan_get_chan_bm(chan, &op_class, &chan_bm, &pri_chan_bm);
 	if (ret)
 		return ret;
 
@@ -1980,7 +1952,6 @@ int nan_get_chan_entry(struct nan_data *nan, const struct nan_sched_chan *chan,
  * nan_convert_chan_sched_to_bf - Convert channel schedule to bitfield
  * and get the channel information.
  *
- * @nan: NAN module context from nan_init()
  * @chan: Channel schedule to convert
  * @avail_bf: On successful return holds the availability bitmap of the given
  *     channel schedule
@@ -1992,8 +1963,7 @@ int nan_get_chan_entry(struct nan_data *nan, const struct nan_sched_chan *chan,
  *     channel in case of bandwidth greater than 40 MHz
  * Returns: 0 on success; -1 on failure
  */
-int nan_convert_chan_sched_to_bf(struct nan_data *nan,
-				 const struct nan_chan_schedule *chan,
+int nan_convert_chan_sched_to_bf(const struct nan_chan_schedule *chan,
 				 struct bitfield **avail_bf, u8 *map_id,
 				 u8 *op_class, u16 *cbm, u16 *pcbm)
 {
@@ -2005,21 +1975,21 @@ int nan_convert_chan_sched_to_bf(struct nan_data *nan,
 	*pcbm = 0;
 	*map_id = chan->map_id;
 
-	ret = nan_get_chan_bm(nan, &chan->chan, op_class, cbm, pcbm);
+	ret = nan_get_chan_bm(&chan->chan, op_class, cbm, pcbm);
 	if (ret) {
 		wpa_printf(MSG_DEBUG,
 			   "NAN: NDL: Failed to convert channel info");
 		return -1;
 	}
 
-	committed_bf = nan_tbm_to_bf(nan, &chan->committed);
+	committed_bf = nan_tbm_to_bf(&chan->committed);
 	if (!committed_bf) {
 		wpa_printf(MSG_DEBUG,
 			   "NAN: NDL: Failed to build committed bitfield");
 		return -1;
 	}
 
-	conditional_bf = nan_tbm_to_bf(nan, &chan->conditional);
+	conditional_bf = nan_tbm_to_bf(&chan->conditional);
 	if (!conditional_bf) {
 		wpa_printf(MSG_DEBUG,
 			   "NAN: NDL: Failed to build conditional bitfield");
@@ -2045,7 +2015,6 @@ int nan_convert_chan_sched_to_bf(struct nan_data *nan,
 
 /**
  * nan_peer_schedule_intersection - Get local and peer schedules intersection
- * @nan: NAN module context from nan_init()
  * @peer: The peer with whom to intersect the schedule
  * @sched: Local device schedule
  * Returns: A bitfield representing the intersection of schedules, or NULL if
@@ -2056,8 +2025,7 @@ int nan_convert_chan_sched_to_bf(struct nan_data *nan,
  * NULL if no intersection.
  */
 struct bitfield * nan_peer_schedule_intersection(
-	struct nan_data *nan, const struct nan_peer *peer,
-	const struct nan_schedule *sched)
+	const struct nan_peer *peer, const struct nan_schedule *sched)
 {
 	size_t i;
 	struct bitfield *common_bf = NULL;
@@ -2082,7 +2050,7 @@ struct bitfield * nan_peer_schedule_intersection(
 		int ret;
 
 		/* Convert the schedule for the current channel to bitfield */
-		ret = nan_convert_chan_sched_to_bf(nan, &sched->chans[i],
+		ret = nan_convert_chan_sched_to_bf(&sched->chans[i],
 						   &own_chan_bf, &map_id,
 						   &op_class, &cbm, &pri_cbm);
 		if (ret) {
@@ -2093,8 +2061,7 @@ struct bitfield * nan_peer_schedule_intersection(
 
 		/* Get the peer availability for the current channel */
 		peer_chan_bf =
-			nan_avail_entries_to_bf(nan,
-						&peer->info.avail_entries,
+			nan_avail_entries_to_bf(&peer->info.avail_entries,
 						op_class, cbm, pri_cbm);
 		if (!peer_chan_bf) {
 			bitfield_free(own_chan_bf);
