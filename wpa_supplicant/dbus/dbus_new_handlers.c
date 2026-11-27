@@ -6696,7 +6696,7 @@ DBusMessage * wpas_dbus_handler_nan_cancel_publish(DBusMessage *message,
 	}
 
 	wpa_printf(MSG_DEBUG, "dbus: NANCancelPublish: id=%u", publish_id);
-	nan_de_cancel_publish(wpa_s->nan_de, publish_id);
+	wpas_nan_cancel_publish(wpa_s, publish_id);
 	return NULL;
 }
 
@@ -6760,7 +6760,7 @@ DBusMessage * wpas_dbus_handler_nan_update_publish(DBusMessage *message,
 	if (publish_id < 0)
 		goto fail;
 
-	if (nan_de_update_publish(wpa_s->nan_de, publish_id, ssi) < 0)
+	if (wpas_nan_update_publish(wpa_s, publish_id, ssi) < 0)
 		reply = wpas_dbus_error_unknown_error(
 			message, "error updating NAN USD publish ssi");
 
@@ -6959,7 +6959,7 @@ wpas_dbus_handler_nan_cancel_subscribe(DBusMessage *message,
 	}
 
 	wpa_printf(MSG_DEBUG, "dbus: NANCancelSubscribe: id=%u", subscribe_id);
-	nan_de_cancel_subscribe(wpa_s->nan_de, subscribe_id);
+	wpas_nan_cancel_subscribe(wpa_s, subscribe_id);
 	return NULL;
 }
 
