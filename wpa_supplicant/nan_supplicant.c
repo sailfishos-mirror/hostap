@@ -1355,7 +1355,9 @@ static int wpas_nan_transmit_followup_cb(void *ctx, const u8 *peer_nmi,
 	wpa_printf(MSG_DEBUG,
 		   "NAN: Sending follow-up frame (peer_freq=%u)", peer_freq);
 
+#ifdef CONFIG_NAN
 	nan_setup_transient_peer(wpa_s->nan, peer_nmi);
+#endif /* CONFIG_NAN */
 	return nan_de_transmit(wpa_s->nan_de, handle, NULL, NULL,
 			       peer_nmi, req_instance_id, attrs, NULL,
 			       peer_freq);
