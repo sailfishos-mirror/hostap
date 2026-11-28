@@ -3584,6 +3584,14 @@ static int wpas_nan_apply_sched_config(struct wpa_supplicant *wpa_s,
 		return -1;
 	}
 
+	/* Like the NDC, the Immutable Schedules of the NDLs have to stay */
+	if (!nan_sched_keeps_immutable(wpa_s->nan, &sched)) {
+		wpa_printf(MSG_INFO,
+			   "NAN: New schedule for map %u doesn't keep an Immutable Schedule of an NDL",
+			   map_id);
+		return -1;
+	}
+
 	if (nan_has_active_ndp(wpa_s->nan)) {
 		wpa_printf(MSG_DEBUG, "NAN: Set schedule config as deferred");
 		sched_cfg->deferred = true;
@@ -3624,6 +3632,26 @@ static int wpas_nan_apply_sched_config(struct wpa_supplicant *wpa_s,
 	}
 
 	return 0;
+}
+
+
+/*
+ * Whether the local schedule with another configuration of a map keeps the
+ * Immutable Schedules of the NDLs
+ */
+static bool wpas_nan_map_keeps_immutable(struct wpa_supplicant *wpa_s,
+					 u8 map_id,
+					 const struct nan_schedule_config *cfg)
+{
+	struct nan_schedule_config old_cfg;
+	struct nan_schedule sched;
+
+	os_memcpy(&old_cfg, &wpa_s->nan_sched[map_id - 1], sizeof(old_cfg));
+	os_memcpy(&wpa_s->nan_sched[map_id - 1], cfg, sizeof(*cfg));
+	wpas_nan_fill_ndp_schedule(wpa_s, &sched);
+	os_memcpy(&wpa_s->nan_sched[map_id - 1], &old_cfg, sizeof(old_cfg));
+
+	return nan_sched_keeps_immutable(wpa_s->nan, &sched);
 }
 
 
@@ -3689,6 +3717,13 @@ int wpas_nan_sched_config_map(struct wpa_supplicant *wpa_s, char *cmd)
 		if (wpa_s->nan_ndc.valid && wpa_s->nan_ndc.map_id == map_id) {
 			wpa_printf(MSG_INFO,
 				   "NAN: Cannot clear map %u - it holds the established NDC",
+				   map_id);
+			return -1;
+		}
+
+		if (!wpas_nan_map_keeps_immutable(wpa_s, map_id, sched_cfg)) {
+			wpa_printf(MSG_INFO,
+				   "NAN: Cannot clear map %u - it holds an Immutable Schedule of an NDL",
 				   map_id);
 			return -1;
 		}

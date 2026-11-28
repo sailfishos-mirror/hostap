@@ -1244,15 +1244,14 @@ fail:
 
 /*
  * The NDC attribute only carries a time bitmap, so the channel it refers to is
- * the one the availability entries advertise for its slots. Find the local
- * channel hosting the slots of a time bitmap of a map, e.g., of the NDC that
- * was proposed to the peer.
+ * the one the availability entries advertise for its slots. Find the channel
+ * of a local schedule hosting the slots of a time bitmap of a map, e.g., of the
+ * NDC that was proposed to the peer.
  */
 static const struct nan_chan_schedule *
-nan_ndl_local_chan(struct nan_data *nan, const struct nan_time_bitmap *tbm,
-		   u8 tbm_map_id)
+nan_ndl_sched_chan(const struct nan_schedule *sched,
+		   const struct nan_time_bitmap *tbm, u8 tbm_map_id)
 {
-	const struct nan_schedule *sched = &nan->sched;
 	const struct nan_chan_schedule *chan = NULL;
 	struct bitfield *tbm_bf;
 	u8 i;
@@ -1303,6 +1302,14 @@ nan_ndl_local_chan(struct nan_data *nan, const struct nan_time_bitmap *tbm,
 	bitfield_free(tbm_bf);
 
 	return chan;
+}
+
+
+static const struct nan_chan_schedule *
+nan_ndl_local_chan(struct nan_data *nan, const struct nan_time_bitmap *tbm,
+		   u8 tbm_map_id)
+{
+	return nan_ndl_sched_chan(&nan->sched, tbm, tbm_map_id);
 }
 
 
@@ -2530,6 +2537,101 @@ unsigned int nan_get_immutable_freqs(struct nan_data *nan, int *freqs,
 	}
 
 	return n_freqs;
+}
+
+
+/* Whether the Immutable Schedule of the peer is common with a local schedule */
+static bool nan_ndl_peer_immut_in_sched(struct nan_peer *peer,
+					const struct nan_schedule *sched)
+{
+	const struct nan_ndl *ndl = peer->ndl;
+	struct bitfield *common_bf;
+	enum nan_ndl_ver verdict = NAN_NDL_VER_SCHED_NONE;
+
+	common_bf = nan_peer_schedule_intersection(peer, sched);
+	if (common_bf)
+		verdict = nan_ndl_match_immut_vs_common(peer, ndl->immut_sched,
+							ndl->immut_sched_len,
+							common_bf);
+	bitfield_free(common_bf);
+
+	return verdict == NAN_NDL_VER_SCHED_IDENTICAL_OF_LOCAL ||
+		verdict == NAN_NDL_VER_SCHED_SUBSET_OF_LOCAL;
+}
+
+
+/* The channel of a local schedule with the local Immutable Schedule, or 0 */
+static int nan_ndl_local_immut_freq(const struct nan_ndl *ndl,
+				    const struct nan_schedule *sched)
+{
+	const struct nan_chan_schedule *chan;
+
+	chan = nan_ndl_sched_chan(sched, &ndl->local_immut,
+				  ndl->local_immut_map_id);
+	return chan ? chan->chan.freq : 0;
+}
+
+
+/*
+ * Whether a new local schedule drops an Immutable Schedule of an NDL, of the
+ * peer or of the local device, that the current local schedule keeps
+ */
+static bool nan_ndl_sched_drops_immut(struct nan_data *nan,
+				      struct nan_peer *peer,
+				      const struct nan_schedule *sched)
+{
+	const struct nan_ndl *ndl = peer->ndl;
+	int freq;
+
+	if (ndl->immut_sched_len &&
+	    nan_ndl_peer_immut_in_sched(peer, &nan->sched) &&
+	    !nan_ndl_peer_immut_in_sched(peer, sched))
+		return true;
+
+	if (!ndl->local_immut.len)
+		return false;
+
+	freq = nan_ndl_local_immut_freq(ndl, &nan->sched);
+	return freq && nan_ndl_local_immut_freq(ndl, sched) != freq;
+}
+
+
+/**
+ * nan_sched_keeps_immutable - Check a new local schedule against the NDLs
+ * @nan: NAN module context from nan_init()
+ * @sched: New local schedule
+ * Returns: false if @sched drops the slots of an Immutable Schedule of an NDL
+ *	with an NDP that the current local schedule has, true otherwise
+ *
+ * "The NAN Device shall ensure the new NDL schedules contain sufficient NDL
+ * CRBs to meet the requirements of the existing NDLs" (Wi-Fi Aware R5, 6.2.3,
+ * NDL Schedule Update). So the slots of the Immutable Schedule of the peer
+ * have to remain in the slots that @sched and the peer have on the same
+ * channel, and the slots of the local Immutable Schedule on their channel.
+ */
+bool nan_sched_keeps_immutable(struct nan_data *nan,
+			       const struct nan_schedule *sched)
+{
+	struct nan_peer *peer;
+
+	if (!nan || !sched)
+		return true;
+
+	dl_list_for_each(peer, &nan->peer_list, struct nan_peer, list) {
+		if (!peer->ndl || peer->ndl->state != NAN_NDL_STATE_DONE ||
+		    peer->ndl->status != NAN_NDL_STATUS_ACCEPTED ||
+		    (dl_list_empty(&peer->ndps) && !peer->ndp_setup.ndp))
+			continue;
+
+		if (nan_ndl_sched_drops_immut(nan, peer, sched)) {
+			wpa_printf(MSG_DEBUG,
+				   "NAN: Schedule drops an Immutable Schedule of the NDL with "
+				   MACSTR, MAC2STR(peer->nmi_addr));
+			return false;
+		}
+	}
+
+	return true;
 }
 
 

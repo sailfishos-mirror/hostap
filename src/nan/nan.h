@@ -1123,6 +1123,8 @@ int nan_sched_negotiate(struct nan_data *nan, const u8 *peer_nmi,
 			const struct nan_sched_nego_params *params);
 unsigned int nan_get_immutable_freqs(struct nan_data *nan, int *freqs,
 				     unsigned int max_freqs);
+bool nan_sched_keeps_immutable(struct nan_data *nan,
+			       const struct nan_schedule *sched);
 int nan_get_other_ndl_ndc(struct nan_data *nan, const u8 *addr, u8 *ndc_id,
 			  struct nan_time_bitmap *ndc, u8 *map_id, int *freq);
 void nan_set_sched_update_pending(struct nan_data *nan, bool pending);
