@@ -1,8 +1,18 @@
 #!/bin/sh
 
+# Work around uutils/Rust coreutils argv[0] check since this script is running
+# as the init process and /proc/self/exe mapping breaks the checks.
+if busybox > /dev/null 2>&1; then
+    MKDIR="busybox mkdir"
+    LN="busybox ln"
+else
+    MKDIR="mkdir"
+    LN="ln"
+fi
+
 # keep old /etc
 mount tmpfs -t tmpfs /tmp
-mkdir /tmp/etc
+$MKDIR /tmp/etc
 mount --bind /etc /tmp/etc
 # mount all kinds of things
 mount tmpfs -t tmpfs /etc
@@ -12,19 +22,19 @@ mount tmpfs -t tmpfs /dev
 # /var/run is expected to be a symlink to /run
 mount tmpfs -t tmpfs /var
 mount tmpfs -t tmpfs /run
-ln -s /run /var/run
+$LN -s /run /var/run
 mount proc -t proc /proc
 mount sysfs -t sysfs /sys
 # needed for tracing
 mount debugfs -t debugfs /sys/kernel/debug
 mount tracefs -t tracefs /sys/kernel/tracing
 
-mkdir /tmp/wireshark-share
+$MKDIR /tmp/wireshark-share
 mount --bind /usr/share/wireshark /tmp/wireshark-share
 mount tmpfs -t tmpfs /usr/share/wireshark
 
 # for inside telnet
-mkdir /dev/pts
+$MKDIR /dev/pts
 mount devpts -t devpts /dev/pts
 
 export PATH=/usr/sbin:$PATH
@@ -52,9 +62,9 @@ mknod -m 666 /dev/null c 1 3
 mknod -m 666 /dev/kmsg c 1 11
 test -f /sys/class/misc/rfkill/dev && \
 	mknod -m 660 /dev/rfkill c $(cat /sys/class/misc/rfkill/dev | tr ':' ' ')
-ln -s /proc/self/fd/0 /dev/stdin
-ln -s /proc/self/fd/1 /dev/stdout
-ln -s /proc/self/fd/2 /dev/stderr
+$LN -s /proc/self/fd/0 /dev/stdin
+$LN -s /proc/self/fd/1 /dev/stdout
+$LN -s /proc/self/fd/2 /dev/stderr
 
 # pretend we've initialized the RNG, we don't care here
 # about the actual quality of the randomness. The ioctl
@@ -64,7 +74,7 @@ PYTHONHASHSEED=0 python3 -c 'import fcntl; fd=open("/dev/random", "w"); fcntl.io
 echo "VM has started up" > /dev/ttyS0
 
 # create stub sudo - everything runs as uid 0
-mkdir /tmp/bin
+$MKDIR /tmp/bin
 cat > /tmp/bin/sudo << EOF
 #!/bin/bash
 
@@ -104,13 +114,13 @@ http            80/udp          www www-http
 EOF
 
 # we may need /etc/alternatives, at least on Debian-based systems
-ln -s /tmp/etc/alternatives /etc/
+$LN -s /tmp/etc/alternatives /etc/
 
 # local network is needed for some tests
 ip link set lo up
 
 # create logs mountpoint and mount the logshare
-mkdir /tmp/logs
+$MKDIR /tmp/logs
 if grep -q rootfstype=hostfs /proc/cmdline; then
     mount -t hostfs none /tmp/logs -o hostfs=$LOGDIR || \
     mount -t hostfs none /tmp/logs -o $LOGDIR || exit 2
@@ -119,7 +129,7 @@ else
 fi
 
 # allow access to any outside directory (e.g. /tmp) we also have
-mkdir /tmp/host
+$MKDIR /tmp/host
 mount --bind / /tmp/host
 
 if [ "$TIMEWARP" = "1" ] ; then
@@ -172,7 +182,7 @@ else
 	echo $TESTDIR/vm/uevent.sh > /sys/kernel/uevent_helper
 	COUNTRY=00 crda
 
-	mkdir -p /var/run/dbus
+	$MKDIR -p /var/run/dbus
 	touch /var/run/dbus/hwsim-test
 	chown messagebus:messagebus /var/run/dbus
 	dbus-daemon --config-file=$TESTDIR/vm/dbus.conf --fork
