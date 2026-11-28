@@ -10,6 +10,11 @@ else
     LN="ln"
 fi
 
+test -f $TESTDIR/vm/vm-config && . $TESTDIR/vm/vm-config
+if [ -z "$IODEV" ]; then
+    IODEV=ttyS0
+fi
+
 # keep old /etc
 mount tmpfs -t tmpfs /tmp
 $MKDIR /tmp/etc
@@ -55,6 +60,7 @@ iw reg reload || true
 
 # create /dev entries we need
 mknod -m 660 /dev/ttyS0 c 4 64
+mknod -m 660 /dev/ttyAMA0 c 204 64
 mknod -m 666 /dev/ptmx c 5 2
 mknod -m 660 /dev/random c 1 8
 mknod -m 660 /dev/urandom c 1 9
@@ -71,7 +77,7 @@ $LN -s /proc/self/fd/2 /dev/stderr
 # is RNDADDTOENTCNT (at least on x86).
 PYTHONHASHSEED=0 python3 -c 'import fcntl; fd=open("/dev/random", "w"); fcntl.ioctl(fd.fileno(), 0x40045201, b"\x00\x01\x00\x00")'
 
-echo "VM has started up" > /dev/ttyS0
+echo "VM has started up" > /dev/$IODEV
 
 # create stub sudo - everything runs as uid 0
 $MKDIR /tmp/bin
@@ -168,7 +174,7 @@ fi
 
 # check if we're rebooting due to a kernel panic ...
 if grep -q 'Kernel panic' /tmp/logs/console ; then
-	echo "KERNEL CRASHED!" >/dev/ttyS0
+	echo "KERNEL CRASHED!" >/dev/$IODEV
 else
 	# finally run the tests
 	export USER=0
@@ -188,13 +194,13 @@ else
 	dbus-daemon --config-file=$TESTDIR/vm/dbus.conf --fork
 
 	cd $TESTDIR
-	./run-all.sh --vm $(cat /tmp/host$ARGS) </dev/ttyS0 >/dev/ttyS0 2>&1
+	./run-all.sh --vm $(cat /tmp/host$ARGS) </dev/$IODEV >/dev/$IODEV 2>&1
 	if test -d /sys/kernel/debug/gcov ; then
 		cp -ar /sys/kernel/debug/gcov /tmp/logs/
 		# these are broken as they're updated while being read ...
 		find /tmp/logs/gcov/ -wholename '*kernel/gcov/*' -print0 | xargs -0 rm
 	fi
-	#bash </dev/ttyS0 >/dev/ttyS0 2>&1
+	#bash </dev/$IODEV >/dev/$IODEV 2>&1
 fi
 
 # and shut down the machine again
