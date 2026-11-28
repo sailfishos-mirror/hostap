@@ -512,7 +512,7 @@ static bool nan_ndl_qos_met(const struct nan_qos *qos,
 	}
 
 	if (qos->min_slots != NAN_QOS_MIN_SLOTS_NO_PREF &&
-	    qos->min_slots >= crbs) {
+	    qos->min_slots > crbs) {
 		wpa_printf(MSG_DEBUG, "NAN: Failed to meet min slots");
 		return false;
 	}
