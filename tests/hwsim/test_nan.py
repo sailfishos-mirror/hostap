@@ -6027,3 +6027,53 @@ def test_nan_dp_concurrent_ndl_setup_peer_ndc(dev, apdev, params):
         _nan_ndp_terminate(dev_a, dev_c, addr_a, init_ndi2, ndp_id2)
         _nan_ndp_terminate(dev_b, dev_a, addr_b, counter['init_ndi'],
                            counter['ndp_id'])
+
+def _run_nan_dp_new_ndc(pub_chans, sub_chans, ndc_freq, ndc_bitmap,
+                        req_ndc=None):
+    set_country("US")
+    try:
+        with hwsim_nan_radios() as (wpas1, wpas2), \
+             NanDevice(wpas1, "nan0", "ndi0") as pub, \
+             NanDevice(wpas2, "nan1", "ndi1") as sub:
+            pid, sid, paddr, saddr = _nan_discover_service(
+                pub, sub, "test_service", "aabbccdd", "ddbbccaa",
+                data_path=True)
+            _nan_schedule_config(sub, *sub_chans)
+            _nan_schedule_config(pub, *pub_chans)
+
+            if req_ndc:
+                # The publisher cannot join the proposed NDC, so it counters
+                # with a new one, which the subscriber confirms
+                ndp_id, init_ndi = _nan_ndp_request_counter_confirm(
+                    pub, sub, pid, sid, paddr, saddr, ndc=req_ndc)
+            else:
+                ndp_id, init_ndi = _nan_ndp_request_and_accept(
+                    pub, sub, pid, sid, paddr, saddr, req_ssi="aabbcc",
+                    resp_ssi="ddeeff", configure_schedule=False)
+
+            _nan_check_ndc((pub, sub), ndc_freq, ndc_bitmap)
+            _nan_test_connectivity(pub, sub)
+            _nan_ndp_terminate(pub, sub, paddr, init_ndi, ndp_id)
+    finally:
+        set_country("00")
+
+def test_nan_dp_new_ndc_common_slot(dev, apdev, params):
+    """NAN DP responder selects a new NDC in a slot common with the initiator"""
+    # The default NDC slot (slot 1 on 2437 MHz) is not in the schedule of the
+    # subscriber; slot 4 is the first common slot
+    _run_nan_dp_new_ndc([(2437, "fe000000"), (5180, "00ffffff")],
+                        [(2437, "f0ffffff")], 2437, "10000000")
+
+def test_nan_dp_new_ndc_common_slot_counter(dev, apdev, params):
+    """NAN DP responder counters with a new NDC in a common slot"""
+    # The publisher is not in the proposed NDC (slot 16 on 2437 MHz)
+    _run_nan_dp_new_ndc([(2437, "fe000000"), (5180, "00ffffff")],
+                        [(2437, "f0ffffff")], 2437, "10000000",
+                        req_ndc="2437:00010000")
+
+def test_nan_dp_new_ndc_default_slot(dev, apdev, params):
+    """NAN DP responder selects the default NDC slot of any channel"""
+    # The first common slot is slot 4 on 5180 MHz, but the default NDC slot on
+    # 2437 MHz is common as well
+    chans = [(5180, "f0000000"), (2437, "0e000000")]
+    _run_nan_dp_new_ndc(chans, chans, 2437, "02000000")
