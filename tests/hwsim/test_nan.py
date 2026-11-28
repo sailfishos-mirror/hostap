@@ -6099,3 +6099,107 @@ def test_nan_dp_qos_min_slots(dev, apdev, params):
             _nan_ndp_terminate(pub, sub, paddr, init_ndi, ndp_id)
     finally:
         set_country("00")
+
+def test_nan_dp_peer_avail_period_1024(dev, apdev, params):
+    """NAN DP with a peer that advertises a 1024 TU availability period"""
+    set_country("US")
+    try:
+        with hwsim_nan_radios() as (wpas1, wpas2), \
+             NanDevice(wpas1, "nan0", "ndi0") as pub, \
+             NanDevice(wpas2, "nan1", "ndi1") as sub:
+            # The same slots, with the bitmap repeated in 1024 TUs
+            pub.set("avail_period_1024", "1")
+
+            pid, sid, paddr, saddr = _nan_discover_service(
+                pub, sub, "test_service", "aabbccdd", "ddbbccaa",
+                data_path=True)
+            ndp_id, init_ndi = _nan_ndp_request_and_accept(
+                pub, sub, pid, sid, paddr, saddr, req_ssi="aabbcc",
+                resp_ssi="ddeeff")
+
+            sched = sub.wpas.request(f"NAN_PEER_INFO {paddr} schedule")
+            if "period=1024" not in sched:
+                raise Exception(f"Unexpected peer schedule: {sched}")
+
+            _nan_test_connectivity(pub, sub)
+            _nan_ndp_terminate(pub, sub, paddr, init_ndi, ndp_id)
+    finally:
+        set_country("00")
+
+def _nan_avail_entries(frame):
+    """Return the offset, Entry Control field and operating class of each
+    entry of the NAN Availability attributes of a NAF"""
+    entries = []
+    pos = 31
+    while pos + 3 <= len(frame):
+        alen = frame[pos + 1] | (frame[pos + 2] << 8)
+        if frame[pos] == 0x12:
+            # Attribute ID, Length, Sequence ID, Attribute Control
+            epos = pos + 6
+            while epos + 4 <= pos + 3 + alen:
+                elen = frame[epos] | (frame[epos + 1] << 8)
+                ctrl = frame[epos + 2] | (frame[epos + 3] << 8)
+                chans = epos + 4
+                if ctrl & 0x1000:
+                    # Time Bitmap Control, Time Bitmap Length, Time Bitmap
+                    chans += 3 + frame[epos + 6]
+                entries.append((epos, ctrl, frame[chans + 1]))
+                epos += 2 + elen
+        pos += 3 + alen
+    return entries
+
+def test_nan_dp_peer_avail_not_periodic(dev, apdev, params):
+    """NAN DP with a peer that is on a channel only every other 512 TUs"""
+    set_country("US")
+    try:
+        with hwsim_nan_radios() as (wpas1, wpas2), \
+             NanDevice(wpas1, "nan0", "ndi0") as pub, \
+             NanDevice(wpas2, "nan1", "ndi1") as sub:
+            pid, sid, paddr, saddr = _nan_discover_service(
+                pub, sub, "test_service", "aabbccdd", "ddbbccaa",
+                data_path=True)
+            chans = ((2437, "0e000000"), (5180, "f0ffffff"))
+            _nan_schedule_config(sub, *chans)
+            _nan_schedule_config(pub, *chans)
+
+            # In the Request, the slots of the subscriber on 5180 MHz are
+            # only in the first 512 TUs of each 1024 TUs, which the driver of
+            # the publisher cannot be configured with
+            pub.wpas.request("SET ext_mgmt_frame_handling 1")
+            try:
+                if "OK" not in sub.ndp_request(sub.ndi_name, sid, paddr, pid,
+                                               "aabbcc"):
+                    raise Exception("NDP request failed")
+                freq, req = _nan_held_sched_naf(pub.wpas, 5)
+                found = False
+                for pos, ctrl, op_class in _nan_avail_entries(req):
+                    # A committed entry with a time bitmap on 5 GHz
+                    if ctrl & 0x7 == 1 and ctrl & 0x1000 and op_class >= 115:
+                        # Period of 1024 TUs in the Time Bitmap Control
+                        req[pos + 4] = (req[pos + 4] & ~0x38) | (4 << 3)
+                        found = True
+                if not found:
+                    raise Exception("No committed 5 GHz availability entry")
+                _nan_process_frame(pub.wpas, freq, req)
+            finally:
+                pub.wpas.request("SET ext_mgmt_frame_handling 0")
+
+            # The publisher configures the slots on 2437 MHz only
+            _nan_ndp_accept_with_ndc(pub, saddr, pid)
+            for d in (pub, sub):
+                ev = d.wpas.wait_event(["NAN-NDP-CONNECTED",
+                                        "NAN-NDP-DISCONNECTED"], timeout=5)
+                if ev is None or "NAN-NDP-CONNECTED" not in ev:
+                    raise Exception(f"NDP not connected on {d.ifname}: {ev}")
+            data = split_nan_event(ev)
+
+            sched = pub.wpas.request(f"NAN_PEER_INFO {saddr} schedule")
+            if "period=1024" not in sched:
+                raise Exception(f"Unexpected peer schedule: {sched}")
+
+            _nan_test_connectivity(pub, sub)
+            # The NDI of the subscriber is the initiator NDI
+            _nan_ndp_terminate(pub, sub, paddr, data['local_ndi'],
+                               data['ndp_id'])
+    finally:
+        set_country("00")

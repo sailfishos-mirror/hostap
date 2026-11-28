@@ -1931,6 +1931,95 @@ out:
 }
 
 
+/* Convert to a time bitmap of 16 TU or 32 TU slots in 512 TUs */
+static int nan_test_tbm_convert_one(const char *name,
+				    const struct nan_time_bitmap *src,
+				    u8 duration, u32 expected)
+{
+	struct nan_time_bitmap dst;
+	u8 bitmap[4];
+	int ret;
+
+	os_memset(&dst, 0, sizeof(dst));
+	dst.duration = duration;
+	dst.period = 3;
+	dst.len = duration ? 2 : 4;
+	ret = nan_tbm_convert(src, &dst);
+	WPA_PUT_LE32(bitmap, expected);
+	if (ret || os_memcmp(dst.bitmap, bitmap, dst.len) != 0) {
+		wpa_printf(MSG_ERROR, "NAN: Time bitmap conversion failed: %s",
+			   name);
+		wpa_hexdump(MSG_ERROR, "NAN: Converted time bitmap",
+			    dst.bitmap, dst.len);
+		return -1;
+	}
+
+	return 0;
+}
+
+
+static int nan_test_tbm_convert(void)
+{
+	struct nan_time_bitmap src, dst;
+
+	/* The same slots in each 512 TUs of a 1024 TU period */
+	os_memset(&src, 0, sizeof(src));
+	src.period = 4;
+	src.len = 8;
+	WPA_PUT_LE32(&src.bitmap[0], 0x0000000e);
+	WPA_PUT_LE32(&src.bitmap[4], 0x0000000e);
+	if (nan_test_tbm_convert_one("1024 TU period", &src, 0, 0x0000000e))
+		return -1;
+
+	/* A slot that is not in each 512 TUs is dropped */
+	WPA_PUT_LE32(&src.bitmap[4], 0x00000006);
+	if (nan_test_tbm_convert_one("slot dropped", &src, 0, 0x00000006))
+		return -1;
+
+	/* No slot is in each 512 TUs */
+	WPA_PUT_LE32(&src.bitmap[4], 0);
+	if (nan_test_tbm_convert_one("no slot", &src, 0, 0))
+		return -1;
+
+	/* The bitmap starts 32 TUs after DW0 */
+	os_memset(&src, 0, sizeof(src));
+	src.period = 3;
+	src.offset = 2;
+	src.len = 3;
+	src.bitmap[0] = 0x01;
+	if (nan_test_tbm_convert_one("offset", &src, 0, 0x00000004))
+		return -1;
+
+	/* 32 TU slots to 16 TU slots */
+	os_memset(&src, 0, sizeof(src));
+	src.duration = 1;
+	src.period = 3;
+	src.len = 2;
+	src.bitmap[0] = 0x02;
+	if (nan_test_tbm_convert_one("32 TU slots", &src, 0, 0x0000000c))
+		return -1;
+
+	/* 16 TU slots to 32 TU slots, which need both 16 TU slots */
+	nan_test_set_tbm(&src, 0x0000001c);
+	if (nan_test_tbm_convert_one("to 32 TU slots", &src, 1, 0x00000002))
+		return -1;
+
+	/* Without a time bitmap and without a time bitmap length */
+	os_memset(&src, 0, sizeof(src));
+	if (nan_test_tbm_convert_one("empty", &src, 0, 0))
+		return -1;
+	nan_test_set_tbm(&src, 0x0000000e);
+	os_memset(&dst, 0, sizeof(dst));
+	if (nan_tbm_convert(&src, &dst) != -1) {
+		wpa_printf(MSG_ERROR,
+			   "NAN: Time bitmap conversion without a length");
+		return -1;
+	}
+
+	return 0;
+}
+
+
 int nan_module_tests(void)
 {
 	if (nan_test_crypto())
@@ -1940,6 +2029,8 @@ int nan_module_tests(void)
 	if (nan_test_peer_sched_avail())
 		return -1;
 	if (nan_test_ndl_validate_peer_avail())
+		return -1;
+	if (nan_test_tbm_convert())
 		return -1;
 	if (nan_pkbst_tests())
 		return -1;
