@@ -5720,7 +5720,7 @@ def _nan_ndc_not_common_setup(pub, sub):
     _nan_schedule_config(pub, (5180, "0e000000"), (2437, "f0ffffff"))
     return pid, sid, paddr, saddr
 
-def _nan_ndp_accept_with_ndc(pub, saddr, pid, ndc):
+def _nan_ndp_accept_with_ndc(pub, saddr, pid, ndc=None):
     ev = pub.wpas.wait_event(["NAN-NDP-REQUEST"], timeout=5)
     if ev is None:
         raise Exception("NAN-NDP-REQUEST event not seen")
@@ -5907,3 +5907,123 @@ def test_nan_dp_advertised_ndc_update(dev, apdev, params):
         if _nan_get_advertised_ndc(dev_c, addr_a2)[0] is not None:
             raise Exception("Advertised NDC kept after A left it: " +
                             dev_c.wpas.request(f"NAN_PEER_INFO {addr_a2} schedule"))
+
+@country_US
+def test_nan_dp_concurrent_ndl_setup_ndc(dev, apdev, params):
+    """NAN DP responder uses one NDC for concurrent NDL setups"""
+    with hwsim_nan_radios(count=3) as (wpas1, wpas2, wpas3), \
+        NanDevice(wpas1, "nan0", "ndi0") as dev_a, \
+        NanDevice(wpas2, "nan1", "ndi1") as dev_b, \
+        NanDevice(wpas3, "nan2", "ndi2") as dev_c:
+        pssi = "aabbccdd001122334455667788"
+        sssi = "ddbbccaa001122334455667788"
+
+        # The services have to stay published until the NDP requests
+        pid1, sid1, addr_a, addr_b = _nan_discover_service(
+            dev_a, dev_b, "svc1", pssi, sssi, ttl=30, data_path=True)
+        pid2, sid2, _, addr_c = _nan_discover_service(
+            dev_a, dev_c, "svc2", pssi, sssi, ttl=30, data_path=True)
+
+        _nan_schedule_config(dev_a, (5180, "0e000000"), (2437, "f0ffffff"))
+        for d in (dev_b, dev_c):
+            _nan_schedule_config(d, (5180, "fe000000"), (2437, "00ffffff"))
+
+        # A cannot use the NDC that B proposes, so it counters with a new
+        # NDC, which B does not confirm yet
+        if "OK" not in dev_b.ndp_request(dev_b.ndi_name, sid1, addr_a,
+                                         pid1, "aabbcc",
+                                         ndc="5180:10000000"):
+            raise Exception("NDP request failed")
+        _nan_ndp_accept_with_ndc(dev_a, addr_b, pid1)
+        ev = dev_b.wpas.wait_event(["NAN-NDP-COUNTER-REQUEST",
+                                    "NAN-NDP-CONNECTED",
+                                    "NAN-NDP-DISCONNECTED"], timeout=5)
+        if ev is None or "NAN-NDP-COUNTER-REQUEST" not in ev:
+            raise Exception(f"A did not counter: {ev}")
+        counter = split_nan_event(ev)
+
+        # C sets up an NDP with A while the NDL with B is being set up
+        ndp_id2, init_ndi2 = _nan_ndp_request_and_accept(
+            dev_a, dev_c, pid2, sid2, addr_a, addr_c, req_ssi="aabbcc",
+            resp_ssi="ddeeff", configure_schedule=False)
+
+        if "OK" not in dev_b.ndp_response("accept", addr_a,
+                                          ndi=dev_b.ndi_name,
+                                          ndp_id=counter['ndp_id'],
+                                          handle=sid1,
+                                          init_ndi=counter['init_ndi'],
+                                          ssi="11223344"):
+            raise Exception("NDP response (confirm) failed")
+        for d in (dev_a, dev_b):
+            ev = d.wpas.wait_event(["NAN-NDP-CONNECTED",
+                                    "NAN-NDP-DISCONNECTED"], timeout=5)
+            if ev is None or "NAN-NDP-CONNECTED" not in ev:
+                raise Exception(f"NDP with B not connected: {ev}")
+
+        ids = [_nan_get_ndc_id(d) for d in (dev_a, dev_b, dev_c)]
+        if ids[0] is None or ids.count(ids[0]) != 3:
+            raise Exception(f"Not a single NDC (A, B, C): {ids}")
+
+        _nan_ndp_terminate(dev_a, dev_c, addr_a, init_ndi2, ndp_id2)
+        _nan_ndp_terminate(dev_a, dev_b, addr_a, counter['init_ndi'],
+                           counter['ndp_id'])
+
+@country_US
+def test_nan_dp_concurrent_ndl_setup_peer_ndc(dev, apdev, params):
+    """NAN DP uses the NDC of a counter proposal for another NDL"""
+    with hwsim_nan_radios(count=3) as (wpas1, wpas2, wpas3), \
+        NanDevice(wpas1, "nan0", "ndi0") as dev_a, \
+        NanDevice(wpas2, "nan1", "ndi1") as dev_b, \
+        NanDevice(wpas3, "nan2", "ndi2") as dev_c:
+        pssi = "aabbccdd001122334455667788"
+        sssi = "ddbbccaa001122334455667788"
+
+        # The services have to stay published until the NDP requests
+        pid1, sid1, addr_b, addr_a = _nan_discover_service(
+            dev_b, dev_a, "svc1", pssi, sssi, ttl=30, data_path=True)
+        pid2, sid2, _, addr_c = _nan_discover_service(
+            dev_a, dev_c, "svc2", pssi, sssi, ttl=30, data_path=True)
+
+        _nan_schedule_config(dev_b, (5180, "0e000000"), (2437, "f0ffffff"))
+        for d in (dev_a, dev_c):
+            _nan_schedule_config(d, (5180, "fe000000"), (2437, "00ffffff"))
+
+        # B cannot use the NDC that A proposes, so it counters with a new
+        # NDC, which A does not confirm yet
+        if "OK" not in dev_a.ndp_request(dev_a.ndi_name, sid1, addr_b,
+                                         pid1, "aabbcc",
+                                         ndc="5180:10000000"):
+            raise Exception("NDP request failed")
+        _nan_ndp_accept_with_ndc(dev_b, addr_a, pid1)
+        ev = dev_a.wpas.wait_event(["NAN-NDP-COUNTER-REQUEST",
+                                    "NAN-NDP-CONNECTED",
+                                    "NAN-NDP-DISCONNECTED"], timeout=5)
+        if ev is None or "NAN-NDP-COUNTER-REQUEST" not in ev:
+            raise Exception(f"B did not counter: {ev}")
+        counter = split_nan_event(ev)
+
+        # A uses the NDC of B also for the NDL with C
+        ndp_id2, init_ndi2 = _nan_ndp_request_and_accept(
+            dev_a, dev_c, pid2, sid2, addr_a, addr_c, req_ssi="aabbcc",
+            resp_ssi="ddeeff", configure_schedule=False)
+
+        if "OK" not in dev_a.ndp_response("accept", addr_b,
+                                          ndi=dev_a.ndi_name,
+                                          ndp_id=counter['ndp_id'],
+                                          handle=sid1,
+                                          init_ndi=counter['init_ndi'],
+                                          ssi="11223344"):
+            raise Exception("NDP response (confirm) failed")
+        for d in (dev_a, dev_b):
+            ev = d.wpas.wait_event(["NAN-NDP-CONNECTED",
+                                    "NAN-NDP-DISCONNECTED"], timeout=5)
+            if ev is None or "NAN-NDP-CONNECTED" not in ev:
+                raise Exception(f"NDP with B not connected: {ev}")
+
+        ids = [_nan_get_ndc_id(d) for d in (dev_a, dev_b, dev_c)]
+        if ids[0] is None or ids.count(ids[0]) != 3:
+            raise Exception(f"Not a single NDC (A, B, C): {ids}")
+
+        _nan_ndp_terminate(dev_a, dev_c, addr_a, init_ndi2, ndp_id2)
+        _nan_ndp_terminate(dev_b, dev_a, addr_b, counter['init_ndi'],
+                           counter['ndp_id'])
