@@ -1113,6 +1113,10 @@ int nan_convert_sched_to_avail_attrs(struct nan_data *nan, u8 sequence_id,
 				     struct nan_chan_schedule *chans,
 				     struct wpabuf *buf,
 				     bool include_potential);
+int nan_convert_sched_to_sdf_avail_attrs(struct nan_data *nan, u8 sequence_id,
+					 u32 map_ids_bitmap, size_t n_chans,
+					 struct nan_chan_schedule *chans,
+					 struct wpabuf *buf);
 void nan_local_sched_update(struct nan_data *nan, struct nan_schedule *sched);
 void nan_send_ulw_update(struct nan_data *nan, const struct wpabuf *ulw);
 int nan_sched_negotiate(struct nan_data *nan, const u8 *peer_nmi,

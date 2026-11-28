@@ -445,6 +445,11 @@ struct nan_peer_info {
 	struct dl_list element_container;
 	struct dl_list sec;
 	struct dl_list ndc;
+	/*
+	 * The received frame has NDC attributes or indicates that they
+	 * changed, so they replace the previous ones
+	 */
+	bool ndc_changed;
 };
 
 /**
@@ -1077,7 +1082,8 @@ int nan_chan_entry_to_sched_chan(const struct nan_chan_entry *entry,
 int nan_add_avail_attrs(struct nan_data *nan, u8 sequence_id,
 			u32 map_ids_bitmap, u8 type_for_conditional,
 			size_t n_chans, struct nan_chan_schedule *chans,
-			struct wpabuf *buf, bool include_potential);
+			struct wpabuf *buf, bool include_potential,
+			bool ndc_attr_changed);
 void nan_del_avail_entry(struct nan_avail_entry *entry);
 void nan_flush_avail_entries(struct dl_list *avail_entries);
 int nan_sched_entries_to_avail_entries(struct dl_list *avail_entries,

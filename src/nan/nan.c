@@ -1222,9 +1222,13 @@ static void nan_merge_peer_info(struct nan_data *nan, struct nan_peer *peer,
 
 	old->last_seen = new->last_seen;
 
-	/* NDCs the peer only advertises are informational, so just store them
+	/*
+	 * NDCs the peer only advertises are informational, so just store them.
+	 * A frame without NDC attributes keeps the previous ones valid, unless
+	 * it indicates that they changed (Wi-Fi Aware R5, 5.2.2).
 	 */
-	nan_peer_flush_ndc(old);
+	if (new->ndc_changed)
+		nan_peer_flush_ndc(old);
 
 	dl_list_for_each_safe(ndc, tmp_ndc, &new->ndc,
 			      struct nan_ndc_entry, list) {
@@ -1263,6 +1267,14 @@ static int nan_avail_info(const struct nan_peer *peer, struct nan_attrs *attrs,
 {
 	const struct nan_avail *avail_attr;
 	const struct nan_attrs_entry *attr;
+
+	/* In any availability attribute, also if the availability is old */
+	dl_list_for_each(attr, &attrs->avail, struct nan_attrs_entry, list) {
+		avail_attr = (const struct nan_avail *) attr->ptr;
+		if (le_to_host16(avail_attr->ctrl) &
+		    NAN_AVAIL_CTRL_NDC_ATTR_CHANGED)
+			info->ndc_changed = true;
+	}
 
 	attr = dl_list_first(&attrs->avail, struct nan_attrs_entry, list);
 	if (!attr)
@@ -1469,6 +1481,10 @@ static int nan_parse_peer_ndc(const struct nan_attrs *attrs,
 			      struct nan_peer_info *info)
 {
 	const struct nan_attrs_entry *attr;
+
+	/* Any NDC attribute replaces the previously received ones */
+	if (!dl_list_empty(&attrs->ndc))
+		info->ndc_changed = true;
 
 	dl_list_for_each(attr, &attrs->ndc, struct nan_attrs_entry, list) {
 		const struct ieee80211_ndc *ndc_attr;
@@ -4144,7 +4160,36 @@ int nan_convert_sched_to_avail_attrs(struct nan_data *nan, u8 sequence_id,
 {
 	return nan_add_avail_attrs(nan, sequence_id, map_ids_bitmap,
 				   NAN_AVAIL_ENTRY_CTRL_TYPE_COND,
-				   n_chans, chans, buf, include_potential);
+				   n_chans, chans, buf, include_potential,
+				   false);
+}
+
+
+/**
+ * nan_convert_sched_to_sdf_avail_attrs - Add availability attributes to an SDF
+ * @nan: NAN module context from nan_init()
+ * @sequence_id: Sequence ID to be used in the availability attributes
+ * @map_ids_bitmap: Bitmap of map IDs to be included in the availability
+ *	attributes
+ * @n_chans: Number of channels in chans
+ * @chans: Channel schedules
+ * @buf: Frame buffer to which the attributes are added
+ * Returns: 0 on success; -1 on failure
+ *
+ * Like nan_convert_sched_to_avail_attrs() with potential availability, for an
+ * SDF that includes all the NDC attributes of the device, if any. The
+ * availability attributes indicate that the NDC attributes changed, so that a
+ * peer replaces the NDCs it stored for the device, also with none when the
+ * device left its NDC.
+ */
+int nan_convert_sched_to_sdf_avail_attrs(struct nan_data *nan, u8 sequence_id,
+					 u32 map_ids_bitmap, size_t n_chans,
+					 struct nan_chan_schedule *chans,
+					 struct wpabuf *buf)
+{
+	return nan_add_avail_attrs(nan, sequence_id, map_ids_bitmap,
+				   NAN_AVAIL_ENTRY_CTRL_TYPE_COND,
+				   n_chans, chans, buf, true, true);
 }
 
 

@@ -917,6 +917,8 @@ static void nan_build_pot_avail_entry(struct nan_data *nan, struct wpabuf *buf,
  * @chans: Channel schedules
  * @buf: Frame buffer to which the attribute would be added
  * @include_potential: Whether to add potential availability entries
+ * @ndc_attr_changed: Whether to indicate that the NDC attributes changed, i.e.,
+ *	that the NDC attributes of the frame replace the previous ones
  * Returns: 0 on success, negative on failure.
  *
  * An availability attribute is added for each map (identified by map ID) in the
@@ -927,7 +929,8 @@ static void nan_build_pot_avail_entry(struct nan_data *nan, struct wpabuf *buf,
 int nan_add_avail_attrs(struct nan_data *nan, u8 sequence_id,
 			u32 map_ids_bitmap, u8 type_for_conditional,
 			size_t n_chans, struct nan_chan_schedule *chans,
-			struct wpabuf *buf, bool include_potential)
+			struct wpabuf *buf, bool include_potential,
+			bool ndc_attr_changed)
 {
 	u8 last_map_id = NAN_INVALID_MAP_ID;
 	u32 handled_map_ids = 0;
@@ -1006,10 +1009,14 @@ int nan_add_avail_attrs(struct nan_data *nan, u8 sequence_id,
 			 * committed changed or if conditional is included. Set
 			 * it anyway, as it is not known what information the
 			 * peer has on our schedule. Similarly, always set the
-			 * potential changed bit.
+			 * potential changed bit, and the NDC attribute changed
+			 * bit when the frame has all the NDC attributes of the
+			 * device.
 			 */
 			ctrl |= NAN_AVAIL_CTRL_COMMITTED_CHANGED |
 				NAN_AVAIL_CTRL_POTENTIAL_CHANGED;
+			if (ndc_attr_changed)
+				ctrl |= NAN_AVAIL_CTRL_NDC_ATTR_CHANGED;
 			wpabuf_put_le16(buf, ctrl);
 		}
 
@@ -1056,6 +1063,9 @@ int nan_add_avail_attrs(struct nan_data *nan, u8 sequence_id,
 		u8 map_id = os_ffs(map_ids_bitmap) - 1;
 		u16 ctrl = map_id << NAN_AVAIL_CTRL_MAP_ID_POS |
 			NAN_AVAIL_CTRL_POTENTIAL_CHANGED;
+
+		if (ndc_attr_changed)
+			ctrl |= NAN_AVAIL_CTRL_NDC_ATTR_CHANGED;
 
 		map_ids_bitmap &= ~BIT(map_id);
 
