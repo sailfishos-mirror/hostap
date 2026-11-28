@@ -1823,7 +1823,8 @@ struct wpa_supplicant {
 	struct nan_gtk ndi_gtk;
 	/*
 	 * Single NDC shared by all peers. The fields are set when the NDC is
-	 * selected or adopted, and @valid is set once an NDP using it connects.
+	 * selected or adopted, also from the NDL of another peer that is being
+	 * set up, and @valid is set once an NDP using it connects.
 	 */
 	struct {
 		bool valid;
@@ -1831,8 +1832,6 @@ struct wpa_supplicant {
 		u8 map_id;
 		int freq;
 		struct nan_time_bitmap tbm;
-		/* Peer of a locally selected NDC that didn't connect yet */
-		u8 pending_peer_nmi[ETH_ALEN];
 	} nan_ndc;
 	bool nan_ndc_in_req;
 #ifdef CONFIG_TESTING_OPTIONS

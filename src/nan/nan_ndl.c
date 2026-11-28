@@ -2349,6 +2349,68 @@ void nan_ndl_add_elem_container_attr(const struct nan_data *nan,
 }
 
 
+/**
+ * nan_get_other_ndl_ndc - Get the NDC of the NDL of another peer
+ * @nan: NAN module context from nan_init()
+ * @addr: NMI address of the peer whose NDL is not considered
+ * @ndc_id: Buffer for the NDC ID
+ * @ndc: Buffer for the NDC schedule in the local schedule
+ * @map_id: Buffer for the local map ID of the NDC
+ * @freq: Buffer for the frequency of the local channel of the NDC
+ * Returns: 0 if the NDL of another peer is set up or is being set up with an
+ *	NDC, -1 otherwise
+ *
+ * The device has a single NDC, so this is the NDC for an NDL with the peer.
+ */
+int nan_get_other_ndl_ndc(struct nan_data *nan, const u8 *addr, u8 *ndc_id,
+			  struct nan_time_bitmap *ndc, u8 *map_id, int *freq)
+{
+	struct nan_peer *peer;
+
+	if (!nan)
+		return -1;
+
+	dl_list_for_each(peer, &nan->peer_list, struct nan_peer, list) {
+		struct nan_ndl *ndl = peer->ndl;
+		const struct nan_chan_schedule *chan;
+
+		if (ether_addr_equal(peer->nmi_addr, addr) || !ndl ||
+		    ndl->state == NAN_NDL_STATE_NONE ||
+		    ndl->status == NAN_NDL_STATUS_REJECTED ||
+		    is_zero_ether_addr(ndl->ndc_id))
+			continue;
+
+		/*
+		 * The NDC that the peer selected, in a counter proposal or
+		 * without a proposed NDC, or else the NDC proposed to the
+		 * peer, but not one proposed in a Request that was not
+		 * answered yet
+		 */
+		if (ndl->state == NAN_NDL_STATE_RES_RECV ||
+		    !ndl->local_ndc.len) {
+			if (ndl->state == NAN_NDL_STATE_REQ_RECV ||
+			    nan_ndl_peer_ndc_local(nan, peer, ndl->ndc_sched,
+						   ndl->ndc_sched_len, ndc,
+						   map_id))
+				continue;
+		} else {
+			os_memcpy(ndc, &ndl->local_ndc, sizeof(*ndc));
+			*map_id = ndl->local_ndc_map_id;
+		}
+
+		chan = nan_ndl_local_chan(nan, ndc, *map_id);
+		if (!chan)
+			continue;
+
+		os_memcpy(ndc_id, ndl->ndc_id, ETH_ALEN);
+		*freq = chan->chan.freq;
+		return 0;
+	}
+
+	return -1;
+}
+
+
 /* Add the channels of a local map, or of all maps, that are in the slots */
 static void nan_ndl_add_slot_freqs(struct nan_data *nan,
 				   const struct bitfield *slots, int map_id,

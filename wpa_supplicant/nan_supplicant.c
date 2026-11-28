@@ -278,6 +278,36 @@ static void wpas_nan_schedule_non_evac_update(struct wpa_supplicant *wpa_s)
 }
 
 
+/*
+ * Whether the NDL with a peer has to use the NDC of wpa_s->nan_ndc: the NDC is
+ * established, or an NDL with another peer is set up or being set up with it,
+ * e.g., while its NDP setup is still in progress. As the device has a single
+ * NDC, that NDC is taken over then.
+ */
+static bool wpas_nan_ndc_in_use(struct wpa_supplicant *wpa_s,
+				const u8 *peer_nmi)
+{
+	struct nan_time_bitmap tbm;
+	u8 ndc_id[ETH_ALEN], map_id;
+	int freq;
+
+	if (wpa_s->nan_ndc.valid)
+		return true;
+
+	if (nan_get_other_ndl_ndc(wpa_s->nan, peer_nmi, ndc_id, &tbm, &map_id,
+				  &freq))
+		return false;
+
+	wpa_printf(MSG_DEBUG, "NAN: Use the NDC " MACSTR
+		   " of another NDL on %d MHz", MAC2STR(ndc_id), freq);
+	os_memcpy(wpa_s->nan_ndc.id, ndc_id, ETH_ALEN);
+	wpa_s->nan_ndc.map_id = map_id;
+	wpa_s->nan_ndc.freq = freq;
+	os_memcpy(&wpa_s->nan_ndc.tbm, &tbm, sizeof(wpa_s->nan_ndc.tbm));
+	return true;
+}
+
+
 static void wpas_nan_release_ndc(struct wpa_supplicant *wpa_s)
 {
 	/* Also drops the state of an NDC that was selected but never used */
@@ -1083,8 +1113,13 @@ static void wpas_nan_store_peer_ndc(struct wpa_supplicant *wpa_s,
 		return;
 	}
 
-	/* We may have selected this NDC ourselves; just confirm it now */
-	if (!ether_addr_equal(wpa_s->nan_ndc.pending_peer_nmi, peer_nmi)) {
+	/*
+	 * We may have selected this NDC ourselves, or taken it over from the
+	 * NDL of another peer; just confirm it now
+	 */
+	if (is_zero_ether_addr(wpa_s->nan_ndc.id) ||
+	    nan_peer_get_ndc_id(wpa_s->nan, peer_nmi, ndc_id) ||
+	    !ether_addr_equal(ndc_id, wpa_s->nan_ndc.id)) {
 		wpa_printf(MSG_DEBUG,
 			   "NAN: No NDC found for connected peer " MACSTR,
 			   MAC2STR(peer_nmi));
@@ -1092,7 +1127,6 @@ static void wpas_nan_store_peer_ndc(struct wpa_supplicant *wpa_s,
 	}
 
 	wpa_s->nan_ndc.valid = true;
-	os_memset(wpa_s->nan_ndc.pending_peer_nmi, 0, ETH_ALEN);
 
 	wpa_printf(MSG_DEBUG,
 		   "NAN: Established single NDC (locally selected): id="
@@ -4090,7 +4124,7 @@ static int wpas_nan_select_ndc_copy_peers(struct wpa_supplicant *wpa_s,
 		 * instead of adopting a second one. An NDC with another ID in
 		 * the same slots is accepted (Wi-Fi Aware R5, 6.2.3.2).
 		 */
-		if (wpa_s->nan_ndc.valid &&
+		if (wpas_nan_ndc_in_use(wpa_s, ndp->ndp_id.peer_nmi) &&
 		    (freq != wpa_s->nan_ndc.freq ||
 		     !nan_tbm_equal(&peer_sched.maps[map_id].ndc,
 				    &wpa_s->nan_ndc.tbm))) {
@@ -4236,12 +4270,12 @@ static int wpas_nan_select_ndc(struct wpa_supplicant *wpa_s,
 
 	if (ndp->type == NAN_NDP_ACTION_REQ && !wpa_s->nan_ndc_in_req) {
 		/*
-		 * The NDC attribute is optional in a Request, so propose an
-		 * established NDC if there is one and otherwise let the peer
+		 * The NDC attribute is optional in a Request, so propose the
+		 * NDC of the device if there is one and otherwise let the peer
 		 * decide, unless configured to always include an NDC in
 		 * Request frames.
 		 */
-		if (wpa_s->nan_ndc.valid)
+		if (wpas_nan_ndc_in_use(wpa_s, ndp->ndp_id.peer_nmi))
 			wpas_nan_select_established_ndc(wpa_s, ndp);
 
 		return 0;
@@ -4253,10 +4287,10 @@ static int wpas_nan_select_ndc(struct wpa_supplicant *wpa_s,
 		return wpas_nan_select_ndc_copy_peers(wpa_s, ndp);
 
 	/*
-	 * Building a Response: reuse an established NDC instead of picking
+	 * Building a Response: reuse the NDC of the device instead of picking
 	 * a new one
 	 */
-	if (wpa_s->nan_ndc.valid) {
+	if (wpas_nan_ndc_in_use(wpa_s, ndp->ndp_id.peer_nmi)) {
 		wpas_nan_select_established_ndc(wpa_s, ndp);
 		return 0;
 	}
@@ -4339,8 +4373,6 @@ static int wpas_nan_select_ndc(struct wpa_supplicant *wpa_s,
 	}
 
 	/* nan_ndc.valid stays false until the NDP actually connects */
-	os_memcpy(wpa_s->nan_ndc.pending_peer_nmi, ndp->ndp_id.peer_nmi,
-		  ETH_ALEN);
 	os_memcpy(wpa_s->nan_ndc.id, ndp->sched.ndc_id, ETH_ALEN);
 	wpa_s->nan_ndc.map_id = ndp->sched.ndc_map_id;
 	wpa_s->nan_ndc.freq = ndp->sched.chans[0].chan.freq;
@@ -4677,7 +4709,7 @@ static int wpas_nan_override_resp_ndc(struct wpa_supplicant *wpa_s,
 				      const u8 *bitmap, size_t len)
 {
 	bool new_ndc = ndp->type == NAN_NDP_ACTION_RESP &&
-		!wpa_s->nan_ndc.valid;
+		!wpas_nan_ndc_in_use(wpa_s, ndp->ndp_id.peer_nmi);
 
 	if (new_ndc)
 		os_memset(ndp->sched.ndc_id, 0, sizeof(ndp->sched.ndc_id));
@@ -4686,8 +4718,6 @@ static int wpas_nan_override_resp_ndc(struct wpa_supplicant *wpa_s,
 		return -1;
 
 	if (new_ndc) {
-		os_memcpy(wpa_s->nan_ndc.pending_peer_nmi, ndp->ndp_id.peer_nmi,
-			  ETH_ALEN);
 		os_memcpy(wpa_s->nan_ndc.id, ndp->sched.ndc_id, ETH_ALEN);
 		wpa_s->nan_ndc.map_id = ndp->sched.ndc_map_id;
 		wpa_s->nan_ndc.freq = freq;
