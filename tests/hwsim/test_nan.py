@@ -5709,3 +5709,86 @@ def test_nan_dp_counter_ndc_other_id(dev, apdev, params):
         _nan_test_connectivity(dev_a, dev_b)
         _nan_ndp_terminate(dev_c, dev_a, addr_c, init_ndi2, ndp_id2)
         _nan_ndp_terminate(dev_a, dev_b, addr_a, init_ndi1, ndp_id1)
+
+def _nan_ndc_not_common_setup(pub, sub):
+    pid, sid, paddr, saddr = _nan_discover_service(
+        pub, sub, "test_service", "aabbccdd", "ddbbccaa", data_path=True)
+
+    # Slot 1 is on 5180 MHz for the publisher, but on 2437 MHz for the
+    # subscriber. Slots 4-7 on 2437 MHz are common.
+    _nan_schedule_config(sub, (2437, "fe000000"), (5180, "00ffffff"))
+    _nan_schedule_config(pub, (5180, "0e000000"), (2437, "f0ffffff"))
+    return pid, sid, paddr, saddr
+
+def _nan_ndp_accept_with_ndc(pub, saddr, pid, ndc):
+    ev = pub.wpas.wait_event(["NAN-NDP-REQUEST"], timeout=5)
+    if ev is None:
+        raise Exception("NAN-NDP-REQUEST event not seen")
+    data = split_nan_event(ev)
+    if "OK" not in pub.ndp_response("accept", saddr, ndi=pub.ndi_name,
+                                    ndp_id=data['ndp_id'],
+                                    init_ndi=data['init_ndi'], handle=pid,
+                                    ssi="ddeeff", ndc=ndc):
+        raise Exception("NDP response (accept) failed")
+
+@country_US
+def test_nan_dp_resp_ndc_not_common(dev, apdev, params):
+    """NAN DP initiator rejects an accepted NDC that is not common"""
+    with hwsim_nan_radios() as (wpas1, wpas2), \
+         NanDevice(wpas1, "nan0", "ndi0") as pub, \
+         NanDevice(wpas2, "nan1", "ndi1") as sub:
+        pid, sid, paddr, saddr = _nan_ndc_not_common_setup(pub, sub)
+
+        if "OK" not in sub.ndp_request(sub.ndi_name, sid, paddr, pid,
+                                       "aabbcc"):
+            raise Exception("NDP request failed")
+        _nan_ndp_accept_with_ndc(pub, saddr, pid, "5180:02000000")
+
+        ev = sub.wpas.wait_event(["NAN-NDP-CONNECTED",
+                                  "NAN-NDP-DISCONNECTED"], timeout=5)
+        if ev is None or "NAN-NDP-DISCONNECTED" not in ev or \
+           "failure=1" not in ev:
+            raise Exception(f"NDC that is not common was accepted: {ev}")
+        if _nan_get_ndc_id(sub) is not None:
+            raise Exception("NDC established on the subscriber")
+
+        # The subscriber rejects the NDL in the Confirm
+        ev = pub.wpas.wait_event(["NAN-NDP-CONNECTED",
+                                  "NAN-NDP-DISCONNECTED"], timeout=5)
+        if ev is None or "NAN-NDP-DISCONNECTED" not in ev or \
+           "locally_generated=0" not in ev:
+            raise Exception(f"NDP not rejected by the subscriber: {ev}")
+
+@country_US
+def test_nan_dp_counter_ndc_not_common(dev, apdev, params):
+    """NAN DP initiator rejects a counter proposal NDC that is not common"""
+    with hwsim_nan_radios() as (wpas1, wpas2), \
+         NanDevice(wpas1, "nan0", "ndi0") as pub, \
+         NanDevice(wpas2, "nan1", "ndi1") as sub:
+        pid, sid, paddr, saddr = _nan_ndc_not_common_setup(pub, sub)
+
+        if "OK" not in sub.ndp_request(sub.ndi_name, sid, paddr, pid,
+                                       "aabbcc", ndc="2437:10000000"):
+            raise Exception("NDP request failed")
+        _nan_ndp_accept_with_ndc(pub, saddr, pid, "5180:02000000")
+
+        ev = sub.wpas.wait_event(["NAN-NDP-COUNTER-REQUEST",
+                                  "NAN-NDP-CONNECTED",
+                                  "NAN-NDP-DISCONNECTED"], timeout=5)
+        if ev is None or "NAN-NDP-COUNTER-REQUEST" not in ev:
+            raise Exception(f"Publisher did not counter: {ev}")
+        data = split_nan_event(ev)
+        if "OK" not in sub.ndp_response("accept", paddr, ndi=sub.ndi_name,
+                                        ndp_id=data['ndp_id'], handle=sid,
+                                        init_ndi=data['init_ndi'],
+                                        ssi="11223344"):
+            raise Exception("NDP response (confirm) failed")
+
+        for d in (sub, pub):
+            ev = d.wpas.wait_event(["NAN-NDP-CONNECTED",
+                                    "NAN-NDP-DISCONNECTED"], timeout=5)
+            if ev is None or "NAN-NDP-DISCONNECTED" not in ev:
+                raise Exception(f"NDC that is not common was confirmed: {ev}")
+        for d in (sub, pub):
+            if _nan_get_ndc_id(d) is not None:
+                raise Exception("NDC established")
