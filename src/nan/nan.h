@@ -1117,6 +1117,8 @@ void nan_local_sched_update(struct nan_data *nan, struct nan_schedule *sched);
 void nan_send_ulw_update(struct nan_data *nan, const struct wpabuf *ulw);
 int nan_sched_negotiate(struct nan_data *nan, const u8 *peer_nmi,
 			const struct nan_sched_nego_params *params);
+unsigned int nan_get_immutable_freqs(struct nan_data *nan, int *freqs,
+				     unsigned int max_freqs);
 void nan_set_sched_update_pending(struct nan_data *nan, bool pending);
 void nan_set_supported_bands(struct nan_data *nan, u8 supported_bands);
 void nan_set_cm_capa(struct nan_data *nan, u8 cm_capa, bool enable);

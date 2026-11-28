@@ -2348,6 +2348,114 @@ void nan_ndl_add_elem_container_attr(const struct nan_data *nan,
 }
 
 
+/* Add the channels of a local map, or of all maps, that are in the slots */
+static void nan_ndl_add_slot_freqs(struct nan_data *nan,
+				   const struct bitfield *slots, int map_id,
+				   int *freqs, unsigned int max_freqs,
+				   unsigned int *n_freqs)
+{
+	u8 i;
+
+	for (i = 0; i < nan->sched.n_chans && *n_freqs < max_freqs; i++) {
+		int freq = nan->sched.chans[i].chan.freq;
+		struct bitfield *chan_bf;
+		u16 cbm, pri_cbm;
+		u8 chan_map_id, op_class;
+		bool used;
+		unsigned int k;
+
+		if ((map_id >= 0 && nan->sched.chans[i].map_id != map_id) ||
+		    nan_convert_chan_sched_to_bf(&nan->sched.chans[i], &chan_bf,
+						 &chan_map_id, &op_class, &cbm,
+						 &pri_cbm))
+			continue;
+
+		used = bitfield_intersects(chan_bf, slots) == 1;
+		bitfield_free(chan_bf);
+
+		for (k = 0; used && k < *n_freqs; k++) {
+			if (freqs[k] == freq)
+				used = false;
+		}
+		if (used)
+			freqs[(*n_freqs)++] = freq;
+	}
+}
+
+
+/**
+ * nan_get_immutable_freqs - Get the local channels of Immutable Schedules
+ * @nan: NAN module context from nan_init()
+ * @freqs: Buffer for the frequencies
+ * @max_freqs: Number of entries in @freqs
+ * Returns: Number of frequencies stored in @freqs
+ *
+ * Returns the channels of the local schedule in the slots of the Immutable
+ * Schedules, of the peer or of the local device, of the NDLs with an
+ * established NDP. These NDL CRBs stay on their channels, as the preferred
+ * primary channel of the device in an accepted Immutable Schedule is the one
+ * of the peer (Wi-Fi Aware R5, 6.2.3.3).
+ */
+unsigned int nan_get_immutable_freqs(struct nan_data *nan, int *freqs,
+				     unsigned int max_freqs)
+{
+	struct nan_peer *peer;
+	unsigned int n_freqs = 0;
+
+	if (!nan)
+		return 0;
+
+	dl_list_for_each(peer, &nan->peer_list, struct nan_peer, list) {
+		const struct nan_ndl *ndl = peer->ndl;
+		struct bitfield *bf;
+		const u8 *sched;
+		size_t len;
+
+		if (!ndl || ndl->state != NAN_NDL_STATE_DONE ||
+		    dl_list_empty(&peer->ndps))
+			continue;
+
+		sched = ndl->immut_sched;
+		len = ndl->immut_sched_len;
+		while (len >= sizeof(struct nan_sched_entry)) {
+			const struct nan_sched_entry *entry =
+				(const struct nan_sched_entry *) sched;
+			size_t entry_len = sizeof(*entry) + entry->len;
+			struct dl_list entries;
+			enum nan_reason reason;
+			u8 map_id;
+
+			if (len < entry_len ||
+			    nan_sched_entries_to_avail_entries(&entries, sched,
+							       entry_len))
+				break;
+
+			/* The map of the peer does not refer to a local map */
+			bf = nan_sched_to_bf(&entries, &map_id, &reason);
+			nan_flush_avail_entries(&entries);
+			if (bf)
+				nan_ndl_add_slot_freqs(nan, bf, -1, freqs,
+						       max_freqs, &n_freqs);
+			bitfield_free(bf);
+
+			sched += entry_len;
+			len -= entry_len;
+		}
+
+		if (!ndl->local_immut.len)
+			continue;
+
+		bf = nan_tbm_to_bf(&ndl->local_immut);
+		if (bf)
+			nan_ndl_add_slot_freqs(nan, bf, ndl->local_immut_map_id,
+					       freqs, max_freqs, &n_freqs);
+		bitfield_free(bf);
+	}
+
+	return n_freqs;
+}
+
+
 /*
  * NDL Schedule Setup Handshake over an established NDL
  *

@@ -184,71 +184,107 @@ static void clear_sched_config(struct nan_schedule_config *sched_cfg)
 }
 
 
-static void wpas_nan_set_chan_no_evacuate(struct wpa_supplicant *wpa_s,
-					  int freq, bool no_evacuate)
+/*
+ * The channels with the NDC or an Immutable Schedule of an NDL must not be
+ * evacuated for concurrent operations, as that would break the NDL. The
+ * command replaces the whole set of non-evacuable channels, so build it from
+ * all the channels of the local schedule. A new schedule configuration does
+ * not have the marking, so this is also called after a local schedule update.
+ * While a deferred update is pending, the set cannot be changed, so it is
+ * updated once the update is completed.
+ */
+static void wpas_nan_update_non_evac(struct wpa_supplicant *wpa_s)
 {
+	int freqs[MAX_NAN_RADIOS * MAX_NUM_NAN_SCHEDULE_CHANNELS];
+	bool old[MAX_NAN_RADIOS][MAX_NUM_NAN_SCHEDULE_CHANNELS];
+	struct nan_schedule_config conf;
+	unsigned int n_freqs = 0, k;
+	bool changed = false;
 	int i, j, ret;
 
+	if (wpa_s->nan_sched_update.sched.deferred)
+		return;
+
+	if (wpa_s->nan_ndc.valid)
+		freqs[n_freqs++] = wpa_s->nan_ndc.freq;
+	n_freqs += nan_get_immutable_freqs(wpa_s->nan, &freqs[n_freqs],
+					   ARRAY_SIZE(freqs) - n_freqs);
+
+	os_memset(&conf, 0, sizeof(conf));
 	for (i = 0; i < MAX_NAN_RADIOS; i++) {
 		struct nan_schedule_config *sched_cfg = &wpa_s->nan_sched[i];
 
 		for (j = 0; j < sched_cfg->num_channels; j++) {
-			if (sched_cfg->channels[j].freq != freq)
-				continue;
+			struct nan_schedule_channel *chan =
+				&sched_cfg->channels[j];
+			bool no_evacuate = false;
 
-			if (sched_cfg->channels[j].no_evacuate == no_evacuate)
-				return;
-
-			wpa_printf(MSG_DEBUG,
-				   "NAN: %s channel %d MHz as no_evacuate",
-				   no_evacuate ? "Marking" : "Unmarking",
-				   freq);
-
-			sched_cfg->channels[j].no_evacuate = no_evacuate;
-
-			/*
-			 * The command replaces the entire non-evacuable set,
-			 * so pushing a single map is only correct because the
-			 * callers never mark more than one channel.
-			 */
-			ret = wpa_drv_nan_set_non_evac_channels(wpa_s,
-								sched_cfg);
-			if (ret) {
-				sched_cfg->channels[j].no_evacuate =
-					!no_evacuate;
-				wpa_printf(MSG_INFO,
-					   "NAN: Failed to %s no_evacuate for %d MHz: %d",
-					   no_evacuate ? "set" : "clear",
-					   freq, ret);
+			for (k = 0; k < n_freqs; k++) {
+				if (freqs[k] == chan->freq)
+					no_evacuate = true;
 			}
 
-			return;
+			old[i][j] = chan->no_evacuate;
+			if (chan->no_evacuate != no_evacuate) {
+				wpa_printf(MSG_DEBUG,
+					   "NAN: Channel %d MHz no_evacuate=%d",
+					   chan->freq, no_evacuate);
+				chan->no_evacuate = no_evacuate;
+				changed = true;
+			}
+
+			if (no_evacuate &&
+			    conf.num_channels < MAX_NUM_NAN_SCHEDULE_CHANNELS) {
+				conf.channels[conf.num_channels] = *chan;
+				conf.channels[conf.num_channels].time_bitmap =
+					NULL;
+				conf.num_channels++;
+			}
 		}
 	}
 
-	wpa_printf(MSG_DEBUG,
-		   "NAN: Channel %d MHz is not part of the local schedule",
-		   freq);
+	if (!changed)
+		return;
+
+	ret = wpa_drv_nan_set_non_evac_channels(wpa_s, &conf);
+	if (!ret)
+		return;
+
+	wpa_printf(MSG_ERROR, "NAN: Failed to set non-evacuable channels: %d",
+		   ret);
+	for (i = 0; i < MAX_NAN_RADIOS; i++) {
+		for (j = 0; j < wpa_s->nan_sched[i].num_channels; j++)
+			wpa_s->nan_sched[i].channels[j].no_evacuate = old[i][j];
+	}
 }
 
 
-/* A local schedule update clears the marking, so set it again for the NDC */
-static void wpas_nan_reapply_ndc_no_evacuate(struct wpa_supplicant *wpa_s)
+static void wpas_nan_update_non_evac_timeout(void *eloop_ctx,
+					     void *timeout_ctx)
 {
-	if (wpa_s->nan_ndc.valid)
-		wpas_nan_set_chan_no_evacuate(wpa_s, wpa_s->nan_ndc.freq, true);
+	wpas_nan_update_non_evac(eloop_ctx);
+}
+
+
+/*
+ * Update the non-evacuable channels once the NAN module has completed the
+ * change of its NDLs, e.g., the teardown of a failed NDP setup
+ */
+static void wpas_nan_schedule_non_evac_update(struct wpa_supplicant *wpa_s)
+{
+	eloop_cancel_timeout(wpas_nan_update_non_evac_timeout, wpa_s, NULL);
+	eloop_register_timeout(0, 0, wpas_nan_update_non_evac_timeout, wpa_s,
+			       NULL);
 }
 
 
 static void wpas_nan_release_ndc(struct wpa_supplicant *wpa_s)
 {
-	/* Unmark the channel while the schedule is still configured */
-	if (wpa_s->nan_ndc.valid)
-		wpas_nan_set_chan_no_evacuate(wpa_s, wpa_s->nan_ndc.freq,
-					      false);
-
 	/* Also drops the state of an NDC that was selected but never used */
 	os_memset(&wpa_s->nan_ndc, 0, sizeof(wpa_s->nan_ndc));
+
+	/* Unmark the channel while the schedule is still configured */
+	wpas_nan_update_non_evac(wpa_s);
 }
 
 
@@ -267,6 +303,7 @@ static void wpas_nan_stop_cb(void *ctx)
 	int i;
 
 	eloop_cancel_timeout(wpas_nan_sched_update_done_timeout, wpa_s, NULL);
+	eloop_cancel_timeout(wpas_nan_update_non_evac_timeout, wpa_s, NULL);
 
 	/* A deferred update will never be completed by the driver now */
 	clear_sched_config(&wpa_s->nan_sched_update.sched);
@@ -1043,8 +1080,6 @@ static void wpas_nan_store_peer_ndc(struct wpa_supplicant *wpa_s,
 			   "NAN: Established single NDC: id=" MACSTR
 			   " map_id=%u freq=%d MHz",
 			   MAC2STR(wpa_s->nan_ndc.id), local_map_id, freq);
-
-		wpas_nan_set_chan_no_evacuate(wpa_s, freq, true);
 		return;
 	}
 
@@ -1064,8 +1099,6 @@ static void wpas_nan_store_peer_ndc(struct wpa_supplicant *wpa_s,
 		   MACSTR " map_id=%u freq=%d MHz",
 		   MAC2STR(wpa_s->nan_ndc.id), wpa_s->nan_ndc.map_id,
 		   wpa_s->nan_ndc.freq);
-
-	wpas_nan_set_chan_no_evacuate(wpa_s, wpa_s->nan_ndc.freq, true);
 }
 
 
@@ -1101,6 +1134,7 @@ static int wpas_nan_ndp_connected_cb(void *ctx,
 				      peer_trans_proto, peer_trans_port);
 
 	wpas_nan_store_peer_ndc(wpa_s, params->ndp_id.peer_nmi);
+	wpas_nan_schedule_non_evac_update(wpa_s);
 
 	return 0;
 }
@@ -1123,6 +1157,7 @@ static void wpas_nan_ndp_disconnected_cb(void *ctx, struct nan_ndp_id *ndp_id,
 
 	if (!nan_has_active_ndp(wpa_s->nan))
 		wpas_nan_release_ndc(wpa_s);
+	wpas_nan_schedule_non_evac_update(wpa_s);
 }
 
 
@@ -1373,6 +1408,10 @@ wpas_nan_schedule_negotiation_done_cb(void *ctx, const u8 *peer_nmi,
 
 	wpas_notify_nan_sched_nego_done(wpa_s, peer_nmi, initiator, result,
 					reason);
+
+	/* An accepted proposal can change the Immutable Schedules */
+	if (result == NAN_SCHED_NEGO_ACCEPTED)
+		wpas_nan_schedule_non_evac_update(wpa_s);
 }
 
 
@@ -2118,6 +2157,8 @@ void wpas_nan_deinit(struct wpa_supplicant *wpa_s)
 	wpas_nan_release_ndc(wpa_s);
 	nan_set_pik_cache(wpa_s->nan, NULL);
 	nan_deinit(wpa_s->nan);
+	/* Also one registered when the NDPs were disconnected above */
+	eloop_cancel_timeout(wpas_nan_update_non_evac_timeout, wpa_s, NULL);
 	os_free(wpa_s->nan_disallowed_freqs.range);
 	os_memset(&wpa_s->nan_disallowed_freqs, 0,
 		  sizeof(wpa_s->nan_disallowed_freqs));
@@ -3478,8 +3519,8 @@ static int wpas_nan_apply_sched_config(struct wpa_supplicant *wpa_s,
 		os_memcpy(&wpa_s->nan_sched[map_id - 1], sched_cfg,
 			  sizeof(*sched_cfg));
 		os_memset(sched_cfg, 0, sizeof(*sched_cfg));
-		wpas_nan_reapply_ndc_no_evacuate(wpa_s);
 		wpas_nan_update_local_schedule(wpa_s);
+		wpas_nan_update_non_evac(wpa_s);
 
 		/*
 		 * Notify about schedule update completion also for the
@@ -5961,6 +6002,7 @@ void wpas_nan_sched_update_done(struct wpa_supplicant *wpa_s,
 		 */
 		wpa_s->schedule_sequence_id += 2;
 		wpas_nan_update_local_schedule(wpa_s);
+		wpas_nan_update_non_evac(wpa_s);
 		return;
 	}
 
@@ -5972,8 +6014,8 @@ void wpas_nan_sched_update_done(struct wpa_supplicant *wpa_s,
 		  sizeof(wpa_s->nan_sched_update.sched));
 	wpa_s->schedule_sequence_id++;
 
-	wpas_nan_reapply_ndc_no_evacuate(wpa_s);
 	wpas_nan_update_local_schedule(wpa_s);
+	wpas_nan_update_non_evac(wpa_s);
 }
 
 
