@@ -2067,6 +2067,37 @@ def test_nan_dp_open_counter_conditional(dev, apdev, params):
     """NAN DP open with counter proposal using conditional availability"""
     run_nan_dp(counter=True, force_conditional=True)
 
+def test_nan_peer_schedule_conditional_no_ndl(dev, apdev, params):
+    """NAN peer schedule with conditional availability and without an NDL"""
+    set_country("US")
+    try:
+        with hwsim_nan_radios() as (wpas1, wpas2), \
+            NanDevice(wpas1, "nan0", "ndi0") as pub, \
+            NanDevice(wpas2, "nan1", "ndi1") as sub:
+            # The testing option makes the publisher advertise Conditional
+            # entries in its SDFs, as a non-compliant peer would (R5 5.1.2
+            # does not allow them without a negotiation)
+            pub.set("force_conditional_sched", "1")
+            _nan_schedule_config(pub, (2437, "0e000000"), (5180, "f0ffffff"))
+
+            pid, sid, paddr, saddr = _nan_discover_service(pub, sub,
+                                                           "test_service",
+                                                           "aabbccdd",
+                                                           "ddbbccaa",
+                                                           data_path=True)
+
+            # No NDL has been set up with the publisher
+            sched = sub.wpas.request(f"NAN_PEER_INFO {paddr} schedule")
+            logger.info(f"Peer schedule: {sched}")
+            if "PONG" not in sub.wpas.request("PING"):
+                raise Exception("wpa_supplicant did not survive the peer schedule query")
+            # Without an NDL, conditional slots are not reported as committed
+            if "freq=2437" not in sched or "committed=0" not in sched or \
+               "committed=1" in sched:
+                raise Exception(f"Unexpected peer schedule: {sched}")
+    finally:
+        set_country("00")
+
 def _nan_dp_expect_counter(pub, sub, pid, sid, paddr, saddr):
     """Request an NDP and verify that the publisher counters the proposal.
 
