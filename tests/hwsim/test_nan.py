@@ -6203,3 +6203,45 @@ def test_nan_dp_peer_avail_not_periodic(dev, apdev, params):
                                data['ndp_id'])
     finally:
         set_country("00")
+
+def test_nan_dp_immutable_sched_update(dev, apdev, params):
+    """NAN local schedule update keeps the Immutable Schedule of an NDL"""
+    set_country("US")
+    try:
+        with hwsim_nan_radios() as (wpas1, wpas2), \
+             NanDevice(wpas1, "nan0", "ndi0") as pub, \
+             NanDevice(wpas2, "nan1", "ndi1") as sub:
+            pid, sid, paddr, saddr = _nan_discover_service(
+                pub, sub, "test_service", "aabbccdd", "ddbbccaa",
+                data_path=True)
+
+            # The Immutable Schedule of the subscriber is slot 4 on 5180 MHz
+            chans = ((2437, "0e000000"), (5180, "f0ffffff"))
+            _nan_schedule_config(sub, *chans)
+            _nan_schedule_config(pub, *chans)
+            ndp_id, init_ndi = _nan_ndp_request_and_accept(
+                pub, sub, pid, sid, paddr, saddr, req_ssi="aabbcc",
+                resp_ssi="ddeeff", configure_schedule=False,
+                immutable="5180:10000000")
+
+            # Neither device can drop the slot
+            for d in (pub, sub):
+                if "FAIL" not in d.schedule_config((2437, "0e000000"),
+                                                   (5180, "e0ffffff")):
+                    raise Exception(f"Schedule without the Immutable Schedule accepted on {d.ifname}")
+
+            # Other slots can still change
+            for d in (pub, sub):
+                d.wpas.dump_monitor()
+                if "OK" not in d.schedule_config((2437, "0e000000"),
+                                                 (5180, "f0ff0000")):
+                    raise Exception(f"Schedule update failed on {d.ifname}")
+                ev = d.wpas.wait_event(["NAN-SCHEDULE-UPDATE-DONE"],
+                                       timeout=5)
+                if ev is None or "status=success" not in ev:
+                    raise Exception(f"Schedule update not done on {d.ifname}: {ev}")
+
+            _nan_test_connectivity(pub, sub)
+            _nan_ndp_terminate(pub, sub, paddr, init_ndi, ndp_id)
+    finally:
+        set_country("00")
