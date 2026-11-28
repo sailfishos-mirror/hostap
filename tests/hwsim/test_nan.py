@@ -5845,3 +5845,65 @@ def test_nan_dp_immutable_chan_not_evacuated(dev, apdev, params):
 
         _nan_test_connectivity(pub, sub)
         _nan_ndp_terminate(pub, sub, paddr, init_ndi, ndp_id)
+
+@country_US
+def test_nan_dp_advertised_ndc_update(dev, apdev, params):
+    """NAN advertised NDC kept by frames without NDC and cleared on leave"""
+    with hwsim_nan_radios(count=3) as (wpas1, wpas2, wpas3), \
+        NanDevice(wpas1, "nan0", "ndi0") as dev_a, \
+        NanDevice(wpas2, "nan1", "ndi1") as dev_b, \
+        NanDevice(wpas3, "nan2", "ndi2") as dev_c:
+        pssi = "aabbccdd001122334455667788"
+        sssi = "ddbbccaa001122334455667788"
+
+        pid1, sid1, addr_a, addr_b = _nan_discover_service(
+            dev_a, dev_b, "svc1", pssi, sssi, data_path=True)
+        ndp_id, init_ndi = _nan_ndp_request_and_accept(
+            dev_a, dev_b, pid1, sid1, addr_a, addr_b,
+            req_ssi="aabbcc", resp_ssi="ddeeff")
+        id_a = _nan_get_ndc_id(dev_a)
+
+        # The Publish SDFs of A advertise its NDC
+        pid3, sid3, _, _ = _nan_discover_service(
+            dev_a, dev_b, "svc3", pssi, sssi)
+        if _nan_get_advertised_ndc(dev_b, addr_a)[0] != id_a:
+            raise Exception("Unexpected advertised NDC: " +
+                            dev_b.wpas.request(f"NAN_PEER_INFO {addr_a} schedule"))
+        dev_a.cancel_publish(pid1)
+        dev_a.cancel_publish(pid3)
+
+        # A Schedule Update Notification with a ULW update has no NDC
+        # attribute, so the NDC advertised before remains valid
+        dev_b.wpas.dump_monitor()
+        dev_a.set("test_ulw", "1710000101000010000028000000000800ff01")
+        ev = dev_b.wpas.wait_event(["NAN-PEER-SCHEDULE-CHANGED"],
+                                   timeout=5)
+        if ev is None:
+            raise Exception("Schedule Update Notification not received")
+        if _nan_get_advertised_ndc(dev_b, addr_a)[0] != id_a:
+            raise Exception("Advertised NDC lost: " +
+                            dev_b.wpas.request(f"NAN_PEER_INFO {addr_a} schedule"))
+
+        # C learns the NDC of A from its Publish SDFs, and forgets it
+        # once A has left the NDC. The publish has to stay active for
+        # the second discovery.
+        pid2, sid2, addr_a2, addr_c = _nan_discover_service(
+            dev_a, dev_c, "svc2", pssi, sssi, ttl=30)
+        if _nan_get_advertised_ndc(dev_c, addr_a2)[0] != id_a:
+            raise Exception("Unexpected advertised NDC on C: " +
+                            dev_c.wpas.request(f"NAN_PEER_INFO {addr_a2} schedule"))
+
+        _nan_ndp_terminate(dev_a, dev_b, addr_a, init_ndi, ndp_id)
+        if _nan_get_ndc_id(dev_a) is not None:
+            raise Exception("NDC not released on A")
+
+        # The next Publish SDF of A has no NDC attribute
+        dev_c.cancel_subscribe(sid2)
+        dev_c.wpas.dump_monitor()
+        dev_c.subscribe("svc2", ssi=sssi, active=1)
+        ev = dev_c.wpas.wait_event(["NAN-DISCOVERY-RESULT"], timeout=5)
+        if ev is None:
+            raise Exception("Service of A not discovered again")
+        if _nan_get_advertised_ndc(dev_c, addr_a2)[0] is not None:
+            raise Exception("Advertised NDC kept after A left it: " +
+                            dev_c.wpas.request(f"NAN_PEER_INFO {addr_a2} schedule"))
