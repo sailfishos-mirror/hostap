@@ -240,7 +240,8 @@ class NanDevice:
                      ndp_id=None, init_ndi=None, reason_code=None, ssi=None,
                      qos_slots=0, qos_latency=0xffff, handle=None, csid=None,
                      password=None, pwd_hex=None, pmk=None, interface_id=None,
-                     gtk_csid=None, trans_proto=None, trans_port=None):
+                     gtk_csid=None, trans_proto=None, trans_port=None,
+                     ndc=None):
         if action not in ["accept", "reject"]:
             raise Exception(f"Invalid action: {action}. Must be 'accept' or 'reject'")
 
@@ -262,6 +263,7 @@ class NanDevice:
             ("gtk_csid", gtk_csid),
             ("trans_proto", trans_proto),
             ("trans_port", trans_port),
+            ("ndc", ndc),
         ]
 
         cmd += "".join(f" {name}={value}" for name, value in params if value is not None)
@@ -5603,3 +5605,107 @@ def test_nan_sched_nego_counter_reject(dev, apdev, params):
         _nan_sched_nego_done(pub, saddr, False, "rejected", 11)
 
         _nan_test_connectivity(pub, sub)
+
+def _nan_dp_accept_no_counter(resp, init, pid, sid, raddr, iaddr, ndc=None,
+                              resp_ndc=None):
+    """Request an NDP and verify that it connects without a counter"""
+    if "OK" not in init.ndp_request(init.ndi_name, sid, raddr, pid, "aabbcc",
+                                    ndc=ndc):
+        raise Exception("NDP request failed")
+    ev = resp.wpas.wait_event(["NAN-NDP-REQUEST"], timeout=5)
+    if ev is None:
+        raise Exception("NAN-NDP-REQUEST event not seen")
+    data = split_nan_event(ev)
+    if "OK" not in resp.ndp_response("accept", iaddr, ndi=resp.ndi_name,
+                                     ndp_id=data['ndp_id'],
+                                     init_ndi=data['init_ndi'],
+                                     handle=pid, ssi="ddeeff",
+                                     ndc=resp_ndc):
+        raise Exception("NDP response (accept) failed")
+    for d in (init, resp):
+        ev = d.wpas.wait_event(["NAN-NDP-COUNTER-REQUEST",
+                                "NAN-NDP-CONNECTED",
+                                "NAN-NDP-DISCONNECTED"], timeout=5)
+        if ev is None or "NAN-NDP-CONNECTED" not in ev:
+            raise Exception(f"NDP not connected without a counter: {ev}")
+    return data['ndp_id'], data['init_ndi']
+
+@country_US
+def test_nan_dp_established_ndc_other_id(dev, apdev, params):
+    """NAN DP responder accepts another NDC ID in the slots of its NDC"""
+    with hwsim_nan_radios(count=3) as (wpas1, wpas2, wpas3), \
+        NanDevice(wpas1, "nan0", "ndi0") as dev_a, \
+        NanDevice(wpas2, "nan1", "ndi1") as dev_b, \
+        NanDevice(wpas3, "nan2", "ndi2") as dev_c:
+        pssi = "aabbccdd001122334455667788"
+        sssi = "ddbbccaa001122334455667788"
+
+        # NDP1 establishes an NDC on A in slot 1 on 2437 MHz
+        pid1, sid1, addr_a, addr_b = _nan_discover_service(
+            dev_a, dev_b, "svc1", pssi, sssi, data_path=True)
+        ndp_id1, init_ndi1 = _nan_ndp_request_and_accept(
+            dev_a, dev_b, pid1, sid1, addr_a, addr_b,
+            req_ssi="aabbcc", resp_ssi="ddeeff")
+        id_a = _nan_get_ndc_id(dev_a)
+        if id_a is None or _nan_get_ndc_freq(dev_a) != 2437 or \
+           _nan_get_ndc_bitmap(dev_a) != "02000000":
+            raise Exception("Unexpected NDC on A: " +
+                            dev_a.wpas.request("NAN_STATUS"))
+
+        # C proposes a new NDC with its own ID in the same slot. A can
+        # be in both NDCs, so it accepts the proposal.
+        pid2, sid2, addr_a2, addr_c = _nan_discover_service(
+            dev_a, dev_c, "svc2", pssi, sssi, data_path=True)
+        _nan_schedule_config(dev_c, (2437, "0e000000"),
+                             (5180, "f0ffffff"))
+        ndp_id2, init_ndi2 = _nan_dp_accept_no_counter(
+            dev_a, dev_c, pid2, sid2, addr_a2, addr_c,
+            ndc="2437:02000000")
+        id_c = _nan_get_ndc_id(dev_c)
+        if id_c is None or id_c == id_a:
+            raise Exception(f"C is not in its own NDC: " +
+                            dev_c.wpas.request("NAN_STATUS"))
+        if _nan_get_ndc_id(dev_a) != id_a:
+            raise Exception("The NDC of A changed")
+
+        _nan_test_connectivity(dev_a, dev_c)
+        _nan_test_connectivity(dev_a, dev_b)
+        _nan_ndp_terminate(dev_a, dev_c, addr_a2, init_ndi2, ndp_id2)
+        _nan_ndp_terminate(dev_a, dev_b, addr_a, init_ndi1, ndp_id1)
+
+@country_US
+def test_nan_dp_counter_ndc_other_id(dev, apdev, params):
+    """NAN DP responder NDC in the slots of the proposed NDC keeps its ID"""
+    with hwsim_nan_radios(count=3) as (wpas1, wpas2, wpas3), \
+        NanDevice(wpas1, "nan0", "ndi0") as dev_a, \
+        NanDevice(wpas2, "nan1", "ndi1") as dev_b, \
+        NanDevice(wpas3, "nan2", "ndi2") as dev_c:
+        pssi = "aabbccdd001122334455667788"
+        sssi = "ddbbccaa001122334455667788"
+
+        # NDP1 establishes an NDC on A in slot 1 on 2437 MHz
+        pid1, sid1, addr_a, addr_b = _nan_discover_service(
+            dev_a, dev_b, "svc1", pssi, sssi, data_path=True)
+        ndp_id1, init_ndi1 = _nan_ndp_request_and_accept(
+            dev_a, dev_b, pid1, sid1, addr_a, addr_b,
+            req_ssi="aabbcc", resp_ssi="ddeeff")
+        id_a = _nan_get_ndc_id(dev_a)
+
+        # A proposes its NDC to C, which selects a new NDC in the same
+        # slot. That is the proposed NDC, so C accepts it with its ID.
+        pid2, sid2, addr_c, addr_a2 = _nan_discover_service(
+            dev_c, dev_a, "svc2", pssi, sssi, data_path=True)
+        _nan_schedule_config(dev_c, (2437, "0e000000"),
+                             (5180, "f0ffffff"))
+        ndp_id2, init_ndi2 = _nan_dp_accept_no_counter(
+            dev_c, dev_a, pid2, sid2, addr_c, addr_a2,
+            resp_ndc="2437:02000000")
+        for d in (dev_a, dev_c):
+            if _nan_get_ndc_id(d) != id_a:
+                raise Exception(f"Unexpected NDC on {d.ifname}: " +
+                                d.wpas.request("NAN_STATUS"))
+
+        _nan_test_connectivity(dev_a, dev_c)
+        _nan_test_connectivity(dev_a, dev_b)
+        _nan_ndp_terminate(dev_c, dev_a, addr_c, init_ndi2, ndp_id2)
+        _nan_ndp_terminate(dev_a, dev_b, addr_a, init_ndi1, ndp_id1)
