@@ -538,7 +538,7 @@ static bool nan_ndl_ndc_single_chan(const struct nan_peer *peer)
 {
 	enum nan_reason reason = NAN_REASON_RESERVED;
 	const struct nan_ndl *ndl = peer->ndl;
-	const struct nan_chan_entry *ndc_chan = NULL;
+	const struct nan_avail_entry *ndc_avail = NULL;
 	struct nan_avail_entry *avail;
 	struct dl_list sched_entries;
 	struct bitfield *ndc_bf;
@@ -564,7 +564,6 @@ static bool nan_ndl_ndc_single_chan(const struct nan_peer *peer)
 
 	dl_list_for_each(avail, &peer->info.avail_entries,
 			 struct nan_avail_entry, list) {
-		const struct nan_chan_entry *chan;
 		struct bitfield *avail_bf;
 
 		if (avail->map_id != ndc_map_id ||
@@ -588,17 +587,13 @@ static bool nan_ndl_ndc_single_chan(const struct nan_peer *peer)
 		 * A committed and a conditional entry may advertise the same
 		 * channel for complementing slots, so the intersecting entries
 		 * cannot simply be counted. Compare the channel of each one to
-		 * the channel of the first intersecting entry instead.
+		 * the channel of the first intersecting entry instead, by its
+		 * control channel, as the entries may use different bandwidths.
 		 */
-		chan = &avail->band_chan[0].u.chan;
-
 		if (bitfield_intersects(ndc_bf, avail_bf)) {
-			if (!ndc_chan)
-				ndc_chan = chan;
-			else if (chan->op_class != ndc_chan->op_class ||
-				 chan->chan_bitmap != ndc_chan->chan_bitmap ||
-				 chan->pri_chan_bitmap !=
-				 ndc_chan->pri_chan_bitmap)
+			if (!ndc_avail)
+				ndc_avail = avail;
+			else if (!nan_ndl_avail_same_channel(avail, ndc_avail))
 				single_chan = false;
 		}
 
@@ -1267,20 +1262,39 @@ nan_ndl_local_chan(struct nan_data *nan, const struct nan_time_bitmap *tbm,
 		return NULL;
 
 	for (i = 0; !chan && i < sched->n_chans; i++) {
-		struct bitfield *chan_bf;
-		u16 cbm, pri_cbm;
-		u8 map_id, op_class;
+		struct bitfield *chan_bf = NULL;
+		u8 j;
 
 		if (sched->chans[i].map_id != tbm_map_id)
 			continue;
 
-		if (nan_convert_chan_sched_to_bf(&sched->chans[i],
-						 &chan_bf, &map_id, &op_class,
-						 &cbm, &pri_cbm))
-			continue;
+		/*
+		 * The slots cannot be split across channels, but a channel can
+		 * have several entries in the map, e.g., with different
+		 * bandwidths, so use the slots of all of them.
+		 */
+		for (j = 0; j < sched->n_chans; j++) {
+			struct bitfield *bf;
+			u16 cbm, pri_cbm;
+			u8 map_id, op_class;
 
-		/* The slots cannot be split across channels */
-		if (bitfield_is_subset(chan_bf, tbm_bf) == 1)
+			if (sched->chans[j].map_id != tbm_map_id ||
+			    sched->chans[j].chan.freq !=
+			    sched->chans[i].chan.freq ||
+			    nan_convert_chan_sched_to_bf(&sched->chans[j], &bf,
+							 &map_id, &op_class,
+							 &cbm, &pri_cbm))
+				continue;
+
+			if (!chan_bf) {
+				chan_bf = bf;
+			} else {
+				bitfield_union_in_place(chan_bf, bf);
+				bitfield_free(bf);
+			}
+		}
+
+		if (chan_bf && bitfield_is_subset(chan_bf, tbm_bf) == 1)
 			chan = &sched->chans[i];
 
 		bitfield_free(chan_bf);
