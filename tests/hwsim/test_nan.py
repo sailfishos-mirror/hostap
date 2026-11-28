@@ -5792,3 +5792,56 @@ def test_nan_dp_counter_ndc_not_common(dev, apdev, params):
         for d in (sub, pub):
             if _nan_get_ndc_id(d) is not None:
                 raise Exception("NDC established")
+
+# No IPv6 frames from the NDIs while the station scans off-channel, which
+# mac80211_hwsim does not handle for NAN data interfaces
+@disable_ipv6
+@country_US
+def test_nan_dp_immutable_chan_not_evacuated(dev, apdev, params):
+    """NAN DP - channel evacuation skips the channel of an immutable schedule"""
+    # The radio supports only two channels, so bringing up a BSS on a
+    # third one needs one of the NAN channels to be evacuated.
+    with hwsim_nan_radios(count=2, n_channels=2) as [wpas1, wpas2], \
+         NanDevice(wpas1, "nan0", "ndi0") as pub, \
+         NanDevice(wpas2, "nan1", "ndi1") as sub:
+        pid, sid, paddr, saddr = _nan_discover_service(
+            pub, sub, "test_svc", "aabbccdd", "ddbbccaa", data_path=True)
+
+        # The NDC is selected in slot 1, i.e., on 2437 MHz, and the
+        # subscriber proposes an Immutable Schedule in slot 4 on
+        # 5180 MHz
+        chans = ((2437, "0e000000"), (5180, "f0000000"))
+        _nan_schedule_config(sub, *chans)
+        _nan_schedule_config(pub, *chans)
+        ndp_id, init_ndi = _nan_ndp_request_and_accept(
+            pub, sub, pid, sid, paddr, saddr, req_ssi="aabbcc",
+            resp_ssi="ddeeff", configure_schedule=False,
+            immutable="5180:10000000")
+        if _nan_get_ndc_freq(pub) != 2437:
+            raise Exception("Unexpected NDC: " +
+                            pub.wpas.request("NAN_STATUS"))
+
+        params_ap = {"ssid": "test-nan-bss", "channel": "1",
+                     "country_code": "US", "ieee80211n": "1"}
+        hostapd.add_ap(apdev[0], params_ap)
+
+        # Both NAN channels are needed by the NDL on both devices, so
+        # neither is evacuated for the BSS, and the station cannot
+        # connect
+        for wpas, d in ((wpas1, pub), (wpas2, sub)):
+            d.wpas.dump_monitor()
+            wpas.dump_monitor()
+            wpas.connect("test-nan-bss", key_mgmt="NONE",
+                         scan_freq="2412", wait_connect=False)
+            ev = wpas.wait_event(["CTRL-EVENT-CONNECTED",
+                                  "CTRL-EVENT-SSID-TEMP-DISABLED"],
+                                 timeout=10)
+            wpas.request("REMOVE_NETWORK all")
+            if ev is None or "reason=CONN_FAILED" not in ev:
+                raise Exception(f"Unexpected station result: {ev}")
+            ev = d.wpas.wait_event(["NAN-CHAN-EVACUATION"], timeout=0.1)
+            if ev is not None:
+                raise Exception(f"NAN channel evacuated on {d.ifname}: {ev}")
+
+        _nan_test_connectivity(pub, sub)
+        _nan_ndp_terminate(pub, sub, paddr, init_ndi, ndp_id)
