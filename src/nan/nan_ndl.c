@@ -1377,6 +1377,42 @@ static bool nan_ndl_ndc_matches_proposed(struct nan_data *nan,
 }
 
 
+/*
+ * Find the NDC that the peer selected in the local schedule: a local channel
+ * that has the NDC slots, on which the peer is in them as well
+ */
+static int nan_ndl_peer_ndc_local(struct nan_data *nan, struct nan_peer *peer,
+				  const u8 *ndc_sched, size_t ndc_sched_len,
+				  struct nan_time_bitmap *ndc, u8 *ndc_map_id)
+{
+	struct nan_avail_entry *entry;
+	struct dl_list entries;
+	int ret = -1;
+	u8 i;
+
+	if (!ndc_sched || !ndc_sched_len ||
+	    nan_sched_entries_to_avail_entries(&entries, ndc_sched,
+					       ndc_sched_len))
+		return -1;
+
+	entry = dl_list_first(&entries, struct nan_avail_entry, list);
+	for (i = 0; entry && i < nan->sched.n_chans; i++) {
+		u8 map_id = nan->sched.chans[i].map_id;
+
+		if (nan_ndl_ndc_matches(nan, peer, &entry->tbm, map_id,
+					ndc_sched, ndc_sched_len)) {
+			os_memcpy(ndc, &entry->tbm, sizeof(*ndc));
+			*ndc_map_id = map_id;
+			ret = 0;
+			break;
+		}
+	}
+
+	nan_flush_avail_entries(&entries);
+	return ret;
+}
+
+
 static int nan_ndl_attr_handle_resp(struct nan_data *nan, struct nan_peer *peer,
 				    const struct ndl_attr_params *params)
 {
@@ -1455,15 +1491,33 @@ static int nan_ndl_attr_handle_resp(struct nan_data *nan, struct nan_peer *peer,
 		return -1;
 	}
 
+	/*
+	 * Without a proposed NDC, the responder selects one in the initial
+	 * proposal (Wi-Fi Aware R5, Table 17), i.e., the initiator is there
+	 * on the channel of the responder. Reject another NDC in the Confirm,
+	 * which follows also an accepted NDL, as the NDPs initiated by the
+	 * device require a Confirm.
+	 */
+	if (params->status == NAN_NDL_STATUS_ACCEPTED && !ndl->local_ndc.len) {
+		struct nan_time_bitmap ndc;
+		u8 ndc_map_id;
+
+		if (nan_ndl_peer_ndc_local(nan, peer, params->ndc_sched,
+					   params->ndc_sched_len, &ndc,
+					   &ndc_map_id)) {
+			wpa_printf(MSG_DEBUG,
+				   "NAN: NDL: Resp: NDC is not common to both devices");
+			ndl->status = NAN_NDL_STATUS_REJECTED;
+			ndl->reason = NAN_REASON_NDL_UNACCEPTABLE;
+			ndl->send_naf_on_error = 1;
+			return 0;
+		}
+	}
+
 	ndl->max_idle_period = params->max_idle_period;
 	ndl->peer_qos.min_slots = params->min_slots;
 	ndl->peer_qos.max_latency = params->max_latency;
 
-	/*
-	 * TODO: When the request carried no NDC the responder selects it, and
-	 * the selection is still not validated against the local committed
-	 * availability.
-	 */
 	if (params->ndc_sched && params->ndc_sched_len) {
 		os_free(ndl->ndc_sched);
 		ndl->ndc_sched_len = 0;
@@ -2428,34 +2482,13 @@ out:
 static int nan_sched_nego_init_ndc(struct nan_data *nan, struct nan_peer *peer)
 {
 	struct nan_ndl *ndl = peer->ndl;
-	struct nan_avail_entry *entry;
-	struct dl_list entries;
-	u8 i;
 
 	if (ndl->local_ndc.len)
 		return 0;
 
-	if (!ndl->ndc_sched ||
-	    nan_sched_entries_to_avail_entries(&entries, ndl->ndc_sched,
-					       ndl->ndc_sched_len))
-		return -1;
-
-	entry = dl_list_first(&entries, struct nan_avail_entry, list);
-	for (i = 0; entry && i < nan->sched.n_chans; i++) {
-		u8 map_id = nan->sched.chans[i].map_id;
-
-		if (nan_ndl_ndc_matches(nan, peer, &entry->tbm, map_id,
-					ndl->ndc_sched, ndl->ndc_sched_len)) {
-			os_memcpy(&ndl->local_ndc, &entry->tbm,
-				  sizeof(ndl->local_ndc));
-			ndl->local_ndc_map_id = map_id;
-			break;
-		}
-	}
-
-	nan_flush_avail_entries(&entries);
-
-	if (!ndl->local_ndc.len) {
+	if (nan_ndl_peer_ndc_local(nan, peer, ndl->ndc_sched,
+				   ndl->ndc_sched_len, &ndl->local_ndc,
+				   &ndl->local_ndc_map_id)) {
 		wpa_printf(MSG_DEBUG,
 			   "NAN: The NDC of the NDL is not in the local schedule");
 		return -1;

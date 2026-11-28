@@ -3989,6 +3989,30 @@ static int wpas_nan_get_ndc_map_id(struct wpa_supplicant *wpa_s, int freq)
 
 
 /*
+ * The device can be in an NDC if the local channel with the frequency of the
+ * NDC has its slots, as the preferred primary channel in the NDC slots has to
+ * be the one of the peer (Wi-Fi Aware R5, 6.2.3.3).
+ */
+static const struct nan_chan_schedule *
+wpas_nan_local_ndc_chan(const struct nan_ndp_params *ndp, int freq,
+			const struct nan_time_bitmap *ndc)
+{
+	unsigned int i;
+
+	for (i = 0; i < ndp->sched.n_chans; i++) {
+		const struct nan_chan_schedule *chan = &ndp->sched.chans[i];
+
+		if (chan->chan.freq == freq && nan_chan_sched_covers(chan, ndc))
+			return chan;
+	}
+
+	wpa_printf(MSG_DEBUG,
+		   "NAN: The NDC is not in the local schedule on %d MHz", freq);
+	return NULL;
+}
+
+
+/*
  * Anything the peer could have done differently is reported as a rejection
  * through the response status. -1 is returned only when the confirm cannot
  * be built at all.
@@ -3997,6 +4021,7 @@ static int wpas_nan_select_ndc_copy_peers(struct wpa_supplicant *wpa_s,
 					  struct nan_ndp_params *ndp)
 {
 	struct nan_peer_schedule peer_sched;
+	const struct nan_chan_schedule *chan;
 	int ret, freq;
 	u8 map_id;
 
@@ -4034,14 +4059,13 @@ static int wpas_nan_select_ndc_copy_peers(struct wpa_supplicant *wpa_s,
 			goto reject;
 		}
 
-		ret = wpas_nan_get_ndc_map_id(wpa_s, freq);
-		if (ret < 0) {
-			wpa_printf(MSG_DEBUG,
-				   "NAN: No local NDC map_id found for peer NDC");
+		/* The device has to be present in the NDC it confirms */
+		chan = wpas_nan_local_ndc_chan(ndp, freq,
+					       &peer_sched.maps[map_id].ndc);
+		if (!chan)
 			goto reject;
-		}
 
-		ndp->sched.ndc_map_id = ret;
+		ndp->sched.ndc_map_id = chan->map_id;
 		os_memcpy(&ndp->sched.ndc, &peer_sched.maps[map_id].ndc,
 			  sizeof(ndp->sched.ndc));
 		return 0;
@@ -4121,6 +4145,7 @@ static bool wpas_nan_join_peer_ndc(struct wpa_supplicant *wpa_s,
 				   struct nan_ndp_params *ndp)
 {
 	struct nan_peer_schedule peer_sched;
+	const struct nan_chan_schedule *chan;
 	const struct nan_map *map = NULL;
 	u8 ndc_id[ETH_ALEN];
 	unsigned int i;
@@ -4147,26 +4172,17 @@ static bool wpas_nan_join_peer_ndc(struct wpa_supplicant *wpa_s,
 		return false;
 	}
 
-	for (i = 0; i < ndp->sched.n_chans; i++) {
-		const struct nan_chan_schedule *chan = &ndp->sched.chans[i];
+	chan = wpas_nan_local_ndc_chan(ndp, freq, &map->ndc);
+	if (!chan)
+		return false;
 
-		if (chan->chan.freq != freq ||
-		    !nan_chan_sched_covers(chan, &map->ndc))
-			continue;
-
-		os_memcpy(&ndp->sched.ndc, &map->ndc, sizeof(ndp->sched.ndc));
-		ndp->sched.ndc_map_id = chan->map_id;
-		os_memcpy(ndp->sched.ndc_id, ndc_id, ETH_ALEN);
-		wpa_printf(MSG_DEBUG, "NAN: Join the NDC " MACSTR
-			   " of the initiator on %d MHz",
-			   MAC2STR(ndc_id), freq);
-		return true;
-	}
-
+	os_memcpy(&ndp->sched.ndc, &map->ndc, sizeof(ndp->sched.ndc));
+	ndp->sched.ndc_map_id = chan->map_id;
+	os_memcpy(ndp->sched.ndc_id, ndc_id, ETH_ALEN);
 	wpa_printf(MSG_DEBUG,
-		   "NAN: The proposed NDC is not in the local schedule on %d MHz",
-		   freq);
-	return false;
+		   "NAN: Join the NDC " MACSTR " of the initiator on %d MHz",
+		   MAC2STR(ndc_id), freq);
+	return true;
 }
 
 
