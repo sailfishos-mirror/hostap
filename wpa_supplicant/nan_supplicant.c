@@ -4261,12 +4261,85 @@ static bool wpas_nan_join_peer_ndc(struct wpa_supplicant *wpa_s,
 }
 
 
+/* The time bitmap of a local channel with the slots of the local schedule */
+static const struct nan_time_bitmap *
+wpas_nan_ndc_chan_tbm(struct wpa_supplicant *wpa_s,
+		      const struct nan_chan_schedule *chan)
+{
+#ifdef CONFIG_TESTING_OPTIONS
+	if (wpa_s->nan_force_conditional_sched)
+		return &chan->conditional;
+#endif /* CONFIG_TESTING_OPTIONS */
+	return &chan->committed;
+}
+
+
+/*
+ * The bit of the default NDC slot of a channel in a local time bitmap, i.e., of
+ * the NAN Slot immediately following the 5 GHz DW on channel 149 or 44, or with
+ * 16 TU slots, the 2.4 GHz DW on channel 6 (Wi-Fi Aware R5, Table 15). With
+ * longer slots, the NAN Slot after the 5 GHz DW is in the slot of the DW.
+ * Returns -1 if the channel has none.
+ */
+static int wpas_nan_default_ndc_bit(struct wpa_supplicant *wpa_s, int freq)
+{
+	unsigned int slot_duration = wpa_s->nan_capa.slot_duration;
+
+	if (!slot_duration)
+		return -1;
+
+	if (freq == 5745 || freq == 5220)
+		return 128 / slot_duration + !!(slot_duration == 16);
+
+	if (freq == 2437 && slot_duration == 16)
+		return 1;
+
+	return -1;
+}
+
+
+/*
+ * Select the slot of a new NDC in the time bitmaps of the first n_tbms local
+ * channels: the default NDC slot of a channel, which is recommended for a new
+ * NDC (Wi-Fi Aware R5, 6.2.3.3), or else the first slot. Returns the bit of the
+ * slot in the time bitmap of channel *chan_idx, or -1 if there is no slot.
+ */
+static int wpas_nan_new_ndc_slot(struct wpa_supplicant *wpa_s,
+				 const struct nan_schedule *sched,
+				 const struct nan_time_bitmap *tbms,
+				 int n_tbms, int *chan_idx)
+{
+	int c, bit;
+
+	for (c = 0; c < n_tbms; c++) {
+		bit = wpas_nan_default_ndc_bit(wpa_s,
+					       sched->chans[c].chan.freq);
+		if (bit >= 0 && bit < tbms[c].len * 8 &&
+		    (tbms[c].bitmap[bit / 8] & BIT(bit % 8))) {
+			*chan_idx = c;
+			return bit;
+		}
+	}
+
+	for (c = 0; c < n_tbms; c++) {
+		for (bit = 0; bit < tbms[c].len * 8; bit++) {
+			if (tbms[c].bitmap[bit / 8] & BIT(bit % 8)) {
+				*chan_idx = c;
+				return bit;
+			}
+		}
+	}
+
+	return -1;
+}
+
+
 static int wpas_nan_select_ndc(struct wpa_supplicant *wpa_s,
 			       struct nan_ndp_params *ndp)
 {
-	struct nan_time_bitmap *tbm;
-	bool slot_selected = false;
-	int i, pass;
+	struct nan_time_bitmap common[NAN_SCHEDULE_MAX_CHANNELS];
+	struct nan_peer_schedule peer_sched;
+	int c = 0, bit = -1;
 
 	if (ndp->type == NAN_NDP_ACTION_REQ && !wpa_s->nan_ndc_in_req) {
 		/*
@@ -4300,18 +4373,46 @@ static int wpas_nan_select_ndc(struct wpa_supplicant *wpa_s,
 	    wpas_nan_join_peer_ndc(wpa_s, ndp))
 		return 0;
 
-	tbm = &ndp->sched.chans[0].committed;
-#ifdef CONFIG_TESTING_OPTIONS
-	if (wpa_s->nan_force_conditional_sched) {
-		wpa_printf(MSG_DEBUG,
-			   "NAN: Using conditional TBM for NDC selection");
-		tbm = &ndp->sched.chans[0].conditional;
-	}
-#endif /* CONFIG_TESTING_OPTIONS */
+	/*
+	 * Or create a new NDC. The NDC that a responder selects has to be in
+	 * the availability of the initiator (Wi-Fi Aware R5, Table 17), and
+	 * the initiator can confirm the NDC of a counter proposal only if it
+	 * is present in it, so take a slot in which the initiator is on the
+	 * same channel, if there is any.
+	 */
+	if (!nan_peer_get_schedule_info(wpa_s->nan, ndp->ndp_id.peer_nmi,
+					&peer_sched)) {
+		for (c = 0; c < ndp->sched.n_chans; c++) {
+			const struct nan_chan_schedule *chan =
+				&ndp->sched.chans[c];
 
-	os_memcpy(&ndp->sched.ndc, tbm, sizeof(ndp->sched.ndc));
+			common[c] = *wpas_nan_ndc_chan_tbm(wpa_s, chan);
+			if (nan_tbm_peer_common(&common[c], &peer_sched,
+						chan->chan.freq) < 0)
+				os_memset(common[c].bitmap, 0,
+					  sizeof(common[c].bitmap));
+		}
+		bit = wpas_nan_new_ndc_slot(wpa_s, &ndp->sched, common,
+					    ndp->sched.n_chans, &c);
+	}
+
+	/* Otherwise, take it from the local schedule only */
+	if (bit < 0) {
+		wpa_printf(MSG_DEBUG,
+			   "NAN: No slot common with the peer for a new NDC");
+		common[0] = *wpas_nan_ndc_chan_tbm(wpa_s, &ndp->sched.chans[0]);
+		bit = wpas_nan_new_ndc_slot(wpa_s, &ndp->sched, common, 1, &c);
+	}
+
+	if (bit < 0) {
+		wpa_printf(MSG_INFO, "NAN: No slot available for a new NDC");
+		return -1;
+	}
+
+	os_memcpy(&ndp->sched.ndc, &common[c], sizeof(ndp->sched.ndc));
 	os_memset(ndp->sched.ndc.bitmap, 0, sizeof(ndp->sched.ndc.bitmap));
-	ndp->sched.ndc_map_id = ndp->sched.chans[0].map_id;
+	ndp->sched.ndc.bitmap[bit / 8] = BIT(bit % 8);
+	ndp->sched.ndc_map_id = ndp->sched.chans[c].map_id;
 
 	/*
 	 * Generate the new NDC's ID now, while we know everything else
@@ -4322,60 +4423,10 @@ static int wpas_nan_select_ndc(struct wpa_supplicant *wpa_s,
 		return -1;
 	}
 
-	/*
-	 * For default NDC channels (6, 149, 44) take the first slot after DW.
-	 * Note that if the slot duration is 16 TUs we need to select the next
-	 * slot after DW. If the first channel is not one of default NDC
-	 * channels, select the first available slot.
-	 */
-	if (ndp->sched.chans[0].chan.freq == 5745 ||
-	    ndp->sched.chans[0].chan.freq == 5220) {
-		int dw_bit, byte_idx, bit_in_byte;
-
-		dw_bit = 128 / wpa_s->nan_capa.slot_duration;
-		dw_bit += !!(wpa_s->nan_capa.slot_duration == 16);
-		byte_idx = dw_bit / 8;
-		bit_in_byte = dw_bit % 8;
-
-		if (tbm->bitmap[byte_idx] & BIT(bit_in_byte)) {
-			ndp->sched.ndc.bitmap[byte_idx] = BIT(bit_in_byte);
-			slot_selected = true;
-		}
-	} else if (ndp->sched.chans[0].chan.freq == 2437 &&
-		   wpa_s->nan_capa.slot_duration == 16) {
-		if (tbm->bitmap[0] & 0x02) {
-			ndp->sched.ndc.bitmap[0] = 0x02;
-			slot_selected = true;
-		}
-	}
-
-	/* Otherwise, select the first available slot, preferably not in a DW */
-	for (pass = 0; !slot_selected && pass < 2; pass++) {
-		for (i = 0; i < NAN_TIME_BITMAP_MAX_LEN; i++) {
-			u8 avail = tbm->bitmap[i];
-
-			/* With 16 TU slots, bits 0 and 8 are the DW slots */
-			if (!pass && wpa_s->nan_capa.slot_duration == 16 &&
-			    i < 2)
-				avail &= ~BIT(0);
-
-			if (avail) {
-				ndp->sched.ndc.bitmap[i] = avail & (~avail + 1);
-				slot_selected = true;
-				break;
-			}
-		}
-	}
-
-	if (!slot_selected) {
-		wpa_printf(MSG_INFO, "NAN: No slot available for a new NDC");
-		return -1;
-	}
-
 	/* nan_ndc.valid stays false until the NDP actually connects */
 	os_memcpy(wpa_s->nan_ndc.id, ndp->sched.ndc_id, ETH_ALEN);
 	wpa_s->nan_ndc.map_id = ndp->sched.ndc_map_id;
-	wpa_s->nan_ndc.freq = ndp->sched.chans[0].chan.freq;
+	wpa_s->nan_ndc.freq = ndp->sched.chans[c].chan.freq;
 	os_memcpy(&wpa_s->nan_ndc.tbm, &ndp->sched.ndc,
 		  sizeof(wpa_s->nan_ndc.tbm));
 

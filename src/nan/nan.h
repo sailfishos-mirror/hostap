@@ -1165,6 +1165,8 @@ bool nan_tbm_equal(const struct nan_time_bitmap *a,
 		   const struct nan_time_bitmap *b);
 bool nan_chan_sched_covers(const struct nan_chan_schedule *chan,
 			   const struct nan_time_bitmap *tbm);
+int nan_tbm_peer_common(struct nan_time_bitmap *tbm,
+			const struct nan_peer_schedule *peer_sched, int freq);
 void nan_write_ndc_attr(struct wpabuf *buf, const u8 *ndc_id, u8 map_id,
 			const struct nan_time_bitmap *ndc, bool selected);
 int nan_crypto_derive_nd_pmk(const char *pwd, const u8 *service_id,

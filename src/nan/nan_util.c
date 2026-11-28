@@ -2174,6 +2174,81 @@ out:
 
 
 /**
+ * nan_tbm_peer_common - Keep the slots of a time bitmap in which a peer is on a
+ * channel
+ * @tbm: Time bitmap of the local schedule. On return, only the slots in which
+ *	the peer is on the channel remain set.
+ * @peer_sched: Committed and conditional schedule of the peer
+ * @freq: Control channel frequency of the channel
+ * Returns: Number of slots set in @tbm on return, or -1 on failure
+ *
+ * A slot remains set only if the peer is on the channel for the whole slot in
+ * each of its repetitions.
+ */
+int nan_tbm_peer_common(struct nan_time_bitmap *tbm,
+			const struct nan_peer_schedule *peer_sched, int freq)
+{
+	struct bitfield *peer_bf;
+	unsigned int i, j;
+	int count = -1;
+
+	peer_bf = bitfield_alloc(NAN_MAX_TIME_BITMAP_SLOTS);
+	if (!peer_bf)
+		return -1;
+
+	for (i = 0; i < peer_sched->n_maps; i++) {
+		const struct nan_map *map = &peer_sched->maps[i];
+
+		for (j = 0; j < map->n_chans; j++) {
+			struct bitfield *bf;
+			int res;
+
+			if (map->chans[j].chan.freq != freq ||
+			    !map->chans[j].tbm.len)
+				continue;
+
+			bf = nan_tbm_to_bf(&map->chans[j].tbm);
+			res = bitfield_union_in_place(peer_bf, bf);
+			bitfield_free(bf);
+			if (res)
+				goto out;
+		}
+	}
+
+	count = 0;
+	for (i = 0; i < tbm->len * 8U; i++) {
+		struct nan_time_bitmap slot;
+		struct bitfield *slot_bf;
+		int common;
+
+		if (!(tbm->bitmap[i / 8] & BIT(i % 8)))
+			continue;
+
+		/* The slot alone, with the same time bitmap parameters */
+		slot = *tbm;
+		os_memset(slot.bitmap, 0, sizeof(slot.bitmap));
+		slot.bitmap[i / 8] = BIT(i % 8);
+
+		slot_bf = nan_tbm_to_bf(&slot);
+		common = bitfield_is_subset(peer_bf, slot_bf);
+		bitfield_free(slot_bf);
+		if (common < 0) {
+			count = -1;
+			break;
+		}
+
+		if (common)
+			count++;
+		else
+			tbm->bitmap[i / 8] &= ~BIT(i % 8);
+	}
+out:
+	bitfield_free(peer_bf);
+	return count;
+}
+
+
+/**
  * nan_get_chan_entry - Get channel entry for a given NAN scheduled channel
  * @chan: NAN scheduled channel
  * @chan_entry: On successful return holds the channel entry.
