@@ -1148,6 +1148,7 @@ enum nan_m4_response {
 void nan_set_m4_response(struct nan_data *nan, enum nan_m4_response response);
 int nan_ndp_send_unprotected_term(struct nan_data *nan,
 				  const struct nan_ndp_id *ndp_id);
+void nan_set_avail_period_1024(struct nan_data *nan, bool enable);
 void nan_set_pasn_no_dev_capa(struct nan_data *nan, bool val);
 
 bool nan_peer_pairing_supported(struct nan_data *nan, const u8 *addr);
@@ -1167,6 +1168,8 @@ bool nan_chan_sched_covers(const struct nan_chan_schedule *chan,
 			   const struct nan_time_bitmap *tbm);
 int nan_tbm_peer_common(struct nan_time_bitmap *tbm,
 			const struct nan_peer_schedule *peer_sched, int freq);
+int nan_tbm_convert(const struct nan_time_bitmap *src,
+		    struct nan_time_bitmap *dst);
 void nan_write_ndc_attr(struct wpabuf *buf, const u8 *ndc_id, u8 map_id,
 			const struct nan_time_bitmap *ndc, bool selected);
 int nan_crypto_derive_nd_pmk(const char *pwd, const u8 *service_id,
@@ -1189,7 +1192,6 @@ int nan_add_nira(struct wpabuf *buf, const u8 *tag, const u8 *nonce);
 int nan_peer_del_all_ndps(struct nan_data *nan, const u8 *addr);
 int nan_get_chan_entry(const struct nan_sched_chan *chan,
 		       struct nan_chan_entry *chan_entry);
-int nan_tbm_to_512tu(const struct nan_time_bitmap *tbm, u8 out[4]);
 int nan_get_peer_elems(struct nan_data *nan, const u8 *addr, u8 **elems);
 int nan_set_bootstrap_configuration(struct nan_data *nan,
 				    u16 supported_bootstrap_methods,

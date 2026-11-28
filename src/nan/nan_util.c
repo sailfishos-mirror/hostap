@@ -626,6 +626,8 @@ static u16 nan_add_avail_entry(struct nan_data *nan,
 	u8 *len_ptr;
 	u8 nss = BITS(nan->cfg->dev_capa.n_antennas, NAN_DEV_CAPA_RX_ANT_MASK,
 		      NAN_DEV_CAPA_RX_ANT_POS);
+	u8 period = tbm->period;
+	unsigned int i, repeat = 1;
 
 	len_ptr = wpabuf_put(buf, 2);
 
@@ -648,14 +650,25 @@ static u16 nan_add_avail_entry(struct nan_data *nan,
 	ctrl |= NAN_AVAIL_ENTRY_CTRL_TBM_PRESENT;
 	wpabuf_put_le16(buf, ctrl);
 
+#ifdef CONFIG_TESTING_OPTIONS
+	/* The same slots, with the 512 TU bitmap repeated in 1024 TUs */
+	if (nan->avail_period_1024 && period == 3 &&
+	    tbm->len * 8 * BIT(4 + tbm->duration) == 512 &&
+	    tbm->len * 2 <= NAN_TIME_BITMAP_MAX_LEN) {
+		period = 4;
+		repeat = 2;
+	}
+#endif /* CONFIG_TESTING_OPTIONS */
+
 	/* Add the time bitmap control field */
 	ctrl = tbm->duration << NAN_TIME_BM_CTRL_BIT_DURATION_POS;
-	ctrl |= tbm->period << NAN_TIME_BM_CTRL_PERIOD_POS;
+	ctrl |= period << NAN_TIME_BM_CTRL_PERIOD_POS;
 	ctrl |= tbm->offset << NAN_TIME_BM_CTRL_START_OFFSET_POS;
 	wpabuf_put_le16(buf, ctrl);
 
-	wpabuf_put_u8(buf, tbm->len);
-	wpabuf_put_data(buf, tbm->bitmap, tbm->len);
+	wpabuf_put_u8(buf, tbm->len * repeat);
+	for (i = 0; i < repeat; i++)
+		wpabuf_put_data(buf, tbm->bitmap, tbm->len);
 
 	/* Add the channel entry: single contiguous channel entry */
 	chan_ctrl = NAN_BAND_CHAN_CTRL_TYPE;
@@ -1300,49 +1313,6 @@ done:
 	wpa_printf(MSG_DEBUG, "NAN: Done converting bitmap");
 
 	return bf;
-}
-
-
-/**
- * nan_tbm_to_512tu - Convert a NAN time bitmap to a 4-byte 512 TU bitmap
- * @tbm: Input time bitmap (any duration, period, offset, length)
- * @out: Output 4-byte bitmap (32 slots of 16 TU each)
- * Returns: 0 on success, -1 on failure
- */
-int nan_tbm_to_512tu(const struct nan_time_bitmap *tbm, u8 out[4])
-{
-	struct bitfield *bf;
-	size_t n_slots, s, off;
-
-	os_memset(out, 0, 4);
-	if (!tbm || !tbm->len)
-		return 0;
-
-	bf = nan_tbm_to_bf(tbm);
-	if (!bf)
-		return -1;
-
-	n_slots = bitfield_size(bf);
-	if (n_slots < 32) {
-		bitfield_free(bf);
-		return 0;
-	}
-
-	for (s = 0; s < 32; s++) {
-		bool all_set = true;
-
-		for (off = s; off < n_slots; off += 32) {
-			if (!bitfield_is_set(bf, off)) {
-				all_set = false;
-				break;
-			}
-		}
-		if (all_set)
-			out[s / 8] |= BIT(s % 8);
-	}
-
-	bitfield_free(bf);
-	return 0;
 }
 
 
@@ -2173,6 +2143,75 @@ out:
 }
 
 
+/*
+ * Check if a bitfield covers a slot of a time bitmap in each repetition of the
+ * slot. Returns 1 if it does, 0 if not, or -1 on failure.
+ */
+static int nan_tbm_slot_covered(const struct nan_time_bitmap *tbm,
+				unsigned int slot, const struct bitfield *bf)
+{
+	struct nan_time_bitmap single;
+	struct bitfield *slot_bf;
+	int covered;
+
+	/* The slot alone, with the same time bitmap parameters */
+	single = *tbm;
+	os_memset(single.bitmap, 0, sizeof(single.bitmap));
+	single.bitmap[slot / 8] = BIT(slot % 8);
+
+	slot_bf = nan_tbm_to_bf(&single);
+	if (!slot_bf)
+		return -1;
+
+	covered = bf && bitfield_is_subset(bf, slot_bf) == 1;
+	bitfield_free(slot_bf);
+	return covered;
+}
+
+
+/**
+ * nan_tbm_convert - Express a time bitmap with other time bitmap parameters
+ * @src: Time bitmap to convert
+ * @dst: The result. The caller sets the duration, period, offset and length;
+ *	the bitmap is filled in.
+ * Returns: 0 on success, -1 on failure
+ *
+ * A slot of @dst is set only if @src covers it in each of its repetitions, so
+ * that @dst never indicates availability that @src does not have.
+ */
+int nan_tbm_convert(const struct nan_time_bitmap *src,
+		    struct nan_time_bitmap *dst)
+{
+	struct bitfield *src_bf;
+	unsigned int i;
+	int ret = 0;
+
+	os_memset(dst->bitmap, 0, sizeof(dst->bitmap));
+	if (!src->len)
+		return 0;
+	if (!dst->len || dst->len > sizeof(dst->bitmap))
+		return -1;
+
+	src_bf = nan_tbm_to_bf(src);
+	if (!src_bf)
+		return -1;
+
+	for (i = 0; i < dst->len * 8U; i++) {
+		int covered = nan_tbm_slot_covered(dst, i, src_bf);
+
+		if (covered < 0) {
+			ret = -1;
+			break;
+		}
+		if (covered)
+			dst->bitmap[i / 8] |= BIT(i % 8);
+	}
+
+	bitfield_free(src_bf);
+	return ret;
+}
+
+
 /**
  * nan_tbm_peer_common - Keep the slots of a time bitmap in which a peer is on a
  * channel
@@ -2217,21 +2256,12 @@ int nan_tbm_peer_common(struct nan_time_bitmap *tbm,
 
 	count = 0;
 	for (i = 0; i < tbm->len * 8U; i++) {
-		struct nan_time_bitmap slot;
-		struct bitfield *slot_bf;
 		int common;
 
 		if (!(tbm->bitmap[i / 8] & BIT(i % 8)))
 			continue;
 
-		/* The slot alone, with the same time bitmap parameters */
-		slot = *tbm;
-		os_memset(slot.bitmap, 0, sizeof(slot.bitmap));
-		slot.bitmap[i / 8] = BIT(i % 8);
-
-		slot_bf = nan_tbm_to_bf(&slot);
-		common = bitfield_is_subset(peer_bf, slot_bf);
-		bitfield_free(slot_bf);
+		common = nan_tbm_slot_covered(tbm, i, peer_bf);
 		if (common < 0) {
 			count = -1;
 			break;

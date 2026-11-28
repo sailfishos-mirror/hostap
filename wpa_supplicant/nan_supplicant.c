@@ -356,6 +356,39 @@ static void wpas_nan_stop_cb(void *ctx)
 }
 
 
+/*
+ * The driver uses the slot duration and the period of its NAN capabilities,
+ * as for the local schedule, so express a time bitmap of the peer with them.
+ */
+static int wpas_nan_driver_tbm(struct wpa_supplicant *wpa_s,
+			       const struct nan_time_bitmap *src,
+			       struct nan_time_bitmap *dst)
+{
+	if (!wpa_s->nan_capa.slot_duration ||
+	    !wpa_s->nan_capa.schedule_period) {
+		*dst = *src;
+		return 0;
+	}
+
+	os_memset(dst, 0, sizeof(*dst));
+	dst->duration = wpa_s->nan_capa.slot_duration >> 5;
+	dst->period = os_ffs(wpa_s->nan_capa.schedule_period) - 7;
+	dst->len = wpa_s->nan_capa.schedule_period /
+		wpa_s->nan_capa.slot_duration / 8;
+
+	if (src->duration == dst->duration && src->period == dst->period &&
+	    src->offset == dst->offset && src->len == dst->len) {
+		os_memcpy(dst->bitmap, src->bitmap, src->len);
+		return 0;
+	}
+
+	wpa_printf(MSG_DEBUG,
+		   "NAN: Convert peer time bitmap: duration=%u period=%u offset=%u len=%u",
+		   src->duration, src->period, src->offset, src->len);
+	return nan_tbm_convert(src, dst);
+}
+
+
 static int wpas_nan_set_peer_sched_chan(struct wpa_supplicant *wpa_s,
 					const struct nan_peer_schedule *sched,
 					int i, int j,
@@ -363,8 +396,8 @@ static int wpas_nan_set_peer_sched_chan(struct wpa_supplicant *wpa_s,
 {
 	const struct nan_map_chan *src_chan = &sched->maps[i].chans[j];
 	struct nan_chan_entry chan_entry;
-	struct wpabuf *tbm_buf = NULL;
-	int ch_idx;
+	struct nan_time_bitmap tbm;
+	int ch_idx, k;
 
 	if (!src_chan->committed)
 		return 0;
@@ -382,26 +415,27 @@ static int wpas_nan_set_peer_sched_chan(struct wpa_supplicant *wpa_s,
 		return -1;
 	}
 
-	/* Convert time bitmap to 512 TU period (32 x 16 TU slots = 4 bytes) */
-	if (src_chan->tbm.len > 0) {
-		u8 bm[4];
-
-		if (nan_tbm_to_512tu(&src_chan->tbm, bm) < 0) {
+	os_memset(&tbm, 0, sizeof(tbm));
+	if (src_chan->tbm.len) {
+		if (wpas_nan_driver_tbm(wpa_s, &src_chan->tbm, &tbm) < 0) {
 			wpa_printf(MSG_INFO,
 				   "NAN: Failed to convert peer time bitmap");
 			return -1;
 		}
-		if (!bm[0] && !bm[1] && !bm[2] && !bm[3]) {
-			wpa_printf(MSG_INFO,
-				   "NAN: Projected 512 TU bitmap is empty for freq %u, skipping channel",
+
+		/*
+		 * The driver rejects the schedule if a channel has no slot,
+		 * so leave out a channel on which the peer is in none of the
+		 * slots in each period of the driver
+		 */
+		for (k = 0; k < tbm.len && !tbm.bitmap[k]; k++)
+			;
+		if (k == tbm.len) {
+			wpa_printf(MSG_DEBUG,
+				   "NAN: No slot of the peer on %u MHz for the driver",
 				   src_chan->chan.freq);
-			return 0;
+			return 1;
 		}
-		wpa_hexdump(MSG_DEBUG, "      normalized_512tu_bitmap",
-			    bm, sizeof(bm));
-		tbm_buf = wpabuf_alloc_copy(bm, sizeof(bm));
-		if (!tbm_buf)
-			return -1;
 	}
 
 	ch_idx = sched_cfg->num_channels;
@@ -412,7 +446,9 @@ static int wpas_nan_set_peer_sched_chan(struct wpa_supplicant *wpa_s,
 	sched_cfg->channels[ch_idx].rx_nss = src_chan->rx_nss;
 	os_memcpy(sched_cfg->channels[ch_idx].chan_entry, &chan_entry,
 		  sizeof(chan_entry));
-	sched_cfg->channels[ch_idx].time_bitmap = tbm_buf;
+	if (tbm.len)
+		sched_cfg->channels[ch_idx].time_bitmap =
+			wpabuf_alloc_copy(tbm.bitmap, tbm.len);
 
 	sched_cfg->num_channels++;
 
@@ -428,6 +464,7 @@ static int wpas_nan_set_peer_schedule_cb(void *ctx, const u8 *nmi_addr,
 {
 	struct wpa_supplicant *wpa_s = ctx;
 	struct nan_peer_schedule_config peer_sched;
+	bool left_out = false;
 	int i, j, ret;
 
 	wpa_printf(MSG_DEBUG, "NAN: Set peer schedule - nmi_addr=" MACSTR
@@ -472,6 +509,8 @@ static int wpas_nan_set_peer_schedule_cb(void *ctx, const u8 *nmi_addr,
 								   sched_cfg);
 				if (ret < 0)
 					goto out;
+				if (ret > 0)
+					left_out = true;
 			}
 
 			/* Only add map if it has channels after filtering */
@@ -480,6 +519,14 @@ static int wpas_nan_set_peer_schedule_cb(void *ctx, const u8 *nmi_addr,
 					sched->maps[i].map_id;
 				peer_sched.n_maps++;
 			}
+		}
+
+		/* None of the committed slots of the peer can be configured */
+		if (left_out && !peer_sched.n_maps) {
+			wpa_printf(MSG_INFO,
+				   "NAN: No slot of the peer schedule for the driver");
+			ret = -1;
+			goto out;
 		}
 	}
 
@@ -514,8 +561,8 @@ static int wpas_nan_set_peer_schedule_cb(void *ctx, const u8 *nmi_addr,
 	}
 
 out:
-	/* Free allocated time bitmaps */
-	for (i = 0; i < peer_sched.n_maps; i++) {
+	/* Free allocated time bitmaps, also of a map that failed */
+	for (i = 0; i <= peer_sched.n_maps && i < MAX_NUM_NAN_MAPS; i++) {
 		struct nan_schedule_config *sched_cfg =
 			&peer_sched.maps[i].sched;
 
@@ -3156,6 +3203,16 @@ int wpas_nan_set(struct wpa_supplicant *wpa_s, char *cmd)
 			return -1;
 		}
 		nan_set_m4_response(nan, response);
+		return 0;
+	}
+
+	if (os_strcmp("avail_period_1024", cmd) == 0) {
+		if (!nan) {
+			wpa_printf(MSG_INFO,
+				   "NAN: NAN not started, cannot set avail_period_1024");
+			return -1;
+		}
+		nan_set_avail_period_1024(nan, !!atoi(param));
 		return 0;
 	}
 

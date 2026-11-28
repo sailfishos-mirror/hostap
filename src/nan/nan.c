@@ -4688,6 +4688,19 @@ int nan_ndp_send_unprotected_term(struct nan_data *nan,
 
 
 /**
+ * nan_set_avail_period_1024 - Set the testing override for the availability
+ * @nan: NAN module context
+ * @enable: Whether to advertise time bitmaps with a 512 TU period with a
+ * 	period of 1024 TUs instead
+ */
+void nan_set_avail_period_1024(struct nan_data *nan, bool enable)
+{
+	if (nan)
+		nan->avail_period_1024 = enable;
+}
+
+
+/**
  * nan_set_pasn_no_dev_capa - Omit Device Capability attribute in PASN frames
  * @nan: NAN module context
  * @val: Whether to omit the attribute
