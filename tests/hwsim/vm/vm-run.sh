@@ -168,7 +168,7 @@ fi
 A+="ro"
 
 if [ -z $KVM ]; then
-	A+="TIMETRAVEL=1"
+	A+=" TIMETRAVEL=1"
 
 	UML_ARGS="mem=${MEMORY}M \
 	     LOGDIR=$LOGDIR \
