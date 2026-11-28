@@ -37,6 +37,11 @@ struct ndl_attr_params {
 static void nan_sched_nego_done(struct nan_data *nan, struct nan_peer *peer,
 				enum nan_sched_nego_result result,
 				enum nan_reason reason);
+static bool nan_ndl_ndc_matches(struct nan_data *nan,
+				const struct nan_peer *peer,
+				const struct nan_time_bitmap *ndc,
+				u8 ndc_map_id, const u8 *ndc_sched,
+				size_t ndc_sched_len);
 
 
 static const char * nan_ndl_state_str(enum nan_ndl_state state)
@@ -913,6 +918,7 @@ int nan_ndl_setup(struct nan_data *nan, struct nan_peer *peer,
 {
 	struct nan_ndl *ndl;
 	enum nan_reason reason;
+	bool ndc_id_changed = false;
 
 	if (!peer->ndl) {
 		if (params->type != NAN_NDP_ACTION_REQ) {
@@ -990,6 +996,28 @@ int nan_ndl_setup(struct nan_data *nan, struct nan_peer *peer,
 
 	nan_ndl_sched_print(&nan->sched);
 
+	/*
+	 * A responder that selects an NDC of its own, i.e., a new one or the
+	 * one it already participates in, uses the ID of that NDC instead of
+	 * the proposed one (Wi-Fi Aware R5, 6.2.3.3). A device may participate
+	 * in multiple NDCs (Wi-Fi Aware R5, 6.2.3.2), so an NDC in the same
+	 * slots on the same channel as the selected one is accepted with the
+	 * proposed ID.
+	 */
+	if (ndl->state == NAN_NDL_STATE_REQ_RECV &&
+	    !is_zero_ether_addr(ndl->ndc_id) &&
+	    !is_zero_ether_addr(nan->sched.ndc_id) &&
+	    !ether_addr_equal(ndl->ndc_id, nan->sched.ndc_id) &&
+	    !nan_ndl_ndc_matches(nan, peer, &nan->sched.ndc,
+				 nan->sched.ndc_map_id, ndl->ndc_sched,
+				 ndl->ndc_sched_len)) {
+		wpa_printf(MSG_DEBUG, "NAN: NDL: Use NDC ID " MACSTR
+			   " instead of the proposed " MACSTR,
+			   MAC2STR(nan->sched.ndc_id), MAC2STR(ndl->ndc_id));
+		os_memset(ndl->ndc_id, 0, sizeof(ndl->ndc_id));
+		ndc_id_changed = true;
+	}
+
 	/* The NDC ID is selected by the caller, not generated here */
 	if (is_zero_ether_addr(ndl->ndc_id)) {
 		if (!is_zero_ether_addr(nan->sched.ndc_id)) {
@@ -1027,6 +1055,13 @@ int nan_ndl_setup(struct nan_data *nan, struct nan_peer *peer,
 						       &reason);
 		if (ndl->status == NAN_NDL_STATUS_REJECTED)
 			goto out_fail;
+
+		/* Another NDC than the proposed one is a counter proposal */
+		if (ndc_id_changed && ndl->status == NAN_NDL_STATUS_ACCEPTED) {
+			wpa_printf(MSG_DEBUG,
+				   "NAN: NDL: NDC differs from the proposed one. Counter");
+			ndl->status = NAN_NDL_STATUS_CONTINUED;
+		}
 	}
 
 	ndl->setup_reason = NAN_NDL_SETUP_REASON_NDP;

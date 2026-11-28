@@ -4020,8 +4020,9 @@ static int wpas_nan_select_ndc_copy_peers(struct wpa_supplicant *wpa_s,
 		}
 
 		/*
-		 * Must match our established NDC, or reject instead of
-		 * adopting a second one
+		 * Must be in the slots of our NDC on its channel, or reject
+		 * instead of adopting a second one. An NDC with another ID in
+		 * the same slots is accepted (Wi-Fi Aware R5, 6.2.3.2).
 		 */
 		if (wpa_s->nan_ndc.valid &&
 		    (freq != wpa_s->nan_ndc.freq ||
