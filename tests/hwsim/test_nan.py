@@ -1813,7 +1813,7 @@ def _nan_ndp_request_and_accept(pub, sub, pid, sid, paddr, saddr, req_ssi,
                                 counter=False, force_conditional=False,
                                 wrong_pwd=False, configure_schedule=True,
                                 pub_interface_id=None, sub_interface_id=None,
-                                gtk_csid=None, immutable=None):
+                                gtk_csid=None, immutable=None, qos_slots=0):
     """
     Request NDP from subscriber and accept on publisher.
 
@@ -1828,7 +1828,8 @@ def _nan_ndp_request_and_accept(pub, sub, pid, sid, paddr, saddr, req_ssi,
                                    csid=csid, password=password,
                                    pwd_hex=pwd_hex, pmk=pmk,
                                    interface_id=sub_interface_id,
-                                   gtk_csid=gtk_csid, immutable=immutable):
+                                   gtk_csid=gtk_csid, immutable=immutable,
+                                   qos_slots=qos_slots):
         raise Exception("NDP request failed")
 
     ev = pub.wpas.wait_event(["NAN-NDP-REQUEST"], timeout=5)
@@ -6077,3 +6078,24 @@ def test_nan_dp_new_ndc_default_slot(dev, apdev, params):
     # 2437 MHz is common as well
     chans = [(5180, "f0000000"), (2437, "0e000000")]
     _run_nan_dp_new_ndc(chans, chans, 2437, "02000000")
+
+def test_nan_dp_qos_min_slots(dev, apdev, params):
+    """NAN DP with the minimum number of slots met exactly"""
+    set_country("US")
+    try:
+        with hwsim_nan_radios() as (wpas1, wpas2), \
+             NanDevice(wpas1, "nan0", "ndi0") as pub, \
+             NanDevice(wpas2, "nan1", "ndi1") as sub:
+            pid, sid, paddr, saddr = _nan_discover_service(
+                pub, sub, "test_service", "aabbccdd", "ddbbccaa",
+                data_path=True)
+
+            # Slots 1-31 of each 512 TU are common
+            ndp_id, init_ndi = _nan_ndp_request_and_accept(
+                pub, sub, pid, sid, paddr, saddr, req_ssi="aabbcc",
+                resp_ssi="ddeeff", qos_slots=31)
+
+            _nan_test_connectivity(pub, sub)
+            _nan_ndp_terminate(pub, sub, paddr, init_ndi, ndp_id)
+    finally:
+        set_country("00")
