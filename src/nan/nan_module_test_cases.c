@@ -114,6 +114,33 @@ static int nan_test_schedule_cb_2ghz_no_ndc(struct nan_schedule *sched)
 }
 
 
+/*
+ * Channel 149 in committed slots with 20 MHz and in conditional slots with
+ * 80 MHz, so the NDC is in two availability entries with different channel
+ * entries for the same channel.
+ */
+static int nan_test_schedule_cb_ndc_two_bw(struct nan_schedule *sched)
+{
+	static u8 seq_id = 1;
+
+	nan_test_schedule_cb(sched, true, 5745, 5745, 0, 20);
+	sched->chans[0].committed.bitmap[0] = 0x0e;
+
+	sched->n_chans = 2;
+	sched->chans[1].chan.freq = 5745;
+	sched->chans[1].chan.center_freq1 = 5775;
+	sched->chans[1].chan.bandwidth = 80;
+	sched->chans[1].conditional = sched->chans[0].committed;
+	os_memset(sched->chans[1].conditional.bitmap, 0,
+		  sizeof(sched->chans[1].conditional.bitmap));
+	sched->chans[1].conditional.bitmap[0] = 0xf0;
+	sched->chans[1].map_id = 0;
+
+	sched->sequence_id = ++seq_id;
+	return 0;
+}
+
+
 static int nan_test_get_chans_default(struct nan_channels *chans)
 {
 	chans->n_chans = 2;
@@ -840,6 +867,45 @@ static struct nan_test_case three_ndps_deacreasing_security = {
 };
 
 
+/*
+ * The NDC proposed by the subscriber is in two entries of its channel, which
+ * the publisher accepts as an NDC on a single channel
+ */
+static struct nan_test_case two_way_ndl_ndc_two_chan_entries = {
+	.name = "Two way NDL with an NDC in two channel entries of a channel",
+	.pub_conf = {
+		.schedule_cb = nan_test_schedule_cb_all_ndc,
+		.get_chans_cb = nan_test_get_chans_default_52g,
+		.n_ndps = 1,
+		.ndp_confs = {
+			{
+				.accept_request = 1,
+				.expected_result =
+					NAN_TEST_NDP_NOTIFY_CONNECTED,
+			},
+		},
+		.pot_avail = {
+			0x12, 0x0a, 0x00, 0x01, 0x00, 0x00, 0x05, 0x00,
+			0xba, 0x02, 0x20, 0x02, 0x04
+		},
+		.pot_avail_len = 13,
+	},
+	.sub_conf = {
+		.schedule_cb = nan_test_schedule_cb_ndc_two_bw,
+		.get_chans_cb = nan_test_get_chans_default_52g,
+		.n_ndps = 1,
+		.ndp_confs = {
+			{
+				.accept_request = 1,
+				.term_once_connected = 1,
+				.expected_result =
+					NAN_TEST_NDP_NOTIFY_CONNECTED,
+			},
+		},
+	}
+};
+
+
 static const struct nan_test_case *g_nan_test_cases[] = {
 	&three_way_ndp_two_way_ndl_chan_149,
 	&three_way_ndp_two_way_ndl_diff_period,
@@ -855,6 +921,7 @@ static const struct nan_test_case *g_nan_test_cases[] = {
 	&three_ndps_increasing_security,
 	&three_ndps_deacreasing_security,
 	&three_way_ndp_two_way_ndl_resp_seq_id,
+	&two_way_ndl_ndc_two_chan_entries,
 	NULL
 };
 
