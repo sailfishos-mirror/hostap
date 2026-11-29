@@ -487,6 +487,7 @@ enum nan_ndl_setup_reason {
  * @NAN_SCHED_NEGO_IDLE: No handshake in progress
  * @NAN_SCHED_NEGO_REQ_SENT: Schedule Request sent, waiting for the Schedule
  *     Response
+ * @NAN_SCHED_NEGO_CON_SENT: Schedule Confirm sent, waiting for its TX status
  * @NAN_SCHED_NEGO_RES_SENT: Schedule Response sent, waiting for its TX status
  * @NAN_SCHED_NEGO_CON_WAIT: Counter proposal acknowledged, waiting for the
  *     Schedule Confirm
@@ -494,6 +495,7 @@ enum nan_ndl_setup_reason {
 enum nan_sched_nego_state {
 	NAN_SCHED_NEGO_IDLE,
 	NAN_SCHED_NEGO_REQ_SENT,
+	NAN_SCHED_NEGO_CON_SENT,
 	NAN_SCHED_NEGO_RES_SENT,
 	NAN_SCHED_NEGO_CON_WAIT,
 };
@@ -513,6 +515,7 @@ enum nan_sched_nego_state {
  * @local_immut_map_id: The map ID of @local_immut
  * @ndc: NDC proposed by the local device as the initiator
  * @ndc_map_id: The map ID of @ndc
+ * @peer_qos_present: Whether the Schedule Response had QoS requirements
  * @peer_qos: QoS requirements proposed by the peer
  * @peer_immut: Immutable Schedule entries proposed by the peer, if any. See
  *     &struct nan_sched_entry
@@ -530,6 +533,7 @@ struct nan_sched_nego {
 	struct nan_time_bitmap ndc;
 	u8 ndc_map_id;
 
+	bool peer_qos_present;
 	struct nan_qos peer_qos;
 	u8 *peer_immut;
 	u16 peer_immut_len;

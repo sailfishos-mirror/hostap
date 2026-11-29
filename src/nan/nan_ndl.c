@@ -22,6 +22,7 @@ struct ndl_attr_params {
 	enum nan_ndl_setup_reason setup_reason;
 
 	u16 max_idle_period;
+	bool qos_present;
 	u8 min_slots;
 	u16 max_latency;
 
@@ -1717,6 +1718,7 @@ static int nan_ndl_parse_ndl_attr(struct nan_msg *msg,
 			&params->max_latency);
 		if (ret)
 			return ret;
+		params->qos_present = true;
 	}
 
 	if (control & NAN_NDL_CTRL_IMMUT_SCHED_PRESENT) {
@@ -2318,22 +2320,38 @@ static void nan_sched_nego_timeout(void *eloop_ctx, void *timeout_ctx)
 }
 
 
-/* The NDL takes the QoS requirements and the Immutable Schedule of the peer */
+/* The NDL takes the QoS requirements and Immutable Schedules of the proposal */
 static void nan_sched_nego_apply(struct nan_peer *peer)
 {
 	struct nan_ndl *ndl = peer->ndl;
 	struct nan_sched_nego *nego = &ndl->sched_nego;
 
-	wpa_printf(MSG_DEBUG, "NAN: Apply the NDL schedule proposal of " MACSTR,
+	wpa_printf(MSG_DEBUG,
+		   "NAN: Apply the NDL schedule proposal with " MACSTR,
 		   MAC2STR(peer->nmi_addr));
 
-	ndl->peer_qos = nego->peer_qos;
+	/*
+	 * The proposal of the initiator replaces its QoS requirements and
+	 * Immutable Schedule. The responder replaces its own only with those
+	 * of its Response.
+	 */
+	if (nego->initiator) {
+		ndl->local_qos = nego->local_qos;
+		os_memcpy(&ndl->local_immut, &nego->local_immut,
+			  sizeof(ndl->local_immut));
+		ndl->local_immut_map_id = nego->local_immut_map_id;
+	}
 
-	os_free(ndl->immut_sched);
-	ndl->immut_sched = nego->peer_immut;
-	ndl->immut_sched_len = nego->peer_immut_len;
-	nego->peer_immut = NULL;
-	nego->peer_immut_len = 0;
+	if (!nego->initiator || nego->peer_qos_present)
+		ndl->peer_qos = nego->peer_qos;
+
+	if (!nego->initiator || nego->peer_immut) {
+		os_free(ndl->immut_sched);
+		ndl->immut_sched = nego->peer_immut;
+		ndl->immut_sched_len = nego->peer_immut_len;
+		nego->peer_immut = NULL;
+		nego->peer_immut_len = 0;
+	}
 }
 
 
@@ -2606,6 +2624,146 @@ static int nan_sched_nego_rx_req(struct nan_data *nan, struct nan_peer *peer,
 }
 
 
+/*
+ * Check the Compliant or the Counter Proposal of a Schedule Response (Wi-Fi
+ * Aware R5, Tables 17 and 18): the NDC of the NDL, the Immutable Schedule of
+ * the local device in the availability of the peer on its channel, and the
+ * QoS requirements of both devices and the Immutable Schedule of a counter
+ * proposal met by the common schedule.
+ */
+static enum nan_reason
+nan_sched_nego_check_resp(struct nan_data *nan, struct nan_peer *peer,
+			  const struct ndl_attr_params *params)
+{
+	struct nan_ndl *ndl = peer->ndl;
+	struct nan_sched_nego *nego = &ndl->sched_nego;
+	struct bitfield *common_bf;
+	enum nan_ndl_ver verdict;
+	enum nan_reason reason;
+
+	if (params->status == NAN_NDL_STATUS_ACCEPTED &&
+	    params->immut_sched_len)
+		return NAN_REASON_INVALID_PARAMETERS;
+
+	reason = nan_ndl_check_peer_avail(peer, params->ndc_sched,
+					  params->ndc_sched_len,
+					  params->immut_sched,
+					  params->immut_sched_len);
+	if (reason != NAN_REASON_RESERVED)
+		return reason;
+
+	if (!ether_addr_equal(params->ndc_id, ndl->ndc_id) ||
+	    !nan_ndl_ndc_matches(nan, peer, &ndl->local_ndc,
+				 ndl->local_ndc_map_id, params->ndc_sched,
+				 params->ndc_sched_len)) {
+		wpa_printf(MSG_DEBUG,
+			   "NAN: Schedule Response without the NDC of the NDL");
+		return NAN_REASON_NDL_UNACCEPTABLE;
+	}
+
+	if (nego->local_immut.len &&
+	    !nan_ndl_peer_avail_covers(nan, peer, &nego->local_immut,
+				       nego->local_immut_map_id))
+		return NAN_REASON_IMMUTABLE_UNACCEPTABLE;
+
+	common_bf = nan_peer_schedule_intersection(peer, &nan->sched);
+	if (!common_bf)
+		return NAN_REASON_NDL_UNACCEPTABLE;
+
+	verdict = nan_ndl_match_immut_vs_common(peer, params->immut_sched,
+						params->immut_sched_len,
+						common_bf);
+	if (verdict != NAN_NDL_VER_SCHED_IDENTICAL_OF_LOCAL &&
+	    verdict != NAN_NDL_VER_SCHED_SUBSET_OF_LOCAL)
+		reason = NAN_REASON_IMMUTABLE_UNACCEPTABLE;
+	else if (!nan_ndl_qos_met(&nego->local_qos, common_bf) ||
+		 !nan_ndl_qos_met(&nego->peer_qos, common_bf))
+		reason = NAN_REASON_QOS_UNACCEPTABLE;
+
+	bitfield_free(common_bf);
+	return reason;
+}
+
+
+static int nan_sched_nego_rx_resp(struct nan_data *nan, struct nan_peer *peer,
+				  const struct ndl_attr_params *params)
+{
+	struct nan_sched_nego *nego = &peer->ndl->sched_nego;
+	enum nan_ndl_status status;
+	enum nan_reason reason;
+
+	/* The Response can be received before the TX status of the Request */
+	if (nego->state != NAN_SCHED_NEGO_REQ_SENT ||
+	    params->type != NAN_NDL_TYPE_RESPONSE ||
+	    params->dialog_token != nego->dialog_token) {
+		wpa_printf(MSG_DEBUG,
+			   "NAN: Unexpected Schedule Response - ignore");
+		return 0;
+	}
+
+	if (params->status != NAN_NDL_STATUS_ACCEPTED &&
+	    params->status != NAN_NDL_STATUS_CONTINUED) {
+		nan_sched_nego_done(nan, peer, NAN_SCHED_NEGO_REJECTED,
+				    params->reason);
+		return 0;
+	}
+
+	nego->peer_qos_present = params->qos_present;
+	nego->peer_qos.min_slots = params->min_slots;
+	nego->peer_qos.max_latency = params->max_latency;
+	if (params->immut_sched_len) {
+		nego->peer_immut = os_memdup(params->immut_sched,
+					     params->immut_sched_len);
+		if (!nego->peer_immut) {
+			nan_sched_nego_done(nan, peer, NAN_SCHED_NEGO_REJECTED,
+					    NAN_REASON_UNSPECIFIED_REASON);
+			return -1;
+		}
+		nego->peer_immut_len = params->immut_sched_len;
+	}
+
+	reason = nan_sched_nego_check_resp(nan, peer, params);
+	wpa_printf(MSG_DEBUG, "NAN: Schedule Response from " MACSTR
+		   ": status=%u reason=%u",
+		   MAC2STR(peer->nmi_addr), params->status, reason);
+
+	/* The Compliant Proposal takes effect without a Confirm */
+	if (params->status == NAN_NDL_STATUS_ACCEPTED) {
+		if (reason != NAN_REASON_RESERVED) {
+			nan_sched_nego_done(nan, peer, NAN_SCHED_NEGO_REJECTED,
+					    reason);
+			return 0;
+		}
+
+		nan_sched_nego_apply(peer);
+		nan_sched_nego_done(nan, peer, NAN_SCHED_NEGO_ACCEPTED,
+				    NAN_REASON_RESERVED);
+		return 0;
+	}
+
+	status = reason == NAN_REASON_RESERVED ? NAN_NDL_STATUS_ACCEPTED :
+		NAN_NDL_STATUS_REJECTED;
+	if (nan_sched_nego_send(nan, peer, NAN_SUBTYPE_SCHEDULE_CONFIRM,
+				nego->dialog_token, status, reason)) {
+		nan_sched_nego_done(nan, peer, NAN_SCHED_NEGO_REJECTED,
+				    NAN_REASON_UNSPECIFIED_REASON);
+		return -1;
+	}
+
+	if (status == NAN_NDL_STATUS_REJECTED) {
+		nan_sched_nego_done(nan, peer, NAN_SCHED_NEGO_REJECTED, reason);
+		return 0;
+	}
+
+	/* The counter proposal is applied once the peer has the Confirm */
+	nego->state = NAN_SCHED_NEGO_CON_SENT;
+	eloop_cancel_timeout(nan_sched_nego_timeout, nan, peer);
+	eloop_register_timeout(NAN_NDP_SETUP_TIMEOUT_SHORT, 0,
+			       nan_sched_nego_timeout, nan, peer);
+	return 0;
+}
+
+
 static int nan_sched_nego_rx_conf(struct nan_data *nan, struct nan_peer *peer,
 				  const struct ndl_attr_params *params)
 {
@@ -2649,7 +2807,7 @@ static int nan_sched_nego_rx_conf(struct nan_data *nan, struct nan_peer *peer,
 
 
 /**
- * nan_sched_nego_rx - Handle a Schedule Request or Confirm
+ * nan_sched_nego_rx - Handle a Schedule Request, Response or Confirm
  * @nan: NAN module context from nan_init()
  * @peer: The peer that sent the NAF
  * @msg: Parsed NAN Action frame
@@ -2673,9 +2831,14 @@ int nan_sched_nego_rx(struct nan_data *nan, struct nan_peer *peer,
 		return -1;
 	}
 
-	if (msg->oui_subtype == NAN_SUBTYPE_SCHEDULE_REQUEST)
+	switch (msg->oui_subtype) {
+	case NAN_SUBTYPE_SCHEDULE_REQUEST:
 		return nan_sched_nego_rx_req(nan, peer, msg, &params);
-	return nan_sched_nego_rx_conf(nan, peer, &params);
+	case NAN_SUBTYPE_SCHEDULE_RESPONSE:
+		return nan_sched_nego_rx_resp(nan, peer, &params);
+	default:
+		return nan_sched_nego_rx_conf(nan, peer, &params);
+	}
 }
 
 
@@ -2725,6 +2888,9 @@ void nan_sched_nego_tx_status(struct nan_data *nan, struct nan_peer *peer,
 	case NAN_SCHED_NEGO_REQ_SENT:
 		subtype = NAN_SUBTYPE_SCHEDULE_REQUEST;
 		break;
+	case NAN_SCHED_NEGO_CON_SENT:
+		subtype = NAN_SUBTYPE_SCHEDULE_CONFIRM;
+		break;
 	case NAN_SCHED_NEGO_RES_SENT:
 		subtype = NAN_SUBTYPE_SCHEDULE_RESPONSE;
 		break;
@@ -2753,7 +2919,8 @@ void nan_sched_nego_tx_status(struct nan_data *nan, struct nan_peer *peer,
 		return;
 	}
 
-	if (nego->status == NAN_NDL_STATUS_ACCEPTED) {
+	if (nego->state == NAN_SCHED_NEGO_CON_SENT ||
+	    nego->status == NAN_NDL_STATUS_ACCEPTED) {
 		nan_sched_nego_apply(peer);
 		nan_sched_nego_done(nan, peer, NAN_SCHED_NEGO_ACCEPTED,
 				    NAN_REASON_RESERVED);

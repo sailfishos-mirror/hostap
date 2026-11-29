@@ -3065,6 +3065,7 @@ int nan_action_rx(struct nan_data *nan, const struct ieee80211_mgmt *mgmt,
 	case NAN_SUBTYPE_DATA_PATH_TERMINATION:
 		break;
 	case NAN_SUBTYPE_SCHEDULE_REQUEST:
+	case NAN_SUBTYPE_SCHEDULE_RESPONSE:
 	case NAN_SUBTYPE_SCHEDULE_CONFIRM:
 		ret = nan_sched_nego_rx(nan, peer, &msg);
 		nan_peer_sched_nego_ended(nan, peer);
@@ -3073,7 +3074,6 @@ int nan_action_rx(struct nan_data *nan, const struct ieee80211_mgmt *mgmt,
 	case NAN_SUBTYPE_RANGING_RESPONSE:
 	case NAN_SUBTYPE_RANGING_TERMINATION:
 	case NAN_SUBTYPE_RANGING_REPORT:
-	case NAN_SUBTYPE_SCHEDULE_RESPONSE:
 	case NAN_SUBTYPE_SCHEDULE_UPDATE_NOTIF:
 		ret = 0;
 		goto done;
