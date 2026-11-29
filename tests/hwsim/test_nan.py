@@ -4796,3 +4796,34 @@ def test_nan_dp_open_unprotected_term(dev, apdev, params):
             _nan_ndp_terminate(pub, sub, paddr, init_ndi, ndp_id)
     finally:
         set_country("00")
+
+def test_nan_sched_clear_map_peer(dev, apdev, params):
+    """NAN peer sees that a schedule map is cleared"""
+    set_country("US")
+    try:
+        with hwsim_nan_radios() as (wpas1, wpas2), \
+             NanDevice(wpas1, "nan0", "ndi0") as pub, \
+             NanDevice(wpas2, "nan1", "ndi1") as sub:
+            _nan_schedule_config(pub, (2437, "0e000000"), (5180, "f0ffffff"))
+            # The publisher has to keep sending SDFs after the update
+            pid, sid, paddr, saddr = _nan_discover_service(
+                pub, sub, "test_service", "aabbccdd", "ddbbccaa", ttl=10,
+                data_path=True)
+            sched = sub.wpas.request(f"NAN_PEER_INFO {paddr} schedule")
+            if "channel[" not in sched:
+                raise Exception("Schedule of the publisher not known: " +
+                                sched)
+
+            if "OK" not in pub.remove_schedule():
+                raise Exception("Failed to clear the schedule")
+
+            # The next Publish SDFs carry the cleared schedule
+            for i in range(30):
+                sched = sub.wpas.request(f"NAN_PEER_INFO {paddr} schedule")
+                if "channel[" not in sched:
+                    break
+                time.sleep(0.1)
+            else:
+                raise Exception("Cleared schedule not seen: " + sched)
+    finally:
+        set_country("00")
