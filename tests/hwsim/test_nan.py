@@ -212,7 +212,7 @@ class NanDevice:
     def ndp_request(self, ndi, handle, peer_nmi, peer_id, ssi=None,
                     qos_slots=0, qos_latency=0xffff, csid=None, password=None,
                     pwd_hex=None, pmk=None, interface_id=None, gtk_csid=None,
-                    ndc=None, immutable=None):
+                    ndc=None, immutable=None, force_legacy_ndp=False):
         cmd = f"NAN_NDP_REQUEST handle={handle} ndi={ndi} peer_nmi={peer_nmi} peer_id={peer_id}"
 
         params = [
@@ -228,6 +228,9 @@ class NanDevice:
         ]
 
         cmd += "".join(f" {name}={value}" for name, value in params if value is not None)
+
+        if force_legacy_ndp:
+            cmd += " force_legacy_ndp=1"
 
         if qos_slots > 0 or qos_latency != 0xffff:
             cmd += f" qos={qos_slots}:{qos_latency}"
@@ -5034,3 +5037,33 @@ def test_nan_dp_m4_response_badmic(dev, apdev, params):
     """NAN secure DP with a bad MIC in the M4 response"""
     # The initiator discards the M4 response and fails the setup itself
     _run_nan_dp_m4_response("badmic", 1)
+
+def test_nan_dp_force_legacy(dev, apdev, params):
+    """NAN legacy-only NDP Request rejected by an NDPE-capable responder"""
+    set_country("US")
+    try:
+        with hwsim_nan_radios() as (wpas1, wpas2), \
+             NanDevice(wpas1, "nan0", "ndi0") as pub, \
+             NanDevice(wpas2, "nan1", "ndi1") as sub:
+            pssi = "aabbccdd001122334455667788"
+            sssi = "ddbbccaa001122334455667788"
+            pid, sid, paddr, saddr = _nan_discover_service(
+                pub, sub, "test_force_legacy", pssi, sssi, data_path=True)
+
+            _nan_schedule_config(sub, (2437, "0e000000"),
+                                 (5180, "f0ffffff"))
+            if "OK" not in sub.ndp_request(sub.ndi_name, sid, paddr, pid,
+                                           "aabbcc",
+                                           force_legacy_ndp=True):
+                raise Exception("Legacy NDP request failed")
+
+            ev = sub.wpas.wait_event(["NAN-NDP-DISCONNECTED"], timeout=5)
+            if ev is None or "failure=1" not in ev:
+                raise Exception(f"Legacy NDP Request was not rejected: {ev}")
+
+            # The responder would have reported the Request before rejecting
+            ev = pub.wpas.wait_event(["NAN-NDP-REQUEST"], timeout=0.1)
+            if ev is not None:
+                raise Exception("Legacy NDP Request reported to the responder")
+    finally:
+        set_country("00")
