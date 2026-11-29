@@ -5029,3 +5029,8 @@ def test_nan_dp_m4_response_reject(dev, apdev, params):
     """NAN secure DP with a rejected M4 response"""
     # The initiator is told by the responder
     _run_nan_dp_m4_response("reject", 0)
+
+def test_nan_dp_m4_response_badmic(dev, apdev, params):
+    """NAN secure DP with a bad MIC in the M4 response"""
+    # The initiator discards the M4 response and fails the setup itself
+    _run_nan_dp_m4_response("badmic", 1)
