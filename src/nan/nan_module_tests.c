@@ -1626,13 +1626,18 @@ static int nan_test_add_avail_peer(struct nan_data *nan, const u8 *addr,
 				   size_t n_chans)
 {
 	struct wpabuf *buf;
+	u32 map_ids = 0;
+	size_t i;
 	int ret;
 
 	buf = wpabuf_alloc(200);
 	if (!buf)
 		return -1;
 
-	ret = nan_convert_sched_to_avail_attrs(nan, 1, BIT(0), n_chans, chans,
+	for (i = 0; i < n_chans; i++)
+		map_ids |= BIT(chans[i].map_id);
+
+	ret = nan_convert_sched_to_avail_attrs(nan, 1, map_ids, n_chans, chans,
 					       buf, false);
 	if (!ret)
 		ret = nan_add_peer(nan, addr, NULL, 0, wpabuf_head(buf),
@@ -1768,6 +1773,164 @@ out:
 }
 
 
+/* A schedule entry with 16 TU slots in a period of 512 TUs */
+static size_t nan_test_put_sched_entry(u8 *pos, u8 map_id, u32 slots)
+{
+	pos[0] = map_id;
+	WPA_PUT_LE16(pos + 1, 3 << NAN_TIME_BM_CTRL_PERIOD_POS);
+	pos[3] = 4;
+	WPA_PUT_LE32(pos + 4, slots);
+	return 8;
+}
+
+
+/* Validate a peer's availability against an NDC and an Immutable Schedule */
+static bool nan_test_validate_avail(struct nan_peer *peer, u8 *ndc,
+				    size_t ndc_len, u8 *immut,
+				    size_t immut_len, enum nan_reason *reason)
+{
+	struct nan_ndl ndl;
+	bool ret;
+
+	os_memset(&ndl, 0, sizeof(ndl));
+	ndl.ndc_sched = ndc;
+	ndl.ndc_sched_len = ndc_len;
+	ndl.immut_sched = immut;
+	ndl.immut_sched_len = immut_len;
+
+	peer->ndl = &ndl;
+	ret = nan_ndl_validate_peer_avail(peer);
+	peer->ndl = NULL;
+
+	*reason = ndl.reason;
+	return ret;
+}
+
+
+/*
+ * Wi-Fi Aware R5, 6.2.3.3: overlapping slots on different channels of a map,
+ * or an NDC or an Immutable Schedule outside the availability make the
+ * availability of a proposal invalid. Each entry of an Immutable Schedule is
+ * checked against its own map.
+ */
+static int nan_test_ndl_validate_peer_avail(void)
+{
+	static const struct nan_test_dev_conf dconf = {
+		.get_chans_cb = nan_test_get_no_chans,
+	};
+	static const u8 peer1[ETH_ALEN] = {
+		0x00, 0xCC, 0xCC, 0xCC, 0xCC, 0x01
+	};
+	static const u8 peer2[ETH_ALEN] = {
+		0x00, 0xCC, 0xCC, 0xCC, 0xCC, 0x02
+	};
+	static const u8 peer3[ETH_ALEN] = {
+		0x00, 0xCC, 0xCC, 0xCC, 0xCC, 0x03
+	};
+	struct nan_cluster_config cconf = {
+		.master_pref = 2,
+		.dual_band = 1,
+	};
+	struct nan_test_global global;
+	struct nan_chan_schedule chans[2];
+	struct nan_device *dev;
+	struct nan_peer *peer;
+	enum nan_reason reason;
+	u8 sched[16];
+	size_t len;
+	int ret = -1;
+
+	nan_test_global_init(&global);
+	dev = nan_test_start_dev(&global, "local", g_pub_nmi, g_pub_ndi, &cconf,
+				 &dconf);
+	if (!dev)
+		goto out;
+
+	/* Map 0: 2437 MHz in slots 1-3, map 1: 5180 MHz in slots 4-7 */
+	os_memset(chans, 0, sizeof(chans));
+	nan_test_set_chan(&chans[0], 2437);
+	nan_test_set_tbm(&chans[0].committed, 0x0000000e);
+	nan_test_set_chan(&chans[1], 5180);
+	chans[1].map_id = 1;
+	nan_test_set_tbm(&chans[1].committed, 0x000000f0);
+	if (nan_test_add_avail_peer(dev->nan, peer1, chans, 2))
+		goto out;
+	peer = nan_get_peer(dev->nan, peer1);
+	if (!peer)
+		goto out;
+
+	len = nan_test_put_sched_entry(sched, 0, 0x00000002);
+	len += nan_test_put_sched_entry(sched + len, 1, 0x00000010);
+	if (!nan_test_validate_avail(peer, NULL, 0, sched, len, &reason)) {
+		wpa_printf(MSG_ERROR,
+			   "NAN: Immutable Schedule in two maps not accepted");
+		goto out;
+	}
+
+	len = nan_test_put_sched_entry(sched, 0, 0x00000010);
+	if (nan_test_validate_avail(peer, NULL, 0, sched, len, &reason) ||
+	    reason != NAN_REASON_INVALID_AVAILABILITY) {
+		wpa_printf(MSG_ERROR,
+			   "NAN: Immutable Schedule outside its map not rejected");
+		goto out;
+	}
+
+	len = nan_test_put_sched_entry(sched, 1, 0x00000001);
+	if (nan_test_validate_avail(peer, sched, len, NULL, 0, &reason) ||
+	    reason != NAN_REASON_INVALID_AVAILABILITY) {
+		wpa_printf(MSG_ERROR,
+			   "NAN: NDC outside the availability not rejected");
+		goto out;
+	}
+
+	/* The time bitmap is longer than the entry */
+	len = nan_test_put_sched_entry(sched, 0, 0x00000002);
+	if (nan_test_validate_avail(peer, NULL, 0, sched, len - 1, &reason) ||
+	    reason != NAN_REASON_INVALID_PARAMETERS) {
+		wpa_printf(MSG_ERROR,
+			   "NAN: Malformed Immutable Schedule not rejected");
+		goto out;
+	}
+
+	/* Slot 3 is on 2437 MHz and on 5180 MHz in map 0 */
+	os_memset(chans, 0, sizeof(chans));
+	nan_test_set_chan(&chans[0], 2437);
+	nan_test_set_tbm(&chans[0].committed, 0x0000000e);
+	nan_test_set_chan(&chans[1], 5180);
+	nan_test_set_tbm(&chans[1].conditional, 0x000000f8);
+	if (nan_test_add_avail_peer(dev->nan, peer2, chans, 2))
+		goto out;
+	peer = nan_get_peer(dev->nan, peer2);
+	if (!peer ||
+	    nan_test_validate_avail(peer, NULL, 0, NULL, 0, &reason) ||
+	    reason != NAN_REASON_INVALID_AVAILABILITY) {
+		wpa_printf(MSG_ERROR,
+			   "NAN: Overlapping slots on two channels not rejected");
+		goto out;
+	}
+
+	/* The same slot in a committed and a conditional entry of a channel */
+	os_memset(chans, 0, sizeof(chans));
+	nan_test_set_chan(&chans[0], 5180);
+	nan_test_set_tbm(&chans[0].committed, 0x0000000e);
+	nan_test_set_tbm(&chans[0].conditional, 0x000000f8);
+	if (nan_test_add_avail_peer(dev->nan, peer3, chans, 1))
+		goto out;
+	peer = nan_get_peer(dev->nan, peer3);
+	if (!peer ||
+	    !nan_test_validate_avail(peer, NULL, 0, NULL, 0, &reason)) {
+		wpa_printf(MSG_ERROR,
+			   "NAN: Overlapping slots on one channel rejected");
+		goto out;
+	}
+
+	ret = 0;
+out:
+	nan_test_global_deinit(&global);
+	return ret;
+}
+
+
 int nan_module_tests(void)
 {
 	if (nan_test_crypto())
@@ -1775,6 +1938,8 @@ int nan_module_tests(void)
 	if (nan_test_dcea())
 		return -1;
 	if (nan_test_peer_sched_avail())
+		return -1;
+	if (nan_test_ndl_validate_peer_avail())
 		return -1;
 	if (nan_pkbst_tests())
 		return -1;
