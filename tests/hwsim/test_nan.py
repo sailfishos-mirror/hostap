@@ -208,7 +208,8 @@ class NanDevice:
 
     def ndp_request(self, ndi, handle, peer_nmi, peer_id, ssi=None,
                     qos_slots=0, qos_latency=0xffff, csid=None, password=None,
-                    pwd_hex=None, pmk=None, interface_id=None, gtk_csid=None):
+                    pwd_hex=None, pmk=None, interface_id=None, gtk_csid=None,
+                    ndc=None):
         cmd = f"NAN_NDP_REQUEST handle={handle} ndi={ndi} peer_nmi={peer_nmi} peer_id={peer_id}"
 
         params = [
@@ -219,6 +220,7 @@ class NanDevice:
             ("pmk", pmk),
             ("interface_id", interface_id),
             ("gtk_csid", gtk_csid),
+            ("ndc", ndc),
         ]
 
         cmd += "".join(f" {name}={value}" for name, value in params if value is not None)
@@ -4425,5 +4427,48 @@ def test_nan_dp_ndc_chan_not_evacuated(dev, apdev, params):
 
             _nan_test_connectivity(pub, sub)
             _nan_ndp_terminate(pub, sub, paddr, init_ndi, ndp_id)
+    finally:
+        set_country("00")
+
+def test_nan_dp_ndc_override(dev, apdev, params):
+    """NAN DP NDC of an NDP request overridden for testing"""
+    set_country("US")
+    try:
+        with hwsim_nan_radios() as (wpas1, wpas2), \
+             NanDevice(wpas1, "nan0", "ndi0") as pub, \
+             NanDevice(wpas2, "nan1", "ndi1") as sub:
+            pid, sid, paddr, saddr = _nan_discover_service(
+                pub, sub, "test_service", "aabbccdd", "ddbbccaa",
+                data_path=True)
+            _nan_schedule_config(sub, (2437, "0e000000"), (5180, "f0ffffff"))
+
+            for ndc in ("5180", "0:10000000", "5500:10000000", "5180:",
+                        "5180:100", "5180:1x000000"):
+                if "FAIL" not in sub.ndp_request(sub.ndi_name, sid, paddr,
+                                                 pid, "aabbcc", ndc=ndc):
+                    raise Exception(f"Invalid ndc={ndc} accepted")
+
+            if "OK" not in sub.ndp_request(sub.ndi_name, sid, paddr, pid,
+                                           "aabbcc", ndc="5180:10000000"):
+                raise Exception("NDP request failed")
+            ev = pub.wpas.wait_event(["NAN-NDP-REQUEST"], timeout=5)
+            if ev is None:
+                raise Exception("NAN-NDP-REQUEST event not seen")
+
+            # The NDC uses the time bitmap parameters of the channel
+            sched = pub.wpas.request(f"NAN_PEER_INFO {saddr} schedule")
+            if not re.search(r'^\tndc: period=512 duration=16 offset=0 bitmap=10000000$',
+                             sched, re.MULTILINE):
+                raise Exception("Proposed NDC not seen: " + sched)
+
+            data = split_nan_event(ev)
+            if "OK" not in pub.ndp_response("reject", saddr,
+                                            ndp_id=data['ndp_id'],
+                                            init_ndi=data['init_ndi'],
+                                            reason_code=2):
+                raise Exception("NDP response (reject) failed")
+            ev = sub.wpas.wait_event(["NAN-NDP-DISCONNECTED"], timeout=5)
+            if ev is None:
+                raise Exception("NAN-NDP-DISCONNECTED event not seen")
     finally:
         set_country("00")
