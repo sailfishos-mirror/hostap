@@ -1923,9 +1923,18 @@ static int nan_action_build(struct nan_data *nan, struct nan_peer *peer,
 }
 
 
-static int nan_action_send_frame(struct nan_data *nan, struct nan_peer *peer,
-				 enum nan_subtype subtype, bool unprotected,
-				 const struct wpabuf *attrs)
+/**
+ * nan_action_send_frame - Send a NAF to a peer
+ * @nan: NAN module context from nan_init()
+ * @peer: The peer to send the NAF to
+ * @subtype: The NAN OUI subtype of the NAF
+ * @unprotected: For testing, send the NAF unprotected
+ * @attrs: Attributes to add after the ones of the NDP and NDL state, if any
+ * Returns: 0 on success, negative on failure
+ */
+int nan_action_send_frame(struct nan_data *nan, struct nan_peer *peer,
+			  enum nan_subtype subtype, bool unprotected,
+			  const struct wpabuf *attrs)
 {
 	struct wpabuf *buf;
 	struct nan_peer_sec_info_entry *cur, *next;
@@ -3018,11 +3027,13 @@ int nan_action_rx(struct nan_data *nan, const struct ieee80211_mgmt *mgmt,
 	case NAN_SUBTYPE_DATA_PATH_KEY_INSTALL:
 	case NAN_SUBTYPE_DATA_PATH_TERMINATION:
 		break;
+	case NAN_SUBTYPE_SCHEDULE_REQUEST:
+		ret = nan_sched_nego_rx(nan, peer, &msg);
+		goto done;
 	case NAN_SUBTYPE_RANGING_REQUEST:
 	case NAN_SUBTYPE_RANGING_RESPONSE:
 	case NAN_SUBTYPE_RANGING_TERMINATION:
 	case NAN_SUBTYPE_RANGING_REPORT:
-	case NAN_SUBTYPE_SCHEDULE_REQUEST:
 	case NAN_SUBTYPE_SCHEDULE_RESPONSE:
 	case NAN_SUBTYPE_SCHEDULE_CONFIRM:
 	case NAN_SUBTYPE_SCHEDULE_UPDATE_NOTIF:

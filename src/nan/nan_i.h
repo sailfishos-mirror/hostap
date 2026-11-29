@@ -1030,6 +1030,8 @@ struct bitfield * nan_peer_schedule_intersection(
 bool nan_ndl_meets_qos(const struct nan_peer *peer,
 		       const struct bitfield *common_bf);
 bool nan_ndl_validate_peer_avail(const struct nan_peer *peer);
+int nan_sched_nego_rx(struct nan_data *nan, struct nan_peer *peer,
+		      struct nan_msg *msg);
 int nan_convert_chan_sched_to_bf(const struct nan_chan_schedule *chan,
 				 struct bitfield **avail_bf, u8 *map_id,
 				 u8 *op_class, u16 *cbm, u16 *pcbm);
@@ -1133,6 +1135,9 @@ void nan_parse_peer_dev_capa_ext(struct nan_peer *peer,
 int nan_configure_peer_schedule(struct nan_data *nan, struct nan_peer *peer,
 				const struct nan_schedule *local_sched,
 				bool transient);
+int nan_action_send_frame(struct nan_data *nan, struct nan_peer *peer,
+			  enum nan_subtype subtype, bool unprotected,
+			  const struct wpabuf *attrs);
 bool nan_is_ndpe_supported(struct nan_data *nan, const struct nan_peer *peer);
 void nan_add_kde_hdr(struct wpabuf *buf, u32 kde, size_t data_len);
 int nan_clear_peer_schedule(struct nan_data *nan, struct nan_peer *peer);

@@ -2314,3 +2314,99 @@ static void nan_sched_nego_timeout(void *eloop_ctx, void *timeout_ctx)
 	nan_sched_nego_done(nan, peer, NAN_SCHED_NEGO_TIMEOUT,
 			    NAN_REASON_RESERVED);
 }
+
+
+/*
+ * Send a Schedule Response with the NAN Availability of the local schedule. An
+ * accepted or a counter proposal has the NDC of the NDL.
+ */
+static int nan_sched_nego_send_resp(struct nan_data *nan,
+				    struct nan_peer *peer, u8 dialog_token,
+				    enum nan_ndl_status status,
+				    enum nan_reason reason)
+{
+	struct nan_ndl *ndl = peer->ndl;
+	struct wpabuf *attrs;
+	u8 ndl_ctrl = 0;
+	int ret;
+
+	attrs = wpabuf_alloc(256);
+	if (!attrs)
+		return -1;
+
+	if (status != NAN_NDL_STATUS_REJECTED) {
+		ndl_ctrl |= NAN_NDL_CTRL_NDC_ATTR_PRESENT;
+		nan_write_ndc_attr(attrs, ndl->ndc_id, ndl->local_ndc_map_id,
+				   &ndl->local_ndc, true);
+	}
+
+	nan_ndl_write_ndl_attr(nan, attrs, dialog_token, NAN_NDL_TYPE_RESPONSE,
+			       status, reason, ndl_ctrl, NULL, 0);
+
+	ret = nan_action_send_frame(nan, peer, NAN_SUBTYPE_SCHEDULE_RESPONSE,
+				    false, attrs);
+	wpabuf_free(attrs);
+	return ret;
+}
+
+
+static int nan_sched_nego_rx_req(struct nan_data *nan, struct nan_peer *peer,
+				 struct nan_msg *msg,
+				 const struct ndl_attr_params *params)
+{
+	struct nan_ndl *ndl = peer->ndl;
+	struct nan_sched_nego *nego = &ndl->sched_nego;
+	enum nan_reason reason = NAN_REASON_RESERVED;
+
+	if (ndl->state != NAN_NDL_STATE_DONE)
+		reason = NAN_REASON_NDL_UNACCEPTABLE;
+	else if (nego->state != NAN_SCHED_NEGO_IDLE || peer->ndp_setup.ndp ||
+		 nan->sched_update_pending)
+		reason = NAN_REASON_RESOURCE_LIMITATION;
+	else if (params->type != NAN_NDL_TYPE_REQUEST ||
+		 params->status != NAN_NDL_STATUS_CONTINUED ||
+		 dl_list_empty(&msg->attrs.avail))
+		reason = NAN_REASON_INVALID_PARAMETERS;
+
+	if (reason != NAN_REASON_RESERVED) {
+		/* Keep the state of a handshake that is in progress */
+		if (nan_sched_nego_send_resp(nan, peer, params->dialog_token,
+					     NAN_NDL_STATUS_REJECTED, reason))
+			wpa_printf(MSG_DEBUG,
+				   "NAN: Failed to send Schedule Response");
+		nan_sched_nego_report(nan, peer, false,
+				      NAN_SCHED_NEGO_REJECTED, reason);
+		return 0;
+	}
+
+	return 0;
+}
+
+
+/**
+ * nan_sched_nego_rx - Handle a Schedule Request
+ * @nan: NAN module context from nan_init()
+ * @peer: The peer that sent the NAF
+ * @msg: Parsed NAN Action frame
+ * Returns: 0 on success, negative on failure
+ */
+int nan_sched_nego_rx(struct nan_data *nan, struct nan_peer *peer,
+		      struct nan_msg *msg)
+{
+	struct ndl_attr_params params;
+
+	/* Without an NDL, no Schedule Response can be built */
+	if (!peer->ndl) {
+		wpa_printf(MSG_DEBUG,
+			   "NAN: Schedule NAF from a peer without an NDL - ignore");
+		return 0;
+	}
+
+	if (!msg->attrs.ndl || nan_ndl_parse_ndl_attr(msg, &params)) {
+		wpa_printf(MSG_DEBUG,
+			   "NAN: Schedule NAF without a valid NDL attribute");
+		return -1;
+	}
+
+	return nan_sched_nego_rx_req(nan, peer, msg, &params);
+}
