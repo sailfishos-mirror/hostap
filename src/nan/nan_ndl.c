@@ -1878,6 +1878,65 @@ static void nan_put_sched_entry(struct wpabuf *buf, u8 map_id,
 }
 
 
+static bool nan_ndl_qos_present(const struct nan_qos *qos)
+{
+	return qos->min_slots != NAN_QOS_MIN_SLOTS_NO_PREF ||
+		qos->max_latency != NAN_QOS_MAX_LATENCY_NO_PREF;
+}
+
+
+/* Write an NDL QoS attribute (Wi-Fi Aware R5, Table 129) */
+static void nan_ndl_write_qos_attr(struct wpabuf *buf,
+				   const struct nan_qos *qos)
+{
+	wpabuf_put_u8(buf, NAN_ATTR_NDL_QOS);
+	wpabuf_put_le16(buf, sizeof(struct ieee80211_nan_qos));
+	wpabuf_put_u8(buf, qos->min_slots);
+	wpabuf_put_le16(buf, qos->max_latency);
+}
+
+
+/*
+ * Write an NDL attribute (Wi-Fi Aware R5, Table 126). The Max Idle Period
+ * field and the Immutable Schedule, if @immut is not empty, are added to the
+ * given NDL Control field.
+ */
+static void nan_ndl_write_ndl_attr(struct nan_data *nan, struct wpabuf *buf,
+				   u8 dialog_token, u8 type, u8 status,
+				   u8 reason, u8 ndl_ctrl,
+				   const struct nan_time_bitmap *immut,
+				   u8 immut_map_id)
+{
+	u8 *len_ptr;
+
+	if (nan->cfg->max_ndl_idle_period) {
+		wpa_printf(MSG_DEBUG, "NAN: NDL: max idle period=%u",
+			   nan->cfg->max_ndl_idle_period);
+
+		ndl_ctrl |= NAN_NDL_CTRL_MAX_IDLE_PERIOD_PRESENT;
+	}
+
+	if (immut && immut->len)
+		ndl_ctrl |= NAN_NDL_CTRL_IMMUT_SCHED_PRESENT;
+
+	wpabuf_put_u8(buf, NAN_ATTR_NDL);
+	len_ptr = wpabuf_put(buf, 2);
+
+	wpabuf_put_u8(buf, dialog_token);
+	wpabuf_put_u8(buf, type | (status << NAN_NDL_STATUS_POS));
+	wpabuf_put_u8(buf, reason);
+	wpabuf_put_u8(buf, ndl_ctrl);
+
+	if (nan->cfg->max_ndl_idle_period)
+		wpabuf_put_le16(buf, nan->cfg->max_ndl_idle_period);
+
+	if (ndl_ctrl & NAN_NDL_CTRL_IMMUT_SCHED_PRESENT)
+		nan_put_sched_entry(buf, immut_map_id, immut);
+
+	WPA_PUT_LE16(len_ptr, (u8 *) wpabuf_put(buf, 0) - len_ptr - 2);
+}
+
+
 /**
  * nan_ndl_add_ndl_attr - Add NDL attribute to frame
  * @nan: NAN module context from nan_init()
@@ -1890,8 +1949,8 @@ int nan_ndl_add_ndl_attr(struct nan_data *nan, const struct nan_peer *peer,
 {
 	struct nan_ndl *ndl;
 	struct nan_schedule *sched = &nan->sched;
-	u16 ndl_ctrl = 0;
-	u8 *len_ptr;
+	const struct nan_time_bitmap *immut = NULL;
+	u8 ndl_ctrl = 0;
 	u8 type;
 
 	if (!peer || !peer->ndl)
@@ -1901,13 +1960,6 @@ int nan_ndl_add_ndl_attr(struct nan_data *nan, const struct nan_peer *peer,
 
 	wpa_printf(MSG_DEBUG, "NAN: Add NDL attribute. state=%s, status=%u",
 		   nan_ndl_state_str(ndl->state), ndl->status);
-
-	if (nan->cfg->max_ndl_idle_period) {
-		wpa_printf(MSG_DEBUG, "NAN: NDL: max idle period=%u",
-			   nan->cfg->max_ndl_idle_period);
-
-		ndl_ctrl |= NAN_NDL_CTRL_MAX_IDLE_PERIOD_PRESENT;
-	}
 
 	switch (ndl->state) {
 	case NAN_NDL_STATE_NONE:
@@ -1920,8 +1972,7 @@ int nan_ndl_add_ndl_attr(struct nan_data *nan, const struct nan_peer *peer,
 		type = NAN_NDL_TYPE_REQUEST;
 		if (sched->ndc.len)
 			ndl_ctrl |= NAN_NDL_CTRL_NDC_ATTR_PRESENT;
-		if (ndl->local_immut.len)
-			ndl_ctrl |= NAN_NDL_CTRL_IMMUT_SCHED_PRESENT;
+		immut = &ndl->local_immut;
 		break;
 	case NAN_NDL_STATE_REQ_RECV:
 		type = NAN_NDL_TYPE_RESPONSE;
@@ -1942,26 +1993,12 @@ int nan_ndl_add_ndl_attr(struct nan_data *nan, const struct nan_peer *peer,
 	}
 
 	/* QoS attribute is going to be added */
-	if (ndl->local_qos.max_latency != NAN_QOS_MAX_LATENCY_NO_PREF ||
-	    ndl->local_qos.min_slots != NAN_QOS_MIN_SLOTS_NO_PREF)
+	if (nan_ndl_qos_present(&ndl->local_qos))
 		ndl_ctrl |= NAN_NDL_CTRL_NDL_QOS_ATTR_PRESENT;
 
-	wpabuf_put_u8(buf, NAN_ATTR_NDL);
-	len_ptr = wpabuf_put(buf, 2);
-
-	wpabuf_put_u8(buf, ndl->dialog_token);
-	wpabuf_put_u8(buf, type | (ndl->status << NAN_NDL_STATUS_POS));
-	wpabuf_put_u8(buf, ndl->reason);
-	wpabuf_put_u8(buf, ndl_ctrl);
-
-	if (nan->cfg->max_ndl_idle_period)
-		wpabuf_put_le16(buf, nan->cfg->max_ndl_idle_period);
-
-	if (ndl_ctrl & NAN_NDL_CTRL_IMMUT_SCHED_PRESENT)
-		nan_put_sched_entry(buf, ndl->local_immut_map_id,
-				    &ndl->local_immut);
-
-	WPA_PUT_LE16(len_ptr, (u8 *) wpabuf_put(buf, 0) - len_ptr - 2);
+	nan_ndl_write_ndl_attr(nan, buf, ndl->dialog_token, type, ndl->status,
+			       ndl->reason, ndl_ctrl, immut,
+			       ndl->local_immut_map_id);
 
 	return 0;
 }
@@ -2079,14 +2116,8 @@ int nan_ndl_add_qos_attr(const struct nan_peer *peer,
 		return 0;
 	}
 
-	if (ndl->local_qos.max_latency == NAN_QOS_MAX_LATENCY_NO_PREF &&
-	    ndl->local_qos.min_slots == NAN_QOS_MIN_SLOTS_NO_PREF)
-		return 0;
-
-	wpabuf_put_u8(buf, NAN_ATTR_NDL_QOS);
-	wpabuf_put_le16(buf, sizeof(struct ieee80211_nan_qos));
-	wpabuf_put_u8(buf, ndl->local_qos.min_slots);
-	wpabuf_put_le16(buf, ndl->local_qos.max_latency);
+	if (nan_ndl_qos_present(&ndl->local_qos))
+		nan_ndl_write_qos_attr(buf, &ndl->local_qos);
 
 	return 0;
 }
