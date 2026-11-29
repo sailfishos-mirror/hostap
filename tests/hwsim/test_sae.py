@@ -21,6 +21,31 @@ from wpasupplicant import WpaSupplicant
 from utils import *
 from test_ap_psk import find_wpas_process, read_process_memory, verify_not_present, get_key_locations, recv_eapol, build_eapol_key_1_4, build_eapol, send_eapol, pmk_to_ptk, aes_wrap, pad_key_data, build_eapol_key_3_4
 
+def ext_rx_mgmt(dev, stype, txt):
+    for i in range(0, 10):
+        req = dev.mgmt_rx()
+        if req is None:
+            raise Exception("MGMT RX wait timed out (%s)" % txt)
+        if req['subtype'] == stype:
+            return req
+
+    raise Exception("Authentication frame (%s) not received" % txt)
+
+def ext_tx_mgmt(dev, req, payload):
+    dev.dump_monitor()
+    resp = {}
+    resp['fc'] = req['fc']
+    resp['da'] = req['sa']
+    resp['sa'] = req['da']
+    resp['bssid'] = req['bssid']
+    resp['payload'] = payload
+    dev.mgmt_tx(resp)
+    ev = dev.wait_event(["MGMT-TX-STATUS"], timeout=5)
+    if ev is None:
+        raise Exception("Management frame TX status not reported")
+    if "stype=11 ok=1" not in ev:
+        raise Exception("Unexpected management frame TX status: " + ev)
+
 @remote_compatible
 def test_sae(dev, apdev):
     """SAE with default group"""
@@ -930,45 +955,16 @@ def test_sae_proto_ecc(dev, apdev):
                        scan_freq="2412", wait_connect=False)
 
         logger.info("Commit")
-        for i in range(0, 10):
-            req = hapd.mgmt_rx()
-            if req is None:
-                raise Exception("MGMT RX wait timed out (commit)")
-            if req['subtype'] == 11:
-                break
-            req = None
-        if not req:
-            raise Exception("Authentication frame (commit) not received")
+        req = ext_rx_mgmt(hapd, 11, "commit")
 
-        hapd.dump_monitor()
-        resp = {}
-        resp['fc'] = req['fc']
-        resp['da'] = req['sa']
-        resp['sa'] = req['da']
-        resp['bssid'] = req['bssid']
-        resp['payload'] = binascii.unhexlify("030001000000" + commit)
-        hapd.mgmt_tx(resp)
+        payload = binascii.unhexlify("030001000000" + commit)
+        ext_tx_mgmt(hapd, req, payload)
 
         if confirm:
             logger.info("Confirm")
-            for i in range(0, 10):
-                req = hapd.mgmt_rx()
-                if req is None:
-                    raise Exception("MGMT RX wait timed out (confirm)")
-                if req['subtype'] == 11:
-                    break
-                req = None
-            if not req:
-                raise Exception("Authentication frame (confirm) not received")
-
-            hapd.dump_monitor()
-            resp = {}
-            resp['fc'] = req['fc']
-            resp['da'] = req['sa']
-            resp['sa'] = req['da']
-            resp['bssid'] = req['bssid']
-            resp['payload'] = binascii.unhexlify("030002000000" + confirm)
-            hapd.mgmt_tx(resp)
+            req = ext_rx_mgmt(hapd, 11, "confirm")
+            payload = binascii.unhexlify("030002000000" + confirm)
+            ext_tx_mgmt(hapd, req, payload)
 
         time.sleep(0.1)
         dev[0].request("REMOVE_NETWORK all")
@@ -1010,45 +1006,16 @@ def test_sae_proto_ffc(dev, apdev):
                        scan_freq="2412", wait_connect=False)
 
         logger.info("Commit")
-        for i in range(0, 10):
-            req = hapd.mgmt_rx()
-            if req is None:
-                raise Exception("MGMT RX wait timed out (commit)")
-            if req['subtype'] == 11:
-                break
-            req = None
-        if not req:
-            raise Exception("Authentication frame (commit) not received")
+        req = ext_rx_mgmt(hapd, 11, "commit")
 
-        hapd.dump_monitor()
-        resp = {}
-        resp['fc'] = req['fc']
-        resp['da'] = req['sa']
-        resp['sa'] = req['da']
-        resp['bssid'] = req['bssid']
-        resp['payload'] = binascii.unhexlify("030001000000" + commit)
-        hapd.mgmt_tx(resp)
+        payload = binascii.unhexlify("030001000000" + commit)
+        ext_tx_mgmt(hapd, req, payload)
 
         if confirm:
             logger.info("Confirm")
-            for i in range(0, 10):
-                req = hapd.mgmt_rx()
-                if req is None:
-                    raise Exception("MGMT RX wait timed out (confirm)")
-                if req['subtype'] == 11:
-                    break
-                req = None
-            if not req:
-                raise Exception("Authentication frame (confirm) not received")
-
-            hapd.dump_monitor()
-            resp = {}
-            resp['fc'] = req['fc']
-            resp['da'] = req['sa']
-            resp['sa'] = req['da']
-            resp['bssid'] = req['bssid']
-            resp['payload'] = binascii.unhexlify("030002000000" + confirm)
-            hapd.mgmt_tx(resp)
+            req = ext_rx_mgmt(hapd, 11, "confirm")
+            payload = binascii.unhexlify("030002000000" + confirm)
+            ext_tx_mgmt(hapd, req, payload)
 
         time.sleep(0.1)
         dev[0].request("REMOVE_NETWORK all")
@@ -1073,15 +1040,7 @@ def test_sae_proto_commit_delayed(dev, apdev):
                    scan_freq="2412", wait_connect=False)
 
     logger.info("Commit")
-    for i in range(0, 10):
-        req = hapd.mgmt_rx()
-        if req is None:
-            raise Exception("MGMT RX wait timed out (commit)")
-        if req['subtype'] == 11:
-            break
-        req = None
-    if not req:
-        raise Exception("Authentication frame (commit) not received")
+    req = ext_rx_mgmt(hapd, 11, "commit")
 
     hapd.dump_monitor()
     time.sleep(2.5)
@@ -1107,15 +1066,7 @@ def test_sae_proto_commit_delayed(dev, apdev):
     hapd.request("MGMT_RX_PROCESS freq=2412 datarate=0 ssi_signal=-30 frame=" + binascii.hexlify(req['frame']).decode())
 
     logger.info("Association Request")
-    for i in range(0, 10):
-        req = hapd.mgmt_rx()
-        if req is None:
-            raise Exception("MGMT RX wait timed out (AssocReq)")
-        if req['subtype'] == 0:
-            break
-        req = None
-    if not req:
-        raise Exception("Association Request frame not received")
+    req = ext_rx_mgmt(hapd, 0, "AssocReq")
 
     hapd.dump_monitor()
     hapd.request("MGMT_RX_PROCESS freq=2412 datarate=0 ssi_signal=-30 frame=" + binascii.hexlify(req['frame']).decode())
@@ -1149,15 +1100,7 @@ def test_sae_proto_commit_replay(dev, apdev):
                    scan_freq="2412", wait_connect=False)
 
     logger.info("Commit")
-    for i in range(0, 10):
-        req = hapd.mgmt_rx()
-        if req is None:
-            raise Exception("MGMT RX wait timed out (commit)")
-        if req['subtype'] == 11:
-            break
-        req = None
-    if not req:
-        raise Exception("Authentication frame (commit) not received")
+    req = ext_rx_mgmt(hapd, 11, "commit")
 
     hapd.dump_monitor()
     hapd.request("MGMT_RX_PROCESS freq=2412 datarate=0 ssi_signal=-30 frame=" + binascii.hexlify(req['frame']).decode())
@@ -1184,15 +1127,7 @@ def test_sae_proto_commit_replay(dev, apdev):
     hapd.request("MGMT_RX_PROCESS freq=2412 datarate=0 ssi_signal=-30 frame=" + binascii.hexlify(req['frame']).decode())
 
     logger.info("Association Request")
-    for i in range(0, 10):
-        req = hapd.mgmt_rx()
-        if req is None:
-            raise Exception("MGMT RX wait timed out (AssocReq)")
-        if req['subtype'] == 0:
-            break
-        req = None
-    if not req:
-        raise Exception("Association Request frame not received")
+    req = ext_rx_mgmt(hapd, 0, "AssocReq")
 
     hapd.dump_monitor()
     hapd.request("MGMT_RX_PROCESS freq=2412 datarate=0 ssi_signal=-30 frame=" + binascii.hexlify(req['frame']).decode())
@@ -1232,29 +1167,13 @@ def test_sae_proto_confirm_replay(dev, apdev):
                    scan_freq="2412", wait_connect=False)
 
     logger.info("Commit")
-    for i in range(0, 10):
-        req = hapd.mgmt_rx()
-        if req is None:
-            raise Exception("MGMT RX wait timed out (commit)")
-        if req['subtype'] == 11:
-            break
-        req = None
-    if not req:
-        raise Exception("Authentication frame (commit) not received")
+    req = ext_rx_mgmt(hapd, 11, "commit")
 
     hapd.dump_monitor()
     hapd.request("MGMT_RX_PROCESS freq=2412 datarate=0 ssi_signal=-30 frame=" + binascii.hexlify(req['frame']).decode())
 
     logger.info("Confirm")
-    for i in range(0, 10):
-        req = hapd.mgmt_rx()
-        if req is None:
-            raise Exception("MGMT RX wait timed out (confirm)")
-        if req['subtype'] == 11:
-            break
-        req = None
-    if not req:
-        raise Exception("Authentication frame (confirm) not received")
+    req = ext_rx_mgmt(hapd, 11, "confirm")
 
     hapd.dump_monitor()
     hapd.request("MGMT_RX_PROCESS freq=2412 datarate=0 ssi_signal=-30 frame=" + binascii.hexlify(req['frame']).decode())
@@ -1263,15 +1182,7 @@ def test_sae_proto_confirm_replay(dev, apdev):
     hapd.request("MGMT_RX_PROCESS freq=2412 datarate=0 ssi_signal=-30 frame=" + binascii.hexlify(req['frame']).decode())
 
     logger.info("Association Request")
-    for i in range(0, 10):
-        req = hapd.mgmt_rx()
-        if req is None:
-            raise Exception("MGMT RX wait timed out (AssocReq)")
-        if req['subtype'] == 0:
-            break
-        req = None
-    if not req:
-        raise Exception("Association Request frame not received")
+    req = ext_rx_mgmt(hapd, 0, "AssocReq")
 
     hapd.dump_monitor()
     hapd.request("MGMT_RX_PROCESS freq=2412 datarate=0 ssi_signal=-30 frame=" + binascii.hexlify(req['frame']).decode())
@@ -1473,23 +1384,8 @@ def sae_reflection_attack(apdev, dev, group):
                 scan_freq="2412", wait_connect=False)
 
     # Commit
-    for i in range(0, 10):
-        req = hapd.mgmt_rx()
-        if req is None:
-            raise Exception("MGMT RX wait timed out")
-        if req['subtype'] == 11:
-            break
-        req = None
-    if not req:
-        raise Exception("Authentication frame not received")
-
-    resp = {}
-    resp['fc'] = req['fc']
-    resp['da'] = req['sa']
-    resp['sa'] = req['da']
-    resp['bssid'] = req['bssid']
-    resp['payload'] = req['payload']
-    hapd.mgmt_tx(resp)
+    req = ext_rx_mgmt(hapd, 11, "commit")
+    ext_tx_mgmt(hapd, req, req['payload'])
 
     # Confirm
     req = hapd.mgmt_rx(timeout=0.5)
@@ -1640,23 +1536,9 @@ def test_sae_anti_clogging_proto(dev, apdev):
                    scan_freq="2412", wait_connect=False)
 
     # Commit
-    for i in range(0, 10):
-        req = hapd.mgmt_rx()
-        if req is None:
-            raise Exception("MGMT RX wait timed out")
-        if req['subtype'] == 11:
-            break
-        req = None
-    if not req:
-        raise Exception("Authentication frame not received")
-
-    resp = {}
-    resp['fc'] = req['fc']
-    resp['da'] = req['sa']
-    resp['sa'] = req['da']
-    resp['bssid'] = req['bssid']
-    resp['payload'] = binascii.unhexlify("030001004c00" + "ffff00")
-    hapd.mgmt_tx(resp)
+    req = ext_rx_mgmt(hapd, 11, "commit")
+    payload = binascii.unhexlify("030001004c00" + "ffff00")
+    ext_tx_mgmt(hapd, req, payload)
 
     # Confirm (not received due to DH group being rejected)
     req = hapd.mgmt_rx(timeout=0.5)
@@ -1840,58 +1722,18 @@ def test_sae_invalid_anti_clogging_token_req(dev, apdev):
         raise Exception("No authentication attempt seen (1)")
     dev[0].dump_monitor()
 
-    for i in range(0, 10):
-        req = hapd.mgmt_rx()
-        if req is None:
-            raise Exception("MGMT RX wait timed out (commit)")
-        if req['subtype'] == 11:
-            break
-        req = None
-    if not req:
-        raise Exception("Authentication frame (commit) not received")
-
-    hapd.dump_monitor()
-    resp = {}
-    resp['fc'] = req['fc']
-    resp['da'] = req['sa']
-    resp['sa'] = req['da']
-    resp['bssid'] = req['bssid']
-    resp['payload'] = binascii.unhexlify("030001004c0013")
-    hapd.mgmt_tx(resp)
-    ev = hapd.wait_event(["MGMT-TX-STATUS"], timeout=5)
-    if ev is None:
-        raise Exception("Management frame TX status not reported (1)")
-    if "stype=11 ok=1" not in ev:
-        raise Exception("Unexpected management frame TX status (1): " + ev)
+    req = ext_rx_mgmt(hapd, 11, "commit")
+    payload = binascii.unhexlify("030001004c0013")
+    ext_tx_mgmt(hapd, req, payload)
 
     ev = dev[0].wait_event(["SME: Trying to authenticate"])
     if ev is None:
         raise Exception("No authentication attempt seen (2)")
     dev[0].dump_monitor()
 
-    for i in range(0, 10):
-        req = hapd.mgmt_rx()
-        if req is None:
-            raise Exception("MGMT RX wait timed out (commit) (2)")
-        if req['subtype'] == 11:
-            break
-        req = None
-    if not req:
-        raise Exception("Authentication frame (commit) not received (2)")
-
-    hapd.dump_monitor()
-    resp = {}
-    resp['fc'] = req['fc']
-    resp['da'] = req['sa']
-    resp['sa'] = req['da']
-    resp['bssid'] = req['bssid']
-    resp['payload'] = binascii.unhexlify("030001000100")
-    hapd.mgmt_tx(resp)
-    ev = hapd.wait_event(["MGMT-TX-STATUS"], timeout=5)
-    if ev is None:
-        raise Exception("Management frame TX status not reported (1)")
-    if "stype=11 ok=1" not in ev:
-        raise Exception("Unexpected management frame TX status (1): " + ev)
+    req = ext_rx_mgmt(hapd, 11, "commit (2)")
+    payload = binascii.unhexlify("030001000100")
+    ext_tx_mgmt(hapd, req, payload)
 
     ev = dev[0].wait_event(["SME: Trying to authenticate"])
     if ev is None:
@@ -2725,15 +2567,7 @@ def run_sae_h2e_rejected_groups_invalid(dev, hapd):
                 scan_freq="2412", wait_connect=False)
 
     logger.info("Commit (group 20)")
-    for i in range(10):
-        req = hapd.mgmt_rx()
-        if req is None:
-            raise Exception("MGMT RX wait timed out (commit)")
-        if req['subtype'] == 11:
-            break
-        req = None
-    if not req:
-        raise Exception("Authentication frame (commit) not received")
+    req = ext_rx_mgmt(hapd, 11, "commit")
     group, = struct.unpack('<H', req['payload'][6:8])
     if group != 20:
         raise Exception("Unexpected group %d in SAE Commit" % group)
@@ -2750,15 +2584,7 @@ def run_sae_h2e_rejected_groups_invalid(dev, hapd):
     hapd.mgmt_tx(resp)
 
     logger.info("Commit (group 19)")
-    for i in range(10):
-        req = hapd.mgmt_rx()
-        if req is None:
-            raise Exception("MGMT RX wait timed out (commit)")
-        if req['subtype'] == 11:
-            break
-        req = None
-    if not req:
-        raise Exception("Authentication frame (commit) not received")
+    req = ext_rx_mgmt(hapd, 11, "commit")
     group, = struct.unpack('<H', req['payload'][6:8])
     if group != 19:
         raise Exception("Unexpected group %d in SAE Commit" % group)
@@ -3953,15 +3779,7 @@ def _run_sae_proto_pw_id_change(dev, apdev, id_in_use=False,
                    scan_freq="2412", wait_connect=False)
 
     logger.info("Commit")
-    for i in range(0, 10):
-        req = hapd.mgmt_rx()
-        if req is None:
-            raise Exception("MGMT RX wait timed out (commit)")
-        if req['subtype'] == 11:
-            break
-        req = None
-    if not req:
-        raise Exception("Authentication frame (commit) not received")
+    req = ext_rx_mgmt(hapd, 11, "commit")
 
     hapd.dump_monitor()
 
@@ -3999,15 +3817,7 @@ def _run_sae_proto_pw_id_change(dev, apdev, id_in_use=False,
     hapd.request("MGMT_RX_PROCESS freq=2412 datarate=0 ssi_signal=-30 frame=" + binascii.hexlify(req['frame']).decode())
 
     logger.info("Association Request")
-    for i in range(0, 10):
-        req = hapd.mgmt_rx()
-        if req is None:
-            raise Exception("MGMT RX wait timed out (AssocReq)")
-        if req['subtype'] == 0:
-            break
-        req = None
-    if not req:
-        raise Exception("Association Request frame not received")
+    req = ext_rx_mgmt(hapd, 0, "AssocReq")
 
     hapd.dump_monitor()
     hapd.request("MGMT_RX_PROCESS freq=2412 datarate=0 ssi_signal=-30 frame=" + binascii.hexlify(req['frame']).decode())
