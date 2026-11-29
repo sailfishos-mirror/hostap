@@ -869,6 +869,18 @@ static int nan_parse_avail_entry(struct nan_peer_info *peer_info,
 
 		pos += entry->tbm.len + sizeof(struct nan_tbm);
 		len -= entry->tbm.len + sizeof(struct nan_tbm);
+	} else if (type & (NAN_AVAIL_ENTRY_CTRL_TYPE_COMMITTED |
+			   NAN_AVAIL_ENTRY_CTRL_TYPE_COND)) {
+		/*
+		 * Without a time bitmap, "all NAN Slots are available" (Wi-Fi
+		 * Aware R5, Table 115), so set all the 16 TU slots of a period
+		 * of 512 TUs
+		 */
+		entry->tbm.duration = NAN_TIME_BM_CTRL_BIT_DURATION_16_TU;
+		entry->tbm.period = 3;
+		entry->tbm.offset = 0;
+		entry->tbm.len = 4;
+		os_memset(entry->tbm.bitmap, 0xff, entry->tbm.len);
 	} else {
 		entry->tbm.len = 0;
 		os_memset(entry->tbm.bitmap, 0, sizeof(entry->tbm.bitmap));
