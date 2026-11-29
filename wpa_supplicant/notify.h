@@ -20,6 +20,7 @@ struct rsn_pmksa_cache_entry;
 enum nan_de_reason;
 enum nan_service_protocol_type;
 enum nan_cm_sa;
+enum nan_sched_nego_result;
 struct nan_discovery_result;
 struct pr_device;
 
@@ -287,6 +288,10 @@ void wpas_notify_nan_cm_nd_tk_rekeyed(struct wpa_supplicant *wpa_s,
 				      const u8 *init_ndi, const u8 *resp_ndi);
 void wpas_notify_nan_schedule_changed(struct wpa_supplicant *wpa_s,
 				      const u8 *peer_nmi);
+void wpas_notify_nan_sched_nego_done(struct wpa_supplicant *wpa_s,
+				     const u8 *peer_nmi, bool initiator,
+				     enum nan_sched_nego_result result,
+				     enum nan_reason reason);
 void wpas_notify_nan_sched_update_done(struct wpa_supplicant *wpa_s,
 				       bool success);
 void wpas_notify_nan_pairing_status(struct wpa_supplicant *wpa_s,

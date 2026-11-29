@@ -1363,6 +1363,19 @@ static void wpas_nan_schedule_changed_cb(void *ctx, const u8 *peer_nmi)
 }
 
 
+static void
+wpas_nan_schedule_negotiation_done_cb(void *ctx, const u8 *peer_nmi,
+				      bool initiator,
+				      enum nan_sched_nego_result result,
+				      enum nan_reason reason)
+{
+	struct wpa_supplicant *wpa_s = ctx;
+
+	wpas_notify_nan_sched_nego_done(wpa_s, peer_nmi, initiator, result,
+					reason);
+}
+
+
 static int wpas_nan_transmit_followup_cb(void *ctx, const u8 *peer_nmi,
 					 const struct wpabuf *attrs, int handle,
 					 u8 req_instance_id,
@@ -1917,6 +1930,8 @@ int wpas_nan_init(struct wpa_supplicant *wpa_s)
 		nan.set_group_key = wpas_nan_set_group_key_cb;
 		nan.get_seqnum = wpas_nan_get_seqnum_cb;
 		nan.schedule_changed = wpas_nan_schedule_changed_cb;
+		nan.schedule_negotiation_done =
+			wpas_nan_schedule_negotiation_done_cb;
 
 		wpa_printf(MSG_DEBUG, "NAN: Bootstrap support enabled");
 		nan.bootstrap_request = wpas_nan_bootstrap_request_cb;
@@ -5248,6 +5263,127 @@ int wpas_nan_ndp_terminate(struct wpa_supplicant *wpa_s, char *cmd)
 		   MAC2STR(ndp.ndp_id.init_ndi), ndp.ndp_id.id);
 
 	return nan_handle_ndp_setup(wpa_s->nan, &ndp);
+}
+
+
+/* Set a time bitmap of the proposal on the local channel with the frequency */
+static int wpas_nan_sched_update_tbm(const struct nan_schedule *sched,
+				     int freq, const u8 *bitmap, size_t len,
+				     struct nan_time_bitmap *tbm, u8 *map_id)
+{
+	const struct nan_chan_schedule *chan;
+
+	chan = wpas_nan_chan_tbm(sched, freq, bitmap, len, tbm);
+	if (!chan)
+		return -1;
+
+	*map_id = chan->map_id;
+	return 0;
+}
+
+
+/*
+ * Format: NAN_SCHED_UPDATE peer_nmi=<nmi> [qos=<slots>:<latency>]
+ * [immutable=<freq>:<bitmap_hex>]
+ */
+int wpas_nan_sched_update(struct wpa_supplicant *wpa_s, char *cmd)
+{
+	struct nan_sched_nego_params params;
+	struct nan_schedule sched;
+	char *token, *context = NULL;
+	char *pos;
+	u8 peer_nmi[ETH_ALEN];
+	bool peer_nmi_set = false;
+	u8 immut_bitmap[NAN_TIME_BITMAP_MAX_LEN];
+	size_t immut_len = 0;
+	int immut_freq = 0;
+#ifdef CONFIG_TESTING_OPTIONS
+	u8 ndc_bitmap[NAN_TIME_BITMAP_MAX_LEN];
+	size_t ndc_len = 0;
+	int ndc_freq = 0;
+#endif /* CONFIG_TESTING_OPTIONS */
+
+	if (!wpas_nan_ndp_allowed(wpa_s))
+		return -1;
+
+	os_memset(&params, 0, sizeof(params));
+	params.qos.min_slots = NAN_QOS_MIN_SLOTS_NO_PREF;
+	params.qos.max_latency = NAN_QOS_MAX_LATENCY_NO_PREF;
+
+	while ((token = str_token(cmd, " ", &context))) {
+		pos = os_strchr(token, '=');
+		if (!pos) {
+			wpa_printf(MSG_INFO,
+				   "NAN: Invalid parameter format: %s",
+				   token);
+			return -1;
+		}
+		*pos++ = '\0';
+
+		if (os_strcmp(token, "peer_nmi") == 0) {
+			if (hwaddr_aton(pos, peer_nmi) < 0) {
+				wpa_printf(MSG_INFO,
+					   "NAN: Invalid peer NMI address: %s",
+					   pos);
+				return -1;
+			}
+			peer_nmi_set = true;
+		} else if (os_strcmp(token, "qos") == 0) {
+			if (sscanf(pos, "%hhu:%hu", &params.qos.min_slots,
+				   &params.qos.max_latency) != 2) {
+				wpa_printf(MSG_INFO,
+					   "NAN: Invalid QoS parameter: %s",
+					   pos);
+				return -1;
+			}
+		} else if (os_strcmp(token, "immutable") == 0) {
+			if (wpas_nan_parse_chan_bitmap(pos, &immut_freq,
+						       immut_bitmap,
+						       &immut_len) < 0) {
+				wpa_printf(MSG_INFO,
+					   "NAN: Invalid immutable=%s", pos);
+				return -1;
+			}
+#ifdef CONFIG_TESTING_OPTIONS
+		} else if (os_strcmp(token, "ndc") == 0) {
+			if (wpas_nan_parse_chan_bitmap(pos, &ndc_freq,
+						       ndc_bitmap,
+						       &ndc_len) < 0) {
+				wpa_printf(MSG_INFO, "NAN: Invalid ndc=%s",
+					   pos);
+				return -1;
+			}
+#endif /* CONFIG_TESTING_OPTIONS */
+		} else {
+			wpa_printf(MSG_INFO, "NAN: Unknown parameter: %s",
+				   token);
+			return -1;
+		}
+	}
+
+	if (!peer_nmi_set) {
+		wpa_printf(MSG_INFO,
+			   "NAN: Missing required parameter: peer_nmi");
+		return -1;
+	}
+
+	/* The bitmaps use the time bitmap parameters of the local channels */
+	wpas_nan_fill_ndp_schedule(wpa_s, &sched);
+
+	if (immut_len &&
+	    wpas_nan_sched_update_tbm(&sched, immut_freq, immut_bitmap,
+				      immut_len, &params.immutable,
+				      &params.immutable_map_id) < 0)
+		return -1;
+
+#ifdef CONFIG_TESTING_OPTIONS
+	if (ndc_len &&
+	    wpas_nan_sched_update_tbm(&sched, ndc_freq, ndc_bitmap, ndc_len,
+				      &params.ndc, &params.ndc_map_id) < 0)
+		return -1;
+#endif /* CONFIG_TESTING_OPTIONS */
+
+	return nan_sched_negotiate(wpa_s->nan, peer_nmi, &params);
 }
 
 

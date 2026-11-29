@@ -3436,6 +3436,13 @@ static int wpa_cli_cmd_nan_sched_config_map(struct wpa_ctrl *ctrl, int argc,
 }
 
 
+static int wpa_cli_cmd_nan_sched_update(struct wpa_ctrl *ctrl, int argc,
+					char *argv[])
+{
+	return wpa_cli_cmd(ctrl, "NAN_SCHED_UPDATE", 1, argc, argv);
+}
+
+
 static int wpa_cli_cmd_nan_ndp_request(struct wpa_ctrl *ctrl, int argc,
 				       char *argv[])
 {
@@ -4341,6 +4348,10 @@ static const struct wpa_cli_cmd wpa_cli_commands[] = {
 	{ "nan_sched_config_map", wpa_cli_cmd_nan_sched_config_map, NULL,
 	  cli_cmd_flag_none,
 	  "map_id=<id> [freq:bitmap_hex] = Configure NAN schedule. Clear if no bitmaps provided" },
+	{ "nan_sched_update", wpa_cli_cmd_nan_sched_update, NULL,
+	  cli_cmd_flag_none,
+	  "peer_nmi=<nmi> [qos=<slots:latency>] [immutable=<freq>:<bitmap_hex>]\n"
+	  "  = Update the NDL schedule with a NAN peer" },
 	{ "nan_ndp_request", wpa_cli_cmd_nan_ndp_request, NULL,
 	  cli_cmd_flag_sensitive,
 	  "handle=<id> ndi=<ifname> peer_nmi=<nmi> peer_id=<peer_instance_id> [ssi=<hexdata>] [qos=<slots:latency>] [csid = <cipher_suite> <password=<string>|pmk=<hex>>] [immutable=<freq>:<bitmap_hex>] = Request NAN data path" },

@@ -1603,6 +1603,31 @@ void wpas_notify_nan_schedule_changed(struct wpa_supplicant *wpa_s,
 }
 
 
+void wpas_notify_nan_sched_nego_done(struct wpa_supplicant *wpa_s,
+				     const u8 *peer_nmi, bool initiator,
+				     enum nan_sched_nego_result result,
+				     enum nan_reason reason)
+{
+	const char *res;
+
+	switch (result) {
+	case NAN_SCHED_NEGO_ACCEPTED:
+		res = "accepted";
+		break;
+	case NAN_SCHED_NEGO_REJECTED:
+		res = "rejected";
+		break;
+	default:
+		res = "timeout";
+		break;
+	}
+
+	wpa_msg_global(wpa_s, MSG_INFO, NAN_SCHEDULE_NEGOTIATION_DONE
+		       "peer_nmi=" MACSTR " initiator=%d result=%s reason=%u",
+		       MAC2STR(peer_nmi), initiator, res, reason);
+}
+
+
 void wpas_notify_nan_sched_update_done(struct wpa_supplicant *wpa_s,
 				       bool success)
 {

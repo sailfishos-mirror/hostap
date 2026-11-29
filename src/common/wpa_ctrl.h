@@ -263,6 +263,11 @@ extern "C" {
 #define NAN_PAIRING_REQUEST "NAN-PAIRING-REQUEST "
 #define NAN_PEER_SCHEDULE_CHANGED "NAN-PEER-SCHEDULE-CHANGED "
 #define NAN_SCHEDULE_UPDATE_DONE "NAN-SCHEDULE-UPDATE-DONE "
+/* An NDL Schedule Setup Handshake over an established NDL ended:
+ * peer_nmi=<NMI> initiator=<0/1> result=<accepted/rejected/timeout>
+ * reason=<Reason Code>
+ */
+#define NAN_SCHEDULE_NEGOTIATION_DONE "NAN-SCHEDULE-NEGOTIATION-DONE "
 
 /* IDP events */
 /* IDP-REQUEST: Incoming IDP request pending user accept/reject

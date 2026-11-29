@@ -33,6 +33,7 @@ void wpas_nan_ulw_update(struct wpa_supplicant *wpa_s,
 void wpas_nan_chan_evacuation(struct wpa_supplicant *wpa_s,
 			      const struct nan_chan_evacuation_info *info);
 int wpas_nan_sched_config_map(struct wpa_supplicant *wpa_s, char *cmd);
+int wpas_nan_sched_update(struct wpa_supplicant *wpa_s, char *cmd);
 int wpas_nan_ndp_request(struct wpa_supplicant *wpa_s, char *cmd);
 void wpas_nan_rx_beacon(struct wpa_supplicant *wpa_s,
 			const struct ieee80211_mgmt *mgmt, size_t len);
