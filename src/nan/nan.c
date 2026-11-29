@@ -1849,12 +1849,13 @@ bool nan_peer_nm_tk_installed(struct nan_data *nan, const u8 *addr)
 
 static void nan_action_build_header(struct nan_data *nan, struct nan_peer *peer,
 				    struct wpabuf *buf,
-				    enum nan_subtype subtype)
+				    enum nan_subtype subtype, bool unprotected)
 {
 	u8 category = WLAN_ACTION_PUBLIC;
 
-	if (nan_pairing_is_peer_paired(nan, peer->nmi_addr) ||
-	    !dl_list_empty(&peer->info.sec))
+	if (!unprotected &&
+	    (nan_pairing_is_peer_paired(nan, peer->nmi_addr) ||
+	     !dl_list_empty(&peer->info.sec)))
 		category = WLAN_ACTION_PROTECTED_DUAL;
 
 	wpabuf_put_u8(buf, category);
@@ -1866,13 +1867,14 @@ static void nan_action_build_header(struct nan_data *nan, struct nan_peer *peer,
 
 
 static int nan_action_build(struct nan_data *nan, struct nan_peer *peer,
-			    enum nan_subtype subtype, struct wpabuf *buf)
+			    enum nan_subtype subtype, bool unprotected,
+			    struct wpabuf *buf)
 {
 	int ret;
 
 	wpa_printf(MSG_DEBUG, "NAN: Build NAF");
 
-	nan_action_build_header(nan, peer, buf, subtype);
+	nan_action_build_header(nan, peer, buf, subtype, unprotected);
 
 	nan_add_dev_capa_attr(nan, buf);
 	nan_add_dev_capa_ext_attr(nan, buf);
@@ -1909,8 +1911,8 @@ static int nan_action_build(struct nan_data *nan, struct nan_peer *peer,
 }
 
 
-static int nan_action_send(struct nan_data *nan, struct nan_peer *peer,
-			   enum nan_subtype subtype)
+static int nan_action_send_frame(struct nan_data *nan, struct nan_peer *peer,
+				 enum nan_subtype subtype, bool unprotected)
 {
 	struct wpabuf *buf;
 	struct nan_peer_sec_info_entry *cur, *next;
@@ -1921,7 +1923,7 @@ static int nan_action_send(struct nan_data *nan, struct nan_peer *peer,
 	if (!buf)
 		return -1;
 
-	ret = nan_action_build(nan, peer, subtype, buf);
+	ret = nan_action_build(nan, peer, subtype, unprotected, buf);
 	if (ret)
 		goto out;
 
@@ -1941,7 +1943,7 @@ static int nan_action_send(struct nan_data *nan, struct nan_peer *peer,
 	src = NULL;
 	dst = peer->nmi_addr;
 
-	if (!(peer->pairing.flags & NAN_PAIRING_FLAG_PAIRED)) {
+	if (!unprotected && !(peer->pairing.flags & NAN_PAIRING_FLAG_PAIRED)) {
 		dl_list_for_each_safe(cur, next, &peer->info.sec,
 				      struct nan_peer_sec_info_entry, list) {
 			src = cur->local_ndi;
@@ -1956,6 +1958,13 @@ out:
 	wpa_printf(MSG_DEBUG, "NAN: send_naf: ret=%d", ret);
 	wpabuf_free(buf);
 	return ret;
+}
+
+
+static int nan_action_send(struct nan_data *nan, struct nan_peer *peer,
+			   enum nan_subtype subtype)
+{
+	return nan_action_send_frame(nan, peer, subtype, false);
 }
 
 
@@ -4436,6 +4445,7 @@ void nan_set_cdw_info(struct nan_data *nan, u16 cdw_info)
 
 
 #ifdef CONFIG_TESTING_OPTIONS
+
 /**
  * nan_set_m4_response - Set the testing override for the secure NDP M4 response
  * @nan: NAN module context
@@ -4446,6 +4456,55 @@ void nan_set_m4_response(struct nan_data *nan, enum nan_m4_response response)
 	if (nan)
 		nan->m4_response = response;
 }
+
+
+/**
+ * nan_ndp_send_unprotected_term - Send an unprotected Data Path Termination
+ * @nan: NAN module context from nan_init()
+ * @ndp_id: An established NDP whose NAFs are protected
+ * Returns: 0 on success, -1 on failure
+ *
+ * The peer is expected to ignore the frame, so the NDP is kept.
+ */
+int nan_ndp_send_unprotected_term(struct nan_data *nan,
+				  const struct nan_ndp_id *ndp_id)
+{
+	struct nan_ndp_setup ndp_setup;
+	struct nan_ndp *ndp, *found = NULL;
+	struct nan_peer *peer;
+	int ret;
+
+	peer = nan_get_peer(nan, ndp_id->peer_nmi);
+	if (!peer || peer->ndp_setup.ndp)
+		return -1;
+
+	dl_list_for_each(ndp, &peer->ndps, struct nan_ndp, list) {
+		if (ndp->ndp_id == ndp_id->id &&
+		    ether_addr_equal(ndp->init_ndi, ndp_id->init_ndi)) {
+			found = ndp;
+			break;
+		}
+	}
+
+	if (!found || !nan_ndp_naf_protected(peer, found)) {
+		wpa_printf(MSG_INFO, "NAN: No established protected NDP");
+		return -1;
+	}
+
+	/* Build the frame as nan_peer_terminate_ndp() does */
+	os_memcpy(&ndp_setup, &peer->ndp_setup, sizeof(ndp_setup));
+	os_memset(&peer->ndp_setup, 0, sizeof(peer->ndp_setup));
+	peer->ndp_setup.ndp = found;
+	peer->ndp_setup.state = NAN_NDP_STATE_DONE;
+	peer->ndp_setup.status = NAN_NDP_STATUS_REJECTED;
+	peer->ndp_setup.reason = NAN_REASON_UNSPECIFIED_REASON;
+	ret = nan_action_send_frame(nan, peer,
+				    NAN_SUBTYPE_DATA_PATH_TERMINATION, true);
+	os_memcpy(&peer->ndp_setup, &ndp_setup, sizeof(ndp_setup));
+
+	return ret;
+}
+
 #endif /* CONFIG_TESTING_OPTIONS */
 
 

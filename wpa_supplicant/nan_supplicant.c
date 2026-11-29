@@ -4916,6 +4916,9 @@ int wpas_nan_ndp_terminate(struct wpa_supplicant *wpa_s, char *cmd)
 	struct nan_ndp_params ndp;
 	char *token, *context = NULL;
 	char *pos;
+#ifdef CONFIG_TESTING_OPTIONS
+	bool unprotected = false;
+#endif /* CONFIG_TESTING_OPTIONS */
 
 	if (!wpas_nan_ndp_allowed(wpa_s))
 		return -1;
@@ -4951,6 +4954,10 @@ int wpas_nan_ndp_terminate(struct wpa_supplicant *wpa_s, char *cmd)
 			}
 		} else if (os_strcmp(token, "ndp_id") == 0) {
 			ndp.ndp_id.id = atoi(pos);
+#ifdef CONFIG_TESTING_OPTIONS
+		} else if (os_strcmp(token, "unprotected") == 0) {
+			unprotected = !!atoi(pos);
+#endif /* CONFIG_TESTING_OPTIONS */
 		} else {
 			wpa_printf(MSG_DEBUG, "NAN: Unknown parameter: %s",
 				   token);
@@ -4975,6 +4982,12 @@ int wpas_nan_ndp_terminate(struct wpa_supplicant *wpa_s, char *cmd)
 			   "NAN: Missing required parameter: ndp_id");
 		return -1;
 	}
+
+#ifdef CONFIG_TESTING_OPTIONS
+	/* Only a probe of the peer: the NDP is kept */
+	if (unprotected)
+		return nan_ndp_send_unprotected_term(wpa_s->nan, &ndp.ndp_id);
+#endif /* CONFIG_TESTING_OPTIONS */
 
 	wpa_printf(MSG_DEBUG, "NAN: Terminating NDP with peer " MACSTR
 		   " init_ndi=" MACSTR " ndp_id=%u",
