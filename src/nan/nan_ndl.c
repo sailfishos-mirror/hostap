@@ -2447,7 +2447,7 @@ static int nan_sched_nego_send_resp(struct nan_data *nan,
 /*
  * Decide on the proposal of a Schedule Request (Wi-Fi Aware R5, 6.2.3.3). The
  * local schedule is not changed, so a proposal that the schedules do not meet
- * is rejected, and so is a proposal of another NDC.
+ * is rejected, and a different NDC is countered with the NDC of the NDL.
  */
 static enum nan_ndl_status
 nan_sched_nego_eval(struct nan_data *nan, struct nan_peer *peer,
@@ -2493,16 +2493,14 @@ nan_sched_nego_eval(struct nan_data *nan, struct nan_peer *peer,
 		goto out;
 	}
 
-	if (params->ndc_sched &&
-	    (!ether_addr_equal(params->ndc_id, ndl->ndc_id) ||
-	     !nan_ndl_ndc_matches(nan, peer, &ndl->local_ndc,
-				  ndl->local_ndc_map_id, params->ndc_sched,
-				  params->ndc_sched_len))) {
-		*reason = NAN_REASON_NDL_UNACCEPTABLE;
-		goto out;
-	}
-
-	status = NAN_NDL_STATUS_ACCEPTED;
+	if (!params->ndc_sched ||
+	    (ether_addr_equal(params->ndc_id, ndl->ndc_id) &&
+	     nan_ndl_ndc_matches(nan, peer, &ndl->local_ndc,
+				 ndl->local_ndc_map_id, params->ndc_sched,
+				 params->ndc_sched_len)))
+		status = NAN_NDL_STATUS_ACCEPTED;
+	else
+		status = NAN_NDL_STATUS_CONTINUED;
 out:
 	bitfield_free(common_bf);
 	return status;
@@ -2571,6 +2569,7 @@ static int nan_sched_nego_rx_req(struct nan_data *nan, struct nan_peer *peer,
 	}
 
 	/* The proposal is applied once the peer has received an acceptance */
+	nego->status = status;
 	nego->state = NAN_SCHED_NEGO_RES_SENT;
 	eloop_register_timeout(NAN_NDP_SETUP_TIMEOUT_SHORT, 0,
 			       nan_sched_nego_timeout, nan, peer);
@@ -2578,8 +2577,50 @@ static int nan_sched_nego_rx_req(struct nan_data *nan, struct nan_peer *peer,
 }
 
 
+static int nan_sched_nego_rx_conf(struct nan_data *nan, struct nan_peer *peer,
+				  const struct ndl_attr_params *params)
+{
+	struct nan_ndl *ndl = peer->ndl;
+	struct nan_sched_nego *nego = &ndl->sched_nego;
+
+	/* The Confirm can be received before the TX status of the Response */
+	if ((nego->state != NAN_SCHED_NEGO_CON_WAIT &&
+	     (nego->state != NAN_SCHED_NEGO_RES_SENT ||
+	      nego->status != NAN_NDL_STATUS_CONTINUED)) ||
+	    params->type != NAN_NDL_TYPE_CONFIRM ||
+	    params->dialog_token != nego->dialog_token) {
+		wpa_printf(MSG_DEBUG,
+			   "NAN: Unexpected Schedule Confirm - ignore");
+		return 0;
+	}
+
+	if (params->status != NAN_NDL_STATUS_ACCEPTED) {
+		nan_sched_nego_done(nan, peer, NAN_SCHED_NEGO_REJECTED,
+				    params->reason);
+		return 0;
+	}
+
+	/* The NDC of the counter proposal, i.e., of the NDL (Table 19) */
+	if (!ether_addr_equal(params->ndc_id, ndl->ndc_id) ||
+	    !nan_ndl_ndc_matches(nan, peer, &ndl->local_ndc,
+				 ndl->local_ndc_map_id, params->ndc_sched,
+				 params->ndc_sched_len)) {
+		wpa_printf(MSG_DEBUG,
+			   "NAN: Schedule Confirm without the NDC of the NDL");
+		nan_sched_nego_done(nan, peer, NAN_SCHED_NEGO_REJECTED,
+				    NAN_REASON_NDL_UNACCEPTABLE);
+		return 0;
+	}
+
+	nan_sched_nego_apply(peer);
+	nan_sched_nego_done(nan, peer, NAN_SCHED_NEGO_ACCEPTED,
+			    NAN_REASON_RESERVED);
+	return 0;
+}
+
+
 /**
- * nan_sched_nego_rx - Handle a Schedule Request
+ * nan_sched_nego_rx - Handle a Schedule Request or Confirm
  * @nan: NAN module context from nan_init()
  * @peer: The peer that sent the NAF
  * @msg: Parsed NAN Action frame
@@ -2603,7 +2644,9 @@ int nan_sched_nego_rx(struct nan_data *nan, struct nan_peer *peer,
 		return -1;
 	}
 
-	return nan_sched_nego_rx_req(nan, peer, msg, &params);
+	if (msg->oui_subtype == NAN_SUBTYPE_SCHEDULE_REQUEST)
+		return nan_sched_nego_rx_req(nan, peer, msg, &params);
+	return nan_sched_nego_rx_conf(nan, peer, &params);
 }
 
 
@@ -2660,7 +2703,16 @@ void nan_sched_nego_tx_status(struct nan_data *nan, struct nan_peer *peer,
 		return;
 	}
 
-	nan_sched_nego_apply(peer);
-	nan_sched_nego_done(nan, peer, NAN_SCHED_NEGO_ACCEPTED,
-			    NAN_REASON_RESERVED);
+	if (nego->status == NAN_NDL_STATUS_ACCEPTED) {
+		nan_sched_nego_apply(peer);
+		nan_sched_nego_done(nan, peer, NAN_SCHED_NEGO_ACCEPTED,
+				    NAN_REASON_RESERVED);
+		return;
+	}
+
+	/* Wait for the Confirm of the counter proposal */
+	nego->state = NAN_SCHED_NEGO_CON_WAIT;
+	eloop_cancel_timeout(nan_sched_nego_timeout, nan, peer);
+	eloop_register_timeout(NAN_NDP_SETUP_TIMEOUT_LONG, 0,
+			       nan_sched_nego_timeout, nan, peer);
 }

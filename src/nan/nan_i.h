@@ -486,10 +486,13 @@ enum nan_ndl_setup_reason {
  * enum nan_sched_nego_state - State of an NDL Schedule Setup Handshake
  * @NAN_SCHED_NEGO_IDLE: No handshake in progress
  * @NAN_SCHED_NEGO_RES_SENT: Schedule Response sent, waiting for its TX status
+ * @NAN_SCHED_NEGO_CON_WAIT: Counter proposal acknowledged, waiting for the
+ *     Schedule Confirm
  */
 enum nan_sched_nego_state {
 	NAN_SCHED_NEGO_IDLE,
 	NAN_SCHED_NEGO_RES_SENT,
+	NAN_SCHED_NEGO_CON_WAIT,
 };
 
 /**
@@ -499,6 +502,7 @@ enum nan_sched_nego_state {
  *
  * @state: State of the handshake
  * @dialog_token: Dialog token of the handshake
+ * @status: NDL Status of the sent Schedule Response
  * @peer_qos: QoS requirements proposed by the peer
  * @peer_immut: Immutable Schedule entries proposed by the peer, if any. See
  *     &struct nan_sched_entry
@@ -507,6 +511,7 @@ enum nan_sched_nego_state {
 struct nan_sched_nego {
 	enum nan_sched_nego_state state;
 	u8 dialog_token;
+	enum nan_ndl_status status;
 
 	struct nan_qos peer_qos;
 	u8 *peer_immut;
