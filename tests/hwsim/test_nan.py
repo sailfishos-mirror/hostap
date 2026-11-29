@@ -2100,12 +2100,13 @@ def test_nan_peer_schedule_conditional_no_ndl(dev, apdev, params):
     finally:
         set_country("00")
 
-def _nan_dp_expect_counter(pub, sub, pid, sid, paddr, saddr):
+def _nan_dp_expect_counter(pub, sub, pid, sid, paddr, saddr, ndc=None):
     """Request an NDP and verify that the publisher counters the proposal.
 
     Returns the (ndp_id, init_ndi) carried in the counter request.
     """
-    if "OK" not in sub.ndp_request(sub.ndi_name, sid, paddr, pid, "aabbcc"):
+    if "OK" not in sub.ndp_request(sub.ndi_name, sid, paddr, pid, "aabbcc",
+                                   ndc=ndc):
         raise Exception("NDP request failed")
 
     ev = pub.wpas.wait_event(["NAN-NDP-REQUEST"], timeout=5)
@@ -4162,6 +4163,12 @@ def _nan_get_ndc_freq(dev):
     m = re.search(r'^nan_ndc_freq=(\d+)$', status, re.MULTILINE)
     return int(m.group(1)) if m else None
 
+def _nan_get_ndc_bitmap(dev):
+    """Return the time bitmap of the established NDC, or None."""
+    status = dev.wpas.request("NAN_STATUS")
+    m = re.search(r'^nan_ndc_tbm_bitmap=([0-9a-f]*)$', status, re.MULTILINE)
+    return m.group(1) if m else None
+
 def _nan_bitmap_slots(bitmap):
     return bin(int(bitmap, 16)).count("1")
 
@@ -4470,5 +4477,127 @@ def test_nan_dp_ndc_override(dev, apdev, params):
             ev = sub.wpas.wait_event(["NAN-NDP-DISCONNECTED"], timeout=5)
             if ev is None:
                 raise Exception("NAN-NDP-DISCONNECTED event not seen")
+    finally:
+        set_country("00")
+
+def _nan_ndp_request_counter_confirm(pub, sub, pid, sid, paddr, saddr,
+                                     ndc=None):
+    """Request an NDP, expect a counter proposal and confirm it.
+
+    Returns the (ndp_id, init_ndi) of the connected NDP.
+    """
+    ndp_id, init_ndi = _nan_dp_expect_counter(pub, sub, pid, sid, paddr,
+                                              saddr, ndc=ndc)
+    if "OK" not in sub.ndp_response("accept", paddr, ndi=sub.ndi_name,
+                                    ndp_id=ndp_id, init_ndi=init_ndi,
+                                    handle=sid, ssi="11223344"):
+        raise Exception("NDP response (confirm) failed")
+
+    for d in (pub, sub):
+        ev = d.wpas.wait_event(["NAN-NDP-CONNECTED", "NAN-NDP-DISCONNECTED"],
+                               timeout=5)
+        if ev is None or "NAN-NDP-CONNECTED" not in ev:
+            raise Exception(f"NDP not connected: {ev}")
+
+    return ndp_id, init_ndi
+
+def _nan_check_ndc(devs, freq, bitmap):
+    for d in devs:
+        if _nan_get_ndc_freq(d) != freq or _nan_get_ndc_bitmap(d) != bitmap:
+            raise Exception("Unexpected NDC: " + d.wpas.request("NAN_STATUS"))
+    if len(set(_nan_get_ndc_id(d) for d in devs)) != 1:
+        raise Exception("NDC ID mismatch")
+
+def test_nan_dp_responder_joins_ndc(dev, apdev, params):
+    """NAN DP responder joins the NDC of the initiator"""
+    set_country("US")
+    try:
+        with hwsim_nan_radios(count=3) as (wpas1, wpas2, wpas3), \
+            NanDevice(wpas1, "nan0", "ndi0") as dev_a, \
+            NanDevice(wpas2, "nan1", "ndi1") as dev_b, \
+            NanDevice(wpas3, "nan2", "ndi2") as dev_c:
+            pssi = "aabbccdd001122334455667788"
+            sssi = "ddbbccaa001122334455667788"
+
+            # A does not have slot 1, the default NDC slot on 2437 MHz, so it
+            # creates the NDC in slot 4. C has slot 1.
+            _nan_schedule_config(dev_a, (2437, "f0000000"), (5180, "00ffffff"))
+            for d in (dev_b, dev_c):
+                _nan_schedule_config(d, (2437, "fe000000"), (5180, "00ffffff"))
+
+            pid1, sid1, addr_a, addr_b = _nan_discover_service(
+                dev_a, dev_b, "svc1", pssi, sssi, data_path=True)
+            ndp_id1, init_ndi1 = _nan_ndp_request_and_accept(
+                dev_a, dev_b, pid1, sid1, addr_a, addr_b, req_ssi="aabbcc",
+                resp_ssi="ddeeff", configure_schedule=False)
+            _nan_check_ndc((dev_a, dev_b), 2437, "10000000")
+
+            # B proposes its NDC to C, which has no NDC yet. Instead of
+            # creating one in slot 1, C joins the NDC of B.
+            pid2, sid2, addr_c, addr_b2 = _nan_discover_service(
+                dev_c, dev_b, "svc2", pssi, sssi, data_path=True)
+            ndp_id2, init_ndi2 = _nan_ndp_request_and_accept(
+                dev_c, dev_b, pid2, sid2, addr_c, addr_b2, req_ssi="aabbcc",
+                resp_ssi="ddeeff", configure_schedule=False)
+            _nan_check_ndc((dev_a, dev_b, dev_c), 2437, "10000000")
+
+            _nan_test_connectivity(dev_b, dev_c)
+            _nan_ndp_terminate(dev_c, dev_b, addr_c, init_ndi2, ndp_id2)
+            _nan_ndp_terminate(dev_a, dev_b, addr_a, init_ndi1, ndp_id1)
+    finally:
+        set_country("00")
+
+def test_nan_dp_peer_ndc_other_chan(dev, apdev, params):
+    """NAN DP responder does not join an NDC it has on another channel"""
+    set_country("US")
+    try:
+        with hwsim_nan_radios() as (wpas1, wpas2), \
+             NanDevice(wpas1, "nan0", "ndi0") as pub, \
+             NanDevice(wpas2, "nan1", "ndi1") as sub:
+            pid, sid, paddr, saddr = _nan_discover_service(
+                pub, sub, "test_service", "aabbccdd", "ddbbccaa",
+                data_path=True)
+
+            # Slot 4 is on 5180 MHz for the subscriber, but on 2437 MHz for
+            # the publisher, so the publisher cannot use an NDC in it.
+            _nan_schedule_config(sub, (5180, "fe000000"), (2437, "00ffffff"))
+            _nan_schedule_config(pub, (5180, "0e000000"), (2437, "f0ffffff"))
+
+            ndp_id, init_ndi = _nan_ndp_request_counter_confirm(
+                pub, sub, pid, sid, paddr, saddr, ndc="5180:10000000")
+
+            # The counter proposal moves the NDC to the first common slot
+            _nan_check_ndc((pub, sub), 5180, "02000000")
+
+            _nan_test_connectivity(pub, sub)
+            _nan_ndp_terminate(pub, sub, paddr, init_ndi, ndp_id)
+    finally:
+        set_country("00")
+
+def test_nan_dp_peer_ndc_two_chans(dev, apdev, params):
+    """NAN DP responder does not join an NDC on two channels of the initiator"""
+    set_country("US")
+    try:
+        with hwsim_nan_radios() as (wpas1, wpas2), \
+             NanDevice(wpas1, "nan0", "ndi0") as pub, \
+             NanDevice(wpas2, "nan1", "ndi1") as sub:
+            pid, sid, paddr, saddr = _nan_discover_service(
+                pub, sub, "test_service", "aabbccdd", "ddbbccaa",
+                data_path=True)
+
+            # Slot 3 of the proposed NDC is on 2437 MHz and slot 4 on
+            # 5180 MHz for the subscriber. Both are on 2437 MHz for the
+            # publisher.
+            _nan_schedule_config(sub, (2437, "0e000000"), (5180, "f0ffffff"))
+            _nan_schedule_config(pub, (2437, "fe000000"), (5180, "00ffffff"))
+
+            ndp_id, init_ndi = _nan_ndp_request_counter_confirm(
+                pub, sub, pid, sid, paddr, saddr, ndc="2437:18000000")
+
+            # The counter proposal moves the NDC to the default slot
+            _nan_check_ndc((pub, sub), 2437, "02000000")
+
+            _nan_test_connectivity(pub, sub)
+            _nan_ndp_terminate(pub, sub, paddr, init_ndi, ndp_id)
     finally:
         set_country("00")
