@@ -302,40 +302,53 @@ static enum nan_reason nan_ndl_sched_in_avail(const struct nan_peer *peer,
  * A proposal with "invalid NAN availability with overlapping time slots with
  * different channels, NDC outside NAN availability, or Immutable outside NAN
  * availability" is rejected with INVALID_AVAILABILITY (Wi-Fi Aware R5,
- * 6.2.3.3).
+ * 6.2.3.3). Returns NAN_REASON_RESERVED if the availability of the peer is
+ * valid for the given NDC and Immutable Schedule, or the reason to reject the
+ * proposal.
  */
-bool nan_ndl_validate_peer_avail(const struct nan_peer *peer)
+static enum nan_reason nan_ndl_check_peer_avail(const struct nan_peer *peer,
+						const u8 *ndc_sched,
+						size_t ndc_sched_len,
+						const u8 *immut_sched,
+						size_t immut_sched_len)
 {
-	struct nan_ndl *ndl = peer->ndl;
 	enum nan_reason reason;
 
-	if (nan_ndl_peer_avail_overlaps(peer)) {
-		reason = NAN_REASON_INVALID_AVAILABILITY;
-		goto fail;
-	}
+	if (nan_ndl_peer_avail_overlaps(peer))
+		return NAN_REASON_INVALID_AVAILABILITY;
 
-	reason = nan_ndl_sched_in_avail(peer, ndl->immut_sched,
-					ndl->immut_sched_len);
+	reason = nan_ndl_sched_in_avail(peer, immut_sched, immut_sched_len);
 	if (reason != NAN_REASON_RESERVED) {
 		wpa_printf(MSG_DEBUG,
 			   "NAN: Peer avail: Immutable is not covered by avail");
-		goto fail;
+		return reason;
 	}
 
-	reason = nan_ndl_sched_in_avail(peer, ndl->ndc_sched,
-					ndl->ndc_sched_len);
+	reason = nan_ndl_sched_in_avail(peer, ndc_sched, ndc_sched_len);
 	if (reason != NAN_REASON_RESERVED) {
 		wpa_printf(MSG_DEBUG,
 			   "NAN: Peer avail: NDC is not covered by avail");
-		goto fail;
+		return reason;
 	}
 
 	wpa_printf(MSG_DEBUG,
 		   "NAN: NDL: Peer NDC and immutable are covered by avail");
 
-	return true;
+	return NAN_REASON_RESERVED;
+}
 
-fail:
+
+bool nan_ndl_validate_peer_avail(const struct nan_peer *peer)
+{
+	struct nan_ndl *ndl = peer->ndl;
+	enum nan_reason reason;
+
+	reason = nan_ndl_check_peer_avail(peer, ndl->ndc_sched,
+					  ndl->ndc_sched_len, ndl->immut_sched,
+					  ndl->immut_sched_len);
+	if (reason == NAN_REASON_RESERVED)
+		return true;
+
 	ndl->reason = reason;
 	return false;
 }
@@ -445,16 +458,17 @@ nan_ndl_match_sched_vs_common(const struct dl_list *avail_entries,
 }
 
 
-bool nan_ndl_meets_qos(const struct nan_peer *peer,
-		       const struct bitfield *common_bf)
+/* Whether the common schedule of the local device and a peer meets QoS */
+static bool nan_ndl_qos_met(const struct nan_qos *qos,
+			    const struct bitfield *common_bf)
 {
 	size_t size, max_latency, i;
 	u16 crbs;
 
 	/* No QoS requirements */
-	if (peer->ndl->peer_qos.min_slots == NAN_QOS_MIN_SLOTS_NO_PREF &&
-	    peer->ndl->peer_qos.max_latency == NAN_QOS_MAX_LATENCY_NO_PREF) {
-		wpa_printf(MSG_DEBUG, "NAN: No QoS requirements from peer");
+	if (qos->min_slots == NAN_QOS_MIN_SLOTS_NO_PREF &&
+	    qos->max_latency == NAN_QOS_MAX_LATENCY_NO_PREF) {
+		wpa_printf(MSG_DEBUG, "NAN: No QoS requirements");
 		return true;
 	}
 
@@ -470,10 +484,9 @@ bool nan_ndl_meets_qos(const struct nan_peer *peer,
 				crbs++;
 
 			max_latency = 0;
-		} else if (peer->ndl->peer_qos.max_latency !=
-			   NAN_QOS_MAX_LATENCY_NO_PREF) {
+		} else if (qos->max_latency != NAN_QOS_MAX_LATENCY_NO_PREF) {
 			max_latency++;
-			if (max_latency > peer->ndl->peer_qos.max_latency) {
+			if (max_latency > qos->max_latency) {
 				wpa_printf(MSG_DEBUG,
 					   "NAN: Failed to meet max latency");
 				return false;
@@ -481,13 +494,20 @@ bool nan_ndl_meets_qos(const struct nan_peer *peer,
 		}
 	}
 
-	if (peer->ndl->peer_qos.min_slots != NAN_QOS_MIN_SLOTS_NO_PREF &&
-	    peer->ndl->peer_qos.min_slots >= crbs) {
+	if (qos->min_slots != NAN_QOS_MIN_SLOTS_NO_PREF &&
+	    qos->min_slots >= crbs) {
 		wpa_printf(MSG_DEBUG, "NAN: Failed to meet min slots");
 		return false;
 	}
 
 	return true;
+}
+
+
+bool nan_ndl_meets_qos(const struct nan_peer *peer,
+		       const struct bitfield *common_bf)
+{
+	return nan_ndl_qos_met(&peer->ndl->peer_qos, common_bf);
 }
 
 
@@ -583,11 +603,9 @@ static bool nan_ndl_ndc_single_chan(const struct nan_peer *peer)
 
 /* Match each entry of the Immutable Schedule, which can be in any map */
 static enum nan_ndl_ver
-nan_ndl_match_immut_vs_common(const struct nan_peer *peer,
-			      const struct bitfield *common_bf)
+nan_ndl_match_immut_vs_common(const struct nan_peer *peer, const u8 *sched,
+			      size_t len, const struct bitfield *common_bf)
 {
-	const u8 *sched = peer->ndl->immut_sched;
-	size_t len = peer->ndl->immut_sched_len;
 	enum nan_ndl_ver verdict = NAN_NDL_VER_SCHED_IDENTICAL_OF_LOCAL;
 
 	while (len) {
@@ -780,7 +798,9 @@ static enum nan_ndl_status nan_ndl_determine_status(struct nan_data *nan,
 	 * In case the peer included an immutable schedule, the immutable
 	 * schedule must be covered by the common schedule. If not, reject.
 	 */
-	verdict = nan_ndl_match_immut_vs_common(peer, common_bf);
+	verdict = nan_ndl_match_immut_vs_common(peer, peer->ndl->immut_sched,
+						peer->ndl->immut_sched_len,
+						common_bf);
 	if (verdict != NAN_NDL_VER_SCHED_IDENTICAL_OF_LOCAL &&
 	    verdict != NAN_NDL_VER_SCHED_SUBSET_OF_LOCAL) {
 		wpa_printf(MSG_DEBUG,
@@ -1183,18 +1203,20 @@ fail:
 /*
  * The NDC attribute only carries a time bitmap, so the channel it refers to is
  * the one the availability entries advertise for its slots. Find the local
- * channel hosting the NDC that was proposed to the peer.
+ * channel hosting the slots of a time bitmap of a map, e.g., of the NDC that
+ * was proposed to the peer.
  */
-static const struct nan_sched_chan *
-nan_ndl_local_ndc_chan(struct nan_data *nan, const struct nan_ndl *ndl)
+static const struct nan_chan_schedule *
+nan_ndl_local_chan(struct nan_data *nan, const struct nan_time_bitmap *tbm,
+		   u8 tbm_map_id)
 {
 	const struct nan_schedule *sched = &nan->sched;
-	const struct nan_sched_chan *chan = NULL;
-	struct bitfield *ndc_bf;
+	const struct nan_chan_schedule *chan = NULL;
+	struct bitfield *tbm_bf;
 	u8 i;
 
-	ndc_bf = nan_tbm_to_bf(&ndl->local_ndc);
-	if (!ndc_bf)
+	tbm_bf = nan_tbm_to_bf(tbm);
+	if (!tbm_bf)
 		return NULL;
 
 	for (i = 0; !chan && i < sched->n_chans; i++) {
@@ -1202,7 +1224,7 @@ nan_ndl_local_ndc_chan(struct nan_data *nan, const struct nan_ndl *ndl)
 		u16 cbm, pri_cbm;
 		u8 map_id, op_class;
 
-		if (sched->chans[i].map_id != ndl->local_ndc_map_id)
+		if (sched->chans[i].map_id != tbm_map_id)
 			continue;
 
 		if (nan_convert_chan_sched_to_bf(&sched->chans[i],
@@ -1210,44 +1232,35 @@ nan_ndl_local_ndc_chan(struct nan_data *nan, const struct nan_ndl *ndl)
 						 &cbm, &pri_cbm))
 			continue;
 
-		/* The NDC cannot be split across channels */
-		if (bitfield_is_subset(chan_bf, ndc_bf) == 1)
-			chan = &sched->chans[i].chan;
+		/* The slots cannot be split across channels */
+		if (bitfield_is_subset(chan_bf, tbm_bf) == 1)
+			chan = &sched->chans[i];
 
 		bitfield_free(chan_bf);
 	}
 
-	bitfield_free(ndc_bf);
+	bitfield_free(tbm_bf);
 
 	return chan;
 }
 
 
 /*
- * Table 16 in the Wi-Fi Aware Specification v4.0 only lets the responder pick
- * the NDC when the request carried none, and Table 18 requires the NDC in a
- * Confirm to be the one proposed in the Response. Both cases compare against
- * the NDC that was last transmitted to the peer.
+ * Whether an NDC schedule of the peer has the slots of a local NDC, and is on
+ * the local channel of those slots
  */
-static bool nan_ndl_ndc_matches_proposed(struct nan_data *nan,
-					 const struct nan_peer *peer,
-					 const u8 *ndc_sched,
-					 size_t ndc_sched_len)
+static bool nan_ndl_ndc_matches(struct nan_data *nan,
+				const struct nan_peer *peer,
+				const struct nan_time_bitmap *ndc,
+				u8 ndc_map_id, const u8 *ndc_sched,
+				size_t ndc_sched_len)
 {
-	const struct nan_ndl *ndl = peer->ndl;
 	struct bitfield *peer_bf, *local_bf = NULL;
-	const struct nan_sched_chan *chan;
+	const struct nan_chan_schedule *chan;
 	struct dl_list sched_entries;
 	enum nan_reason reason;
 	bool match = false;
 	u8 peer_map_id;
-
-	/*
-	 * The NDC attribute is optional in a Request, so an initiator that
-	 * proposed nothing leaves the selection to the peer.
-	 */
-	if (!ndl->local_ndc.len)
-		return true;
 
 	if (!ndc_sched || !ndc_sched_len) {
 		wpa_printf(MSG_DEBUG, "NAN: NDL: No NDC schedule in the frame");
@@ -1269,7 +1282,7 @@ static bool nan_ndl_ndc_matches_proposed(struct nan_data *nan,
 		return false;
 	}
 
-	local_bf = nan_tbm_to_bf(&ndl->local_ndc);
+	local_bf = nan_tbm_to_bf(ndc);
 	if (!local_bf)
 		goto out;
 
@@ -1277,17 +1290,43 @@ static bool nan_ndl_ndc_matches_proposed(struct nan_data *nan,
 	    bitfield_is_subset(peer_bf, local_bf) != 1)
 		goto out;
 
-	chan = nan_ndl_local_ndc_chan(nan, ndl);
+	chan = nan_ndl_local_chan(nan, ndc, ndc_map_id);
 	if (!chan)
 		goto out;
 
 	match = nan_sched_bf_covered_by_avail_entries_and_chan(
-		&peer->info.avail_entries, peer_bf, peer_map_id, chan);
+		&peer->info.avail_entries, peer_bf, peer_map_id, &chan->chan);
 out:
 	bitfield_free(local_bf);
 	bitfield_free(peer_bf);
 
 	return match;
+}
+
+
+/*
+ * Table 16 in the Wi-Fi Aware Specification v4.0 only lets the responder pick
+ * the NDC when the request carried none, and Table 18 requires the NDC in a
+ * Confirm to be the one proposed in the Response. Both cases compare against
+ * the NDC that was last transmitted to the peer.
+ */
+static bool nan_ndl_ndc_matches_proposed(struct nan_data *nan,
+					 struct nan_peer *peer,
+					 const u8 *ndc_sched,
+					 size_t ndc_sched_len)
+{
+	const struct nan_ndl *ndl = peer->ndl;
+
+	/*
+	 * The NDC attribute is optional in a Request, so an initiator that
+	 * proposed nothing leaves the selection to the peer
+	 */
+	if (!ndl->local_ndc.len)
+		return true;
+
+	return nan_ndl_ndc_matches(nan, peer, &ndl->local_ndc,
+				   ndl->local_ndc_map_id, ndc_sched,
+				   ndc_sched_len);
 }
 
 
