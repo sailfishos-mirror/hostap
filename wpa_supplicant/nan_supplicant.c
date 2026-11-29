@@ -3245,6 +3245,42 @@ static bool wpas_nan_sched_covers_ndc(struct wpa_supplicant *wpa_s, u8 map_id,
 }
 
 
+/* Fill the channel parameters of a schedule channel from its frequency */
+static int wpas_nan_sched_cfg_set_chan(struct wpa_supplicant *wpa_s,
+				       struct nan_schedule_channel *chan)
+{
+	struct nan_sched_chan sched_chan;
+	struct nan_chan_entry *chan_entry;
+
+	if (wpas_nan_select_channel_params(wpa_s, chan->freq,
+					   &chan->center_freq1,
+					   &chan->center_freq2,
+					   &chan->bandwidth)) {
+		wpa_printf(MSG_INFO,
+			   "NAN: Failed to select channel params for freq %d",
+			   chan->freq);
+		return -1;
+	}
+
+	/* Extract RX NSS from upper nibble of num_antennas */
+	chan->rx_nss = (wpa_s->nan_capa.num_antennas >> 4) & 0x0f;
+
+	sched_chan.freq = chan->freq;
+	sched_chan.center_freq1 = chan->center_freq1;
+	sched_chan.center_freq2 = chan->center_freq2;
+	sched_chan.bandwidth = chan->bandwidth;
+	chan_entry = (struct nan_chan_entry *) &chan->chan_entry;
+	if (nan_get_chan_entry(&sched_chan, chan_entry)) {
+		wpa_printf(MSG_INFO,
+			   "NAN: Failed to get channel entry for freq %d",
+			   chan->freq);
+		return -1;
+	}
+
+	return 0;
+}
+
+
 /*
  * Configure the schedule map that is set up in wpa_s->nan_sched_update.sched.
  * With active NDPs, the update is deferred until the driver completes it.
@@ -3451,8 +3487,6 @@ int wpas_nan_sched_config_map(struct wpa_supplicant *wpa_s, char *cmd)
 		int j, i = sched_cfg->num_channels;
 		struct bitfield *bf_chan = NULL;
 		char *colon = os_strchr(token, ':');
-		struct nan_sched_chan chan;
-		struct nan_chan_entry *chan_entry;
 
 		if (i >= wpa_s->nan_capa.sched_chans) {
 			wpa_printf(MSG_INFO,
@@ -3484,16 +3518,9 @@ int wpas_nan_sched_config_map(struct wpa_supplicant *wpa_s, char *cmd)
 			}
 		}
 
-		if (wpas_nan_select_channel_params(
-			    wpa_s, sched_cfg->channels[i].freq,
-			    &sched_cfg->channels[i].center_freq1,
-			    &sched_cfg->channels[i].center_freq2,
-			    &sched_cfg->channels[i].bandwidth)) {
-			wpa_printf(MSG_INFO,
-				   "NAN: Failed to select channel params for freq %d",
-				   sched_cfg->channels[i].freq);
+		if (wpas_nan_sched_cfg_set_chan(wpa_s,
+						&sched_cfg->channels[i]))
 			goto out;
-		}
 
 		if (!int_array_includes(shared_freqs,
 					sched_cfg->channels[i].freq)) {
@@ -3543,25 +3570,8 @@ int wpas_nan_sched_config_map(struct wpa_supplicant *wpa_s, char *cmd)
 			goto out;
 		}
 
-		/* Extract RX NSS from upper nibble of num_antennas */
-		sched_cfg->channels[i].rx_nss =
-			(wpa_s->nan_capa.num_antennas >> 4) & 0x0f;
-
 		bitfield_union_in_place(bf_total, bf_chan);
 		bitfield_free(bf_chan);
-
-		chan.freq = sched_cfg->channels[i].freq;
-		chan.center_freq1 = sched_cfg->channels[i].center_freq1;
-		chan.center_freq2 = sched_cfg->channels[i].center_freq2;
-		chan.bandwidth = sched_cfg->channels[i].bandwidth;
-		chan_entry = (struct nan_chan_entry *)
-			&sched_cfg->channels[i].chan_entry;
-		if (nan_get_chan_entry(&chan, chan_entry)) {
-			wpa_printf(MSG_INFO,
-				   "NAN: Failed to get channel entry for freq %d",
-				   sched_cfg->channels[i].freq);
-			goto out;
-		}
 	}
 
 	ret = wpas_nan_apply_sched_config(wpa_s, map_id);
