@@ -1916,7 +1916,8 @@ static int nan_action_build(struct nan_data *nan, struct nan_peer *peer,
 
 
 static int nan_action_send_frame(struct nan_data *nan, struct nan_peer *peer,
-				 enum nan_subtype subtype, bool unprotected)
+				 enum nan_subtype subtype, bool unprotected,
+				 const struct wpabuf *attrs)
 {
 	struct wpabuf *buf;
 	struct nan_peer_sec_info_entry *cur, *next;
@@ -1930,6 +1931,16 @@ static int nan_action_send_frame(struct nan_data *nan, struct nan_peer *peer,
 	ret = nan_action_build(nan, peer, subtype, unprotected, buf);
 	if (ret)
 		goto out;
+
+	if (attrs) {
+		if (wpabuf_tailroom(buf) < wpabuf_len(attrs)) {
+			wpa_printf(MSG_DEBUG,
+				   "NAN: No room for additional attributes in NAF buffer");
+			ret = -1;
+			goto out;
+		}
+		wpabuf_put_buf(buf, attrs);
+	}
 
 	ret = nan_sec_pre_tx(nan, peer, buf);
 	if (ret)
@@ -1968,7 +1979,7 @@ out:
 static int nan_action_send(struct nan_data *nan, struct nan_peer *peer,
 			   enum nan_subtype subtype)
 {
-	return nan_action_send_frame(nan, peer, subtype, false);
+	return nan_action_send_frame(nan, peer, subtype, false, NULL);
 }
 
 
@@ -3116,6 +3127,10 @@ int nan_tx_status(struct nan_data *nan, const u8 *dst, const u8 *data,
 		nan_cm_tx_status(nan, peer, mgmt, data_len, acked);
 		return 0;
 	}
+
+	/* Schedule update notification is not part of an NDP setup */
+	if (subtype == NAN_SUBTYPE_SCHEDULE_UPDATE_NOTIF)
+		return 0;
 
 	ret = nan_ndp_naf_sent(nan, peer, subtype);
 	ret |= nan_ndl_naf_sent(peer, subtype);
@@ -4503,7 +4518,8 @@ int nan_ndp_send_unprotected_term(struct nan_data *nan,
 	peer->ndp_setup.status = NAN_NDP_STATUS_REJECTED;
 	peer->ndp_setup.reason = NAN_REASON_UNSPECIFIED_REASON;
 	ret = nan_action_send_frame(nan, peer,
-				    NAN_SUBTYPE_DATA_PATH_TERMINATION, true);
+				    NAN_SUBTYPE_DATA_PATH_TERMINATION, true,
+				    NULL);
 	os_memcpy(&peer->ndp_setup, &ndp_setup, sizeof(ndp_setup));
 
 	return ret;
@@ -4528,6 +4544,36 @@ void nan_local_sched_update(struct nan_data *nan, struct nan_schedule *sched)
 
 		if (peer->ndl && peer->ndl->state == NAN_NDL_STATE_DONE)
 			nan_peer_update_schedule(nan, peer, sched);
+	}
+}
+
+
+/**
+ * nan_send_ulw_update - Send the ULWs of the device to the NDL peers
+ * @nan: NAN module context from nan_init()
+ * @ulw: The Unaligned Schedule attributes of the device
+ *
+ * Send a Schedule Update Notification with the current NAN Availability and
+ * the ULWs to each peer with an established NDL.
+ */
+void nan_send_ulw_update(struct nan_data *nan, const struct wpabuf *ulw)
+{
+	struct nan_peer *peer;
+
+	if (!nan || !ulw)
+		return;
+
+	dl_list_for_each(peer, &nan->peer_list, struct nan_peer, list) {
+		if (!peer->ndl || peer->ndl->state != NAN_NDL_STATE_DONE)
+			continue;
+
+		wpa_printf(MSG_DEBUG, "NAN: Send the ULW update to " MACSTR,
+			   MAC2STR(peer->nmi_addr));
+		if (nan_action_send_frame(nan, peer,
+					  NAN_SUBTYPE_SCHEDULE_UPDATE_NOTIF,
+					  false, ulw))
+			wpa_printf(MSG_DEBUG,
+				   "NAN: Failed to send the ULW update");
 	}
 }
 

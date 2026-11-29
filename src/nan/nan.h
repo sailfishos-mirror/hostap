@@ -1055,6 +1055,7 @@ int nan_convert_sched_to_avail_attrs(struct nan_data *nan, u8 sequence_id,
 				     struct wpabuf *buf,
 				     bool include_potential);
 void nan_local_sched_update(struct nan_data *nan, struct nan_schedule *sched);
+void nan_send_ulw_update(struct nan_data *nan, const struct wpabuf *ulw);
 void nan_set_sched_update_pending(struct nan_data *nan, bool pending);
 void nan_set_supported_bands(struct nan_data *nan, u8 supported_bands);
 void nan_set_cm_capa(struct nan_data *nan, u8 cm_capa, bool enable);

@@ -2988,6 +2988,21 @@ int wpas_nan_set(struct wpa_supplicant *wpa_s, char *cmd)
 		nan_set_m4_response(nan, response);
 		return 0;
 	}
+
+	if (os_strcmp("test_ulw", cmd) == 0) {
+		/* As if the driver reported the ULWs of the device */
+		struct wpabuf *ulw = NULL;
+
+		if (*param) {
+			ulw = wpabuf_parse_bin(param);
+			if (!ulw)
+				return -1;
+		}
+		wpas_nan_ulw_update(wpa_s, ulw ? wpabuf_head(ulw) : NULL,
+				    ulw ? wpabuf_len(ulw) : 0);
+		wpabuf_free(ulw);
+		return 0;
+	}
 #endif /* CONFIG_TESTING_OPTIONS */
 
 	if (os_strcmp("max_ndl_idle_period", cmd) == 0) {
@@ -5680,6 +5695,13 @@ void wpas_nan_ulw_update(struct wpa_supplicant *wpa_s,
 		wpa_printf(MSG_DEBUG, "NAN: ULW update cleared");
 		wpa_s->nan_ulw_attr = NULL;
 	}
+
+	/*
+	 * SDFs carry the ULWs from now on. NDL peers depend on them, so send
+	 * them right away. The peers keep the last ULWs until those end, so
+	 * there is nothing to send when they are cleared.
+	 */
+	nan_send_ulw_update(wpa_s->nan, wpa_s->nan_ulw_attr);
 }
 
 
