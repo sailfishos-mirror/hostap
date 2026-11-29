@@ -4,6 +4,7 @@
 # This software may be distributed under the terms of the BSD license.
 # See README for more details.
 
+import os
 import time
 
 import logging
@@ -12,6 +13,7 @@ logger = logging.getLogger()
 import hostapd
 from utils import *
 from p2p_utils import *
+from tshark import run_tshark
 
 def check_nan_usd_capab(dev):
     capa = dev.request("GET_CAPABILITY nan")
@@ -638,3 +640,48 @@ def test_nan_usd_provisioning(dev, apdev):
 
     dev[0].request("NAN_CANCEL_PUBLISH id=" + id0)
     dev[1].request("NAN_CANCEL_SUBSCRIBE id=" + id1)
+
+def test_nan_usd_followup_a3(dev, apdev, params):
+    """NAN USD Follow-up from a passive subscriber uses its NAN Cluster ID"""
+    check_nan_usd_capab(dev[0])
+    check_nan_usd_capab(dev[1])
+    addr0 = dev[0].own_addr()
+
+    id0 = dev[0].request("NAN_SUBSCRIBE service_name=_test srv_proto_type=3 ssi=1122334455")
+    if "FAIL" in id0:
+        raise Exception("NAN_SUBSCRIBE failed")
+    id1 = dev[1].request("NAN_PUBLISH service_name=_test srv_proto_type=3 ssi=6677 ttl=10")
+    if "FAIL" in id1:
+        raise Exception("NAN_PUBLISH failed")
+
+    ev = dev[0].wait_event(["NAN-DISCOVERY-RESULT"], timeout=10)
+    if ev is None:
+        raise Exception("DiscoveryResult event not seen")
+    vals = split_nan_event(ev)
+    addr1 = vals['address']
+
+    cmd = "NAN_TRANSMIT handle={} req_instance_id={} address={} ssi=8899".format(id0, vals['publish_id'], addr1)
+    if "FAIL" in dev[0].request(cmd):
+        raise Exception("NAN_TRANSMIT failed")
+    for i in range(3):
+        ev = dev[1].wait_event(["NAN-RECEIVE"], timeout=5)
+        if ev is None:
+            raise Exception("Receive event not seen")
+        if split_nan_event(ev)['ssi'] == '8899':
+            break
+    else:
+        raise Exception("Follow-up with SSI not received")
+
+    # The subscriber has not sent a Subscribe, but its Follow-ups still carry
+    # a NAN Cluster ID in A3
+    time.sleep(0.2)
+    out = run_tshark(os.path.join(params['logdir'], "hwsim0.pcapng"),
+                     "wlan.fc.type_subtype == 0x000d && wlan.sa == %s && wlan.da == %s" % (addr0, addr1),
+                     ["wlan.bssid"])
+    a3s = out.splitlines() if out else []
+    if not a3s:
+        raise Exception("No Follow-up from the subscriber captured")
+    for a3 in a3s:
+        if not a3.startswith("50:6f:9a:01:"):
+            raise Exception("Unexpected A3 in a Follow-up of the subscriber: " +
+                            a3)
