@@ -3740,7 +3740,8 @@ int wpas_nan_sched_config_map(struct wpa_supplicant *wpa_s, char *cmd)
 		return ret;
 	}
 
-	shared_freqs = os_calloc(wpa_s->num_multichan_concurrent,
+	/* Allocate one extra element so it will be 0 terminated int_array */
+	shared_freqs = os_calloc(wpa_s->num_multichan_concurrent + 1,
 				 sizeof(int));
 	if (!shared_freqs) {
 		wpa_printf(MSG_INFO,
