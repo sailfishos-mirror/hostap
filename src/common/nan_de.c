@@ -4357,10 +4357,19 @@ int nan_de_transmit(struct nan_de *de, int handle,
 	else
 		network_id = nan_network_id;
 
-	if (srv->a3_set)
+	if (srv->type == NAN_DE_SUBSCRIBE && !srv->is_p2p && !srv->sync) {
+		/*
+		 * A USD subscriber uses its NAN Cluster ID, also when it has
+		 * not sent a Subscribe with it.
+		 */
+		if (!nan_de_get_usd_cluster_id(de))
+			return -1;
+		a3 = de->usd_cluster_id;
+	} else if (srv->a3_set) {
 		a3 = srv->a3;
-	else
+	} else {
 		a3 = network_id;
+	}
 
 	nan_de_tx_sdf(de, srv, 100, NAN_SRV_CTRL_FOLLOW_UP,
 		      peer_addr, a3, req_instance_id, ssi, nan_attrs,
