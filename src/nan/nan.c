@@ -1871,6 +1871,7 @@ static int nan_action_build(struct nan_data *nan, struct nan_peer *peer,
 			    enum nan_subtype subtype, bool unprotected,
 			    struct wpabuf *buf)
 {
+	bool data_path;
 	int ret;
 
 	wpa_printf(MSG_DEBUG, "NAN: Build NAF");
@@ -1880,9 +1881,11 @@ static int nan_action_build(struct nan_data *nan, struct nan_peer *peer,
 	nan_add_dev_capa_attr(nan, buf);
 	nan_add_dev_capa_ext_attr(nan, buf);
 
+	data_path = subtype >= NAN_SUBTYPE_DATA_PATH_REQUEST &&
+		subtype <= NAN_SUBTYPE_DATA_PATH_TERMINATION;
+
 	/* The NDP attribute is only included in Data Path frames */
-	if (subtype >= NAN_SUBTYPE_DATA_PATH_REQUEST &&
-	    subtype <= NAN_SUBTYPE_DATA_PATH_TERMINATION) {
+	if (data_path) {
 		ret = nan_ndp_add_ndp_attr(nan, peer, buf);
 		if (ret)
 			return ret;
@@ -1896,19 +1899,26 @@ static int nan_action_build(struct nan_data *nan, struct nan_peer *peer,
 	if (ret)
 		return ret;
 
-	ret = nan_ndl_add_ndc_attr(nan, peer, buf);
-	if (ret)
-		return ret;
+	/*
+	 * The attributes of an NDL setup are only included in Data Path
+	 * frames, so that, e.g., Schedule NAFs do not carry those of an NDL
+	 * setup that is in progress with the peer
+	 */
+	if (data_path) {
+		ret = nan_ndl_add_ndc_attr(nan, peer, buf);
+		if (ret)
+			return ret;
 
-	ret = nan_ndl_add_ndl_attr(nan, peer, buf);
-	if (ret)
-		return ret;
+		ret = nan_ndl_add_ndl_attr(nan, peer, buf);
+		if (ret)
+			return ret;
 
-	ret = nan_ndl_add_qos_attr(peer, buf);
-	if (ret)
-		return ret;
+		ret = nan_ndl_add_qos_attr(peer, buf);
+		if (ret)
+			return ret;
 
-	nan_ndl_add_elem_container_attr(nan, peer, buf);
+		nan_ndl_add_elem_container_attr(nan, peer, buf);
+	}
 
 	wpa_printf(MSG_DEBUG, "NAN: Build NAF: Done");
 
