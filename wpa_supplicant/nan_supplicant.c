@@ -4176,6 +4176,92 @@ static int wpas_nan_set_gtk(struct wpa_supplicant *ndi_wpa_s,
 }
 
 
+#ifdef CONFIG_TESTING_OPTIONS
+
+/* Parse <freq>:<bitmap> of a time bitmap on a local channel */
+static int wpas_nan_parse_chan_bitmap(const char *pos, int *freq, u8 *bitmap,
+				      size_t *len)
+{
+	const char *hex = os_strchr(pos, ':');
+	size_t hex_len;
+
+	if (!hex)
+		return -1;
+	hex++;
+	hex_len = os_strlen(hex);
+
+	*freq = atoi(pos);
+	*len = hex_len / 2;
+	if (*freq <= 0 || !*len || hex_len % 2 ||
+	    *len > NAN_TIME_BITMAP_MAX_LEN ||
+	    hexstr2bin(hex, bitmap, *len) < 0)
+		return -1;
+
+	return 0;
+}
+
+
+/*
+ * Build a time bitmap on the local channel with the given frequency. The
+ * bitmap has the format of the NAN_SCHED_CONFIG_MAP bitmaps, so the time
+ * bitmap uses the parameters of the channel.
+ */
+static const struct nan_chan_schedule *
+wpas_nan_chan_tbm(const struct nan_schedule *sched, int freq, const u8 *bitmap,
+		  size_t len, struct nan_time_bitmap *tbm)
+{
+	unsigned int i;
+
+	for (i = 0; i < sched->n_chans; i++) {
+		const struct nan_chan_schedule *chan = &sched->chans[i];
+		const struct nan_time_bitmap *chan_tbm;
+
+		if (chan->chan.freq != freq)
+			continue;
+
+		chan_tbm = chan->committed.len ? &chan->committed :
+			&chan->conditional;
+		os_memset(tbm, 0, sizeof(*tbm));
+		tbm->duration = chan_tbm->duration;
+		tbm->period = chan_tbm->period;
+		tbm->offset = chan_tbm->offset;
+		tbm->len = len;
+		os_memcpy(tbm->bitmap, bitmap, len);
+		return chan;
+	}
+
+	wpa_printf(MSG_INFO, "NAN: No local channel on %d MHz", freq);
+	return NULL;
+}
+
+
+/* Replace the NDC of the schedule */
+static int wpas_nan_override_ndc(struct nan_ndp_params *ndp, int freq,
+				 const u8 *bitmap, size_t len)
+{
+	const struct nan_chan_schedule *chan;
+
+	chan = wpas_nan_chan_tbm(&ndp->sched, freq, bitmap, len,
+				 &ndp->sched.ndc);
+	if (!chan)
+		return -1;
+	ndp->sched.ndc_map_id = chan->map_id;
+
+	/* The established NDC keeps its ID */
+	if (is_zero_ether_addr(ndp->sched.ndc_id) &&
+	    os_get_random(ndp->sched.ndc_id, sizeof(ndp->sched.ndc_id)) < 0) {
+		wpa_printf(MSG_INFO, "NAN: Failed to generate NDC ID");
+		return -1;
+	}
+
+	wpa_printf(MSG_DEBUG, "NAN: Override the NDC: freq=%d map_id=%u",
+		   freq, chan->map_id);
+	return 0;
+}
+
+#endif /* CONFIG_TESTING_OPTIONS */
+
+
 /* Command format NAN_NDP_REQUEST handle=<id> ndi=<ifname> peer_nmi=<nmi>
    peer_id=<peer_instance_id> ssi=<hexdata> qos=<slots:latency>
    [csid = <cipher_suite> <password=<string>|pwd_hex=<hex>|pmk=<hex>>
@@ -4193,6 +4279,11 @@ int wpas_nan_ndp_request(struct wpa_supplicant *wpa_s, char *cmd)
 	u8 *interface_id = NULL;
 	struct wpa_supplicant *ndi_wpa_s = NULL;
 	int gtk_csid = 0;
+#ifdef CONFIG_TESTING_OPTIONS
+	u8 ndc_bitmap[NAN_TIME_BITMAP_MAX_LEN];
+	size_t ndc_len = 0;
+	int ndc_freq = 0;
+#endif /* CONFIG_TESTING_OPTIONS */
 
 	os_memset(&ndp, 0, sizeof(ndp));
 
@@ -4274,6 +4365,14 @@ int wpas_nan_ndp_request(struct wpa_supplicant *wpa_s, char *cmd)
 #ifdef CONFIG_TESTING_OPTIONS
 		} else if (os_strcmp(token, "force_legacy_ndp") == 0) {
 			ndp.force_legacy_ndp = !!atoi(pos);
+		} else if (os_strcmp(token, "ndc") == 0) {
+			if (wpas_nan_parse_chan_bitmap(pos, &ndc_freq,
+						       ndc_bitmap,
+						       &ndc_len) < 0) {
+				wpa_printf(MSG_INFO, "NAN: Invalid ndc=%s",
+					   pos);
+				goto fail;
+			}
 #endif /* CONFIG_TESTING_OPTIONS */
 		} else if (os_strcmp(token, "qos") == 0) {
 			if (sscanf(pos, "%hhu:%hu",
@@ -4370,6 +4469,12 @@ int wpas_nan_ndp_request(struct wpa_supplicant *wpa_s, char *cmd)
 		wpa_printf(MSG_INFO, "NAN: Failed to set NDP schedule");
 		goto fail;
 	}
+
+#ifdef CONFIG_TESTING_OPTIONS
+	if (ndc_len &&
+	    wpas_nan_override_ndc(&ndp, ndc_freq, ndc_bitmap, ndc_len) < 0)
+		goto fail;
+#endif /* CONFIG_TESTING_OPTIONS */
 
 	if (gtk_csid) {
 		if (ndp.sec.csid == NAN_CS_NONE || !ndi_wpa_s) {
