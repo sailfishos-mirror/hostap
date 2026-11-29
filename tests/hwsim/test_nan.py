@@ -18,6 +18,7 @@ import hashlib
 import json
 import os
 import statistics
+import subprocess
 import time
 
 NAN_ATTR_SERVICE_ID_LIST = 0x02
@@ -6259,5 +6260,34 @@ def test_nan_sched_radio_freqs_in_use(dev, apdev, params):
                 if "FAIL" not in nan.schedule_config((5180, "feffffff")):
                     raise Exception("Schedule on another channel accepted")
                 _nan_schedule_config(nan, (2437, "feffffff"))
+    finally:
+        set_country("00")
+
+def test_nan_dp_ndi_removed(dev, apdev, params):
+    """NAN DP terminated when its NDI is removed"""
+    set_country("US")
+    try:
+        with hwsim_nan_radios() as (wpas1, wpas2), \
+             NanDevice(wpas1, "nan0", "ndi0") as pub, \
+             NanDevice(wpas2, "nan1", "ndi1") as sub:
+            pid, sid, paddr, saddr = _nan_discover_service(
+                pub, sub, "test_service", "aabbccdd", "ddbbccaa",
+                data_path=True)
+            ndp_id, init_ndi = _nan_ndp_request_and_accept(
+                pub, sub, pid, sid, paddr, saddr, req_ssi="aabbcc",
+                resp_ssi="ddeeff")
+            ndi = pub.dev.get_iface_addr(pub.ndi_name)
+
+            # The NDI of the publisher is removed outside wpa_supplicant
+            pub.wpas.dump_monitor()
+            subprocess.call(['iw', 'dev', pub.ndi_name, 'del'])
+            ev = pub.wpas.wait_event(["NAN-NDP-DISCONNECTED"], timeout=5)
+            if ev is None:
+                raise Exception("NDP on the removed NDI not terminated")
+            if f"local_ndi={ndi}" not in ev:
+                raise Exception(f"Unexpected NDP terminated: {ev}")
+            ndps = pub.wpas.request(f"NAN_PEER_INFO {saddr} ndps")
+            if ndi in ndps:
+                raise Exception(f"NDP on the removed NDI kept: {ndps}")
     finally:
         set_country("00")
