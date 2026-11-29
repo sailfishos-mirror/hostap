@@ -498,6 +498,8 @@ enum nan_ndl_setup_reason {
  * @ndc_sched_len: The length in octets of ndc_sched.
  * @immut_sched: The immutable schedule entries. See &enum nan_sched_entry
  * @immut_sched_len: The length in octets of immut_sched.
+ * @local_immut: The Immutable Schedule proposed to the peer in the NDL Request
+ * @local_immut_map_id: The map ID of @local_immut
  */
 struct nan_ndl {
 	enum nan_ndl_state state;
@@ -522,6 +524,9 @@ struct nan_ndl {
 
 	u8 *immut_sched;
 	u16 immut_sched_len;
+
+	struct nan_time_bitmap local_immut;
+	u8 local_immut_map_id;
 };
 
 /**

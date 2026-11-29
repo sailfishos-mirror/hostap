@@ -4343,7 +4343,7 @@ static const struct wpa_cli_cmd wpa_cli_commands[] = {
 	  "map_id=<id> [freq:bitmap_hex] = Configure NAN schedule. Clear if no bitmaps provided" },
 	{ "nan_ndp_request", wpa_cli_cmd_nan_ndp_request, NULL,
 	  cli_cmd_flag_sensitive,
-	  "handle=<id> ndi=<ifname> peer_nmi=<nmi> peer_id=<peer_instance_id> [ssi=<hexdata>] [qos=<slots:latency>] [csid = <cipher_suite> <password=<string>|pmk=<hex>>] = Request NAN data path" },
+	  "handle=<id> ndi=<ifname> peer_nmi=<nmi> peer_id=<peer_instance_id> [ssi=<hexdata>] [qos=<slots:latency>] [csid = <cipher_suite> <password=<string>|pmk=<hex>>] [immutable=<freq>:<bitmap_hex>] = Request NAN data path" },
 	{ "nan_ndp_response", wpa_cli_cmd_nan_ndp_response, NULL,
 	  cli_cmd_flag_sensitive,
 	  "accept|reject peer_nmi=<nmi> [reason_code=<reject_reason>] [ndi=<ifname> handle=<service_handle> init_ndi=<ndi> ndp_id=<id> [ssi=<hexdata>] [qos=<slots:latency>] [csid=<csid> <password=<string>|pmk=<hex>]] = Respond to NAN data path request" },

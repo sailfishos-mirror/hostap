@@ -4240,8 +4240,6 @@ static int wpas_nan_set_gtk(struct wpa_supplicant *ndi_wpa_s,
 }
 
 
-#ifdef CONFIG_TESTING_OPTIONS
-
 /* Parse <freq>:<bitmap> of a time bitmap on a local channel */
 static int wpas_nan_parse_chan_bitmap(const char *pos, int *freq, u8 *bitmap,
 				      size_t *len)
@@ -4299,6 +4297,33 @@ wpas_nan_chan_tbm(const struct nan_schedule *sched, int freq, const u8 *bitmap,
 }
 
 
+/* The Immutable Schedule has to be in the slots of its channel */
+static int wpas_nan_set_immutable(struct nan_ndp_params *ndp, int freq,
+				  const u8 *bitmap, size_t len)
+{
+	const struct nan_chan_schedule *chan;
+
+	chan = wpas_nan_chan_tbm(&ndp->sched, freq, bitmap, len,
+				 &ndp->sched.immutable);
+	if (!chan)
+		return -1;
+
+	if (!nan_chan_sched_covers(chan, &ndp->sched.immutable)) {
+		wpa_printf(MSG_INFO,
+			   "NAN: Immutable Schedule is not in the schedule on %d MHz",
+			   freq);
+		os_memset(&ndp->sched.immutable, 0,
+			  sizeof(ndp->sched.immutable));
+		return -1;
+	}
+
+	ndp->sched.immutable_map_id = chan->map_id;
+	return 0;
+}
+
+
+#ifdef CONFIG_TESTING_OPTIONS
+
 /* Replace the NDC of the schedule */
 static int wpas_nan_override_ndc(struct nan_ndp_params *ndp, int freq,
 				 const u8 *bitmap, size_t len)
@@ -4329,7 +4354,8 @@ static int wpas_nan_override_ndc(struct nan_ndp_params *ndp, int freq,
 /* Command format NAN_NDP_REQUEST handle=<id> ndi=<ifname> peer_nmi=<nmi>
    peer_id=<peer_instance_id> ssi=<hexdata> qos=<slots:latency>
    [csid = <cipher_suite> <password=<string>|pwd_hex=<hex>|pmk=<hex>>
-   [gtk_csid=<cipher_suite>]] [interface_id=<hex>] */
+   [gtk_csid=<cipher_suite>]] [interface_id=<hex>]
+   [immutable=<freq>:<time_bitmap_hex>] */
 int wpas_nan_ndp_request(struct wpa_supplicant *wpa_s, char *cmd)
 {
 	struct nan_ndp_params ndp;
@@ -4343,6 +4369,9 @@ int wpas_nan_ndp_request(struct wpa_supplicant *wpa_s, char *cmd)
 	u8 *interface_id = NULL;
 	struct wpa_supplicant *ndi_wpa_s = NULL;
 	int gtk_csid = 0;
+	u8 immut_bitmap[NAN_TIME_BITMAP_MAX_LEN];
+	size_t immut_len = 0;
+	int immut_freq = 0;
 #ifdef CONFIG_TESTING_OPTIONS
 	u8 ndc_bitmap[NAN_TIME_BITMAP_MAX_LEN];
 	size_t ndc_len = 0;
@@ -4480,6 +4509,14 @@ int wpas_nan_ndp_request(struct wpa_supplicant *wpa_s, char *cmd)
 					   gtk_csid);
 				goto fail;
 			}
+		} else if (os_strcmp(token, "immutable") == 0) {
+			if (wpas_nan_parse_chan_bitmap(pos, &immut_freq,
+						       immut_bitmap,
+						       &immut_len) < 0) {
+				wpa_printf(MSG_INFO,
+					   "NAN: Invalid immutable=%s", pos);
+				goto fail;
+			}
 		} else {
 			wpa_printf(MSG_INFO, "NAN: Unknown parameter: %s",
 				   token);
@@ -4533,6 +4570,11 @@ int wpas_nan_ndp_request(struct wpa_supplicant *wpa_s, char *cmd)
 		wpa_printf(MSG_INFO, "NAN: Failed to set NDP schedule");
 		goto fail;
 	}
+
+	if (immut_len &&
+	    wpas_nan_set_immutable(&ndp, immut_freq, immut_bitmap,
+				   immut_len) < 0)
+		goto fail;
 
 #ifdef CONFIG_TESTING_OPTIONS
 	if (ndc_len &&

@@ -200,6 +200,10 @@ struct nan_sched_qos {
  * @ndc_map_id: The NDC map ID
  * @ndc_id: NDC ID to use for the schedule above; must be set by the caller
  *     whenever @ndc is not empty
+ * @immutable: Immutable Schedule proposed in an NDP Request, if any. Must be
+ *     in the committed or conditional slots of a channel of map
+ *     @immutable_map_id.
+ * @immutable_map_id: The map ID of the Immutable Schedule
  * @sequence_id: Schedule sequence ID
  * @elems: Additional elements to be set in an element container attribute
  */
@@ -210,6 +214,8 @@ struct nan_schedule {
 	struct nan_time_bitmap ndc;
 	u8 ndc_map_id;
 	u8 ndc_id[ETH_ALEN];
+	struct nan_time_bitmap immutable;
+	u8 immutable_map_id;
 	u8 sequence_id;
 	struct wpabuf *elems;
 };

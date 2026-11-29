@@ -131,6 +131,8 @@ static void nan_ndl_clear(struct nan_data *nan, struct nan_peer *peer)
 	os_memset(ndl->ndc_id, 0, sizeof(ndl->ndc_id));
 	os_memset(&ndl->local_ndc, 0, sizeof(ndl->local_ndc));
 	ndl->local_ndc_map_id = 0;
+	os_memset(&ndl->local_immut, 0, sizeof(ndl->local_immut));
+	ndl->local_immut_map_id = 0;
 
 	ndl->peer_qos.max_latency = NAN_QOS_MAX_LATENCY_NO_PREF;
 	ndl->local_qos.max_latency = NAN_QOS_MAX_LATENCY_NO_PREF;
@@ -747,6 +749,14 @@ int nan_ndl_setup(struct nan_data *nan, struct nan_peer *peer,
 			   ndl->state);
 
 		if (ndl->state == NAN_NDL_STATE_DONE) {
+			/* No NDL attribute is sent over an established NDL */
+			if (params->type == NAN_NDP_ACTION_REQ &&
+			    params->sched.immutable.len) {
+				wpa_printf(MSG_INFO,
+					   "NAN: NDL: Already established - cannot propose an Immutable Schedule");
+				return -1;
+			}
+
 			wpa_printf(MSG_DEBUG,
 				   "NAN: NDL: Already established");
 			return 0;
@@ -807,6 +817,12 @@ int nan_ndl_setup(struct nan_data *nan, struct nan_peer *peer,
 
 	os_memcpy(&ndl->local_ndc, &nan->sched.ndc, sizeof(ndl->local_ndc));
 	ndl->local_ndc_map_id = nan->sched.ndc_map_id;
+
+	if (params->type == NAN_NDP_ACTION_REQ) {
+		os_memcpy(&ndl->local_immut, &nan->sched.immutable,
+			  sizeof(ndl->local_immut));
+		ndl->local_immut_map_id = nan->sched.immutable_map_id;
+	}
 
 	ndl->local_qos.min_slots = params->qos.min_slots;
 	ndl->local_qos.max_latency = params->qos.max_latency;
@@ -1624,6 +1640,24 @@ int nan_ndl_add_avail_attrs(struct nan_data *nan, const struct nan_peer *peer,
 }
 
 
+/* Write a Schedule Entry (Wi-Fi Aware R5, Table 125) */
+static void nan_put_sched_entry(struct wpabuf *buf, u8 map_id,
+				const struct nan_time_bitmap *tbm)
+{
+	u16 ctrl;
+
+	wpabuf_put_u8(buf, map_id);
+
+	ctrl = tbm->duration << NAN_TIME_BM_CTRL_BIT_DURATION_POS;
+	ctrl |= tbm->period << NAN_TIME_BM_CTRL_PERIOD_POS;
+	ctrl |= tbm->offset << NAN_TIME_BM_CTRL_START_OFFSET_POS;
+	wpabuf_put_le16(buf, ctrl);
+
+	wpabuf_put_u8(buf, tbm->len);
+	wpabuf_put_data(buf, tbm->bitmap, tbm->len);
+}
+
+
 /**
  * nan_ndl_add_ndl_attr - Add NDL attribute to frame
  * @nan: NAN module context from nan_init()
@@ -1666,6 +1700,8 @@ int nan_ndl_add_ndl_attr(struct nan_data *nan, const struct nan_peer *peer,
 		type = NAN_NDL_TYPE_REQUEST;
 		if (sched->ndc.len)
 			ndl_ctrl |= NAN_NDL_CTRL_NDC_ATTR_PRESENT;
+		if (ndl->local_immut.len)
+			ndl_ctrl |= NAN_NDL_CTRL_IMMUT_SCHED_PRESENT;
 		break;
 	case NAN_NDL_STATE_REQ_RECV:
 		type = NAN_NDL_TYPE_RESPONSE;
@@ -1701,6 +1737,10 @@ int nan_ndl_add_ndl_attr(struct nan_data *nan, const struct nan_peer *peer,
 	if (nan->cfg->max_ndl_idle_period)
 		wpabuf_put_le16(buf, nan->cfg->max_ndl_idle_period);
 
+	if (ndl_ctrl & NAN_NDL_CTRL_IMMUT_SCHED_PRESENT)
+		nan_put_sched_entry(buf, ndl->local_immut_map_id,
+				    &ndl->local_immut);
+
 	WPA_PUT_LE16(len_ptr, (u8 *) wpabuf_put(buf, 0) - len_ptr - 2);
 
 	return 0;
@@ -1719,8 +1759,6 @@ void nan_write_ndc_attr(struct wpabuf *buf, const u8 *ndc_id,
 			u8 map_id, const struct nan_time_bitmap *ndc,
 			bool selected)
 {
-	u16 sched_entry_ctrl = 0;
-
 	wpabuf_put_u8(buf, NAN_ATTR_NDC);
 	wpabuf_put_le16(buf, sizeof(struct ieee80211_ndc) +
 			sizeof(struct nan_sched_entry) + ndc->len);
@@ -1728,15 +1766,7 @@ void nan_write_ndc_attr(struct wpabuf *buf, const u8 *ndc_id,
 	wpabuf_put_data(buf, ndc_id, ETH_ALEN);
 	wpabuf_put_u8(buf, selected ? NAN_NDC_CTRL_SELECTED : 0);
 
-	wpabuf_put_u8(buf, map_id);
-
-	sched_entry_ctrl |= ndc->duration << NAN_TIME_BM_CTRL_BIT_DURATION_POS;
-	sched_entry_ctrl |= ndc->period << NAN_TIME_BM_CTRL_PERIOD_POS;
-	sched_entry_ctrl |= ndc->offset << NAN_TIME_BM_CTRL_START_OFFSET_POS;
-	wpabuf_put_le16(buf, sched_entry_ctrl);
-
-	wpabuf_put_u8(buf, ndc->len);
-	wpabuf_put_data(buf, ndc->bitmap, ndc->len);
+	nan_put_sched_entry(buf, map_id, ndc);
 }
 
 
