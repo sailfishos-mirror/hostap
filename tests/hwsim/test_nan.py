@@ -4827,3 +4827,61 @@ def test_nan_sched_clear_map_peer(dev, apdev, params):
                 raise Exception("Cleared schedule not seen: " + sched)
     finally:
         set_country("00")
+
+def run_nan_dp_default_sched(apdev, dual_band):
+    set_country("US")
+    try:
+        hostapd.add_ap(apdev[0], {"ssid": "test-nan-bss", "channel": "6",
+                                  "country_code": "US"})
+        config = {"dual_band": "1"} if dual_band else None
+        # Not in the slot of the 2.4 GHz DW, or of the 5 GHz DW either with
+        # dual band
+        bitmap = "fefeffff" if dual_band else "feffffff"
+        with hwsim_nan_radios() as (wpas1, wpas2):
+            wpas1.connect("test-nan-bss", key_mgmt="NONE", scan_freq="2437")
+            with NanDevice(wpas1, "nan0", "ndi0", config=config) as pub, \
+                 NanDevice(wpas2, "nan1", "ndi1", config=config) as sub:
+                # The publisher has to keep sending SDFs after the update
+                pid, sid, paddr, saddr = _nan_discover_service(
+                    pub, sub, "test_service", "aabbccdd", "ddbbccaa",
+                    ttl=30, data_path=True)
+                _nan_schedule_config(sub, (2437, "0e000000"),
+                                     (5180, "f0ffffff"))
+
+                # The publisher has no schedule, so it uses the channel of
+                # its station in all slots but the ones of the DWs
+                ndp_id, init_ndi = _nan_ndp_request_and_accept(
+                    pub, sub, pid, sid, paddr, saddr, req_ssi="aabbcc",
+                    resp_ssi="ddeeff", configure_schedule=False)
+                sched = sub.wpas.request(f"NAN_PEER_INFO {paddr} schedule")
+                m = re.search(r'freq=2437 .*\n\t\tbitmap: period=512 duration=16 offset=0 bitmap=([0-9a-f]+)$',
+                              sched, re.MULTILINE)
+                if not m or m.group(1) != bitmap:
+                    raise Exception("Unexpected default schedule: " + sched)
+                for d in (pub, sub):
+                    if _nan_get_ndc_freq(d) != 2437:
+                        raise Exception("Unexpected NDC: " +
+                                        d.wpas.request("NAN_STATUS"))
+
+                _nan_test_connectivity(pub, sub)
+                _nan_ndp_terminate(pub, sub, paddr, init_ndi, ndp_id)
+
+                # A configured schedule replaces the default one
+                _nan_schedule_config(pub, (5180, "feffffff"))
+                for i in range(30):
+                    sched = sub.wpas.request(f"NAN_PEER_INFO {paddr} schedule")
+                    if "freq=5180" in sched and "freq=2437" not in sched:
+                        break
+                    time.sleep(0.1)
+                else:
+                    raise Exception("Configured schedule not seen: " + sched)
+    finally:
+        set_country("00")
+
+def test_nan_dp_default_sched(dev, apdev, params):
+    """NAN DP with the default schedule on the channel of a station"""
+    run_nan_dp_default_sched(apdev, False)
+
+def test_nan_dp_default_sched_dual_band(dev, apdev, params):
+    """NAN DP with the default schedule on the channel of a station and dual band"""
+    run_nan_dp_default_sched(apdev, True)
