@@ -5112,3 +5112,494 @@ def test_nan_dp_ulw_update(dev, apdev, params):
                      ["frame.number"])
     if not out or not out.strip():
         raise Exception("Schedule Update Notification with the ULW not seen")
+
+def _nan_sched_update(dev, peer, qos=None, immutable=None, ndc=None):
+    cmd = f"NAN_SCHED_UPDATE peer_nmi={peer}"
+    if qos is not None:
+        cmd += f" qos={qos}"
+    if immutable is not None:
+        cmd += f" immutable={immutable}"
+    if ndc is not None:
+        cmd += f" ndc={ndc}"
+    return dev.wpas.request(cmd)
+
+def _nan_sched_nego_done(dev, peer, initiator, result, reason=0, timeout=5):
+    """Wait for the end of an NDL Schedule Setup Handshake with a peer"""
+    ev = dev.wpas.wait_event(["NAN-SCHEDULE-NEGOTIATION-DONE"],
+                             timeout=timeout)
+    if ev is None:
+        raise Exception(f"NAN-SCHEDULE-NEGOTIATION-DONE not seen on {dev.ifname}")
+    data = split_nan_event(ev)
+    if data.get("peer_nmi") != peer or \
+       data.get("initiator") != str(int(initiator)) or \
+       data.get("result") != result or data.get("reason") != str(reason):
+        raise Exception(f"Unexpected schedule negotiation on {dev.ifname}: {ev}")
+
+def _nan_sched_nego_setup(pub, sub, pub_sched=None, csid=None,
+                          password=None):
+    """Set up an NDP, with the given schedule on the publisher"""
+    pid, sid, paddr, saddr = _nan_discover_service(
+        pub, sub, "test_service", "aabbccdd", "ddbbccaa", csid=csid,
+        data_path=True)
+    configure_schedule = pub_sched is None
+    if pub_sched:
+        _nan_schedule_config(sub, (2437, "0e000000"), (5180, "f0ffffff"))
+        _nan_schedule_config(pub, *pub_sched)
+    ndp_id, init_ndi = _nan_ndp_request_and_accept(
+        pub, sub, pid, sid, paddr, saddr, req_ssi="aabbcc",
+        resp_ssi="ddeeff", csid=csid, password=password,
+        configure_schedule=configure_schedule)
+    return paddr, saddr, ndp_id, init_ndi
+
+@country_US
+def test_nan_sched_nego(dev, apdev, params):
+    """NAN NDL schedule update with an NDL Schedule Setup Handshake"""
+    with hwsim_nan_radios() as (wpas1, wpas2), \
+         NanDevice(wpas1, "nan0", "ndi0") as pub, \
+         NanDevice(wpas2, "nan1", "ndi1") as sub:
+        paddr, saddr, ndp_id, init_ndi = _nan_sched_nego_setup(pub, sub)
+
+        # The NDP initiator proposes QoS requirements and an Immutable
+        # Schedule, which the publisher accepts
+        if "OK" not in _nan_sched_update(sub, paddr, qos="4:65535",
+                                         immutable="5180:00000f00"):
+            raise Exception("NAN_SCHED_UPDATE failed")
+        _nan_sched_nego_done(sub, paddr, True, "accepted")
+        _nan_sched_nego_done(pub, saddr, False, "accepted")
+        immut = _nan_get_peer_immutable(pub, saddr)
+        if len(immut) != 1 or not immut[0][1].endswith("bitmap=00000f00"):
+            raise Exception(f"Unexpected Immutable Schedule: {immut}")
+
+        # The other device can update it as well, which does not change
+        # the Immutable Schedule of the first one
+        if "OK" not in _nan_sched_update(pub, saddr, qos="2:65535"):
+            raise Exception("NAN_SCHED_UPDATE failed")
+        _nan_sched_nego_done(pub, saddr, True, "accepted")
+        _nan_sched_nego_done(sub, paddr, False, "accepted")
+        if _nan_get_peer_immutable(pub, saddr) != immut:
+            raise Exception("Immutable Schedule of the peer changed")
+        if _nan_get_peer_immutable(sub, paddr):
+            raise Exception("Unexpected Immutable Schedule of the peer")
+
+        _nan_test_connectivity(pub, sub)
+        _nan_ndp_terminate(pub, sub, paddr, init_ndi, ndp_id)
+
+@country_US
+def test_nan_sched_nego_counter(dev, apdev, params):
+    """NAN NDL Schedule Setup Handshake with a counter proposal"""
+    with hwsim_nan_radios() as (wpas1, wpas2), \
+         NanDevice(wpas1, "nan0", "ndi0") as pub, \
+         NanDevice(wpas2, "nan1", "ndi1") as sub:
+        paddr, saddr, ndp_id, init_ndi = _nan_sched_nego_setup(pub, sub)
+        ndc = _nan_get_ndc_bitmap(sub)
+
+        # Another NDC is countered with the NDC of the NDL, which the
+        # Confirm then accepts
+        if "OK" not in _nan_sched_update(sub, paddr, qos="4:65535",
+                                         ndc="5180:00100000"):
+            raise Exception("NAN_SCHED_UPDATE failed")
+        _nan_sched_nego_done(sub, paddr, True, "accepted")
+        _nan_sched_nego_done(pub, saddr, False, "accepted")
+        for d in (pub, sub):
+            if _nan_get_ndc_bitmap(d) != ndc:
+                raise Exception(f"NDC changed on {d.ifname}")
+
+        _nan_test_connectivity(pub, sub)
+        _nan_ndp_terminate(pub, sub, paddr, init_ndi, ndp_id)
+
+    # The subscriber sent a Schedule Confirm (NAF subtype 12)
+    out = run_tshark(os.path.join(params['logdir'], "hwsim0.pcapng"),
+                     "wlan.fc.type_subtype == 0x000d && wlan.sa == %s && frame contains 50:6f:9a:18:0c" % saddr,
+                     ["frame.number"])
+    if not out or not out.strip():
+        raise Exception("Schedule Confirm not seen")
+
+@country_US
+def test_nan_sched_nego_reject_qos(dev, apdev, params):
+    """NAN NDL Schedule Setup Handshake rejected for QoS"""
+    with hwsim_nan_radios() as (wpas1, wpas2), \
+         NanDevice(wpas1, "nan0", "ndi0") as pub, \
+         NanDevice(wpas2, "nan1", "ndi1") as sub:
+        paddr, saddr, ndp_id, init_ndi = _nan_sched_nego_setup(pub, sub)
+
+        # The common schedule has gaps
+        if "OK" not in _nan_sched_update(sub, paddr, qos="0:0"):
+            raise Exception("NAN_SCHED_UPDATE failed")
+        _nan_sched_nego_done(sub, paddr, True, "rejected", 9)
+        _nan_sched_nego_done(pub, saddr, False, "rejected", 9)
+
+        _nan_test_connectivity(pub, sub)
+
+@country_US
+def test_nan_sched_nego_less_avail(dev, apdev, params):
+    """NAN NDL Schedule Setup Handshake with less availability and QoS"""
+    with hwsim_nan_radios() as (wpas1, wpas2), \
+         NanDevice(wpas1, "nan0", "ndi0") as pub, \
+         NanDevice(wpas2, "nan1", "ndi1") as sub:
+        paddr, saddr, ndp_id, init_ndi = _nan_sched_nego_setup(pub, sub)
+
+        if "OK" not in _nan_sched_update(sub, paddr, qos="16:65535"):
+            raise Exception("NAN_SCHED_UPDATE failed")
+        _nan_sched_nego_done(sub, paddr, True, "accepted")
+        _nan_sched_nego_done(pub, saddr, False, "accepted")
+
+        # The subscriber proposes less availability on 5180 MHz, which
+        # meets its new QoS requirements, but not the current ones. The
+        # proposal has to be evaluated instead of breaking the NDL.
+        pub.wpas.request("SET ext_mgmt_frame_handling 1")
+        try:
+            if "OK" not in _nan_sched_update(sub, paddr, qos="2:65535"):
+                raise Exception("NAN_SCHED_UPDATE failed")
+            freq, frame = _nan_held_sched_naf(pub.wpas, 10)
+            avail = _nan_naf_attr(frame, 0x12)
+            alen = frame[avail - 2] | (frame[avail - 1] << 8)
+            body = bytes(frame[avail:avail + alen])
+            if body.count(bytes.fromhex("f0ffffff")) == 0:
+                raise Exception("5180 MHz availability not found")
+            frame[avail:avail + alen] = body.replace(
+                bytes.fromhex("f0ffffff"), bytes.fromhex("f0000000"))
+            # A changed availability has a new Sequence ID
+            frame[avail] = (frame[avail] + 1) & 0xff
+            _nan_process_frame(pub.wpas, freq, frame)
+        finally:
+            pub.wpas.request("SET ext_mgmt_frame_handling 0")
+        _nan_sched_nego_done(pub, saddr, False, "accepted")
+        _nan_sched_nego_done(sub, paddr, True, "accepted")
+
+        ev = pub.wpas.wait_event(["NAN-NDP-DISCONNECTED"], timeout=0.5)
+        if ev is not None:
+            raise Exception("NDP terminated: " + ev)
+        _nan_test_connectivity(pub, sub)
+        _nan_ndp_terminate(pub, sub, paddr, init_ndi, ndp_id)
+
+@country_US
+def test_nan_sched_nego_reject_immutable(dev, apdev, params):
+    """NAN NDL Schedule Setup Handshake rejected for the Immutable Schedule"""
+    with hwsim_nan_radios() as (wpas1, wpas2), \
+         NanDevice(wpas1, "nan0", "ndi0") as pub, \
+         NanDevice(wpas2, "nan1", "ndi1") as sub:
+        paddr, saddr, ndp_id, init_ndi = _nan_sched_nego_setup(
+            pub, sub, pub_sched=((2437, "0e000000"), (5180, "f0ff00ff")))
+
+        # The publisher is not available in these slots
+        if "OK" not in _nan_sched_update(sub, paddr,
+                                         immutable="5180:00000f00"):
+            raise Exception("NAN_SCHED_UPDATE failed")
+        _nan_sched_nego_done(sub, paddr, True, "rejected", 7)
+        _nan_sched_nego_done(pub, saddr, False, "rejected", 7)
+        if _nan_get_peer_immutable(pub, saddr):
+            raise Exception("Rejected Immutable Schedule stored")
+
+        # Not in the own schedule
+        if "FAIL" not in _nan_sched_update(sub, paddr,
+                                           immutable="5180:0f000000"):
+            raise Exception("Immutable Schedule outside the schedule accepted")
+
+@country_US
+def test_nan_sched_nego_timeout(dev, apdev, params):
+    """NAN NDL Schedule Setup Handshake without a Response"""
+    with hwsim_nan_radios() as (wpas1, wpas2), \
+         NanDevice(wpas1, "nan0", "ndi0") as pub, \
+         NanDevice(wpas2, "nan1", "ndi1") as sub:
+        paddr, saddr, ndp_id, init_ndi = _nan_sched_nego_setup(pub, sub)
+
+        # The publisher does not process the Request
+        pub.wpas.request("SET ext_mgmt_frame_handling 1")
+        if "OK" not in _nan_sched_update(sub, paddr, qos="4:65535"):
+            raise Exception("NAN_SCHED_UPDATE failed")
+        if "FAIL" not in _nan_sched_update(sub, paddr, qos="4:65535"):
+            raise Exception("Second NAN_SCHED_UPDATE accepted")
+        _nan_sched_nego_done(sub, paddr, True, "timeout", timeout=5)
+        pub.wpas.request("SET ext_mgmt_frame_handling 0")
+        ev = pub.wpas.wait_event(["NAN-SCHEDULE-NEGOTIATION-DONE"],
+                                 timeout=0.1)
+        if ev is not None:
+            raise Exception("Unexpected event on the publisher: " + ev)
+
+        # Another handshake then succeeds
+        if "OK" not in _nan_sched_update(sub, paddr, qos="4:65535"):
+            raise Exception("NAN_SCHED_UPDATE failed")
+        _nan_sched_nego_done(sub, paddr, True, "accepted")
+        _nan_sched_nego_done(pub, saddr, False, "accepted")
+
+@country_US
+def test_nan_sched_nego_secure(dev, apdev, params):
+    """NAN NDL Schedule Setup Handshake over a secure NDL"""
+    with hwsim_nan_radios() as (wpas1, wpas2), \
+         NanDevice(wpas1, "nan0", "ndi0") as pub, \
+         NanDevice(wpas2, "nan1", "ndi1") as sub:
+        paddr, saddr, ndp_id, init_ndi = _nan_sched_nego_setup(
+            pub, sub, csid=1, password="NAN")
+
+        if "OK" not in _nan_sched_update(sub, paddr, qos="4:65535"):
+            raise Exception("NAN_SCHED_UPDATE failed")
+        _nan_sched_nego_done(sub, paddr, True, "accepted")
+        _nan_sched_nego_done(pub, saddr, False, "accepted")
+
+    # No unprotected Schedule NAF (NAF subtypes 10-12)
+    out = run_tshark(os.path.join(params['logdir'], "hwsim0.pcapng"),
+                     "wlan.fc.type_subtype == 0x000d && wlan.fc.protected == 0 && (frame contains 50:6f:9a:18:0a || frame contains 50:6f:9a:18:0b || frame contains 50:6f:9a:18:0c)",
+                     ["frame.number"])
+    if out and out.strip():
+        raise Exception("Unprotected Schedule NAF: " + out)
+    out = run_tshark(os.path.join(params['logdir'], "hwsim0.pcapng"),
+                     "wlan.fc.type_subtype == 0x000d && wlan.fc.protected == 1",
+                     ["frame.number"])
+    if not out or not out.strip():
+        raise Exception("No protected NAF seen")
+
+def _nan_held_sched_naf(wpas, subtype, timeout=2):
+    """Wait for a Schedule NAF held by the external frame handling and return
+    its frequency and frame."""
+    end = time.time() + timeout
+    while time.time() < end:
+        ev = wpas.wait_event(["MGMT-RX"], timeout=max(0.1, end - time.time()))
+        if ev is None:
+            break
+        vals = ev.split(' ')
+        freq = split_nan_event(ev)['freq']
+        frame = vals[-1]
+        # Action frame with a NAF of the subtype
+        if frame[0:2] == "d0" and frame[50:62] == "09506f9a18%02x" % subtype:
+            return freq, bytearray.fromhex(frame)
+    raise Exception(f"Schedule NAF subtype {subtype} not seen")
+
+def _nan_process_frame(wpas, freq, frame):
+    cmd = f"MGMT_RX_PROCESS freq={freq} datarate=0 ssi_signal=-30 frame={frame.hex()}"
+    if "OK" not in wpas.request(cmd):
+        raise Exception("MGMT_RX_PROCESS failed")
+
+def _nan_naf_attr(frame, attr_id):
+    """Return the offset of the body of an attribute of a NAF"""
+    pos = 31
+    while pos + 3 <= len(frame):
+        alen = frame[pos + 1] | (frame[pos + 2] << 8)
+        if frame[pos] == attr_id:
+            return pos + 3
+        pos += 3 + alen
+    raise Exception(f"Attribute {attr_id:#x} not in the NAF")
+
+def _nan_sched_nego_modified(pub, sub, paddr, saddr, modify, reason):
+    """The publisher rejects a modified Schedule Request"""
+    pub.wpas.request("SET ext_mgmt_frame_handling 1")
+    try:
+        if "OK" not in _nan_sched_update(sub, paddr, qos="4:65535",
+                                         immutable="5180:00000f00"):
+            raise Exception("NAN_SCHED_UPDATE failed")
+        freq, frame = _nan_held_sched_naf(pub.wpas, 10)
+        modify(frame, _nan_naf_attr(frame, 0x14))
+        _nan_process_frame(pub.wpas, freq, frame)
+    finally:
+        pub.wpas.request("SET ext_mgmt_frame_handling 0")
+    _nan_sched_nego_done(pub, saddr, False, "rejected", reason)
+    _nan_sched_nego_done(sub, paddr, True, "rejected", reason)
+
+@country_US
+def test_nan_sched_nego_reject_request(dev, apdev, params):
+    """NAN NDL Schedule Setup Handshake with an invalid Schedule Request"""
+    def accepted_status(frame, ndl):
+        # Type Request with Status Accepted
+        frame[ndl + 1] = (frame[ndl + 1] & 0x0f) | 0x10
+
+    def immutable_outside_avail(frame, ndl):
+        ctrl = frame[ndl + 3]
+        pos = ndl + 4
+        if ctrl & 0x01:
+            pos += 1
+        if ctrl & 0x10:
+            pos += 2
+        if not ctrl & 0x02:
+            raise Exception("No Immutable Schedule in the NDL attribute")
+        # A map without availability
+        frame[pos] = 0x0f
+
+    with hwsim_nan_radios() as (wpas1, wpas2), \
+         NanDevice(wpas1, "nan0", "ndi0") as pub, \
+         NanDevice(wpas2, "nan1", "ndi1") as sub:
+        paddr, saddr, ndp_id, init_ndi = _nan_sched_nego_setup(pub, sub)
+
+        # INVALID_PARAMETERS and INVALID_AVAILABILITY
+        _nan_sched_nego_modified(pub, sub, paddr, saddr, accepted_status,
+                                 3)
+        _nan_sched_nego_modified(pub, sub, paddr, saddr,
+                                 immutable_outside_avail, 6)
+        if _nan_get_peer_immutable(pub, saddr):
+            raise Exception("Rejected Immutable Schedule stored")
+
+        _nan_test_connectivity(pub, sub)
+
+@country_US
+def test_nan_sched_nego_collision(dev, apdev, params):
+    """NAN NDL Schedule Setup Handshakes started by both devices"""
+    with hwsim_nan_radios() as (wpas1, wpas2), \
+         NanDevice(wpas1, "nan0", "ndi0") as pub, \
+         NanDevice(wpas2, "nan1", "ndi1") as sub:
+        paddr, saddr, ndp_id, init_ndi = _nan_sched_nego_setup(pub, sub)
+
+        # Both send a Schedule Request before receiving the other one
+        pub.wpas.request("SET ext_mgmt_frame_handling 1")
+        try:
+            if "OK" not in _nan_sched_update(sub, paddr, qos="4:65535"):
+                raise Exception("NAN_SCHED_UPDATE failed")
+            freq, req = _nan_held_sched_naf(pub.wpas, 10)
+            if "OK" not in _nan_sched_update(pub, saddr, qos="2:65535"):
+                raise Exception("NAN_SCHED_UPDATE failed")
+            _nan_sched_nego_done(sub, paddr, False, "rejected", 2)
+            freq, resp = _nan_held_sched_naf(pub.wpas, 11)
+
+            # Each rejects the Request of the other one
+            _nan_process_frame(pub.wpas, freq, req)
+            _nan_sched_nego_done(pub, saddr, False, "rejected", 2)
+            _nan_sched_nego_done(sub, paddr, True, "rejected", 2)
+            _nan_process_frame(pub.wpas, freq, resp)
+            _nan_sched_nego_done(pub, saddr, True, "rejected", 2)
+        finally:
+            pub.wpas.request("SET ext_mgmt_frame_handling 0")
+
+        # Then one of them succeeds
+        if "OK" not in _nan_sched_update(sub, paddr, qos="4:65535"):
+            raise Exception("NAN_SCHED_UPDATE failed")
+        _nan_sched_nego_done(sub, paddr, True, "accepted")
+        _nan_sched_nego_done(pub, saddr, False, "accepted")
+
+@country_US
+def test_nan_sched_nego_ndp_setup(dev, apdev, params):
+    """NAN NDL Schedule Setup Handshake during an NDP setup"""
+    with hwsim_nan_radios() as (wpas1, wpas2), \
+         NanDevice(wpas1, "nan0", "ndi0") as pub, \
+         NanDevice(wpas2, "nan1", "ndi1") as sub:
+        pid, sid, paddr, saddr = _nan_discover_service(
+            pub, sub, "test_service", "aabbccdd", "ddbbccaa",
+            data_path=True)
+        ndp_id, init_ndi = _nan_ndp_request_and_accept(
+            pub, sub, pid, sid, paddr, saddr, req_ssi="aabbcc",
+            resp_ssi="ddeeff")
+
+        # The Schedule Request reaches the publisher after the Request
+        # of another NDP
+        pub.wpas.request("SET ext_mgmt_frame_handling 1")
+        try:
+            if "OK" not in _nan_sched_update(sub, paddr, qos="4:65535"):
+                raise Exception("NAN_SCHED_UPDATE failed")
+            freq, req = _nan_held_sched_naf(pub.wpas, 10)
+            if "OK" not in sub.ndp_request(sub.ndi_name, sid, paddr, pid,
+                                           "aabbcc"):
+                raise Exception("NDP request failed")
+            if "FAIL" not in _nan_sched_update(sub, paddr):
+                raise Exception("NAN_SCHED_UPDATE accepted during an NDP setup")
+
+            while True:
+                ev = pub.wpas.wait_event(["MGMT-RX"], timeout=2)
+                if ev is None:
+                    raise Exception("NDP Request not seen")
+                frame = ev.split(' ')[-1]
+                if frame[0:2] == "d0" and frame[50:62] == "09506f9a1805":
+                    break
+            _nan_process_frame(pub.wpas, freq, bytearray.fromhex(frame))
+            ev = pub.wpas.wait_event(["NAN-NDP-REQUEST"], timeout=2)
+            if ev is None:
+                raise Exception("NAN-NDP-REQUEST not seen")
+            if "FAIL" not in _nan_sched_update(pub, saddr):
+                raise Exception("NAN_SCHED_UPDATE accepted during an NDP setup")
+
+            _nan_process_frame(pub.wpas, freq, req)
+        finally:
+            pub.wpas.request("SET ext_mgmt_frame_handling 0")
+        _nan_sched_nego_done(pub, saddr, False, "rejected", 2)
+        _nan_sched_nego_done(sub, paddr, True, "rejected", 2)
+
+        data = split_nan_event(ev)
+        if "OK" not in pub.ndp_response("reject", saddr,
+                                        ndp_id=data['ndp_id'],
+                                        init_ndi=data['init_ndi'],
+                                        reason_code=2):
+            raise Exception("NDP response (reject) failed")
+        ev = sub.wpas.wait_event(["NAN-NDP-DISCONNECTED"], timeout=5)
+        if ev is None:
+            raise Exception("Rejected NDP not reported")
+
+        _nan_test_connectivity(pub, sub)
+
+@country_US
+def test_nan_sched_nego_unprotected(dev, apdev, params):
+    """NAN unprotected Schedule NAFs over an NDL with only an ND-TKSA"""
+    with hwsim_nan_radios() as (wpas1, wpas2), \
+         NanDevice(wpas1, "nan0", "ndi0") as pub, \
+         NanDevice(wpas2, "nan1", "ndi1") as sub:
+        paddr, saddr, ndp_id, init_ndi = _nan_sched_nego_setup(
+            pub, sub, csid=1, password="NAN")
+
+        # The protected Schedule Request is sent to the NDI of the
+        # publisher. Without an NM-TKSA, the subscriber may also send it
+        # from its NMI without protection, so process it that way.
+        ndi = WpaSupplicant(ifname=pub.ndi_name)
+        ndi.request("SET ext_mgmt_frame_handling 1")
+        pub.wpas.request("SET ext_mgmt_frame_handling 1")
+        try:
+            if "OK" not in _nan_sched_update(sub, paddr, qos="4:65535"):
+                raise Exception("NAN_SCHED_UPDATE failed")
+            freq, req = _nan_held_sched_naf(ndi, 10)
+            if req[1] & 0x40 == 0 or req[24] != 9:
+                raise Exception("Schedule Request was not protected")
+            req[1] &= ~0x40
+            req[4:10] = bytes.fromhex(paddr.replace(':', ''))
+            req[10:16] = bytes.fromhex(saddr.replace(':', ''))
+            req[24] = 4
+            _nan_process_frame(pub.wpas, freq, req)
+        finally:
+            ndi.request("SET ext_mgmt_frame_handling 0")
+            pub.wpas.request("SET ext_mgmt_frame_handling 0")
+        _nan_sched_nego_done(pub, saddr, False, "accepted")
+        _nan_sched_nego_done(sub, paddr, True, "accepted")
+
+        # Likewise, an unprotected Schedule Update Notification updates
+        # the schedule of the peer
+        ndi = WpaSupplicant(ifname=sub.ndi_name)
+        ndi.request("SET ext_mgmt_frame_handling 1")
+        sub.wpas.request("SET ext_mgmt_frame_handling 1")
+        try:
+            sub.wpas.dump_monitor()
+            pub.set("test_ulw", "1710000101000010000028000000000800ff01")
+            freq, notif = _nan_held_sched_naf(ndi, 13)
+            notif[1] &= ~0x40
+            notif[4:10] = bytes.fromhex(saddr.replace(':', ''))
+            notif[10:16] = bytes.fromhex(paddr.replace(':', ''))
+            notif[24] = 4
+            _nan_process_frame(sub.wpas, freq, notif)
+            ev = sub.wpas.wait_event(["NAN-PEER-SCHEDULE-CHANGED"],
+                                     timeout=2)
+            if ev is None:
+                raise Exception("Unprotected Schedule Update Notification not processed")
+        finally:
+            ndi.request("SET ext_mgmt_frame_handling 0")
+            sub.wpas.request("SET ext_mgmt_frame_handling 0")
+
+@country_US
+def test_nan_sched_nego_counter_reject(dev, apdev, params):
+    """NAN NDL Schedule Setup Handshake with a rejected counter proposal"""
+    with hwsim_nan_radios() as (wpas1, wpas2), \
+         NanDevice(wpas1, "nan0", "ndi0") as pub, \
+         NanDevice(wpas2, "nan1", "ndi1") as sub:
+        paddr, saddr, ndp_id, init_ndi = _nan_sched_nego_setup(pub, sub)
+        if _nan_get_ndc_bitmap(sub) != "02000000":
+            raise Exception("Unexpected NDC: " + str(_nan_get_ndc_bitmap(sub)))
+
+        # The counter proposal has another NDC than the NDL, so the
+        # subscriber rejects it in the Confirm
+        sub.wpas.request("SET ext_mgmt_frame_handling 1")
+        try:
+            if "OK" not in _nan_sched_update(sub, paddr,
+                                             ndc="5180:00100000"):
+                raise Exception("NAN_SCHED_UPDATE failed")
+            freq, resp = _nan_held_sched_naf(sub.wpas, 11)
+            ndc = _nan_naf_attr(resp, 0x13)
+            # NDC ID, Attribute Control, Map ID, Time Bitmap Control,
+            # Time Bitmap Length
+            resp[ndc + 11] = 0x04
+            _nan_process_frame(sub.wpas, freq, resp)
+        finally:
+            sub.wpas.request("SET ext_mgmt_frame_handling 0")
+        _nan_sched_nego_done(sub, paddr, True, "rejected", 11)
+        _nan_sched_nego_done(pub, saddr, False, "rejected", 11)
+
+        _nan_test_connectivity(pub, sub)
