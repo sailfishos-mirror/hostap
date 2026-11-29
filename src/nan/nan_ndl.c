@@ -2335,6 +2335,36 @@ static void nan_sched_nego_apply(struct nan_peer *peer)
 }
 
 
+/* Whether the peer is available in slots of a local map on their channel */
+static bool nan_ndl_peer_avail_covers(struct nan_data *nan,
+				      struct nan_peer *peer,
+				      const struct nan_time_bitmap *tbm,
+				      u8 map_id)
+{
+	const struct nan_chan_schedule *chan;
+	struct bitfield *bf, *chan_bf = NULL, *peer_bf = NULL;
+	u16 cbm, pri_cbm;
+	u8 chan_map_id, op_class;
+	bool covers = false;
+
+	chan = nan_ndl_local_chan(nan, tbm, map_id);
+	bf = nan_tbm_to_bf(tbm);
+	if (!chan || !bf ||
+	    nan_convert_chan_sched_to_bf(chan, &chan_bf, &chan_map_id,
+					 &op_class, &cbm, &pri_cbm))
+		goto out;
+
+	peer_bf = nan_avail_entries_to_bf(&peer->info.avail_entries,
+					  op_class, cbm, pri_cbm);
+	covers = peer_bf && bitfield_is_subset(peer_bf, bf) == 1;
+out:
+	bitfield_free(peer_bf);
+	bitfield_free(chan_bf);
+	bitfield_free(bf);
+	return covers;
+}
+
+
 /*
  * The NDC of the NDL in the local schedule is the NDC that was proposed to the
  * peer. When the peer selected the NDC instead, find the local map with the
@@ -2453,6 +2483,13 @@ nan_sched_nego_eval(struct nan_data *nan, struct nan_peer *peer,
 
 	if (!nan_ndl_qos_met(&ndl->sched_nego.peer_qos, common_bf)) {
 		*reason = NAN_REASON_QOS_UNACCEPTABLE;
+		goto out;
+	}
+
+	/* The initiator has to be available for the NDC of the NDL */
+	if (!nan_ndl_peer_avail_covers(nan, peer, &ndl->local_ndc,
+				       ndl->local_ndc_map_id)) {
+		*reason = NAN_REASON_NDL_UNACCEPTABLE;
 		goto out;
 	}
 
