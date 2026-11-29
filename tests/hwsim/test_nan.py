@@ -5067,3 +5067,34 @@ def test_nan_dp_force_legacy(dev, apdev, params):
                 raise Exception("Legacy NDP Request reported to the responder")
     finally:
         set_country("00")
+
+def test_nan_dp_ulw_update(dev, apdev, params):
+    """NAN ULW update sent to the NDL peer in a Schedule Update Notification"""
+    set_country("US")
+    try:
+        with hwsim_nan_radios() as (wpas1, wpas2), \
+             NanDevice(wpas1, "nan0", "ndi0") as pub, \
+             NanDevice(wpas2, "nan1", "ndi1") as sub:
+            pid, sid, paddr, saddr = _nan_discover_service(
+                pub, sub, "test_service", "aabbccdd", "ddbbccaa",
+                data_path=True)
+            ndp_id, init_ndi = _nan_ndp_request_and_accept(
+                pub, sub, pid, sid, paddr, saddr, req_ssi="aabbcc",
+                resp_ssi="ddeeff")
+
+            # ULW of 10240 us every 524288 us for all maps, as if reported
+            # by the driver
+            pub.set("test_ulw", "1710000101000010000028000000000800ff01")
+            time.sleep(0.5)
+
+            _nan_test_connectivity(pub, sub)
+            _nan_ndp_terminate(pub, sub, paddr, init_ndi, ndp_id)
+
+        # NAN OUI type 0x18, subtype 13 (Schedule Update Notification)
+        out = run_tshark(os.path.join(params['logdir'], "hwsim0.pcapng"),
+                         "wlan.fc.type_subtype == 0x000d && wlan.sa == %s && wlan.da == %s && frame contains 50:6f:9a:18:0d && frame contains 17:10:00:01:01" % (paddr, saddr),
+                         ["frame.number"])
+        if not out or not out.strip():
+            raise Exception("Schedule Update Notification with the ULW not seen")
+    finally:
+        set_country("00")
