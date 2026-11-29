@@ -264,8 +264,10 @@ class NanDevice:
 
         return self.wpas.request(cmd)
 
-    def ndp_terminate(self, peer_nmi, init_ndi, ndp_id):
+    def ndp_terminate(self, peer_nmi, init_ndi, ndp_id, unprotected=False):
         cmd = f"NAN_NDP_TERMINATE peer_nmi={peer_nmi} init_ndi={init_ndi} ndp_id={ndp_id}"
+        if unprotected:
+            cmd += " unprotected=1"
         return self.wpas.request(cmd)
 
     def subscribe(self, service_name, ssi=None, active=1,
@@ -4741,6 +4743,56 @@ def test_nan_dp_immutable_rejected(dev, apdev, params):
             ndp_id, init_ndi = _nan_ndp_request_and_accept(
                 pub, sub, pid, sid, paddr, saddr, req_ssi="aabbcc",
                 resp_ssi="ddeeff", configure_schedule=False)
+            _nan_ndp_terminate(pub, sub, paddr, init_ndi, ndp_id)
+    finally:
+        set_country("00")
+
+def test_nan_dp_secure_unprotected_term(dev, apdev, params):
+    """NAN DP secure NDP not terminated by an unprotected termination"""
+    set_country("US")
+    try:
+        with hwsim_nan_radios() as (wpas1, wpas2), \
+             NanDevice(wpas1, "nan0", "ndi0") as pub, \
+             NanDevice(wpas2, "nan1", "ndi1") as sub:
+            pid, sid, paddr, saddr = _nan_discover_service(
+                pub, sub, "test_service", "aabbccdd", "ddbbccaa", csid=1,
+                data_path=True)
+            ndp_id, init_ndi = _nan_ndp_request_and_accept(
+                pub, sub, pid, sid, paddr, saddr, req_ssi="aabbcc",
+                resp_ssi="ddeeff", csid=1, password="NAN")
+
+            # The publisher ignores it, so the NDP stays on both devices
+            if "OK" not in sub.ndp_terminate(paddr, init_ndi, ndp_id,
+                                             unprotected=True):
+                raise Exception("Unprotected termination not sent")
+            for d in (pub, sub):
+                ev = d.wpas.wait_event(["NAN-NDP-DISCONNECTED"], timeout=2)
+                if ev is not None:
+                    raise Exception("NDP terminated: " + ev)
+            _nan_test_connectivity(pub, sub)
+
+            _nan_ndp_terminate(pub, sub, paddr, init_ndi, ndp_id)
+    finally:
+        set_country("00")
+
+def test_nan_dp_open_unprotected_term(dev, apdev, params):
+    """NAN DP unprotected termination probe not sent for an open NDP"""
+    set_country("US")
+    try:
+        with hwsim_nan_radios() as (wpas1, wpas2), \
+             NanDevice(wpas1, "nan0", "ndi0") as pub, \
+             NanDevice(wpas2, "nan1", "ndi1") as sub:
+            pid, sid, paddr, saddr = _nan_discover_service(
+                pub, sub, "test_service", "aabbccdd", "ddbbccaa",
+                data_path=True)
+            ndp_id, init_ndi = _nan_ndp_request_and_accept(
+                pub, sub, pid, sid, paddr, saddr, req_ssi="aabbcc",
+                resp_ssi="ddeeff")
+
+            # The peer would terminate the NDP that is kept locally
+            if "FAIL" not in sub.ndp_terminate(paddr, init_ndi, ndp_id,
+                                               unprotected=True):
+                raise Exception("Unprotected termination sent for an open NDP")
             _nan_ndp_terminate(pub, sub, paddr, init_ndi, ndp_id)
     finally:
         set_country("00")
