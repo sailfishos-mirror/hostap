@@ -1549,6 +1549,157 @@ fail:
 
 
 /*
+ * nan_ndl_parse_ndl_attr - Parse the NDL attribute of a NAF
+ *
+ * @msg: Parsed NAN Action frame with an NDL attribute
+ * @params: On return, holds the parsed parameters. The schedules point to the
+ *     frame.
+ * Returns: 0 on success, negative on failure to parse the attributes.
+ *
+ * The NDC and QoS attributes indicated in the NDL attribute are parsed as well.
+ */
+static int nan_ndl_parse_ndl_attr(struct nan_msg *msg,
+				  struct ndl_attr_params *params)
+{
+	const struct ieee80211_ndl *ndl_attr;
+	const u8 *ndl_attr_ext;
+	u16 ndl_attr_len, ndl_attr_ext_len;
+	u16 control;
+	u8 ctrl_setup_reason;
+	u8 ndc_ok;
+	int ret;
+
+	os_memset(params, 0, sizeof(*params));
+
+	ndl_attr = (const struct ieee80211_ndl *) msg->attrs.ndl;
+	ndl_attr_len = msg->attrs.ndl_len;
+	if (ndl_attr_len < sizeof(struct ieee80211_ndl))
+		return -1;
+
+	ndl_attr_ext = (const u8 *) (ndl_attr + 1);
+	ndl_attr_ext_len = ndl_attr_len - sizeof(struct ieee80211_ndl);
+
+	params->type = BITS(ndl_attr->type_and_status, NAN_NDL_TYPE_MASK,
+			    NAN_NDL_TYPE_POS);
+
+	params->status = BITS(ndl_attr->type_and_status, NAN_NDL_STATUS_MASK,
+			      NAN_NDL_STATUS_POS);
+	params->reason = ndl_attr->reason_code;
+	control = le_to_host16(ndl_attr->ctrl);
+
+	params->dialog_token = ndl_attr->dialog_token;
+
+	wpa_printf(MSG_DEBUG,
+		   "NAN: NDL: dialog=%u, type=0x%x, status=0x%x, ctrl=0x%x",
+		   params->dialog_token, params->type, params->status,
+		   control);
+
+	if (control & NAN_NDL_CTRL_PEER_ID_PRESENT) {
+		if (ndl_attr_ext_len < 1) {
+			wpa_printf(MSG_DEBUG,
+				   "NAN: NDL: Request with invalid len=%u, control=0x%x",
+				   ndl_attr_len, control);
+			return -1;
+		}
+
+		/*
+		 * Peer ID is no longer used. It is considered as reserved in
+		 * Wi-Fi Aware Specification v4.0, Table 105 (NDL attribute
+		 * format). Just skip it.
+		 */
+		ndl_attr_ext++;
+		ndl_attr_ext_len--;
+	}
+
+	if (control & NAN_NDL_CTRL_MAX_IDLE_PERIOD_PRESENT) {
+		if (ndl_attr_ext_len < 2) {
+			wpa_printf(MSG_DEBUG,
+				   "NAN: NDL: Request with invalid len=%u, control=0x%x",
+				   ndl_attr_len, control);
+			return -1;
+		}
+
+		params->max_idle_period = WPA_GET_LE16(ndl_attr_ext);
+		ndl_attr_ext += 2;
+		ndl_attr_ext_len -= 2;
+
+		wpa_printf(MSG_DEBUG, "NAN: NDL: max_idle_period=%u",
+			   params->max_idle_period);
+	}
+
+	ndc_ok = 1;
+	if (control & NAN_NDL_CTRL_NDC_ATTR_PRESENT) {
+		struct nan_attrs_entry *n;
+
+		ret = -1;
+		dl_list_for_each(n, &msg->attrs.ndc, struct nan_attrs_entry,
+				 list) {
+			ret = nan_ndl_parse_ndc_attr(
+				(const struct ieee80211_ndc *) n->ptr,
+				n->len, params->ndc_id,
+				&params->ndc_sched, &params->ndc_sched_len);
+			if (!ret)
+				break;
+		}
+
+		if (ret)
+			ndc_ok = 0;
+	} else if (params->type == NAN_NDL_TYPE_RESPONSE) {
+		ndc_ok = 0;
+	}
+
+	if (!ndc_ok && params->status != NAN_NDL_STATUS_REJECTED) {
+		wpa_printf(MSG_DEBUG, "NAN: NDL: Missing valid selected NDC");
+		return -1;
+	}
+
+	params->min_slots = NAN_QOS_MIN_SLOTS_NO_PREF;
+	params->max_latency = NAN_QOS_MAX_LATENCY_NO_PREF;
+	if (control & NAN_NDL_CTRL_NDL_QOS_ATTR_PRESENT) {
+		if (!msg->attrs.ndl_qos) {
+			wpa_printf(MSG_DEBUG,
+				   "NAN: NDL QoS attribute not present but control flag is set");
+			return -1;
+		}
+		ret = nan_ndl_parse_qos_attr(
+			(const struct ieee80211_nan_qos *) msg->attrs.ndl_qos,
+			msg->attrs.ndl_qos_len, &params->min_slots,
+			&params->max_latency);
+		if (ret)
+			return ret;
+	}
+
+	if (control & NAN_NDL_CTRL_IMMUT_SCHED_PRESENT) {
+		if (ndl_attr_ext_len <= sizeof(struct nan_sched_entry)) {
+			wpa_printf(MSG_DEBUG,
+				   "NAN: NDL: Request with invalid len=%u, control=0x%x",
+				ndl_attr_len, control);
+			return -1;
+		}
+
+		params->immut_sched = ndl_attr_ext;
+		params->immut_sched_len = ndl_attr_ext_len;
+	}
+
+	ctrl_setup_reason = BITS(control, NAN_NDL_CTRL_NDL_SETUP_REASON_MASK,
+				 NAN_NDL_CTRL_NDL_SETUP_REASON_POS);
+	if (ctrl_setup_reason == NAN_NDL_CTRL_NDL_SETUP_REASON_NDP) {
+		params->setup_reason = NAN_NDL_SETUP_REASON_NDP;
+	} else {
+		wpa_printf(MSG_DEBUG,
+			   "NAN: NDL: Unknown setup reason. Assume NDP");
+		params->setup_reason = NAN_NDL_SETUP_REASON_NDP;
+	}
+
+	wpa_printf(MSG_DEBUG,
+		   "NAN: NDL: max_idle_period=%u, immutable len=%u",
+		   params->max_idle_period, params->immut_sched_len);
+
+	return 0;
+}
+
+
+/*
  * nan_ndl_handle_ndl_attr - Handle NDL attribute and update local state
  *
  * @nan: NAN module context from nan_init()
@@ -1562,16 +1713,8 @@ fail:
 int nan_ndl_handle_ndl_attr(struct nan_data *nan, struct nan_peer *peer,
 			    struct nan_msg *msg)
 {
-	const struct ieee80211_ndl *ndl_attr;
-	const u8 *ndl_attr_ext;
 	struct ndl_attr_params params;
-	u16 ndl_attr_len, ndl_attr_ext_len;
-	u16 control;
-	u8 ctrl_setup_reason;
-	u8 ndc_ok;
 	int ret;
-
-	os_memset(&params, 0, sizeof(params));
 
 	if (!msg || !peer)
 		return -1;
@@ -1599,22 +1742,6 @@ int nan_ndl_handle_ndl_attr(struct nan_data *nan, struct nan_peer *peer,
 	if (!msg->attrs.ndl)
 		return 0;
 
-	ndl_attr = (const struct ieee80211_ndl *) msg->attrs.ndl;
-	ndl_attr_len = msg->attrs.ndl_len;
-	if (ndl_attr_len < sizeof(struct ieee80211_ndl))
-		return -1;
-
-	ndl_attr_ext = (const u8 *) (ndl_attr + 1);
-	ndl_attr_ext_len = ndl_attr_len - sizeof(struct ieee80211_ndl);
-
-	params.type = BITS(ndl_attr->type_and_status, NAN_NDL_TYPE_MASK,
-			   NAN_NDL_TYPE_POS);
-
-	params.status = BITS(ndl_attr->type_and_status, NAN_NDL_STATUS_MASK,
-			     NAN_NDL_STATUS_POS);
-	params.reason = ndl_attr->reason_code;
-	control = le_to_host16(ndl_attr->ctrl);
-
 	if (peer->ndl)
 		wpa_printf(MSG_DEBUG,
 			   "NAN: NDL: curr: state=%s (%d), status=%d",
@@ -1623,112 +1750,9 @@ int nan_ndl_handle_ndl_attr(struct nan_data *nan, struct nan_peer *peer,
 	else
 		wpa_printf(MSG_DEBUG, "NAN: NDL: NDL does not exist");
 
-	params.dialog_token = ndl_attr->dialog_token;
-
-	wpa_printf(MSG_DEBUG,
-		   "NAN: NDL: dialog=%u, type=0x%x, status=0x%x, ctrl=0x%x",
-		   params.dialog_token, params.type, params.status, control);
-
-	if (control & NAN_NDL_CTRL_PEER_ID_PRESENT) {
-		if (ndl_attr_ext_len < 1) {
-			wpa_printf(MSG_DEBUG,
-				   "NAN: NDL: Request with invalid len=%u, control=0x%x",
-				   ndl_attr_len, control);
-			return -1;
-		}
-
-		/*
-		 * Peer ID is no longer used. It is considered as reserved in
-		 * Wi-Fi Aware Specification v4.0, Table 105 (NDL attribute
-		 * format). Just skip it.
-		 */
-		ndl_attr_ext++;
-		ndl_attr_ext_len--;
-	}
-
-	if (control & NAN_NDL_CTRL_MAX_IDLE_PERIOD_PRESENT) {
-		if (ndl_attr_ext_len < 2) {
-			wpa_printf(MSG_DEBUG,
-				   "NAN: NDL: Request with invalid len=%u, control=0x%x",
-				   ndl_attr_len, control);
-			return -1;
-		}
-
-		params.max_idle_period = WPA_GET_LE16(ndl_attr_ext);
-		ndl_attr_ext += 2;
-		ndl_attr_ext_len -= 2;
-
-		wpa_printf(MSG_DEBUG, "NAN: NDL: max_idle_period=%u",
-			   params.max_idle_period);
-	}
-
-	ndc_ok = 1;
-	if (control & NAN_NDL_CTRL_NDC_ATTR_PRESENT) {
-		struct nan_attrs_entry *n;
-
-		ret = -1;
-		dl_list_for_each(n, &msg->attrs.ndc, struct nan_attrs_entry,
-				 list) {
-			ret = nan_ndl_parse_ndc_attr(
-				(const struct ieee80211_ndc *) n->ptr,
-				n->len, params.ndc_id,
-				&params.ndc_sched, &params.ndc_sched_len);
-			if (!ret)
-				break;
-		}
-
-		if (ret)
-			ndc_ok = 0;
-	} else if (params.type == NAN_NDL_TYPE_RESPONSE) {
-		ndc_ok = 0;
-	}
-
-	if (!ndc_ok && params.status != NAN_NDL_STATUS_REJECTED) {
-		wpa_printf(MSG_DEBUG, "NAN: NDL: Missing valid selected NDC");
-		return -1;
-	}
-
-	params.min_slots = NAN_QOS_MIN_SLOTS_NO_PREF;
-	params.max_latency = NAN_QOS_MAX_LATENCY_NO_PREF;
-	if (control & NAN_NDL_CTRL_NDL_QOS_ATTR_PRESENT) {
-		if (!msg->attrs.ndl_qos) {
-			wpa_printf(MSG_DEBUG,
-				   "NAN: NDL QoS attribute not present but control flag is set");
-			return -1;
-		}
-		ret = nan_ndl_parse_qos_attr(
-			(const struct ieee80211_nan_qos *) msg->attrs.ndl_qos,
-			msg->attrs.ndl_qos_len, &params.min_slots,
-			&params.max_latency);
-		if (ret)
-			return ret;
-	}
-
-	if (control & NAN_NDL_CTRL_IMMUT_SCHED_PRESENT) {
-		if (ndl_attr_ext_len <= sizeof(struct nan_sched_entry)) {
-			wpa_printf(MSG_DEBUG,
-				   "NAN: NDL: Request with invalid len=%u, control=0x%x",
-				ndl_attr_len, control);
-			return -1;
-		}
-
-		params.immut_sched = ndl_attr_ext;
-		params.immut_sched_len = ndl_attr_ext_len;
-	}
-
-	ctrl_setup_reason = BITS(control, NAN_NDL_CTRL_NDL_SETUP_REASON_MASK,
-				 NAN_NDL_CTRL_NDL_SETUP_REASON_POS);
-	if (ctrl_setup_reason == NAN_NDL_CTRL_NDL_SETUP_REASON_NDP) {
-		params.setup_reason = NAN_NDL_SETUP_REASON_NDP;
-	} else {
-		wpa_printf(MSG_DEBUG,
-			   "NAN: NDL: Unknown setup reason. Assume NDP");
-		params.setup_reason = NAN_NDL_SETUP_REASON_NDP;
-	}
-
-	wpa_printf(MSG_DEBUG,
-		   "NAN: NDL: max_idle_period=%u, immutable len=%u",
-		   params.max_idle_period, params.immut_sched_len);
+	ret = nan_ndl_parse_ndl_attr(msg, &params);
+	if (ret)
+		return ret;
 
 	switch (params.type) {
 	case NAN_NDL_TYPE_REQUEST:
