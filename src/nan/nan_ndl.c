@@ -191,37 +191,153 @@ static struct nan_ndl * nan_ndl_alloc(void)
 }
 
 
+/*
+ * Compare the channels of two committed or conditional availability entries.
+ * The entries can use different bandwidths, so compare their control channels.
+ */
+static bool nan_ndl_avail_same_channel(const struct nan_avail_entry *a,
+				       const struct nan_avail_entry *b)
+{
+	const struct nan_chan_entry *ca, *cb;
+	struct nan_sched_chan chan_a, chan_b;
+
+	if (a->band_chan_type != NAN_TYPE_CHANNEL ||
+	    b->band_chan_type != NAN_TYPE_CHANNEL ||
+	    a->n_band_chan != 1 || b->n_band_chan != 1)
+		return false;
+
+	ca = &a->band_chan[0].u.chan;
+	cb = &b->band_chan[0].u.chan;
+	if (!nan_chan_entry_to_sched_chan(ca, &chan_a) &&
+	    !nan_chan_entry_to_sched_chan(cb, &chan_b))
+		return chan_a.freq == chan_b.freq;
+
+	return ca->op_class == cb->op_class &&
+		ca->chan_bitmap == cb->chan_bitmap &&
+		ca->pri_chan_bitmap == cb->pri_chan_bitmap &&
+		ca->aux_chan_bitmap == cb->aux_chan_bitmap;
+}
+
+
+/* Whether committed or conditional slots of a map are on two channels */
+static bool nan_ndl_peer_avail_overlaps(const struct nan_peer *peer)
+{
+	const struct nan_avail_entry *a, *b;
+	bool overlaps = false;
+
+	dl_list_for_each(a, &peer->info.avail_entries, struct nan_avail_entry,
+			 list) {
+		struct bitfield *a_bf;
+
+		if (!(a->type & (NAN_AVAIL_ENTRY_CTRL_TYPE_COMMITTED |
+				 NAN_AVAIL_ENTRY_CTRL_TYPE_COND)))
+			continue;
+
+		a_bf = nan_tbm_to_bf(&a->tbm);
+		if (!a_bf)
+			continue;
+
+		dl_list_for_each(b, &peer->info.avail_entries,
+				 struct nan_avail_entry, list) {
+			struct bitfield *b_bf;
+
+			if (b == a || b->map_id != a->map_id ||
+			    !(b->type & (NAN_AVAIL_ENTRY_CTRL_TYPE_COMMITTED |
+					 NAN_AVAIL_ENTRY_CTRL_TYPE_COND)) ||
+			    nan_ndl_avail_same_channel(a, b))
+				continue;
+
+			b_bf = nan_tbm_to_bf(&b->tbm);
+			overlaps = b_bf && bitfield_intersects(a_bf, b_bf) == 1;
+			bitfield_free(b_bf);
+			if (overlaps)
+				break;
+		}
+
+		bitfield_free(a_bf);
+		if (overlaps) {
+			wpa_printf(MSG_DEBUG,
+				   "NAN: Peer avail: Slots on two channels in map_id=%u",
+				   a->map_id);
+			break;
+		}
+	}
+
+	return overlaps;
+}
+
+
+/*
+ * Check that each entry of an NDC or an Immutable Schedule is in the committed
+ * or conditional slots of its map. Returns NAN_REASON_RESERVED if it is, or the
+ * reason to reject the proposal.
+ */
+static enum nan_reason nan_ndl_sched_in_avail(struct nan_peer *peer,
+					      const u8 *sched, size_t len)
+{
+	while (len) {
+		const struct nan_sched_entry *entry =
+			(const struct nan_sched_entry *) sched;
+		size_t entry_len;
+
+		if (len < sizeof(*entry) ||
+		    entry->len > NAN_TIME_BITMAP_MAX_LEN ||
+		    len < sizeof(*entry) + entry->len)
+			return NAN_REASON_INVALID_PARAMETERS;
+
+		entry_len = sizeof(*entry) + entry->len;
+		if (!nan_sched_covered_by_avail_entries(
+			    &peer->info.avail_entries, sched, entry_len))
+			return NAN_REASON_INVALID_AVAILABILITY;
+
+		sched += entry_len;
+		len -= entry_len;
+	}
+
+	return NAN_REASON_RESERVED;
+}
+
+
+/*
+ * A proposal with "invalid NAN availability with overlapping time slots with
+ * different channels, NDC outside NAN availability, or Immutable outside NAN
+ * availability" is rejected with INVALID_AVAILABILITY (Wi-Fi Aware R5,
+ * 6.2.3.3).
+ */
 bool nan_ndl_validate_peer_avail(struct nan_peer *peer)
 {
 	struct nan_ndl *ndl = peer->ndl;
-	bool ret;
+	enum nan_reason reason;
 
-	/* First, validate if immutable is covered by the availability map */
-	ret = nan_sched_covered_by_avail_entries(&peer->info.avail_entries,
-						 ndl->immut_sched,
-						 ndl->immut_sched_len);
-	if (!ret) {
-		wpa_printf(MSG_DEBUG,
-			   "NAN: Peer avail: Immutable is not covered by avail");
-		peer->ndl->reason = NAN_REASON_IMMUTABLE_UNACCEPTABLE;
-		return ret;
+	if (nan_ndl_peer_avail_overlaps(peer)) {
+		reason = NAN_REASON_INVALID_AVAILABILITY;
+		goto fail;
 	}
 
-	/* Now validate NDC schedule is covered by the availability map */
-	ret = nan_sched_covered_by_avail_entries(&peer->info.avail_entries,
-						 ndl->ndc_sched,
-						 ndl->ndc_sched_len);
-	if (!ret) {
+	reason = nan_ndl_sched_in_avail(peer, ndl->immut_sched,
+					ndl->immut_sched_len);
+	if (reason != NAN_REASON_RESERVED) {
+		wpa_printf(MSG_DEBUG,
+			   "NAN: Peer avail: Immutable is not covered by avail");
+		goto fail;
+	}
+
+	reason = nan_ndl_sched_in_avail(peer, ndl->ndc_sched,
+					ndl->ndc_sched_len);
+	if (reason != NAN_REASON_RESERVED) {
 		wpa_printf(MSG_DEBUG,
 			   "NAN: Peer avail: NDC is not covered by avail");
-		peer->ndl->reason = NAN_REASON_NDL_UNACCEPTABLE;
-		return ret;
+		goto fail;
 	}
 
 	wpa_printf(MSG_DEBUG,
 		   "NAN: NDL: Peer NDC and immutable are covered by avail");
 
-	return ret;
+	return true;
+
+fail:
+	ndl->reason = reason;
+	return false;
 }
 
 
@@ -465,6 +581,40 @@ static bool nan_ndl_ndc_single_chan(const struct nan_peer *peer)
 }
 
 
+/* Match each entry of the Immutable Schedule, which can be in any map */
+static enum nan_ndl_ver
+nan_ndl_match_immut_vs_common(struct nan_peer *peer,
+			      const struct bitfield *common_bf)
+{
+	const u8 *sched = peer->ndl->immut_sched;
+	size_t len = peer->ndl->immut_sched_len;
+	enum nan_ndl_ver verdict = NAN_NDL_VER_SCHED_IDENTICAL_OF_LOCAL;
+
+	while (len) {
+		const struct nan_sched_entry *entry =
+			(const struct nan_sched_entry *) sched;
+		size_t entry_len;
+
+		if (len < sizeof(*entry) ||
+		    len < sizeof(*entry) + entry->len)
+			return NAN_NDL_VER_SCHED_NONE;
+
+		entry_len = sizeof(*entry) + entry->len;
+		verdict = nan_ndl_match_sched_vs_common(
+			&peer->info.avail_entries, sched, entry_len,
+			common_bf, NULL);
+		if (verdict != NAN_NDL_VER_SCHED_IDENTICAL_OF_LOCAL &&
+		    verdict != NAN_NDL_VER_SCHED_SUBSET_OF_LOCAL)
+			break;
+
+		sched += entry_len;
+		len -= entry_len;
+	}
+
+	return verdict;
+}
+
+
 static enum nan_ndl_status nan_ndl_determine_status(struct nan_data *nan,
 						    struct nan_peer *peer,
 						    bool can_counter,
@@ -630,10 +780,7 @@ static enum nan_ndl_status nan_ndl_determine_status(struct nan_data *nan,
 	 * In case the peer included an immutable schedule, the immutable
 	 * schedule must be covered by the common schedule. If not, reject.
 	 */
-	verdict = nan_ndl_match_sched_vs_common(&peer->info.avail_entries,
-						peer->ndl->immut_sched,
-						peer->ndl->immut_sched_len,
-						common_bf, NULL);
+	verdict = nan_ndl_match_immut_vs_common(peer, common_bf);
 	if (verdict != NAN_NDL_VER_SCHED_IDENTICAL_OF_LOCAL &&
 	    verdict != NAN_NDL_VER_SCHED_SUBSET_OF_LOCAL) {
 		wpa_printf(MSG_DEBUG,
