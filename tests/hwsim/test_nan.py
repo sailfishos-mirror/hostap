@@ -6245,3 +6245,19 @@ def test_nan_dp_immutable_sched_update(dev, apdev, params):
             _nan_ndp_terminate(pub, sub, paddr, init_ndi, ndp_id)
     finally:
         set_country("00")
+
+def test_nan_sched_radio_freqs_in_use(dev, apdev, params):
+    """NAN schedule when all channels of the radio are in use"""
+    set_country("US")
+    try:
+        hostapd.add_ap(apdev[0], {"ssid": "test-nan-bss", "channel": "6",
+                                  "country_code": "US"})
+        # The station uses the only channel of the radio
+        with hwsim_nan_radios(count=1, n_channels=1) as [wpas1]:
+            wpas1.connect("test-nan-bss", key_mgmt="NONE", scan_freq="2437")
+            with NanDevice(wpas1, "nan0") as nan:
+                if "FAIL" not in nan.schedule_config((5180, "feffffff")):
+                    raise Exception("Schedule on another channel accepted")
+                _nan_schedule_config(nan, (2437, "feffffff"))
+    finally:
+        set_country("00")
