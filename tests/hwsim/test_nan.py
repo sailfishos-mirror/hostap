@@ -238,7 +238,7 @@ class NanDevice:
                      ndp_id=None, init_ndi=None, reason_code=None, ssi=None,
                      qos_slots=0, qos_latency=0xffff, handle=None, csid=None,
                      password=None, pwd_hex=None, pmk=None, interface_id=None,
-                     gtk_csid=None):
+                     gtk_csid=None, trans_proto=None, trans_port=None):
         if action not in ["accept", "reject"]:
             raise Exception(f"Invalid action: {action}. Must be 'accept' or 'reject'")
 
@@ -258,6 +258,8 @@ class NanDevice:
             ("pmk", pmk),
             ("interface_id", interface_id),
             ("gtk_csid", gtk_csid),
+            ("trans_proto", trans_proto),
+            ("trans_port", trans_port),
         ]
 
         cmd += "".join(f" {name}={value}" for name, value in params if value is not None)
@@ -4941,3 +4943,47 @@ def test_nan_dp_default_sched(dev, apdev, params):
 def test_nan_dp_default_sched_dual_band(dev, apdev, params):
     """NAN DP with the default schedule on the channel of a station and dual band"""
     run_nan_dp_default_sched(apdev, True)
+
+def test_nan_dp_gsp_transport(dev, apdev, params):
+    """NAN DP response with Generic Service Protocol transport information"""
+    set_country("US")
+    try:
+        with hwsim_nan_radios() as (wpas1, wpas2), \
+             NanDevice(wpas1, "nan0", "ndi0") as pub, \
+             NanDevice(wpas2, "nan1", "ndi1") as sub:
+            pid, sid, paddr, saddr = _nan_discover_service(
+                pub, sub, "test_service", "aabbccdd", "ddbbccaa",
+                data_path=True)
+            for d in (pub, sub):
+                _nan_schedule_config(d, (2437, "0e000000"), (5180, "f0ffffff"))
+
+            if "OK" not in sub.ndp_request(sub.ndi_name, sid, paddr, pid,
+                                           "aabbcc"):
+                raise Exception("NDP request failed")
+            ev = pub.wpas.wait_event(["NAN-NDP-REQUEST"], timeout=5)
+            if ev is None:
+                raise Exception("NAN-NDP-REQUEST event not seen")
+            req = split_nan_event(ev)
+
+            # The transport parameters are sent in the SSI of the Response,
+            # so no other SSI is given.
+            if "OK" not in pub.ndp_response("accept", saddr, ndi=pub.ndi_name,
+                                            ndp_id=req['ndp_id'],
+                                            init_ndi=req['init_ndi'],
+                                            handle=pid, trans_proto="udp",
+                                            trans_port=5000):
+                raise Exception("NDP response (accept) failed")
+
+            for d in (pub, sub):
+                ev = d.wpas.wait_event(["NAN-NDP-CONNECTED"], timeout=5)
+                if ev is None:
+                    raise Exception("NAN-NDP-CONNECTED event not seen")
+            data = split_nan_event(ev)
+            if data.get("trans_proto") != "0x11" or \
+               data.get("trans_port") != "5000":
+                raise Exception("Unexpected transport parameters: " + ev)
+
+            _nan_ndp_terminate(pub, sub, paddr, req['init_ndi'],
+                               req['ndp_id'])
+    finally:
+        set_country("00")
