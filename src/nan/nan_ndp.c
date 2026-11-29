@@ -790,13 +790,47 @@ static int nan_ndp_attr_sec_install(struct nan_data *nan, struct nan_peer *peer,
 }
 
 
+/*
+ * Whether NAFs about an NDP are protected: with the NM-TK of a paired peer, or
+ * with the ND-TK of the NDI pair of the NDP
+ */
+bool nan_ndp_naf_protected(const struct nan_peer *peer,
+			   const struct nan_ndp *ndp)
+{
+	struct nan_peer_sec_info_entry *sec;
+	const u8 *local_ndi, *peer_ndi;
+
+	if (peer->pairing.flags & NAN_PAIRING_FLAG_PAIRED)
+		return true;
+
+	if (ndp->initiator) {
+		local_ndi = ndp->init_ndi;
+		peer_ndi = ndp->resp_ndi;
+	} else {
+		local_ndi = ndp->resp_ndi;
+		peer_ndi = ndp->init_ndi;
+	}
+
+	dl_list_for_each(sec, &peer->info.sec, struct nan_peer_sec_info_entry,
+			 list) {
+		if (ether_addr_equal(sec->local_ndi, local_ndi) &&
+		    ether_addr_equal(sec->peer_ndi, peer_ndi))
+			return true;
+	}
+
+	return false;
+}
+
+
 static int nan_ndp_attr_handle_term(struct nan_data *nan, struct nan_peer *peer,
-				    struct ieee80211_ndp *ndp_attr, u8 status)
+				    struct ieee80211_ndp *ndp_attr, u8 status,
+				    bool protected)
 {
 	struct nan_ndp_setup *ndp_setup = &peer->ndp_setup;
 	struct nan_ndp_id ndp_id;
 	const u8 *local_ndi, *peer_ndi;
 	struct nan_ndp *pndp;
+	bool in_setup;
 
 	wpa_printf(MSG_DEBUG,
 		   "NAN: NDP: Termination peer=" MACSTR " ndp_id=%u, init_ndi="
@@ -804,14 +838,34 @@ static int nan_ndp_attr_handle_term(struct nan_data *nan, struct nan_peer *peer,
 		   MAC2STR(peer->nmi_addr), ndp_attr->ndp_id,
 		   MAC2STR(ndp_attr->initiator_ndi));
 
+	in_setup = ndp_setup->ndp &&
+		ndp_setup->ndp->ndp_id == ndp_attr->ndp_id &&
+		ether_addr_equal(ndp_setup->ndp->init_ndi,
+				 ndp_attr->initiator_ndi);
+
+	/* Otherwise, find the NDP in the list of active NDPs */
+	pndp = in_setup ? ndp_setup->ndp :
+		nan_ndp_find_ndp(peer, ndp_attr->ndp_id,
+				 ndp_attr->initiator_ndi);
+	if (!pndp) {
+		wpa_printf(MSG_DEBUG,
+			   "NAN: NDP: Termination but NDP does not exist");
+		return 1;
+	}
+
+	/* Anyone could have sent an unprotected one */
+	if (!protected && nan_ndp_naf_protected(peer, pndp)) {
+		wpa_printf(MSG_INFO,
+			   "NAN: NDP: Ignore unprotected termination of a protected NDP");
+		return 1;
+	}
+
 	/*
 	 * This should not really happen, but just in case, terminate the
 	 * establishment. Since the NDP establishment is not yet done, the NDP
 	 * is not added to the list of NDPs, so just reject the establishment.
 	 */
-	if (ndp_setup->ndp && ndp_setup->ndp->ndp_id == ndp_attr->ndp_id &&
-	    ether_addr_equal(ndp_setup->ndp->init_ndi,
-			     ndp_attr->initiator_ndi)) {
+	if (in_setup) {
 		wpa_printf(MSG_DEBUG,
 			   "NAN: NDP: Termination while NDP is in progress");
 
@@ -819,15 +873,6 @@ static int nan_ndp_attr_handle_term(struct nan_data *nan, struct nan_peer *peer,
 		ndp_setup->status = NAN_NDP_STATUS_REJECTED;
 		ndp_setup->reason = NAN_REASON_UNSPECIFIED_REASON;
 		return 0;
-	}
-
-	/* Find the NDP in the list of active NDPs */
-	pndp = nan_ndp_find_ndp(peer, ndp_attr->ndp_id,
-				ndp_attr->initiator_ndi);
-	if (!pndp) {
-		wpa_printf(MSG_DEBUG,
-			   "NAN: NDP: Termination but NDP does not exist");
-		return 1;
 	}
 
 	wpa_printf(MSG_DEBUG, "NAN: NDP: Terminating");
@@ -896,6 +941,7 @@ int nan_ndp_handle_ndp_attr(struct nan_data *nan, struct nan_peer *peer,
 	bool ndpe_supported;
 	u8 type, status;
 	int ret;
+	bool protected;
 
 	if (!msg || !peer)
 		return -1;
@@ -987,7 +1033,10 @@ int nan_ndp_handle_ndp_attr(struct nan_data *nan, struct nan_peer *peer,
 		ret = nan_ndp_attr_sec_install(nan, peer, ndp_attr, status);
 		break;
 	case NAN_NDP_TYPE_TERMINATE:
-		return nan_ndp_attr_handle_term(nan, peer, ndp_attr, status);
+		protected = le_to_host16(msg->mgmt->frame_control) &
+			WLAN_FC_PROTECTED;
+		return nan_ndp_attr_handle_term(nan, peer, ndp_attr, status,
+						protected);
 	default:
 		return -1;
 	}
