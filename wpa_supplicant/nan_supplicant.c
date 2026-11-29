@@ -3184,6 +3184,7 @@ static void wpas_nan_update_local_schedule(struct wpa_supplicant *wpa_s)
 	struct nan_schedule sched;
 
 	wpas_nan_fill_ndp_schedule(wpa_s, &sched);
+	sched.sequence_id = wpa_s->schedule_sequence_id;
 	nan_local_sched_update(wpa_s->nan, &sched);
 }
 
@@ -3315,6 +3316,7 @@ int wpas_nan_sched_config_map(struct wpa_supplicant *wpa_s, char *cmd)
 		ret = wpa_drv_nan_config_schedule(wpa_s, map_id, sched_cfg);
 		if (!ret) {
 			clear_sched_config(&wpa_s->nan_sched[map_id - 1]);
+			wpa_s->schedule_sequence_id++;
 			wpas_nan_update_local_schedule(wpa_s);
 		}
 
@@ -5496,6 +5498,14 @@ void wpas_nan_sched_update_done(struct wpa_supplicant *wpa_s,
 	if (!success) {
 		clear_sched_config(&wpa_s->nan_sched_update.sched);
 		wpa_printf(MSG_DEBUG, "NAN: Schedule update failed");
+
+		/*
+		 * The device may have announced the new schedule with the next
+		 * Sequence ID already, so advertise the kept schedule with a
+		 * newer one.
+		 */
+		wpa_s->schedule_sequence_id += 2;
+		wpas_nan_update_local_schedule(wpa_s);
 		return;
 	}
 
