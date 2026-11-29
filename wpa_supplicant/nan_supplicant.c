@@ -3245,13 +3245,104 @@ static bool wpas_nan_sched_covers_ndc(struct wpa_supplicant *wpa_s, u8 map_id,
 }
 
 
+/*
+ * Configure the schedule map that is set up in wpa_s->nan_sched_update.sched.
+ * With active NDPs, the update is deferred until the driver completes it.
+ */
+static int wpas_nan_apply_sched_config(struct wpa_supplicant *wpa_s,
+				       u8 map_id)
+{
+	struct nan_schedule_config *sched_cfg = &wpa_s->nan_sched_update.sched;
+	struct nan_schedule_config old_sched_cfg;
+	struct nan_schedule sched;
+	int ret;
+
+	if (!wpas_nan_sched_covers_ndc(wpa_s, map_id, sched_cfg)) {
+		wpa_printf(MSG_INFO,
+			   "NAN: New schedule for map %u doesn't cover the established NDC",
+			   map_id);
+		return -1;
+	}
+
+	sched_cfg->avail_attr = wpabuf_alloc(NAN_AVAIL_ATTR_MAX_LEN);
+	if (!sched_cfg->avail_attr) {
+		wpa_printf(MSG_INFO,
+			   "NAN: Failed to allocate memory for Availability attribute");
+		return -1;
+	}
+
+	/* Keep previous schedule configuration as we may need to restore it */
+	os_memcpy(&old_sched_cfg, &wpa_s->nan_sched[map_id - 1],
+		  sizeof(old_sched_cfg));
+
+	os_memcpy(&wpa_s->nan_sched[map_id - 1], sched_cfg, sizeof(*sched_cfg));
+	wpas_nan_fill_ndp_schedule(wpa_s, &sched);
+
+	ret = nan_convert_sched_to_avail_attrs(wpa_s->nan,
+					       wpa_s->schedule_sequence_id + 1,
+					       BIT(map_id),
+					       sched.n_chans, sched.chans,
+					       sched_cfg->avail_attr,
+					       false);
+
+	/* Restore previous schedule configuration */
+	os_memcpy(&wpa_s->nan_sched[map_id - 1], &old_sched_cfg,
+		  sizeof(old_sched_cfg));
+	if (ret < 0) {
+		wpa_printf(MSG_INFO,
+			   "NAN: Failed to convert schedule to Availability Attributes for map_id %d",
+			   map_id);
+		return -1;
+	}
+
+	if (nan_has_active_ndp(wpa_s->nan)) {
+		wpa_printf(MSG_DEBUG, "NAN: Set schedule config as deferred");
+		sched_cfg->deferred = true;
+		wpa_s->nan_sched_update.map_id = map_id;
+		nan_set_sched_update_pending(wpa_s->nan, true);
+	}
+
+	nan_dump_sched_config("NAN: Set schedule config", sched_cfg);
+	ret = wpa_drv_nan_config_schedule(wpa_s, map_id, sched_cfg);
+	if (ret < 0) {
+		wpa_printf(MSG_INFO,
+			   "NAN: Failed to configure NAN schedule map_id %d",
+			   map_id);
+		os_memcpy(&wpa_s->nan_sched[map_id - 1], &old_sched_cfg,
+			  sizeof(old_sched_cfg));
+		nan_set_sched_update_pending(wpa_s->nan, false);
+		return ret;
+	}
+
+	if (!sched_cfg->deferred) {
+		/* Store the configured schedule */
+		wpa_s->schedule_sequence_id++;
+		clear_sched_config(&wpa_s->nan_sched[map_id - 1]);
+		os_memcpy(&wpa_s->nan_sched[map_id - 1], sched_cfg,
+			  sizeof(*sched_cfg));
+		os_memset(sched_cfg, 0, sizeof(*sched_cfg));
+		wpas_nan_reapply_ndc_no_evacuate(wpa_s);
+		wpas_nan_update_local_schedule(wpa_s);
+
+		/*
+		 * Notify about schedule update completion also for the
+		 * non-deferred case. For deferred updates the driver will
+		 * generate the event. This allows the user to unconditionally
+		 * wait for the event after configuring the schedule.
+		 */
+		eloop_register_timeout(0, 0, wpas_nan_sched_update_done_timeout,
+				       wpa_s, NULL);
+	}
+
+	return 0;
+}
+
+
 /* Parse format NAN_SCHED_CONFIG_MAP map_id=<id> [freq:bitmap_hex]..
  * If no bitmaps provided - clear the map */
 int wpas_nan_sched_config_map(struct wpa_supplicant *wpa_s, char *cmd)
 {
 	struct nan_schedule_config *sched_cfg = &wpa_s->nan_sched_update.sched;
-	struct nan_schedule_config old_sched_cfg;
-	struct nan_schedule sched;
 	char *token, *context = NULL;
 	u8 map_id;
 	char *pos;
@@ -3473,83 +3564,9 @@ int wpas_nan_sched_config_map(struct wpa_supplicant *wpa_s, char *cmd)
 		}
 	}
 
-	if (!wpas_nan_sched_covers_ndc(wpa_s, map_id, sched_cfg)) {
-		wpa_printf(MSG_INFO,
-			   "NAN: New schedule for map %u doesn't cover the established NDC",
-			   map_id);
+	ret = wpas_nan_apply_sched_config(wpa_s, map_id);
+	if (ret)
 		goto out;
-	}
-
-	sched_cfg->avail_attr = wpabuf_alloc(NAN_AVAIL_ATTR_MAX_LEN);
-	if (!sched_cfg->avail_attr) {
-		wpa_printf(MSG_INFO,
-			   "NAN: Failed to allocate memory for Availability attribute");
-		ret = -1;
-		goto out;
-	}
-
-	/* Keep previous schedule configuration as we may need to restore it */
-	os_memcpy(&old_sched_cfg, &wpa_s->nan_sched[map_id - 1],
-		  sizeof(old_sched_cfg));
-
-	os_memcpy(&wpa_s->nan_sched[map_id - 1], sched_cfg, sizeof(*sched_cfg));
-	wpas_nan_fill_ndp_schedule(wpa_s, &sched);
-
-	ret = nan_convert_sched_to_avail_attrs(wpa_s->nan,
-					       wpa_s->schedule_sequence_id + 1,
-					       BIT(map_id),
-					       sched.n_chans, sched.chans,
-					       sched_cfg->avail_attr,
-					       false);
-
-	/* Restore previous schedule configuration */
-	os_memcpy(&wpa_s->nan_sched[map_id - 1], &old_sched_cfg,
-		  sizeof(old_sched_cfg));
-	if (ret < 0) {
-		wpa_printf(MSG_INFO,
-			   "NAN: Failed to convert schedule to Availability Attributes for map_id %d",
-			   map_id);
-		goto out;
-	}
-
-	if (nan_has_active_ndp(wpa_s->nan)) {
-		wpa_printf(MSG_DEBUG, "NAN: Set schedule config as deferred");
-		sched_cfg->deferred = true;
-		wpa_s->nan_sched_update.map_id = map_id;
-		nan_set_sched_update_pending(wpa_s->nan, true);
-	}
-
-	nan_dump_sched_config("NAN: Set schedule config", sched_cfg);
-	ret = wpa_drv_nan_config_schedule(wpa_s, map_id, sched_cfg);
-	if (ret < 0) {
-		wpa_printf(MSG_INFO,
-			   "NAN: Failed to configure NAN schedule map_id %d",
-			   map_id);
-		os_memcpy(&wpa_s->nan_sched[map_id - 1], &old_sched_cfg,
-			  sizeof(old_sched_cfg));
-		nan_set_sched_update_pending(wpa_s->nan, false);
-		goto out;
-	}
-
-	if (!sched_cfg->deferred) {
-		/* Store the configured schedule */
-		wpa_s->schedule_sequence_id++;
-		clear_sched_config(&wpa_s->nan_sched[map_id - 1]);
-		os_memcpy(&wpa_s->nan_sched[map_id - 1], sched_cfg,
-			  sizeof(*sched_cfg));
-		os_memset(sched_cfg, 0, sizeof(*sched_cfg));
-		wpas_nan_reapply_ndc_no_evacuate(wpa_s);
-		wpas_nan_update_local_schedule(wpa_s);
-
-		/*
-		 * Notify about schedule update completion also for the
-		 * non-deferred case. For deferred updates the driver will
-		 * generate the event. This allows the user to unconditionally
-		 * wait for the event after configuring the schedule.
-		 */
-		eloop_register_timeout(0, 0, wpas_nan_sched_update_done_timeout,
-				       wpa_s, NULL);
-	}
 
 	/* Update CDW overwrite map_id for the specified band */
 	if (cdw_overwrite_2g || cdw_overwrite_5g)
