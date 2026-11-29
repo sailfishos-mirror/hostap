@@ -1282,10 +1282,9 @@ int nan_sec_add_attrs(struct nan_data *nan, struct nan_peer *peer,
 		return nan_sec_add_m3_attrs(nan, peer, buf);
 	case NAN_SUBTYPE_DATA_PATH_KEY_INSTALL:
 		return nan_sec_add_m4_attrs(nan, peer, buf);
-	case NAN_SUBTYPE_DATA_PATH_TERMINATION:
-		break;
 	default:
-		return -1;
+		/* Other NAFs do not carry NDP security attributes */
+		break;
 	}
 
 	return 0;
@@ -1444,7 +1443,8 @@ int nan_sec_pre_tx(struct nan_data *nan, struct nan_peer *peer,
 	case NAN_SUBTYPE_DATA_PATH_KEY_INSTALL:
 		break;
 	default:
-		return -1;
+		/* Other NAFs have no NDP security attributes to complete */
+		return 0;
 	}
 
 	/*
