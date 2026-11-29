@@ -1075,6 +1075,8 @@ bool nan_peer_pairing_supported(struct nan_data *nan, const u8 *addr);
 bool nan_peer_npk_nik_caching_supported(struct nan_data *nan, const u8 *addr);
 int nan_get_peer_ndc_freq(const struct nan_peer_schedule *peer_sched,
 			  u8 map_idx);
+int nan_peer_map_covers(const struct nan_map *map, int freq,
+			const struct nan_time_bitmap *tbm);
 bool
 nan_peer_sched_conflicts_with_ndc(const struct nan_peer_schedule *peer_sched,
 				  int freq, const struct nan_time_bitmap *ndc);
@@ -1082,6 +1084,8 @@ bool nan_tbm_covers(const struct nan_time_bitmap *a,
 		    const struct nan_time_bitmap *b);
 bool nan_tbm_equal(const struct nan_time_bitmap *a,
 		   const struct nan_time_bitmap *b);
+bool nan_chan_sched_covers(const struct nan_chan_schedule *chan,
+			   const struct nan_time_bitmap *tbm);
 void nan_write_ndc_attr(struct wpabuf *buf, const u8 *ndc_id, u8 map_id,
 			const struct nan_time_bitmap *ndc, bool selected);
 int nan_crypto_derive_nd_pmk(const char *pwd, const u8 *service_id,

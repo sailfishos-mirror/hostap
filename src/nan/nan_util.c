@@ -1927,8 +1927,8 @@ int nan_get_peer_ndc_freq(const struct nan_peer_schedule *peer_sched,
  * The peer can have the channel in several entries of a map, for example in a
  * committed and in a conditional one, so the slots of all of them are used.
  */
-static int nan_peer_map_covers(const struct nan_map *map, int freq,
-			       const struct nan_time_bitmap *tbm)
+int nan_peer_map_covers(const struct nan_map *map, int freq,
+			const struct nan_time_bitmap *tbm)
 {
 	struct bitfield *tbm_bf, *chan_bf;
 	bool on_chan = false;
@@ -2067,6 +2067,55 @@ bool nan_tbm_equal(const struct nan_time_bitmap *a,
 	bitfield_free(a_bf);
 	bitfield_free(b_bf);
 	return equal;
+}
+
+
+/**
+ * nan_chan_sched_covers - Check if a channel schedule covers a time bitmap
+ * @chan: Channel schedule
+ * @tbm: Time bitmap that has to be covered
+ * Returns: Whether every slot set in @tbm is committed or conditional in @chan
+ *
+ * The committed and conditional time bitmaps can use different time bitmap
+ * parameters, so the comparison is done on the normalized bitmaps.
+ */
+bool nan_chan_sched_covers(const struct nan_chan_schedule *chan,
+			   const struct nan_time_bitmap *tbm)
+{
+	const struct nan_time_bitmap *tbms[] = {
+		&chan->committed, &chan->conditional
+	};
+	struct bitfield *tbm_bf, *avail_bf;
+	bool covers = false;
+	unsigned int i;
+
+	if (!tbm->len)
+		return false;
+
+	tbm_bf = nan_tbm_to_bf(tbm);
+	avail_bf = bitfield_alloc(NAN_MAX_TIME_BITMAP_SLOTS);
+	if (!tbm_bf || !avail_bf)
+		goto out;
+
+	for (i = 0; i < ARRAY_SIZE(tbms); i++) {
+		struct bitfield *bf;
+		int res;
+
+		if (!tbms[i]->len)
+			continue;
+
+		bf = nan_tbm_to_bf(tbms[i]);
+		res = bitfield_union_in_place(avail_bf, bf);
+		bitfield_free(bf);
+		if (res)
+			goto out;
+	}
+
+	covers = bitfield_is_subset(avail_bf, tbm_bf) == 1;
+out:
+	bitfield_free(avail_bf);
+	bitfield_free(tbm_bf);
+	return covers;
 }
 
 

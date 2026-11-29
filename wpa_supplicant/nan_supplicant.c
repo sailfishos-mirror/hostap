@@ -3855,6 +3855,65 @@ reject:
 }
 
 
+/*
+ * A responder can join the NDC that the initiator proposed if the initiator is
+ * on one channel in all slots of the NDC and the local schedule has the same
+ * channel in them, as the preferred primary channel of the responder in the NDC
+ * slots has to be the one of the initiator (Wi-Fi Aware R5, 6.2.3.3).
+ */
+static bool wpas_nan_join_peer_ndc(struct wpa_supplicant *wpa_s,
+				   struct nan_ndp_params *ndp)
+{
+	struct nan_peer_schedule peer_sched;
+	const struct nan_map *map = NULL;
+	u8 ndc_id[ETH_ALEN];
+	unsigned int i;
+	int freq;
+
+	if (nan_peer_get_schedule_info(wpa_s->nan, ndp->ndp_id.peer_nmi,
+				       &peer_sched) ||
+	    nan_peer_get_ndc_id(wpa_s->nan, ndp->ndp_id.peer_nmi, ndc_id))
+		return false;
+
+	for (i = 0; i < peer_sched.n_maps; i++) {
+		if (peer_sched.maps[i].ndc.len) {
+			map = &peer_sched.maps[i];
+			break;
+		}
+	}
+	if (!map)
+		return false;
+
+	freq = nan_get_peer_ndc_freq(&peer_sched, i);
+	if (freq < 0 || nan_peer_map_covers(map, freq, &map->ndc) != 1) {
+		wpa_printf(MSG_DEBUG,
+			   "NAN: The proposed NDC is not on one channel of the initiator");
+		return false;
+	}
+
+	for (i = 0; i < ndp->sched.n_chans; i++) {
+		const struct nan_chan_schedule *chan = &ndp->sched.chans[i];
+
+		if (chan->chan.freq != freq ||
+		    !nan_chan_sched_covers(chan, &map->ndc))
+			continue;
+
+		os_memcpy(&ndp->sched.ndc, &map->ndc, sizeof(ndp->sched.ndc));
+		ndp->sched.ndc_map_id = chan->map_id;
+		os_memcpy(ndp->sched.ndc_id, ndc_id, ETH_ALEN);
+		wpa_printf(MSG_DEBUG, "NAN: Join the NDC " MACSTR
+			   " of the initiator on %d MHz",
+			   MAC2STR(ndc_id), freq);
+		return true;
+	}
+
+	wpa_printf(MSG_DEBUG,
+		   "NAN: The proposed NDC is not in the local schedule on %d MHz",
+		   freq);
+	return false;
+}
+
+
 static int wpas_nan_select_ndc(struct wpa_supplicant *wpa_s,
 			       struct nan_ndp_params *ndp)
 {
@@ -3888,6 +3947,11 @@ static int wpas_nan_select_ndc(struct wpa_supplicant *wpa_s,
 		wpas_nan_select_established_ndc(wpa_s, ndp);
 		return 0;
 	}
+
+	/* Otherwise, join the NDC of the initiator when possible */
+	if (ndp->type == NAN_NDP_ACTION_RESP &&
+	    wpas_nan_join_peer_ndc(wpa_s, ndp))
+		return 0;
 
 	tbm = &ndp->sched.chans[0].committed;
 #ifdef CONFIG_TESTING_OPTIONS
