@@ -4987,3 +4987,45 @@ def test_nan_dp_gsp_transport(dev, apdev, params):
                                req['ndp_id'])
     finally:
         set_country("00")
+
+def _run_nan_dp_m4_response(m4_response, locally_generated):
+    set_country("US")
+    try:
+        with hwsim_nan_radios() as (wpas1, wpas2), \
+             NanDevice(wpas1, "nan0", "ndi0") as pub, \
+             NanDevice(wpas2, "nan1", "ndi1") as sub:
+            pid, sid, paddr, saddr = _nan_discover_service(
+                pub, sub, "test_service", "aabbccdd", "ddbbccaa", csid=1,
+                data_path=True)
+            for d in (pub, sub):
+                _nan_schedule_config(d, (2437, "0e000000"), (5180, "f0ffffff"))
+
+            if "OK" not in sub.ndp_request(sub.ndi_name, sid, paddr, pid,
+                                           "aabbcc", csid=1, password="NAN"):
+                raise Exception("NDP request failed")
+            ev = pub.wpas.wait_event(["NAN-NDP-REQUEST"], timeout=5)
+            if ev is None:
+                raise Exception("NAN-NDP-REQUEST event not seen")
+            req = split_nan_event(ev)
+
+            pub.set("m4_response", m4_response)
+            if "OK" not in pub.ndp_response("accept", saddr, ndi=pub.ndi_name,
+                                            ndp_id=req['ndp_id'],
+                                            init_ndi=req['init_ndi'],
+                                            handle=pid, ssi="ddeeff", csid=1,
+                                            password="NAN"):
+                raise Exception("NDP response (accept) failed")
+
+            ev = sub.wpas.wait_event(["NAN-NDP-CONNECTED",
+                                      "NAN-NDP-DISCONNECTED"], timeout=10)
+            if ev is None or "NAN-NDP-DISCONNECTED" not in ev or \
+               "failure=1" not in ev or \
+               f"locally_generated={locally_generated}" not in ev:
+                raise Exception(f"Unexpected NDP result on the initiator: {ev}")
+    finally:
+        set_country("00")
+
+def test_nan_dp_m4_response_reject(dev, apdev, params):
+    """NAN secure DP with a rejected M4 response"""
+    # The initiator is told by the responder
+    _run_nan_dp_m4_response("reject", 0)
