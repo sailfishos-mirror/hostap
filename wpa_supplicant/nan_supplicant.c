@@ -4609,6 +4609,37 @@ static int wpas_nan_override_ndc(struct nan_ndp_params *ndp, int freq,
 	return 0;
 }
 
+
+/*
+ * Replace the NDC of a Response or of a Confirm. Without an established NDC,
+ * the NDC of a Response is a new one, which is selected for the peer.
+ */
+static int wpas_nan_override_resp_ndc(struct wpa_supplicant *wpa_s,
+				      struct nan_ndp_params *ndp, int freq,
+				      const u8 *bitmap, size_t len)
+{
+	bool new_ndc = ndp->type == NAN_NDP_ACTION_RESP &&
+		!wpa_s->nan_ndc.valid;
+
+	if (new_ndc)
+		os_memset(ndp->sched.ndc_id, 0, sizeof(ndp->sched.ndc_id));
+
+	if (wpas_nan_override_ndc(ndp, freq, bitmap, len) < 0)
+		return -1;
+
+	if (new_ndc) {
+		os_memcpy(wpa_s->nan_ndc.pending_peer_nmi, ndp->ndp_id.peer_nmi,
+			  ETH_ALEN);
+		os_memcpy(wpa_s->nan_ndc.id, ndp->sched.ndc_id, ETH_ALEN);
+		wpa_s->nan_ndc.map_id = ndp->sched.ndc_map_id;
+		wpa_s->nan_ndc.freq = freq;
+		os_memcpy(&wpa_s->nan_ndc.tbm, &ndp->sched.ndc,
+			  sizeof(wpa_s->nan_ndc.tbm));
+	}
+
+	return 0;
+}
+
 #endif /* CONFIG_TESTING_OPTIONS */
 
 
@@ -4919,6 +4950,11 @@ int wpas_nan_ndp_response(struct wpa_supplicant *wpa_s, char *cmd)
 	u16 trans_port = 0;
 	u8 gsp_ssi[300];
 	size_t gsp_ssi_len = 0;
+#ifdef CONFIG_TESTING_OPTIONS
+	u8 ndc_bitmap[NAN_TIME_BITMAP_MAX_LEN];
+	size_t ndc_len = 0;
+	int ndc_freq = 0;
+#endif /* CONFIG_TESTING_OPTIONS */
 
 	if (!wpas_nan_ndp_allowed(wpa_s))
 		return -1;
@@ -5033,6 +5069,14 @@ int wpas_nan_ndp_response(struct wpa_supplicant *wpa_s, char *cmd)
 #ifdef CONFIG_TESTING_OPTIONS
 		} else if (os_strcmp(token, "force_legacy_ndp") == 0) {
 			force_legacy_ndp = !!atoi(pos);
+		} else if (os_strcmp(token, "ndc") == 0) {
+			if (wpas_nan_parse_chan_bitmap(pos, &ndc_freq,
+						       ndc_bitmap,
+						       &ndc_len) < 0) {
+				wpa_printf(MSG_INFO, "NAN: Invalid ndc=%s",
+					   pos);
+				goto fail;
+			}
 #endif /* CONFIG_TESTING_OPTIONS */
 		} else if (os_strcmp(token, "interface_id") == 0) {
 			os_free(interface_id);
@@ -5138,6 +5182,13 @@ int wpas_nan_ndp_response(struct wpa_supplicant *wpa_s, char *cmd)
 		wpa_printf(MSG_INFO, "NAN: Failed to set NDP schedule");
 		goto fail;
 	}
+
+#ifdef CONFIG_TESTING_OPTIONS
+	if (ndc_len && ndp.u.resp.status != NAN_NDP_STATUS_REJECTED &&
+	    wpas_nan_override_resp_ndc(wpa_s, &ndp, ndc_freq, ndc_bitmap,
+				       ndc_len) < 0)
+		goto fail;
+#endif /* CONFIG_TESTING_OPTIONS */
 
 	if (ndp.u.resp.status == NAN_NDP_STATUS_ACCEPTED && ndi_wpa_s &&
 	    wpas_nan_ndp_response_set_gtk(wpa_s, ndi_wpa_s, handle, &ndp) < 0) {
