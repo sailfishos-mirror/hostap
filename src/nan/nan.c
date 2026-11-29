@@ -3193,7 +3193,14 @@ int nan_tx_status(struct nan_data *nan, const u8 *dst, const u8 *data,
 		return 0;
 	}
 
-	/* Schedule update notification is not part of an NDP setup */
+	/* Schedule NAFs are not part of an NDP setup */
+	if (subtype == NAN_SUBTYPE_SCHEDULE_REQUEST ||
+	    subtype == NAN_SUBTYPE_SCHEDULE_RESPONSE ||
+	    subtype == NAN_SUBTYPE_SCHEDULE_CONFIRM) {
+		nan_sched_nego_tx_status(nan, peer, mgmt, data_len, acked);
+		return 0;
+	}
+
 	if (subtype == NAN_SUBTYPE_SCHEDULE_UPDATE_NOTIF)
 		return 0;
 

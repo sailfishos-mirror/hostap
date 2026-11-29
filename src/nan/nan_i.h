@@ -1032,6 +1032,9 @@ bool nan_ndl_meets_qos(const struct nan_peer *peer,
 bool nan_ndl_validate_peer_avail(const struct nan_peer *peer);
 int nan_sched_nego_rx(struct nan_data *nan, struct nan_peer *peer,
 		      struct nan_msg *msg);
+void nan_sched_nego_tx_status(struct nan_data *nan, struct nan_peer *peer,
+			      const struct ieee80211_mgmt *mgmt, size_t len,
+			      bool acked);
 int nan_convert_chan_sched_to_bf(const struct nan_chan_schedule *chan,
 				 struct bitfield **avail_bf, u8 *map_id,
 				 u8 *op_class, u16 *cbm, u16 *pcbm);
