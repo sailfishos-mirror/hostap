@@ -542,6 +542,9 @@ struct nan_sched_nego {
  * @local_immut: The Immutable Schedule proposed to the peer in the NDL Request
  * @local_immut_map_id: The map ID of @local_immut
  * @sched_nego: NDL Schedule Setup Handshake over the established NDL
+ * @sched_nego_rx: A Schedule NAF of the handshake is being processed
+ * @peer_sched_deferred: The peer availability changed during the handshake
+ *	and is validated against the NDL only when the handshake ends
  */
 struct nan_ndl {
 	enum nan_ndl_state state;
@@ -571,6 +574,8 @@ struct nan_ndl {
 	u8 local_immut_map_id;
 
 	struct nan_sched_nego sched_nego;
+	bool sched_nego_rx;
+	bool peer_sched_deferred;
 };
 
 /**
@@ -1040,6 +1045,7 @@ int nan_sched_nego_rx(struct nan_data *nan, struct nan_peer *peer,
 void nan_sched_nego_tx_status(struct nan_data *nan, struct nan_peer *peer,
 			      const struct ieee80211_mgmt *mgmt, size_t len,
 			      bool acked);
+void nan_peer_sched_nego_ended(struct nan_data *nan, struct nan_peer *peer);
 int nan_convert_chan_sched_to_bf(const struct nan_chan_schedule *chan,
 				 struct bitfield **avail_bf, u8 *map_id,
 				 u8 *op_class, u16 *cbm, u16 *pcbm);

@@ -1157,6 +1157,26 @@ static void nan_peer_update_schedule(struct nan_data *nan,
 }
 
 
+/**
+ * nan_peer_sched_nego_ended - Apply a peer availability that was deferred
+ * @nan: NAN module context from nan_init()
+ * @peer: The peer of the NDL Schedule Setup Handshake
+ *
+ * Validates the peer availability that a Schedule NAF changed against the NDL
+ * with the requirements that the handshake resulted in.
+ */
+void nan_peer_sched_nego_ended(struct nan_data *nan, struct nan_peer *peer)
+{
+	if (!peer->ndl || !peer->ndl->peer_sched_deferred ||
+	    peer->ndl->sched_nego.state != NAN_SCHED_NEGO_IDLE)
+		return;
+
+	peer->ndl->peer_sched_deferred = false;
+	if (peer->ndl->state == NAN_NDL_STATE_DONE)
+		nan_peer_update_schedule(nan, peer, &nan->sched);
+}
+
+
 /*
  * Update the old peer info with information from the new peer info.
  * Information that is available in the old peer info but is not available
@@ -1220,9 +1240,17 @@ static void nan_merge_peer_info(struct nan_data *nan, struct nan_peer *peer,
 	 * For an NDL peer, validate it against the NDL; otherwise, reconfigure
 	 * the schedule, keeping any pending transient teardown.
 	 */
-	if (peer->ndl && peer->ndl->state == NAN_NDL_STATE_DONE)
-		nan_peer_update_schedule(nan, peer, &nan->sched);
-	else if (peer->configured)
+	if (peer->ndl && peer->ndl->state == NAN_NDL_STATE_DONE) {
+		/*
+		 * The proposal of a Schedule NAF may change the requirements
+		 * that the new availability has to meet (Wi-Fi Aware R5,
+		 * 6.2.3.4), so validate it once the handshake is done.
+		 */
+		if (peer->ndl->sched_nego_rx)
+			peer->ndl->peer_sched_deferred = true;
+		else
+			nan_peer_update_schedule(nan, peer, &nan->sched);
+	} else if (peer->configured)
 		nan_configure_peer_schedule(nan, peer, &nan->sched,
 					    eloop_is_timeout_registered(
 						    nan_transient_peer_timeout,
@@ -2999,11 +3027,20 @@ int nan_action_rx(struct nan_data *nan, const struct ieee80211_mgmt *mgmt,
 			nan_peer_flush_avail(&existing->info);
 	}
 
+	peer = nan_get_peer(nan, mgmt->sa);
+	if (peer && peer->ndl &&
+	    msg.oui_subtype >= NAN_SUBTYPE_SCHEDULE_REQUEST &&
+	    msg.oui_subtype <= NAN_SUBTYPE_SCHEDULE_CONFIRM)
+		peer->ndl->sched_nego_rx = true;
+
 	ret = nan_add_peer(nan, mgmt->sa, NULL, 0,
 			   mgmt->u.action.u.naf.variable,
 			   len - IEEE80211_MIN_ACTION_LEN(naf));
 	if (ret)
 		wpa_printf(MSG_DEBUG, "NAN: Failed to parse peer from NAF");
+
+	if (peer && peer->ndl)
+		peer->ndl->sched_nego_rx = false;
 
 	peer = nan_get_peer(nan, mgmt->sa);
 	if (!peer) {
@@ -3030,6 +3067,7 @@ int nan_action_rx(struct nan_data *nan, const struct ieee80211_mgmt *mgmt,
 	case NAN_SUBTYPE_SCHEDULE_REQUEST:
 	case NAN_SUBTYPE_SCHEDULE_CONFIRM:
 		ret = nan_sched_nego_rx(nan, peer, &msg);
+		nan_peer_sched_nego_ended(nan, peer);
 		goto done;
 	case NAN_SUBTYPE_RANGING_REQUEST:
 	case NAN_SUBTYPE_RANGING_RESPONSE:

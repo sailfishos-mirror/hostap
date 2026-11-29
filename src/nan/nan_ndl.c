@@ -2313,6 +2313,7 @@ static void nan_sched_nego_timeout(void *eloop_ctx, void *timeout_ctx)
 		   " timed out", MAC2STR(peer->nmi_addr));
 	nan_sched_nego_done(nan, peer, NAN_SCHED_NEGO_TIMEOUT,
 			    NAN_REASON_RESERVED);
+	nan_peer_sched_nego_ended(nan, peer);
 }
 
 
@@ -2700,6 +2701,7 @@ void nan_sched_nego_tx_status(struct nan_data *nan, struct nan_peer *peer,
 	if (!acked) {
 		nan_sched_nego_done(nan, peer, NAN_SCHED_NEGO_TIMEOUT,
 				    NAN_REASON_RESERVED);
+		nan_peer_sched_nego_ended(nan, peer);
 		return;
 	}
 
@@ -2707,6 +2709,7 @@ void nan_sched_nego_tx_status(struct nan_data *nan, struct nan_peer *peer,
 		nan_sched_nego_apply(peer);
 		nan_sched_nego_done(nan, peer, NAN_SCHED_NEGO_ACCEPTED,
 				    NAN_REASON_RESERVED);
+		nan_peer_sched_nego_ended(nan, peer);
 		return;
 	}
 
