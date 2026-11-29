@@ -1802,6 +1802,8 @@ struct wpa_supplicant {
 	struct nan_cluster_config nan_cluster_config;
 	u8 schedule_sequence_id;
 	struct nan_schedule_config nan_sched[MAX_NAN_RADIOS];
+	/* Map 1 holds the default schedule on a concurrent frequency */
+	bool nan_sched_default;
 	u16 nan_supported_csids;
 	struct nan_schedule_update {
 		struct nan_schedule_config sched;

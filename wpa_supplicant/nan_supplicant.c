@@ -280,6 +280,7 @@ static void wpas_nan_stop_cb(void *ctx)
 			clear_sched_config(&wpa_s->nan_sched[i]);
 		}
 	}
+	wpa_s->nan_sched_default = false;
 
 	wpa_drv_nan_stop(wpa_s);
 	nan_de_set_cluster_id(wpa_s->nan_de, NULL);
@@ -3445,6 +3446,8 @@ int wpas_nan_sched_config_map(struct wpa_supplicant *wpa_s, char *cmd)
 			clear_sched_config(&wpa_s->nan_sched[map_id - 1]);
 			wpa_s->schedule_sequence_id++;
 			wpas_nan_update_local_schedule(wpa_s);
+			if (map_id == 1)
+				wpa_s->nan_sched_default = false;
 		}
 
 		return ret;
@@ -3578,6 +3581,10 @@ int wpas_nan_sched_config_map(struct wpa_supplicant *wpa_s, char *cmd)
 	if (ret)
 		goto out;
 
+	/* A configured schedule replaces the default one */
+	if (map_id == 1)
+		wpa_s->nan_sched_default = false;
+
 	/* Update CDW overwrite map_id for the specified band */
 	if (cdw_overwrite_2g || cdw_overwrite_5g)
 		nan_set_cdw_overwrite(wpa_s->nan,
@@ -3591,6 +3598,105 @@ out:
 		clear_sched_config(sched_cfg);
 
 	return ret;
+}
+
+
+/*
+ * All slots but the ones of the DWs: the 2.4 GHz DW starts every 512 TU
+ * interval and the 5 GHz DW starts 128 TUs later (Wi-Fi Aware R5, 3.3).
+ */
+static struct wpabuf * wpas_nan_default_bitmap(struct wpa_supplicant *wpa_s)
+{
+	unsigned int slot_duration = wpa_s->nan_capa.slot_duration;
+	unsigned int n_slots;
+	unsigned int len, tu, slot;
+	bool dw_5g = wpa_s->nan_cluster_config.dual_band &&
+		(wpa_s->nan_capa.drv_flags &
+		 WPA_DRIVER_FLAGS_NAN_SUPPORT_DUAL_BAND);
+	struct wpabuf *buf;
+	u8 *bitmap;
+
+	if (slot_duration == 0)
+		return NULL;
+	n_slots = wpa_s->nan_capa.schedule_period / slot_duration;
+	len = (n_slots + 7) / 8;
+	if (len == 0)
+		return NULL;
+
+	buf = wpabuf_alloc(len);
+	if (!buf)
+		return NULL;
+
+	bitmap = wpabuf_put(buf, len);
+	os_memset(bitmap, 0xff, len);
+	if (n_slots % 8)
+		bitmap[len - 1] = BIT(n_slots % 8) - 1;
+
+	for (tu = 0; tu < wpa_s->nan_capa.schedule_period; tu += 512) {
+		slot = tu / slot_duration;
+		bitmap[slot / 8] &= ~BIT(slot % 8);
+
+		slot = (tu + 128) / slot_duration;
+		if (dw_5g && slot < n_slots)
+			bitmap[slot / 8] &= ~BIT(slot % 8);
+	}
+
+	return buf;
+}
+
+
+/*
+ * Without a configured schedule, NAN uses the channel of another interface on
+ * the radio, so that it does not take the radio off that channel: map 1 with
+ * the channel in all slots but the ones of the DWs. NAN_SCHED_CONFIG_MAP for
+ * map 1 replaces it. The default schedule follows a change of the channel only
+ * while no NDP is active.
+ */
+static void wpas_nan_default_sched(struct wpa_supplicant *wpa_s)
+{
+	struct nan_schedule_config *sched_cfg = &wpa_s->nan_sched_update.sched;
+	struct nan_schedule_channel *chan = &sched_cfg->channels[0];
+	int freqs[8], n, i, freq = 0;
+
+	for (i = 0; i < MAX_NAN_RADIOS; i++) {
+		if (wpa_s->nan_sched[i].num_channels &&
+		    !(i == 0 && wpa_s->nan_sched_default))
+			return;
+	}
+
+	if (!wpa_s->nan_capa.schedule_period ||
+	    !wpa_s->nan_capa.slot_duration || sched_cfg->deferred ||
+	    nan_has_active_ndp(wpa_s->nan))
+		return;
+
+	n = get_shared_radio_freqs(wpa_s, freqs, ARRAY_SIZE(freqs), false);
+	for (i = 0; i < n && !freq; i++) {
+		int cf1, cf2, bw;
+
+		if (!wpas_nan_select_channel_params(wpa_s, freqs[i], &cf1, &cf2,
+						    &bw))
+			freq = freqs[i];
+	}
+
+	if (!freq || (wpa_s->nan_sched_default &&
+		      wpa_s->nan_sched[0].channels[0].freq == freq))
+		return;
+
+	os_memset(sched_cfg, 0, sizeof(*sched_cfg));
+	chan->freq = freq;
+	chan->time_bitmap = wpas_nan_default_bitmap(wpa_s);
+	sched_cfg->num_channels = 1;
+	if (!chan->time_bitmap || wpas_nan_sched_cfg_set_chan(wpa_s, chan) ||
+	    wpas_nan_apply_sched_config(wpa_s, 1)) {
+		wpa_printf(MSG_INFO,
+			   "NAN: Failed to configure the default schedule on %d MHz",
+			   freq);
+		clear_sched_config(sched_cfg);
+		return;
+	}
+
+	wpa_printf(MSG_DEBUG, "NAN: Default schedule on %d MHz", freq);
+	wpa_s->nan_sched_default = true;
 }
 
 
@@ -4595,6 +4701,7 @@ int wpas_nan_ndp_request(struct wpa_supplicant *wpa_s, char *cmd)
 		goto fail;
 	}
 
+	wpas_nan_default_sched(wpa_s);
 	if (wpas_nan_set_ndp_schedule(wpa_s, &ndp)) {
 		wpa_printf(MSG_INFO, "NAN: Failed to set NDP schedule");
 		goto fail;
@@ -4894,6 +5001,10 @@ int wpas_nan_ndp_response(struct wpa_supplicant *wpa_s, char *cmd)
 			   "NAN: Missing required parameter: ndp_id");
 		goto fail;
 	}
+
+	if (ndp.type == NAN_NDP_ACTION_RESP &&
+	    ndp.u.resp.status != NAN_NDP_STATUS_REJECTED)
+		wpas_nan_default_sched(wpa_s);
 
 	/* NDC selection can still reject the response, so decide it first */
 	if (wpas_nan_set_ndp_schedule(wpa_s, &ndp) < 0) {
