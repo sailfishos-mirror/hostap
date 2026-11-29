@@ -1684,6 +1684,19 @@ static int nan_test_peer_sched_avail(void)
 	static const u8 peer2[ETH_ALEN] = {
 		0x00, 0xCC, 0xCC, 0xCC, 0xCC, 0x02
 	};
+	static const u8 peer3[ETH_ALEN] = {
+		0x00, 0xCC, 0xCC, 0xCC, 0xCC, 0x03
+	};
+	/*
+	 * Committed on channel 6, without Time Bitmap Control, Length and
+	 * Time Bitmap
+	 */
+	static const u8 avail_no_tbm[] = {
+		NAN_ATTR_NAN_AVAILABILITY, 0x0c, 0x00,
+		0x01, 0x00, 0x00,
+		0x07, 0x00, 0x01, 0x01,
+		0x11, 81, 0x20, 0x00, 0x00
+	};
 	struct nan_cluster_config cconf = {
 		.master_pref = 2,
 		.dual_band = 1,
@@ -1762,6 +1775,17 @@ static int nan_test_peer_sched_avail(void)
 	    !nan_test_peer_has_chan(&sched, 5180, true, 0x000000fe)) {
 		wpa_printf(MSG_ERROR,
 			   "NAN: Accepted peer entries of a channel not combined");
+		ret = -1;
+		goto out;
+	}
+
+	/* A committed entry without a time bitmap has all the slots */
+	if (nan_add_peer(dev->nan, peer3, NULL, 0, avail_no_tbm,
+			 sizeof(avail_no_tbm)) ||
+	    nan_peer_get_schedule_info(dev->nan, peer3, &sched) ||
+	    !nan_test_peer_has_chan(&sched, 2437, true, 0xffffffff)) {
+		wpa_printf(MSG_ERROR,
+			   "NAN: Committed entry without a time bitmap not in all slots");
 		ret = -1;
 		goto out;
 	}
