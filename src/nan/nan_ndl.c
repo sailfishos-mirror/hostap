@@ -2292,12 +2292,13 @@ static void nan_sched_nego_done(struct nan_data *nan, struct nan_peer *peer,
 				enum nan_reason reason)
 {
 	struct nan_sched_nego *nego = &peer->ndl->sched_nego;
+	bool initiator = nego->initiator;
 
 	eloop_cancel_timeout(nan_sched_nego_timeout, nan, peer);
 	os_free(nego->peer_immut);
 	os_memset(nego, 0, sizeof(*nego));
 
-	nan_sched_nego_report(nan, peer, false, result, reason);
+	nan_sched_nego_report(nan, peer, initiator, result, reason);
 }
 
 
@@ -2412,34 +2413,59 @@ static int nan_sched_nego_init_ndc(struct nan_data *nan, struct nan_peer *peer)
 
 
 /*
- * Send a Schedule Response with the NAN Availability of the local schedule. An
- * accepted or a counter proposal has the NDC of the NDL.
+ * Send a Schedule NAF with the NAN Availability of the local schedule. A
+ * Request has the proposal of the local device. An accepted or a counter
+ * Response and an accepted Confirm have the NDC of the NDL.
  */
-static int nan_sched_nego_send_resp(struct nan_data *nan,
-				    struct nan_peer *peer, u8 dialog_token,
-				    enum nan_ndl_status status,
-				    enum nan_reason reason)
+static int nan_sched_nego_send(struct nan_data *nan, struct nan_peer *peer,
+			       enum nan_subtype subtype, u8 dialog_token,
+			       enum nan_ndl_status status,
+			       enum nan_reason reason)
 {
 	struct nan_ndl *ndl = peer->ndl;
+	struct nan_sched_nego *nego = &ndl->sched_nego;
+	const struct nan_time_bitmap *ndc = NULL, *immut = NULL;
+	const struct nan_qos *qos = NULL;
+	u8 type, ndl_ctrl = 0, ndc_map_id = 0;
 	struct wpabuf *attrs;
-	u8 ndl_ctrl = 0;
 	int ret;
+
+	if (subtype == NAN_SUBTYPE_SCHEDULE_REQUEST) {
+		type = NAN_NDL_TYPE_REQUEST;
+		ndc = &nego->ndc;
+		ndc_map_id = nego->ndc_map_id;
+		qos = &nego->local_qos;
+		immut = &nego->local_immut;
+	} else {
+		if (subtype == NAN_SUBTYPE_SCHEDULE_RESPONSE)
+			type = NAN_NDL_TYPE_RESPONSE;
+		else
+			type = NAN_NDL_TYPE_CONFIRM;
+
+		if (status != NAN_NDL_STATUS_REJECTED) {
+			ndc = &ndl->local_ndc;
+			ndc_map_id = ndl->local_ndc_map_id;
+		}
+	}
 
 	attrs = wpabuf_alloc(256);
 	if (!attrs)
 		return -1;
 
-	if (status != NAN_NDL_STATUS_REJECTED) {
+	if (ndc && ndc->len) {
 		ndl_ctrl |= NAN_NDL_CTRL_NDC_ATTR_PRESENT;
-		nan_write_ndc_attr(attrs, ndl->ndc_id, ndl->local_ndc_map_id,
-				   &ndl->local_ndc, true);
+		nan_write_ndc_attr(attrs, ndl->ndc_id, ndc_map_id, ndc, true);
 	}
 
-	nan_ndl_write_ndl_attr(nan, attrs, dialog_token, NAN_NDL_TYPE_RESPONSE,
-			       status, reason, ndl_ctrl, NULL, 0);
+	if (qos && nan_ndl_qos_present(qos)) {
+		ndl_ctrl |= NAN_NDL_CTRL_NDL_QOS_ATTR_PRESENT;
+		nan_ndl_write_qos_attr(attrs, qos);
+	}
 
-	ret = nan_action_send_frame(nan, peer, NAN_SUBTYPE_SCHEDULE_RESPONSE,
-				    false, attrs);
+	nan_ndl_write_ndl_attr(nan, attrs, dialog_token, type, status, reason,
+			       ndl_ctrl, immut, nego->local_immut_map_id);
+
+	ret = nan_action_send_frame(nan, peer, subtype, false, attrs);
 	wpabuf_free(attrs);
 	return ret;
 }
@@ -2529,8 +2555,10 @@ static int nan_sched_nego_rx_req(struct nan_data *nan, struct nan_peer *peer,
 
 	if (reason != NAN_REASON_RESERVED) {
 		/* Keep the state of a handshake that is in progress */
-		if (nan_sched_nego_send_resp(nan, peer, params->dialog_token,
-					     NAN_NDL_STATUS_REJECTED, reason))
+		if (nan_sched_nego_send(nan, peer,
+					NAN_SUBTYPE_SCHEDULE_RESPONSE,
+					params->dialog_token,
+					NAN_NDL_STATUS_REJECTED, reason))
 			wpa_printf(MSG_DEBUG,
 				   "NAN: Failed to send Schedule Response");
 		nan_sched_nego_report(nan, peer, false,
@@ -2557,8 +2585,8 @@ static int nan_sched_nego_rx_req(struct nan_data *nan, struct nan_peer *peer,
 		   "NAN: Schedule Request from " MACSTR ": status=%u reason=%u",
 		   MAC2STR(peer->nmi_addr), status, reason);
 
-	if (nan_sched_nego_send_resp(nan, peer, nego->dialog_token, status,
-				     reason)) {
+	if (nan_sched_nego_send(nan, peer, NAN_SUBTYPE_SCHEDULE_RESPONSE,
+				nego->dialog_token, status, reason)) {
 		nan_sched_nego_done(nan, peer, NAN_SCHED_NEGO_REJECTED,
 				    NAN_REASON_UNSPECIFIED_REASON);
 		return -1;
@@ -2687,14 +2715,25 @@ void nan_sched_nego_tx_status(struct nan_data *nan, struct nan_peer *peer,
 			      bool acked)
 {
 	struct nan_sched_nego *nego;
+	u8 subtype;
 
 	if (!peer->ndl)
 		return;
 
-	/* The Response of the handshake, not a rejection of another Request */
 	nego = &peer->ndl->sched_nego;
-	if (nego->state != NAN_SCHED_NEGO_RES_SENT ||
-	    mgmt->u.action.u.naf.subtype != NAN_SUBTYPE_SCHEDULE_RESPONSE ||
+	switch (nego->state) {
+	case NAN_SCHED_NEGO_REQ_SENT:
+		subtype = NAN_SUBTYPE_SCHEDULE_REQUEST;
+		break;
+	case NAN_SCHED_NEGO_RES_SENT:
+		subtype = NAN_SUBTYPE_SCHEDULE_RESPONSE;
+		break;
+	default:
+		return;
+	}
+
+	/* The NAF of the handshake, not, e.g., a rejection of another one */
+	if (mgmt->u.action.u.naf.subtype != subtype ||
 	    nan_sched_nego_dialog_token(mgmt, len) != nego->dialog_token)
 		return;
 
@@ -2702,6 +2741,15 @@ void nan_sched_nego_tx_status(struct nan_data *nan, struct nan_peer *peer,
 		nan_sched_nego_done(nan, peer, NAN_SCHED_NEGO_TIMEOUT,
 				    NAN_REASON_RESERVED);
 		nan_peer_sched_nego_ended(nan, peer);
+		return;
+	}
+
+	eloop_cancel_timeout(nan_sched_nego_timeout, nan, peer);
+
+	if (nego->state == NAN_SCHED_NEGO_REQ_SENT) {
+		/* Wait for the Response */
+		eloop_register_timeout(NAN_NDP_SETUP_TIMEOUT_SHORT, 0,
+				       nan_sched_nego_timeout, nan, peer);
 		return;
 	}
 
@@ -2715,7 +2763,84 @@ void nan_sched_nego_tx_status(struct nan_data *nan, struct nan_peer *peer,
 
 	/* Wait for the Confirm of the counter proposal */
 	nego->state = NAN_SCHED_NEGO_CON_WAIT;
-	eloop_cancel_timeout(nan_sched_nego_timeout, nan, peer);
 	eloop_register_timeout(NAN_NDP_SETUP_TIMEOUT_LONG, 0,
 			       nan_sched_nego_timeout, nan, peer);
+}
+
+
+/**
+ * nan_sched_negotiate - Update the NDL schedule with an NDL Schedule Setup
+ * Handshake
+ * @nan: NAN module context from nan_init()
+ * @peer_nmi: NMI address of a peer with an established NDL
+ * @params: The proposal, with the local schedule as it is
+ * Returns: 0 if the Schedule Request was sent, negative on failure
+ *
+ * The result is reported with the schedule_negotiation_done() callback.
+ */
+int nan_sched_negotiate(struct nan_data *nan, const u8 *peer_nmi,
+			const struct nan_sched_nego_params *params)
+{
+	struct nan_sched_nego *nego;
+	struct nan_peer *peer;
+	struct nan_ndl *ndl;
+
+	if (!nan || !params)
+		return -1;
+
+	peer = nan_get_peer(nan, peer_nmi);
+	if (!peer || !peer->ndl || peer->ndl->state != NAN_NDL_STATE_DONE) {
+		wpa_printf(MSG_INFO, "NAN: No established NDL with " MACSTR,
+			   MAC2STR(peer_nmi));
+		return -1;
+	}
+
+	ndl = peer->ndl;
+	nego = &ndl->sched_nego;
+	if (nego->state != NAN_SCHED_NEGO_IDLE || peer->ndp_setup.ndp ||
+	    nan->sched_update_pending) {
+		wpa_printf(MSG_INFO,
+			   "NAN: Schedule setup with " MACSTR " in progress",
+			   MAC2STR(peer_nmi));
+		return -1;
+	}
+
+	if (nan_sched_nego_init_ndc(nan, peer))
+		return -1;
+
+	if ((params->immutable.len &&
+	     !nan_ndl_local_chan(nan, &params->immutable,
+				 params->immutable_map_id)) ||
+	    (params->ndc.len &&
+	     !nan_ndl_local_chan(nan, &params->ndc, params->ndc_map_id))) {
+		wpa_printf(MSG_INFO,
+			   "NAN: The proposal is not in the local schedule");
+		return -1;
+	}
+
+	nego->initiator = true;
+	nego->dialog_token = nan_get_next_dialog_token(nan);
+	nego->local_qos = params->qos;
+	os_memcpy(&nego->local_immut, &params->immutable,
+		  sizeof(nego->local_immut));
+	nego->local_immut_map_id = params->immutable_map_id;
+	if (params->ndc.len) {
+		os_memcpy(&nego->ndc, &params->ndc, sizeof(nego->ndc));
+		nego->ndc_map_id = params->ndc_map_id;
+	} else {
+		os_memcpy(&nego->ndc, &ndl->local_ndc, sizeof(nego->ndc));
+		nego->ndc_map_id = ndl->local_ndc_map_id;
+	}
+
+	if (nan_sched_nego_send(nan, peer, NAN_SUBTYPE_SCHEDULE_REQUEST,
+				nego->dialog_token, NAN_NDL_STATUS_CONTINUED,
+				NAN_REASON_RESERVED)) {
+		os_memset(nego, 0, sizeof(*nego));
+		return -1;
+	}
+
+	nego->state = NAN_SCHED_NEGO_REQ_SENT;
+	eloop_register_timeout(NAN_NDP_SETUP_TIMEOUT_SHORT, 0,
+			       nan_sched_nego_timeout, nan, peer);
+	return 0;
 }

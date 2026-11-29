@@ -526,6 +526,25 @@ enum nan_sched_nego_result {
 	NAN_SCHED_NEGO_TIMEOUT,
 };
 
+/**
+ * struct nan_sched_nego_params - Proposal of an NDL Schedule Setup Handshake
+ * @qos: QoS requirements of the local device for the NDL
+ * @immutable: Immutable Schedule, if any. Must be in the committed or
+ *     conditional slots of a channel of map @immutable_map_id.
+ * @immutable_map_id: The map ID of @immutable
+ * @ndc: For testing, an NDC to propose instead of the NDC of the NDL, if not
+ *     empty. Must be in the committed or conditional slots of a channel of map
+ *     @ndc_map_id.
+ * @ndc_map_id: The map ID of @ndc
+ */
+struct nan_sched_nego_params {
+	struct nan_qos qos;
+	struct nan_time_bitmap immutable;
+	u8 immutable_map_id;
+	struct nan_time_bitmap ndc;
+	u8 ndc_map_id;
+};
+
 struct nan_config {
 	void *cb_ctx;
 	u8 nmi_addr[ETH_ALEN];
@@ -1096,6 +1115,8 @@ int nan_convert_sched_to_avail_attrs(struct nan_data *nan, u8 sequence_id,
 				     bool include_potential);
 void nan_local_sched_update(struct nan_data *nan, struct nan_schedule *sched);
 void nan_send_ulw_update(struct nan_data *nan, const struct wpabuf *ulw);
+int nan_sched_negotiate(struct nan_data *nan, const u8 *peer_nmi,
+			const struct nan_sched_nego_params *params);
 void nan_set_sched_update_pending(struct nan_data *nan, bool pending);
 void nan_set_supported_bands(struct nan_data *nan, u8 supported_bands);
 void nan_set_cm_capa(struct nan_data *nan, u8 cm_capa, bool enable);
