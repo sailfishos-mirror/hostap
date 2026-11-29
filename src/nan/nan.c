@@ -2898,6 +2898,20 @@ int nan_action_rx(struct nan_data *nan, const struct ieee80211_mgmt *mgmt,
 			nan_peer_flush_avail(&existing->info);
 	}
 
+	/*
+	 * During an NDL setup, the NAN Availability of a Response is the
+	 * proposal of the responder, so use it even if it has the Sequence ID
+	 * of the availability that is already known, e.g., from an SDF.
+	 */
+	if (msg.oui_subtype == NAN_SUBTYPE_DATA_PATH_RESPONSE &&
+	    !dl_list_empty(&msg.attrs.avail)) {
+		struct nan_peer *existing = nan_get_peer(nan, mgmt->sa);
+
+		if (existing && existing->ndl &&
+		    existing->ndl->state != NAN_NDL_STATE_DONE)
+			nan_peer_flush_avail(&existing->info);
+	}
+
 	ret = nan_add_peer(nan, mgmt->sa, NULL, 0,
 			   mgmt->u.action.u.naf.variable,
 			   len - IEEE80211_MIN_ACTION_LEN(naf));
