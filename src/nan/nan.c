@@ -18,9 +18,6 @@
 #define NAN_MAX_PEERS 32
 #define NAN_MAX_NAF_LEN 1024
 
-#define NAN_NDP_SETUP_TIMEOUT_LONG  30
-#define NAN_NDP_SETUP_TIMEOUT_SHORT 2
-
 /*
  * Time to keep a transient peer NMI station configured after it is set up for
  * a one-time unicast transmission to the peer (seconds).

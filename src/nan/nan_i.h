@@ -20,6 +20,9 @@ struct nan_config;
 
 #define NAN_INVALID_MAP_ID 0xff
 
+#define NAN_NDP_SETUP_TIMEOUT_LONG  30
+#define NAN_NDP_SETUP_TIMEOUT_SHORT 2
+
 #define NAN_KCK_MAX_LEN 24
 #define NAN_KEK_MAX_LEN 32
 #define NAN_TK_MAX_LEN  32
@@ -480,6 +483,37 @@ enum nan_ndl_setup_reason {
 };
 
 /**
+ * enum nan_sched_nego_state - State of an NDL Schedule Setup Handshake
+ * @NAN_SCHED_NEGO_IDLE: No handshake in progress
+ * @NAN_SCHED_NEGO_RES_SENT: Schedule Response sent, waiting for its TX status
+ */
+enum nan_sched_nego_state {
+	NAN_SCHED_NEGO_IDLE,
+	NAN_SCHED_NEGO_RES_SENT,
+};
+
+/**
+ * struct nan_sched_nego - NDL Schedule Setup Handshake over an established NDL
+ *
+ * The proposal is applied to the NDL only when the handshake succeeds.
+ *
+ * @state: State of the handshake
+ * @dialog_token: Dialog token of the handshake
+ * @peer_qos: QoS requirements proposed by the peer
+ * @peer_immut: Immutable Schedule entries proposed by the peer, if any. See
+ *     &struct nan_sched_entry
+ * @peer_immut_len: Length of @peer_immut in octets
+ */
+struct nan_sched_nego {
+	enum nan_sched_nego_state state;
+	u8 dialog_token;
+
+	struct nan_qos peer_qos;
+	u8 *peer_immut;
+	u16 peer_immut_len;
+};
+
+/**
  * struct nan_ndl - NAN NDL data
  *
  * @state: Current state
@@ -502,6 +536,7 @@ enum nan_ndl_setup_reason {
  * @immut_sched_len: The length in octets of immut_sched.
  * @local_immut: The Immutable Schedule proposed to the peer in the NDL Request
  * @local_immut_map_id: The map ID of @local_immut
+ * @sched_nego: NDL Schedule Setup Handshake over the established NDL
  */
 struct nan_ndl {
 	enum nan_ndl_state state;
@@ -529,6 +564,8 @@ struct nan_ndl {
 
 	struct nan_time_bitmap local_immut;
 	u8 local_immut_map_id;
+
+	struct nan_sched_nego sched_nego;
 };
 
 /**

@@ -9,6 +9,7 @@
 #include "includes.h"
 #include "common.h"
 #include "utils/bitfield.h"
+#include "utils/eloop.h"
 #include "common/ieee802_11_common.h"
 #include "nan_i.h"
 
@@ -30,6 +31,11 @@ struct ndl_attr_params {
 
 	const u8 *immut_sched; u16 immut_sched_len;
 };
+
+
+static void nan_sched_nego_done(struct nan_data *nan, struct nan_peer *peer,
+				enum nan_sched_nego_result result,
+				enum nan_reason reason);
 
 
 static const char * nan_ndl_state_str(enum nan_ndl_state state)
@@ -156,6 +162,11 @@ void nan_ndl_reset(struct nan_data *nan, struct nan_peer *peer)
 		wpa_printf(MSG_DEBUG, "NAN: NDL: Reset: no NDL");
 		return;
 	}
+
+	/* A schedule update of the NDL cannot complete anymore */
+	if (peer->ndl->sched_nego.state != NAN_SCHED_NEGO_IDLE)
+		nan_sched_nego_done(nan, peer, NAN_SCHED_NEGO_REJECTED,
+				    NAN_REASON_UNSPECIFIED_REASON);
 
 	nan_ndl_clear(nan, peer);
 
@@ -2243,4 +2254,63 @@ void nan_ndl_add_elem_container_attr(const struct nan_data *nan,
 	wpabuf_put_le16(buf, 1 + wpabuf_len(nan->sched.elems));
 	wpabuf_put_u8(buf, 0);
 	wpabuf_put_buf(buf, nan->sched.elems);
+}
+
+
+/*
+ * NDL Schedule Setup Handshake over an established NDL
+ *
+ * "A NAN Device may also use the NDL Schedule Setup Handshake to update the
+ * NDL Schedule with a peer NAN Device", with Schedule NAFs and the rules of
+ * the NDL schedule setup (Wi-Fi Aware R5, 6.2.3, NDL Schedule Update). The
+ * local schedule is not changed by the handshake, and the NDL stays in its
+ * NDC, as the device has a single NDC.
+ */
+
+static void nan_sched_nego_timeout(void *eloop_ctx, void *timeout_ctx);
+
+
+static void nan_sched_nego_report(struct nan_data *nan, struct nan_peer *peer,
+				  bool initiator,
+				  enum nan_sched_nego_result result,
+				  enum nan_reason reason)
+{
+	wpa_printf(MSG_DEBUG,
+		   "NAN: Schedule negotiation with " MACSTR
+		   " done: initiator=%d result=%d reason=%u",
+		   MAC2STR(peer->nmi_addr), initiator, result, reason);
+
+	if (nan->cfg->schedule_negotiation_done)
+		nan->cfg->schedule_negotiation_done(nan->cfg->cb_ctx,
+						    peer->nmi_addr, initiator,
+						    result, reason);
+}
+
+
+static void nan_sched_nego_done(struct nan_data *nan, struct nan_peer *peer,
+				enum nan_sched_nego_result result,
+				enum nan_reason reason)
+{
+	struct nan_sched_nego *nego = &peer->ndl->sched_nego;
+
+	eloop_cancel_timeout(nan_sched_nego_timeout, nan, peer);
+	os_free(nego->peer_immut);
+	os_memset(nego, 0, sizeof(*nego));
+
+	nan_sched_nego_report(nan, peer, false, result, reason);
+}
+
+
+static void nan_sched_nego_timeout(void *eloop_ctx, void *timeout_ctx)
+{
+	struct nan_data *nan = eloop_ctx;
+	struct nan_peer *peer = timeout_ctx;
+
+	if (!peer->ndl || peer->ndl->sched_nego.state == NAN_SCHED_NEGO_IDLE)
+		return;
+
+	wpa_printf(MSG_DEBUG, "NAN: Schedule negotiation with " MACSTR
+		   " timed out", MAC2STR(peer->nmi_addr));
+	nan_sched_nego_done(nan, peer, NAN_SCHED_NEGO_TIMEOUT,
+			    NAN_REASON_RESERVED);
 }

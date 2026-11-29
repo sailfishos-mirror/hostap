@@ -514,6 +514,18 @@ struct nan_pairing_cfg {
 	bool pik_caching;
 };
 
+/**
+ * enum nan_sched_nego_result - Result of an NDL Schedule Setup Handshake
+ * @NAN_SCHED_NEGO_ACCEPTED: The NDL schedule proposal was accepted
+ * @NAN_SCHED_NEGO_REJECTED: The NDL schedule proposal was rejected
+ * @NAN_SCHED_NEGO_TIMEOUT: The handshake was not completed in time
+ */
+enum nan_sched_nego_result {
+	NAN_SCHED_NEGO_ACCEPTED,
+	NAN_SCHED_NEGO_REJECTED,
+	NAN_SCHED_NEGO_TIMEOUT,
+};
+
 struct nan_config {
 	void *cb_ctx;
 	u8 nmi_addr[ETH_ALEN];
@@ -985,6 +997,20 @@ struct nan_config {
 	 * @peer_nmi: Peer NMI address
 	 */
 	void (*schedule_changed)(void *ctx, const u8 *peer_nmi);
+
+	/**
+	 * schedule_negotiation_done - Notify about the end of an NDL Schedule
+	 * Setup Handshake over an established NDL
+	 * @ctx: Callback context from cb_ctx
+	 * @peer_nmi: Peer NMI address
+	 * @initiator: Whether the local device sent the Schedule Request
+	 * @result: Result of the handshake
+	 * @reason: Reason Code of a rejection
+	 */
+	void (*schedule_negotiation_done)(void *ctx, const u8 *peer_nmi,
+					  bool initiator,
+					  enum nan_sched_nego_result result,
+					  enum nan_reason reason);
 };
 
 struct nan_data * nan_init(const struct nan_config *cfg);
