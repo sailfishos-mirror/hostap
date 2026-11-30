@@ -9,6 +9,35 @@ Type=dbus
 BusName=fi.w1.wpa_supplicant1
 ExecStart=@BINDIR@/wpa_supplicant -u
 
+# Sandboxing: wpa_supplicant runs as root and parses frames from peers that
+# have not been authenticated. Limit what a compromised process could do.
+# CAP_CHOWN is for ctrl_interface GROUP=. CAP_DAC_OVERRIDE is for replying to
+# control interface clients run by other users (wpa_cli binds its socket as
+# that user) and for reading certificates and keys owned by other users.
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW CAP_CHOWN CAP_DAC_OVERRIDE
+NoNewPrivileges=yes
+ProtectSystem=full
+ProtectHome=read-only
+# Configuration file updates (update_config=1, SAVE_CONFIG)
+ReadWritePaths=-/etc/wpa_supplicant
+ProtectKernelTunables=yes
+# Data frame filters set on each connection (drop_unicast_in_l2_multicast,
+# drop_gratuitous_arp, drop_unsolicited_na)
+ReadWritePaths=-/proc/sys/net/ipv4/conf -/proc/sys/net/ipv6/conf
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectHostname=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK AF_PACKET AF_ALG
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+
 [Install]
 WantedBy=multi-user.target
 Alias=dbus-fi.w1.wpa_supplicant1.service
