@@ -1723,6 +1723,18 @@ int wpa_supplicant_req_sched_scan(struct wpa_supplicant *wpa_s)
 	if (max_sched_scan_ssids < 1 || wpa_s->conf->disable_scan_offload)
 		return -1;
 
+	/*
+	 * Without any enabled network, a sched_scan cannot find anything to
+	 * connect to. Let the caller fall back to a normal scan request,
+	 * which is skipped in this case as well.
+	 */
+	if (!wpa_supplicant_enabled_networks(wpa_s) &&
+	    wpa_s->scan_req == NORMAL_SCAN_REQ) {
+		wpa_dbg(wpa_s, MSG_DEBUG,
+			"No enabled networks - do not start sched_scan");
+		return -1;
+	}
+
 	wpa_s->sched_scan_stop_req = 0;
 
 	if (wpa_s->sched_scanning) {
