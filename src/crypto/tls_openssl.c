@@ -127,6 +127,114 @@ static size_t SSL_SESSION_get_master_key(const SSL_SESSION *session,
 
 #endif
 
+
+#if (OPENSSL_VERSION_NUMBER >= 0x10101000L) && \
+	!defined(LIBRESSL_VERSION_NUMBER) && !defined(OPENSSL_IS_BORINGSSL)
+/*
+ * OpenSSL has introduced a separate API for TLS 1.3 cipher suites distinct
+ * from the API that configures ciphers for TLS versions <=1.2, whereas other
+ * implementations (e.g., wolfSSL, LibreSSL, and BoringSSL) kept a single API.
+ *
+ * Provide a shim that separates a combined list into TLS 1.3 cipher suites
+ * (they all start with "TLS_"), and pre-1.3 ciphers. If the list contains no
+ * TLS 1.3 cipher suites, the existing suites are left untouched (matching
+ * current / desired behavior), but if there are no pre-1.3 ciphers that list
+ * is explicitly cleared. This allows for TLS 1.3-only configurations.
+ *
+ * Exactly one of ctx and ssl must be passed; this is handled by the wrapper
+ * macros tls_{ctx,ssl}_set_ciphers defined below.
+ */
+static int tls_set_ciphers(SSL_CTX *ctx, SSL *ssl, const char *combined)
+{
+	int success = 0;
+	char *ciphers = NULL, *ciphers_end;
+	char *suites = NULL, *suites_end;
+	size_t len = os_strlen(combined);
+
+	ciphers = os_malloc(len + 1);
+	suites = os_malloc(len + 1);
+	if (!ciphers || !suites)
+		goto done;
+
+	ciphers_end = ciphers;
+	suites_end = suites;
+	for (;;) {
+		const char *sep = combined;
+
+		/* OpenSSL accepts ',' and ' ' in addition to ':' */
+		while (*sep && *sep != ':' && *sep != ',' && *sep != ' ')
+			sep++;
+		len = sep - combined;
+		if (os_strncmp(combined, "TLS_", 4) == 0) {
+			os_memcpy(suites_end, combined, len);
+			suites_end += len;
+			*suites_end++ = ':';
+		} else if (len > 0) {
+			os_memcpy(ciphers_end, combined, len);
+			ciphers_end += len;
+			*ciphers_end++ = ':';
+		}
+		if (!*sep)
+			break;
+		combined = sep + 1;
+	}
+
+	/* Reject an empty combined list outright. */
+	if (ciphers == ciphers_end && suites == suites_end)
+		goto done;
+
+	if (ciphers_end > ciphers) {
+		*--ciphers_end = '\0';
+		wpa_printf(MSG_DEBUG, "OpenSSL: setting cipher_list '%s'",
+			   ciphers);
+	} else {
+		*ciphers = '\0';
+		wpa_printf(MSG_DEBUG, "OpenSSL: clearing cipher_list");
+	}
+	success = ctx ? SSL_CTX_set_cipher_list(ctx, ciphers) :
+		SSL_set_cipher_list(ssl, ciphers);
+	if (ciphers == ciphers_end && !success) {
+		/* Passing an empty string clears the pre-1.3 cipher list as
+		 * intended, but SSL[_CTX]_set_cipher_list() reports the fact
+		 * that no cipher was selected as SSL_R_NO_CIPHER_MATCH. Treat
+		 * this specific error as a success. */
+		unsigned long err = ERR_peek_last_error();
+
+		if (ERR_GET_LIB(err) != ERR_LIB_SSL ||
+		    ERR_GET_REASON(err) != SSL_R_NO_CIPHER_MATCH)
+			goto done;
+		ERR_clear_error();
+		success = 1;
+	} else if (!success) {
+		goto done;
+	}
+
+	if (suites_end > suites) {
+		*--suites_end = '\0';
+		wpa_printf(MSG_DEBUG, "OpenSSL: setting ciphersuites '%s'",
+			   suites);
+		success = ctx ? SSL_CTX_set_ciphersuites(ctx, suites) :
+			SSL_set_ciphersuites(ssl, suites);
+	}
+
+done:
+	os_free(ciphers);
+	os_free(suites);
+	return success;
+}
+
+#define tls_ctx_set_ciphers(ctx, ciphers) \
+	tls_set_ciphers(ctx, NULL, ciphers)
+#define tls_ssl_set_ciphers(ssl, ciphers) \
+	tls_set_ciphers(NULL, ssl, ciphers)
+#else /* >= 1.1.1 and !LIBRESSL_VERSION_NUMBER and !OPENSSL_IS_BORINGSSL */
+#define tls_ctx_set_ciphers(ctx, ciphers) \
+	SSL_CTX_set_cipher_list(ctx, ciphers)
+#define tls_ssl_set_ciphers(ssl, ciphers) \
+	SSL_set_cipher_list(ssl, ciphers)
+#endif /* >= 1.1.1 and !LIBRESSL_VERSION_NUMBER and !OPENSSL_IS_BORINGSSL */
+
+
 #if OPENSSL_VERSION_NUMBER < 0x10100000L
 static const unsigned char * ASN1_STRING_get0_data(const ASN1_STRING *x)
 {
@@ -1439,7 +1547,7 @@ void * tls_init(const struct tls_config *conf)
 		ciphers = conf->openssl_ciphers;
 	else
 		ciphers = TLS_DEFAULT_CIPHERS;
-	if (SSL_CTX_set_cipher_list(ssl, ciphers) != 1) {
+	if (tls_ctx_set_ciphers(ssl, ciphers) != 1) {
 		wpa_printf(MSG_ERROR,
 			   "OpenSSL: Failed to set cipher string '%s'",
 			   ciphers);
@@ -3617,7 +3725,7 @@ static int tls_set_conn_flags(struct tls_connection *conn, unsigned int flags,
 				   openssl_ciphers);
 			ciphers = openssl_ciphers;
 		}
-		if (SSL_set_cipher_list(ssl, ciphers) != 1) {
+		if (tls_ssl_set_ciphers(ssl, ciphers) != 1) {
 			wpa_printf(MSG_INFO,
 				   "OpenSSL: Failed to set Suite B ciphers");
 			return -1;
@@ -3636,7 +3744,7 @@ static int tls_set_conn_flags(struct tls_connection *conn, unsigned int flags,
 				   openssl_ciphers);
 			ciphers = openssl_ciphers;
 		}
-		if (SSL_set_cipher_list(ssl, ciphers) != 1) {
+		if (tls_ssl_set_ciphers(ssl, ciphers) != 1) {
 			wpa_printf(MSG_INFO,
 				   "OpenSSL: Failed to set Suite B ciphers");
 			return -1;
@@ -3724,7 +3832,7 @@ static int tls_set_conn_flags(struct tls_connection *conn, unsigned int flags,
 	}
 #else /* OPENSSL_IS_BORINGSSL */
 	if (!(flags & (TLS_CONN_SUITEB | TLS_CONN_SUITEB_NO_ECDH)) &&
-	    openssl_ciphers && SSL_set_cipher_list(ssl, openssl_ciphers) != 1) {
+	    openssl_ciphers && tls_ssl_set_ciphers(ssl, openssl_ciphers) != 1) {
 		wpa_printf(MSG_INFO,
 			   "OpenSSL: Failed to set openssl_ciphers '%s'",
 			   openssl_ciphers);
@@ -3732,7 +3840,7 @@ static int tls_set_conn_flags(struct tls_connection *conn, unsigned int flags,
 	}
 #endif /* OPENSSL_IS_BORINGSSL */
 #else /* CONFIG_SUITEB */
-	if (openssl_ciphers && SSL_set_cipher_list(ssl, openssl_ciphers) != 1) {
+	if (openssl_ciphers && tls_ssl_set_ciphers(ssl, openssl_ciphers) != 1) {
 		wpa_printf(MSG_INFO,
 			   "OpenSSL: Failed to set openssl_ciphers '%s'",
 			   openssl_ciphers);
@@ -5949,7 +6057,7 @@ int tls_connection_set_params(void *tls_ctx, struct tls_connection *conn,
 	}
 #endif /* OPENSSL_IS_BORINGSSL */
 #endif /* CONFIG_SUITEB */
-	if (ciphers && SSL_set_cipher_list(conn->ssl, ciphers) != 1) {
+	if (ciphers && tls_ssl_set_ciphers(conn->ssl, ciphers) != 1) {
 		wpa_printf(MSG_INFO,
 			   "OpenSSL: Failed to set cipher string '%s'",
 			   ciphers);
@@ -6192,7 +6300,7 @@ int tls_global_set_params(void *tls_ctx,
 		data->openssl_ciphers = NULL;
 	}
 	if (params->openssl_ciphers &&
-	    SSL_CTX_set_cipher_list(ssl_ctx, params->openssl_ciphers) != 1) {
+	    tls_ctx_set_ciphers(ssl_ctx, params->openssl_ciphers) != 1) {
 		wpa_printf(MSG_INFO,
 			   "OpenSSL: Failed to set cipher string '%s'",
 			   params->openssl_ciphers);

@@ -6368,6 +6368,35 @@ def test_ap_wpa2_eap_tls_13_fragmentation(dev, apdev):
                      phase1="tls_disable_tlsv1_0=1 tls_disable_tlsv1_1=1 tls_disable_tlsv1_2=1 tls_disable_tlsv1_3=0",
                      fragment_size="100")
 
+def test_ap_wpa2_eap_tls_13_openssl_ciphers_only_13(dev, apdev):
+    """EAP-TLS with only TLSv1.3 ciphers in openssl_ciphers"""
+    params = int_eap_server_params()
+    params['tls_flags'] = '[ENABLE-TLSv1.2][ENABLE-TLSv1.3]'
+    params['openssl_ciphers'] = 'TLS_AES_128_GCM_SHA256'
+    hapd = hostapd.add_ap(apdev[0], params)
+    check_tls13_support(hapd)
+
+    check_tls13_support(dev[0])
+    # TLSv1.2-only client should fail, only TLSv1.3 ciphers available
+    id = eap_connect(dev[0], hapd, "TLS", "tls user",
+                     ca_cert="auth_serv/ca.pem",
+                     client_cert="auth_serv/user.pem",
+                     private_key="auth_serv/user.key",
+                     phase1="tls_disable_tlsv1_0=1 tls_disable_tlsv1_1=1 tls_disable_tlsv1_2=0 tls_disable_tlsv1_3=1",
+                     expect_failure=True, local_error_report=True)
+    dev[0].request("REMOVE_NETWORK all")
+    dev[0].dump_monitor()
+    # TLSv1.2 / TLSv1.3 client should succeed
+    id = eap_connect(dev[0], hapd, "TLS", "tls user",
+                     ca_cert="auth_serv/ca.pem",
+                     client_cert="auth_serv/user.pem",
+                     private_key="auth_serv/user.key",
+                     phase1="tls_disable_tlsv1_0=1 tls_disable_tlsv1_1=1 tls_disable_tlsv1_2=0 tls_disable_tlsv1_3=0")
+    if dev[0].get_status_field("eap_tls_version") != "TLSv1.3":
+        raise Exception("Unexpected TLS version")
+    if dev[0].get_status_field('EAP TLS cipher') != params['openssl_ciphers']:
+        raise Exception("Unexpected TLS cipher")
+
 def test_ap_wpa2_eap_ttls_13(dev, apdev):
     """EAP-TTLS and TLS 1.3"""
     params = hostapd.wpa2_eap_params(ssid="test-wpa2-eap")
