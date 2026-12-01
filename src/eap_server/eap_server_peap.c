@@ -736,7 +736,7 @@ static void eap_peap_process_phase2_tlv(struct eap_sm *sm,
 	}
 
 	/* Parse TLVs */
-	wpa_hexdump(MSG_DEBUG, "EAP-PEAP: Received TLVs", pos, left);
+	wpa_hexdump_key(MSG_DEBUG, "EAP-PEAP: Received TLVs", pos, left);
 	while (left >= 4) {
 		mandatory = !!(pos[0] & 0x80);
 		tlv_type = pos[0] & 0x3f;
@@ -859,7 +859,7 @@ static void eap_peap_process_phase2_soh(struct eap_sm *sm,
 	}
 
 	/* Parse TLVs */
-	wpa_hexdump(MSG_DEBUG, "EAP-PEAP: Received TLVs (SoH)", pos, left);
+	wpa_hexdump_key(MSG_DEBUG, "EAP-PEAP: Received TLVs (SoH)", pos, left);
 	while (left >= 4) {
 		mandatory = !!(pos[0] & 0x80);
 		tlv_type = pos[0] & 0x3f;
@@ -1387,8 +1387,8 @@ static u8 * eap_peap_getKey(struct eap_sm *sm, void *priv, size_t *len)
 		if (eapKeyData) {
 			os_memcpy(eapKeyData, csk, EAP_TLS_KEY_LEN);
 			*len = EAP_TLS_KEY_LEN;
-			wpa_hexdump(MSG_DEBUG, "EAP-PEAP: Derived key",
-				    eapKeyData, EAP_TLS_KEY_LEN);
+			wpa_hexdump_key(MSG_DEBUG, "EAP-PEAP: Derived key",
+					eapKeyData, EAP_TLS_KEY_LEN);
 		} else {
 			wpa_printf(MSG_DEBUG, "EAP-PEAP: Failed to derive "
 				   "key");
@@ -1414,8 +1414,8 @@ static u8 * eap_peap_getKey(struct eap_sm *sm, void *priv, size_t *len)
 	if (eapKeyData) {
 		os_memset(eapKeyData + EAP_TLS_KEY_LEN, 0, EAP_EMSK_LEN);
 		*len = EAP_TLS_KEY_LEN;
-		wpa_hexdump(MSG_DEBUG, "EAP-PEAP: Derived key",
-			    eapKeyData, EAP_TLS_KEY_LEN);
+		wpa_hexdump_key(MSG_DEBUG, "EAP-PEAP: Derived key",
+				eapKeyData, EAP_TLS_KEY_LEN);
 	} else {
 		wpa_printf(MSG_DEBUG, "EAP-PEAP: Failed to derive key");
 	}
@@ -1459,8 +1459,8 @@ static u8 * eap_peap_get_emsk(struct eap_sm *sm, void *priv, size_t *len)
 		if (!emsk)
 			return NULL;
 		*len = EAP_EMSK_LEN;
-		wpa_hexdump(MSG_DEBUG, "EAP-PEAP: Derived EMSK",
-			    emsk, EAP_EMSK_LEN);
+		wpa_hexdump_key(MSG_DEBUG, "EAP-PEAP: Derived EMSK",
+				emsk, EAP_EMSK_LEN);
 	} else {
 		wpa_printf(MSG_DEBUG, "EAP-PEAP: Failed to derive EMSK");
 		emsk = NULL;
