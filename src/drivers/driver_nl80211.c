@@ -6560,14 +6560,21 @@ static int wpa_driver_nl80211_sta_add(void *priv,
 	 * This is irrelevant for mesh mode where the station is added to the
 	 * driver as authenticated already, and ASSOCIATED isn't part of the
 	 * nl80211 API.
+	 *
+	 * NAN is also excluded here: cfg80211 requires a NAN station to be
+	 * added with the authenticated or associated flag set in both the set
+	 * and mask fields, so those flags must not be filtered out.
 	 */
 	if (!is_mesh_interface(drv->nlmode)) {
-		if (!FULL_AP_CLIENT_STATE_SUPP(drv->capa.flags)) {
+		if (!FULL_AP_CLIENT_STATE_SUPP(drv->capa.flags) &&
+		    drv->nlmode != NL80211_IFTYPE_NAN &&
+		    drv->nlmode != NL80211_IFTYPE_NAN_DATA) {
 			wpa_printf(MSG_DEBUG,
 				   "nl80211: Ignore ASSOC/AUTH flags since driver doesn't support full AP client state");
 			upd.mask &= ~(BIT(NL80211_STA_FLAG_ASSOCIATED) |
 				      BIT(NL80211_STA_FLAG_AUTHENTICATED));
-		} else if (!params->set &&
+		} else if (FULL_AP_CLIENT_STATE_SUPP(drv->capa.flags) &&
+			   !params->set &&
 			   !(params->flags & WPA_STA_TDLS_PEER)) {
 			if (!(params->flags & WPA_STA_AUTHENTICATED))
 				upd.mask |= BIT(NL80211_STA_FLAG_AUTHENTICATED);
