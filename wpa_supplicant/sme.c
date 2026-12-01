@@ -3645,15 +3645,20 @@ static int sme_parse_802_1x_auth_frame(struct wpa_supplicant *wpa_s,
 }
 
 
-static size_t wpas_get_kdk_len(struct wpa_supplicant *wpa_s)
+static size_t wpas_get_kdk_len(struct wpa_supplicant *wpa_s, bool external)
 {
+	struct wpa_bss *bss;
 	const u8 *rsnxe;
 
-	if (!(wpa_s->drv_flags2 & WPA_DRIVER_FLAGS2_SEC_LTF_STA) ||
-	    !wpa_s->current_bss)
+	if (!(wpa_s->drv_flags2 & WPA_DRIVER_FLAGS2_SEC_LTF_STA))
 		return 0;
 
-	rsnxe = wpa_bss_get_ie(wpa_s->current_bss, WLAN_EID_RSNX);
+	bss = sme_get_bss(wpa_s, external);
+	if (!bss)
+		return 0;
+
+	rsnxe = wpa_bss_get_rsnxe(wpa_s, bss, sme_get_ssid(wpa_s, external),
+				  false);
 
 	if (rsnxe && ieee802_11_rsnx_capab(rsnxe, WLAN_RSNX_CAPAB_SECURE_LTF))
 		return WPA_KDK_MAX_LEN;
@@ -3800,7 +3805,7 @@ static void sme_process_802_1x_auth_response(struct wpa_supplicant *wpa_s,
 				goto fail;
 			}
 
-			kdk_len = wpas_get_kdk_len(wpa_s);
+			kdk_len = wpas_get_kdk_len(wpa_s, external);
 
 			if (!wpa_s->auth_1x->dhss ||
 			    wpa_auth_802_1x_pmk_to_ptk(
