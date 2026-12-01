@@ -1238,6 +1238,63 @@ def test_ieee8021x_auth_connect_disconnect_reconnect(dev, apdev):
         hapd.wait_sta()
         hwsim_utils.test_connectivity(dev[0], hapd)
 
+def test_ieee8021x_auth_kdk_secure_ltf(dev, apdev):
+    """IEEE 802.1X Authentication frames with Secure LTF on both peers"""
+    run_ieee8021x_auth_kdk_secure_ltf(apdev, True, True)
+
+def test_ieee8021x_auth_kdk_secure_ltf_no_ap_support(dev, apdev):
+    """IEEE 802.1X Authentication frames without AP Secure LTF support"""
+    run_ieee8021x_auth_kdk_secure_ltf(apdev, False, True)
+
+def test_ieee8021x_auth_kdk_secure_ltf_no_sta_support(dev, apdev):
+    """IEEE 802.1X Authentication frames without STA Secure LTF support"""
+    run_ieee8021x_auth_kdk_secure_ltf(apdev, True, False)
+
+def run_ieee8021x_auth_kdk_secure_ltf(apdev, ap_secure_ltf, sta_secure_ltf):
+    ssid = "test-ieee8021x-auth-sec-ltf"
+    params = hostapd.wpa2_eap_params(ssid=ssid)
+    params["wpa_key_mgmt"] = "WPA-EAP-SHA256"
+    params["eap_using_authentication_frames"] = "1"
+    params["assoc_frame_encryption"] = "1"
+    if ap_secure_ltf:
+        params["driver_params"] = "secure_ltf=1"
+    hapd = hostapd.add_ap(apdev[0], params)
+
+    wpas = WpaSupplicant(global_iface='/tmp/wpas-wlan5')
+    drv_params = "secure_ltf=1" if sta_secure_ltf else None
+    wpas.interface_add("wlan5", drv_params=drv_params)
+
+    try:
+        wpas.connect(ssid,
+                     key_mgmt="WPA-EAP-SHA256",
+                     eap="TLS",
+                     identity="tls user",
+                     ca_cert="auth_serv/ca.pem",
+                     client_cert="auth_serv/user.pem",
+                     private_key="auth_serv/user.key",
+                     scan_freq="2412",
+                     eap_over_auth_frame="1")
+
+        hapd.wait_sta()
+        sta = hapd.get_sta(wpas.own_addr())
+        if sta.get("auth_alg") != "8":
+            raise Exception("Expected IEEE 802.1X auth (8), got: " +
+                            str(sta.get("auth_alg")))
+
+        ptksa = wpas.get_ptksa(hapd.own_addr(), "CCMP")
+        if not ptksa:
+            raise Exception("No PTKSA entry for IEEE 802.1X authentication")
+
+        secure_ltf = ap_secure_ltf and sta_secure_ltf
+        if secure_ltf and not ptksa["kdk"]:
+            raise Exception("KDK was not derived with Secure LTF")
+        if not secure_ltf and ptksa["kdk"]:
+            raise Exception("KDK derived without Secure LTF on both peers")
+
+        hwsim_utils.test_connectivity(wpas, hapd)
+    finally:
+        wpas.interface_remove("wlan5")
+
 def test_ieee8021x_auth_alg_legacy_akm_wpa_eap(dev, apdev):
     """Legacy WPA-EAP authentication with AKM 1 (supplicant should not use IEEE 802.1X Authentication frames with AKM 1)"""
     ssid = "test-legacy-akm-wpa-eap"
