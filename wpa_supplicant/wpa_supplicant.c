@@ -8105,10 +8105,35 @@ void wpa_supplicant_apply_uhr_overrides(
 	struct wpa_supplicant *wpa_s, struct wpa_ssid *ssid,
 	struct wpa_driver_associate_params *params)
 {
+	const char *reason = NULL;
+
 	if (!ssid)
 		return;
 
 	params->disable_uhr = ssid->disable_uhr;
+	if (params->disable_uhr || ssid->mode != WPAS_MODE_INFRA)
+		return;
+
+	/*
+	 * A UHR association requires a Security Profile element in the
+	 * (Re)Association Request frame.
+	 *
+	 * With SME in the driver, the driver selects the BSS and the security
+	 * profile, so it is responsible for not using UHR without a security
+	 * profile.
+	 */
+	if (!wpas_security_profile_active(wpa_s))
+		reason = "security profiles not enabled or not supported";
+	else if (!(wpa_s->drv_flags & WPA_DRIVER_FLAGS_SME))
+		return;
+	else if (!wpa_s->sel_security_profile)
+		reason = "no security profile selected";
+
+	if (!reason)
+		return;
+
+	wpa_dbg(wpa_s, MSG_DEBUG, "UHR: %s - disable UHR", reason);
+	params->disable_uhr = 1;
 }
 
 

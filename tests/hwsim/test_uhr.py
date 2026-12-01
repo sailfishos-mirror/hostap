@@ -27,6 +27,13 @@ def uhr_verify_wifi_version(dev):
     if status['wifi_generation'] != "8":
         raise Exception("Unexpected wifi_generation value: " + status['wifi_generation'])
 
+def uhr_sec_prof_params(params):
+    # Security profile 9: SAE-EXT-KEY (AKM 24), GCMP-256, MFPR=1
+    params['wpa_key_mgmt'] = 'SAE-EXT-KEY'
+    params['rsn_pairwise'] = 'GCMP-256'
+    params['group_cipher'] = 'GCMP-256'
+    params['security_profiles'] = '9'
+
 def uhr_verify_status(wpas, hapd, is_ht=False, is_vht=False,
                       sta_expect_uhr=True):
     status = hapd.get_status()
@@ -75,6 +82,7 @@ def test_uhr_simple(dev, apdev):
                                         pwe='2', mfp='2')
         params['ieee80211bn'] = '1'
         params['require_uhr'] = '1'
+        uhr_sec_prof_params(params)
         try:
             hapd = eht_mld_enable_ap(hapd_iface, 0, params)
         except Exception as e:
@@ -85,8 +93,10 @@ def test_uhr_simple(dev, apdev):
         if hapd.get_status_field("ieee80211bn") != "1":
             raise Exception("AP STATUS did not indicate ieee80211bn=1")
         wpas.set("sae_pwe", "1")
-        wpas.connect("uhr", key_mgmt="SAE", sae_password=passphrase,
-                     ieee80211w="2", scan_freq="2412")
+        wpas.set("security_profiles", "1")
+        wpas.connect("uhr", key_mgmt="SAE-EXT-KEY", sae_password=passphrase,
+                     ieee80211w="2", scan_freq="2412",
+                     pairwise="GCMP-256", group="GCMP-256")
         hapd.wait_sta()
         sta = hapd.get_sta(wpas.own_addr())
         uhr_verify_status(wpas, hapd, is_ht=True)
@@ -143,6 +153,8 @@ def uhr_mld_ap_wpa2_params(ssid, passphrase=None, key_mgmt="WPA-PSK-SHA256",
     if pwe is not None:
         params['sae_pwe'] = pwe
 
+    uhr_sec_prof_params(params)
+
     return params
 
 def uhr_mld_enable_ap(iface, link_id, params):
@@ -157,7 +169,8 @@ def uhr_mld_enable_ap(iface, link_id, params):
 
     return hapd
 
-def run_uhr_mld_sae_single_link(dev, apdev, anti_clogging_token=False):
+def run_uhr_mld_sae_single_link(dev, apdev, anti_clogging_token=False,
+                                sec_prof=True):
     with HWSimRadio(use_mlo=True) as (hapd_radio, hapd_iface), \
             HWSimRadio(use_mlo=True) as (wpas_radio, wpas_iface):
         wpas = WpaSupplicant(global_iface='/tmp/wpas-wlan5')
@@ -174,18 +187,28 @@ def run_uhr_mld_sae_single_link(dev, apdev, anti_clogging_token=False):
         hapd0 = uhr_mld_enable_ap(hapd_iface, 0, params)
 
         wpas.set("sae_pwe", "1")
+        if sec_prof:
+            wpas.set("security_profiles", "1")
         wpas.connect(ssid, sae_password=passphrase, scan_freq="2412",
-                     key_mgmt="SAE", ieee80211w="2")
+                     key_mgmt="SAE-EXT-KEY", ieee80211w="2",
+                     pairwise="GCMP-256", group="GCMP-256")
 
         eht_verify_status(wpas, hapd0, 2412, 20, is_ht=True, mld=True,
                           valid_links=1, active_links=1)
-        uhr_verify_status(wpas, hapd0, is_ht=True)
-        uhr_verify_wifi_version(wpas)
+        uhr_verify_status(wpas, hapd0, is_ht=True, sta_expect_uhr=sec_prof)
+        if sec_prof:
+            uhr_verify_wifi_version(wpas)
+        else:
+            eht_verify_wifi_version(wpas)
         traffic_test(wpas, hapd0)
 
 def test_uhr_mld_sae_single_link(dev, apdev):
     """UHR MLD AP with MLD client SAE H2E connection using single link"""
     run_uhr_mld_sae_single_link(dev, apdev)
+
+def test_uhr_mld_sae_no_security_profile(dev, apdev):
+    """UHR MLD AP with MLD client without security profiles uses EHT"""
+    run_uhr_mld_sae_single_link(dev, apdev, sec_prof=False)
 
 def uhr_5ghz_params(ssid, passphrase, channel, chanwidth, ccfs1, ccfs2=0,
                     he_ccfs1=None, he_oper_chanwidth=None):
@@ -246,8 +269,10 @@ def _test_uhr_5ghz(channel, chanwidth, ccfs1, ccfs2=0,
 
         hapd = uhr_mld_enable_ap(hapd_iface, 0, params)
         wpas.set('sae_pwe', '1')
+        wpas.set('security_profiles', '1')
         wpas.connect('uhr', sae_password=passphrase, scan_freq=str(freq),
-                     key_mgmt="SAE", ieee80211w="2",
+                     key_mgmt="SAE-EXT-KEY", ieee80211w="2",
+                     pairwise="GCMP-256", group="GCMP-256",
                      disable_uhr='1' if not uhr_connection else '0')
         hapd.wait_sta()
 

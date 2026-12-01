@@ -2578,8 +2578,11 @@ struct wpa_driver_capa {
 /** Driver supports adding OKC derived PMKID in (Re)Association Request frame */
 #define WPA_DRIVER_FLAGS2_OKC_PMKID_IN_ASSOC	0x0000004000000000ULL
 	u64 flags2;
-/** Driver supports Security Profile element (IEEE P802.11bn/D2.0, 9.4.2.369
- * and 37.33) handling */
+/**
+ * Driver supports Security Profile element (IEEE P802.11bn/D2.0, 9.4.2.369
+ * and 37.33) handling. With SME in the driver, the driver selects the security
+ * profile and must not use UHR without a security profile.
+ */
 #define WPA_DRIVER_FLAGS2_SECURITY_PROFILE      0x0000008000000000ULL
 
 #define FULL_AP_CLIENT_STATE_SUPP(drv_flags) \
