@@ -3544,11 +3544,28 @@ wpa_driver_nl80211_finish_drv_init(struct i802_bss *bss, const u8 *set_addr,
 	wpa_printf(MSG_DEBUG, "nl80211: interface %s in phy %s",
 		   bss->ifname, drv->phyname);
 
-	if (set_addr &&
-	    (linux_set_iface_flags(drv->global->ioctl_sock, bss->ifname, 0) ||
-	     linux_set_ifhwaddr(drv->global->ioctl_sock, bss->ifname,
-				set_addr)))
-		return -1;
+	if (set_addr) {
+		u8 cur[ETH_ALEN];
+
+		/*
+		 * The kernel rejects SIOCSIFHWADDR for a netdev without
+		 * ndo_set_mac_address before it checks whether the address
+		 * would change. Leave an interface alone if it already has the
+		 * requested address.
+		 */
+		if (linux_get_ifhwaddr(drv->global->ioctl_sock, bss->ifname,
+				       cur) == 0 &&
+		    ether_addr_equal(cur, set_addr)) {
+			wpa_printf(MSG_DEBUG,
+				   "nl80211: %s already has address " MACSTR,
+				   bss->ifname, MAC2STR(set_addr));
+		} else if (linux_set_iface_flags(drv->global->ioctl_sock,
+						 bss->ifname, 0) ||
+			   linux_set_ifhwaddr(drv->global->ioctl_sock,
+					      bss->ifname, set_addr)) {
+			return -1;
+		}
+	}
 
 	if (first && nl80211_get_ifmode(bss) == NL80211_IFTYPE_STATION)
 		drv->start_mode_sta = 1;
