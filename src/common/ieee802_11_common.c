@@ -3995,6 +3995,8 @@ get_supported_channel_width(struct ieee802_11_elems *elems, int freq)
 		u32 vht_capabilities_info =
 			le_to_host32(vhtcaps->vht_capabilities_info);
 
+		if (!is_24ghz_freq(freq))
+			supported_width.is_80_supported = true;
 		if (vht_capabilities_info & VHT_CAP_SUPP_CHAN_WIDTH_160MHZ)
 			supported_width.is_160_supported = true;
 		if (vht_capabilities_info &
@@ -4223,24 +4225,6 @@ enum chan_width get_operation_channel_width(struct ieee802_11_elems *elems)
 }
 
 
-static enum chan_width
-get_sta_max_supported_chan_width(struct supported_chan_width chan_width)
-{
-	if (chan_width.is_320_supported)
-		return CHAN_WIDTH_320;
-	if (chan_width.is_160_supported)
-		return CHAN_WIDTH_160;
-	if (chan_width.is_80p80_supported)
-		return CHAN_WIDTH_80P80;
-	if (chan_width.is_80_supported)
-		return CHAN_WIDTH_80;
-	if (chan_width.is_40_supported)
-		return CHAN_WIDTH_40;
-
-	return CHAN_WIDTH_20;
-}
-
-
 /*
  * Get STA operation channel width from AP's operation channel width and
  * STA's supported channel width
@@ -4249,11 +4233,34 @@ enum chan_width get_sta_operation_chan_width(
 	enum chan_width ap_operation_chan_width,
 	struct supported_chan_width sta_supported_chan_width)
 {
-	enum chan_width sta_max;
-
-	sta_max = get_sta_max_supported_chan_width(sta_supported_chan_width);
-	return sta_max < ap_operation_chan_width ?
-		sta_max : ap_operation_chan_width;
+	switch (ap_operation_chan_width) {
+	case CHAN_WIDTH_320:
+		if (sta_supported_chan_width.is_320_supported)
+			return CHAN_WIDTH_320;
+		/* fall through */
+	case CHAN_WIDTH_160:
+		if (sta_supported_chan_width.is_160_supported)
+			return CHAN_WIDTH_160;
+		/* fall through */
+	case CHAN_WIDTH_80:
+		if (sta_supported_chan_width.is_80_supported)
+			return CHAN_WIDTH_80;
+		/* fall through */
+	case CHAN_WIDTH_40:
+		if (sta_supported_chan_width.is_40_supported)
+			return CHAN_WIDTH_40;
+		return CHAN_WIDTH_20;
+	case CHAN_WIDTH_80P80:
+		if (sta_supported_chan_width.is_80p80_supported)
+			return CHAN_WIDTH_80P80;
+		if (sta_supported_chan_width.is_80_supported)
+			return CHAN_WIDTH_80;
+		if (sta_supported_chan_width.is_40_supported)
+			return CHAN_WIDTH_40;
+		return CHAN_WIDTH_20;
+	default:
+		return ap_operation_chan_width;
+	}
 }
 
 
