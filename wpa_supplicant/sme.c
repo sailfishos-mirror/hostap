@@ -116,6 +116,21 @@ static bool sme_is_ml_auth(struct wpa_supplicant *wpa_s, bool external)
 }
 
 
+static struct wpa_bss * sme_get_bss(struct wpa_supplicant *wpa_s, bool external)
+{
+	return external ?
+		wpa_bss_get_bssid_latest(wpa_s, wpa_s->sme.ext_auth_bssid) :
+		wpa_s->current_bss;
+}
+
+
+static struct wpa_ssid * sme_get_ssid(struct wpa_supplicant *wpa_s,
+				      bool external)
+{
+	return external ? wpa_s->sme.ext_auth_wpa_ssid : wpa_s->current_ssid;
+}
+
+
 static int sme_get_pmk_for_1x_auth(struct wpa_supplicant *wpa_s,
 				    const u8 *pmkid, bool external,
 				    u8 *pmk_buf, size_t *pmk_len)
@@ -798,9 +813,7 @@ static int sme_802_1x_auth_start_sec_prof(struct wpa_supplicant *wpa_s,
 	    !wpas_security_profile_active(wpa_s))
 		return 0;
 
-	sp_bss = external ?
-		wpa_bss_get_bssid_latest(wpa_s, wpa_s->sme.ext_auth_bssid) :
-		wpa_s->current_bss;
+	sp_bss = sme_get_bss(wpa_s, external);
 
 	sp_ap = sp_bss ?
 		wpa_bss_get_ie_ext(sp_bss, WLAN_EID_EXT_SECURITY_PROFILE) :
@@ -3305,8 +3318,7 @@ static int sme_external_auth_send_802_1x(struct wpa_supplicant *wpa_s,
 	int ret = -1;
 
 	if (start)
-		bss = wpa_bss_get_bssid_latest(wpa_s,
-					       wpa_s->sme.ext_auth_bssid);
+		bss = sme_get_bss(wpa_s, true);
 
 	resp = sme_build_802_1x_auth_request(wpa_s, bss, ssid, start, true);
 	if (!resp)
@@ -4119,6 +4131,7 @@ static int sme_validate_802_1x_auth_mic(struct wpa_supplicant *wpa_s,
 	u8 *data;
 	u8 *pos;
 	struct wpa_bss *bss;
+	struct wpa_ssid *ssid;
 	int ret = -1;
 	size_t mic_field_off;
 	enum rsn_hash_alg hash_alg = RSN_HASH_NOT_SPECIFIED;
@@ -4132,15 +4145,13 @@ static int sme_validate_802_1x_auth_mic(struct wpa_supplicant *wpa_s,
 		return -1;
 
 	/* Get AP RSNE and RSNXE from Beacon/Probe Response frame */
-	if (external)
-		bss = wpa_bss_get_bssid(wpa_s, wpa_s->sme.ext_auth_bssid);
-	else
-		bss = wpa_bss_get_bssid(wpa_s, wpa_s->pending_bssid);
+	bss = sme_get_bss(wpa_s, external);
 	if (!bss)
 		return -1;
 
-	ap_rsne = wpa_bss_get_rsne(wpa_s, bss, wpa_s->current_ssid, false);
-	ap_rsnxe = wpa_bss_get_rsnxe(wpa_s, bss, wpa_s->current_ssid, false);
+	ssid = sme_get_ssid(wpa_s, external);
+	ap_rsne = wpa_bss_get_rsne(wpa_s, bss, ssid, false);
+	ap_rsnxe = wpa_bss_get_rsnxe(wpa_s, bss, ssid, false);
 	if (!ap_rsne || !ap_rsnxe)
 		return -1;
 
