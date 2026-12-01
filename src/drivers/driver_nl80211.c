@@ -14649,6 +14649,9 @@ fail:
 	return -1;
 }
 
+#endif /* CONFIG_PASN */
+
+#if defined(CONFIG_PASN) || defined(CONFIG_IEEE8021X_AUTH)
 
 static u32 wpa_ltf_keyseed_len_to_sha_type(size_t len)
 {
@@ -14749,7 +14752,7 @@ fail:
 	return -1;
 }
 
-#endif /* CONFIG_PASN */
+#endif /* CONFIG_PASN || CONFIG_IEEE8021X_AUTH */
 
 #ifdef CONFIG_NAN_USD
 
@@ -17175,8 +17178,10 @@ const struct wpa_driver_ops wpa_driver_nl80211_ops = {
 	.add_sta_node = nl80211_add_sta_node,
 #ifdef CONFIG_PASN
 	.send_pasn_resp = nl80211_send_pasn_resp,
-	.set_secure_ranging_ctx = nl80211_set_secure_ranging_ctx,
 #endif /* CONFIG_PASN */
+#if defined(CONFIG_PASN) || defined(CONFIG_IEEE8021X_AUTH)
+	.set_secure_ranging_ctx = nl80211_set_secure_ranging_ctx,
+#endif /* CONFIG_PASN || CONFIG_IEEE8021X_AUTH */
 #ifdef CONFIG_NAN_USD
 	.nan_flush = nl80211_nan_flush,
 	.nan_publish = nl80211_nan_publish,

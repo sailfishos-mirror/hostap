@@ -4618,25 +4618,23 @@ static int sme_parse_802_1x_auth_frame(struct wpa_supplicant *wpa_s,
 }
 
 
-static size_t wpas_get_kdk_len(struct wpa_supplicant *wpa_s, bool external)
+static bool sme_802_1x_secure_ltf(struct wpa_supplicant *wpa_s, bool external)
 {
 	struct wpa_bss *bss;
 	const u8 *rsnxe;
 
 	if (!(wpa_s->drv_flags2 & WPA_DRIVER_FLAGS2_SEC_LTF_STA))
-		return 0;
+		return false;
 
 	bss = sme_get_bss(wpa_s, external);
 	if (!bss)
-		return 0;
+		return false;
 
 	rsnxe = wpa_bss_get_rsnxe(wpa_s, bss, sme_get_ssid(wpa_s, external),
 				  false);
 
-	if (rsnxe && ieee802_11_rsnx_capab(rsnxe, WLAN_RSNX_CAPAB_SECURE_LTF))
-		return WPA_KDK_MAX_LEN;
-
-	return 0;
+	return rsnxe && ieee802_11_rsnx_capab(rsnxe,
+					      WLAN_RSNX_CAPAB_SECURE_LTF);
 }
 
 
@@ -4653,6 +4651,7 @@ static int sme_802_1x_derive_ptk_and_install(struct wpa_supplicant *wpa_s,
 	u8 pmk[PMK_LEN_MAX];
 	size_t pmk_len;
 	size_t kdk_len;
+	bool secure_ltf;
 	static const u8 zero[6] = { 0 };
 	enum wpa_alg alg;
 
@@ -4663,7 +4662,8 @@ static int sme_802_1x_derive_ptk_and_install(struct wpa_supplicant *wpa_s,
 		return -1;
 	}
 
-	kdk_len = wpas_get_kdk_len(wpa_s, external);
+	secure_ltf = sme_802_1x_secure_ltf(wpa_s, external);
+	kdk_len = secure_ltf ? WPA_KDK_MAX_LEN : 0;
 
 #ifdef CONFIG_PQC
 	if (wpa_key_mgmt_pqc(wpa_s->key_mgmt)) {
@@ -4746,11 +4746,30 @@ ptk_derived:
 		return -1;
 	}
 
+	if (secure_ltf &&
+	    wpa_ltf_keyseed(&ptk, key_mgmt, pairwise_cipher) < 0) {
+		wpa_msg(wpa_s, MSG_INFO,
+			"IEEE 802.1X: LTF keyseed derivation failed");
+		forced_memzero(&ptk, sizeof(ptk));
+		return -1;
+	}
+
 	alg = wpa_cipher_to_alg(pairwise_cipher);
 	if (wpa_drv_set_key(wpa_s, -1, alg, peer_addr, 0, 1, zero, sizeof(zero),
 			    ptk.tk, ptk.tk_len, KEY_FLAG_PAIRWISE_RX_TX) < 0) {
 		wpa_msg(wpa_s, MSG_INFO,
 			"IEEE 802.1X: TK configuration failed");
+		forced_memzero(&ptk, sizeof(ptk));
+		return -1;
+	}
+
+	if (external && secure_ltf &&
+	    wpa_drv_set_secure_ranging_ctx(wpa_s, wpa_s->own_addr, peer_addr,
+					   pairwise_cipher, 0, NULL,
+					   ptk.ltf_keyseed_len,
+					   ptk.ltf_keyseed, 0) < 0) {
+		wpa_msg(wpa_s, MSG_INFO,
+			"IEEE 802.1X: Failed to install LTF keyseed");
 		forced_memzero(&ptk, sizeof(ptk));
 		return -1;
 	}
