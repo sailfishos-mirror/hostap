@@ -4653,6 +4653,31 @@ enum qca_wlan_vendor_attr_config {
 	 */
 	QCA_WLAN_VENDOR_ATTR_CONFIG_USER_ACTIVITY_STATE = 152,
 
+	/* 8-bit unsigned value to configure whether the driver is required to
+	 * fetch statistics from the firmware for each request or is allowed
+	 * to respond with statistics cached in the driver. This applies to
+	 * the statistics reported in the responses to the following commands:
+	 * %QCA_NL80211_VENDOR_SUBCMD_LL_STATS_GET, %NL80211_CMD_GET_STATION,
+	 * and %NL80211_CMD_GET_INTERFACE.
+	 *
+	 * 1 - Always fetch the statistics from the firmware for each request.
+	 *     This is the default behavior, i.e., the behavior when this
+	 *     attribute has not been configured.
+	 * 0 - Allow the driver to respond with cached statistics. For each of
+	 *     the listed commands, the driver stores the statistics from the
+	 *     most recent firmware response to that command and may return
+	 *     those instead of fetching them from the firmware again. This
+	 *     is intended to reduce the firmware wakeups and host-firmware
+	 *     communication (and thereby power consumption) caused by frequent
+	 *     statistics polling.
+	 *     Cached statistics will be refreshed by the driver based on
+	 *     internal driver configuration or by userspace setting this
+	 *     attribute back to 1.
+	 *
+	 * Values other than 0 or 1 are invalid and shall be rejected.
+	 */
+	QCA_WLAN_VENDOR_ATTR_CONFIG_ENABLE_FRESH_STATS = 153,
+
 	/* keep last */
 	QCA_WLAN_VENDOR_ATTR_CONFIG_AFTER_LAST,
 	QCA_WLAN_VENDOR_ATTR_CONFIG_MAX =
