@@ -1699,6 +1699,28 @@ enum qca_radiotap_vendor_ids {
  *
  *	The attributes used with this command are defined in enum
  *	qca_wlan_vendor_attr_uhr_omp_request.
+ *
+ * @QCA_NL80211_VENDOR_SUBCMD_DFS_PRECAC: Vendor subcommand and event used by
+ *	user space to perform pre-CAC, i.e., Channel Availability Check (CAC)
+ *	in advance on DFS channels, to discover channels that may be eligible
+ *	for future operation under local regulatory requirements. The driver
+ *	performs CAC without switching the operating channel of an interface.
+ *
+ *	This is not the nl80211 background CAC (%NL80211_CMD_RADAR_DETECT with
+ *	%NL80211_ATTR_RADAR_BACKGROUND). It does not require
+ *	%NL80211_EXT_FEATURE_RADAR_BACKGROUND, a dedicated radar chain, or a
+ *	running AP interface. The driver selects the hardware resource used
+ *	for the CAC, subject to its concurrency policy, and user space only
+ *	provides the channel list and receives the result.
+ *
+ *	The operation is selected by
+ *	%QCA_WLAN_VENDOR_ATTR_DFS_PRECAC_OPERATION (enum
+ *	qca_wlan_vendor_dfs_precac_operation). The driver also sends this
+ *	subcommand as an event to report the CAC result of one channel (enum
+ *	qca_wlan_vendor_dfs_precac_result).
+ *
+ *	The attributes used with this command and event are defined in enum
+ *	qca_wlan_vendor_attr_dfs_precac.
  */
 enum qca_nl80211_vendor_subcmds {
 	QCA_NL80211_VENDOR_SUBCMD_UNSPEC = 0,
@@ -1969,6 +1991,7 @@ enum qca_nl80211_vendor_subcmds {
 	QCA_NL80211_VENDOR_SUBCMD_PREDICTIVE_ROAMING = 284,
 	QCA_NL80211_VENDOR_SUBCMD_EXTENDED_MONITOR = 285,
 	QCA_NL80211_VENDOR_SUBCMD_UHR_OMP_REQUEST = 286,
+	QCA_NL80211_VENDOR_SUBCMD_DFS_PRECAC = 287,
 };
 
 /* Compatibility defines for previously used subcmd names.
@@ -20117,6 +20140,262 @@ enum qca_wlan_vendor_attr_uhr_omp_request {
 	QCA_WLAN_VENDOR_ATTR_UHR_OMP_REQUEST_AFTER_LAST,
 	QCA_WLAN_VENDOR_ATTR_UHR_OMP_REQUEST_MAX =
 	QCA_WLAN_VENDOR_ATTR_UHR_OMP_REQUEST_AFTER_LAST - 1,
+};
+
+/**
+ * enum qca_wlan_vendor_dfs_precac_operation - Operation requested with
+ * %QCA_WLAN_VENDOR_ATTR_DFS_PRECAC_OPERATION.
+ *
+ * @QCA_WLAN_VENDOR_DFS_PRECAC_OP_CAP_QUERY: Query the CAC
+ *	capability of the hardware. The driver returns
+ *	%QCA_WLAN_VENDOR_ATTR_DFS_PRECAC_CAPABILITY in the response.
+ *
+ * @QCA_WLAN_VENDOR_DFS_PRECAC_OP_START: Start CAC on the channel
+ *	or channel list given by %QCA_WLAN_VENDOR_ATTR_DFS_PRECAC_CHAN_LIST.
+ *	The driver runs CAC sequentially on the channels in the list, using
+ *	the default CAC time of the regulatory domain for each channel, until
+ *	CAC completes on a channel and no radar is found on it. If radar is
+ *	found on all channels in the list, the driver reports the result for
+ *	each channel and stops after the last channel. Only one CAC
+ *	operation runs at a time. The driver returns an error status directly
+ *	in the command response if the CAC cannot be started, e.g., the
+ *	channel list is empty or contains an invalid or duplicate channel, or
+ *	a CAC is already running.
+ *
+ * @QCA_WLAN_VENDOR_DFS_PRECAC_OP_STOP: Stop any running CAC and cancel
+ *	the CAC authorization. If a CAC is running, the driver reports
+ *	%QCA_WLAN_VENDOR_DFS_PRECAC_RESULT_ABORTED for the channel on which
+ *	CAC was running. The CAC history is not cleared. The driver returns
+ *	success and does nothing if no CAC is running and no authorization
+ *	is active.
+ *
+ * @QCA_WLAN_VENDOR_DFS_PRECAC_OP_GET_STATUS: Get the status of the CAC
+ *	operation. If CAC is running, the driver returns
+ *	%QCA_WLAN_VENDOR_DFS_PRECAC_RESULT_RUNNING. Otherwise it returns the
+ *	result of the most recent event, including
+ *	%QCA_WLAN_VENDOR_DFS_PRECAC_RESULT_TIMEOUT if the authorize timer
+ *	has expired. The response carries
+ *	%QCA_WLAN_VENDOR_ATTR_DFS_PRECAC_RESULT and
+ *	%QCA_WLAN_VENDOR_ATTR_DFS_PRECAC_CHAN_LIST (one entry) in the same
+ *	format as in the event. If radar was detected on all channels of the
+ *	last START, it returns
+ *	%QCA_WLAN_VENDOR_DFS_PRECAC_RESULT_RADAR for the last channel. If no
+ *	CAC result is available, it returns
+ *	%QCA_WLAN_VENDOR_DFS_PRECAC_RESULT_IDLE without a channel.
+ */
+enum qca_wlan_vendor_dfs_precac_operation {
+	QCA_WLAN_VENDOR_DFS_PRECAC_OP_CAP_QUERY = 0,
+	QCA_WLAN_VENDOR_DFS_PRECAC_OP_START = 1,
+	QCA_WLAN_VENDOR_DFS_PRECAC_OP_STOP = 2,
+	QCA_WLAN_VENDOR_DFS_PRECAC_OP_GET_STATUS = 3,
+};
+
+/**
+ * enum qca_wlan_vendor_dfs_precac_capability - CAC capability of
+ * the hardware. The bitmap in %QCA_WLAN_VENDOR_ATTR_DFS_PRECAC_CAPABILITY is
+ * a combination of these bits, more than one bit may be set.
+ *
+ * @QCA_WLAN_VENDOR_DFS_PRECAC_CAP_CONTINUOUS: The hardware supports
+ *	uninterrupted CAC, so the CAC duration required by the regulations is
+ *	not extended by time slicing.
+ *
+ * @QCA_WLAN_VENDOR_DFS_PRECAC_CAP_DEDICATED_RADIO: The CAC runs on a radio
+ *	that is not used by any active interface, avoiding interruption of the
+ *	operating interfaces for CAC. The driver sets
+ *	%QCA_WLAN_VENDOR_DFS_PRECAC_CAP_CONTINUOUS together with this bit,
+ *	since the CAC on a dedicated radio is not interrupted.
+ *
+ * @QCA_WLAN_VENDOR_DFS_PRECAC_CAP_MIMO_REDUCED: The CAC shares the radio
+ *	with the operating interfaces by using part of the spatial streams, so
+ *	the operating interfaces run with a reduced MIMO dimension while the
+ *	CAC is running.
+ *
+ * @QCA_WLAN_VENDOR_DFS_PRECAC_CAP_TIME_SLICED: The CAC shares the radio
+ *	with the operating interfaces in time. The CAC is performed in slices
+ *	between the operating channel activities, so it takes longer than the
+ *	regulatory CAC time and the operating interfaces see short
+ *	interruptions.
+ *
+ * The other bits are reserved.
+ */
+enum qca_wlan_vendor_dfs_precac_capability {
+	QCA_WLAN_VENDOR_DFS_PRECAC_CAP_CONTINUOUS = BIT(0),
+	QCA_WLAN_VENDOR_DFS_PRECAC_CAP_DEDICATED_RADIO = BIT(1),
+	QCA_WLAN_VENDOR_DFS_PRECAC_CAP_MIMO_REDUCED = BIT(2),
+	QCA_WLAN_VENDOR_DFS_PRECAC_CAP_TIME_SLICED = BIT(3),
+};
+
+/**
+ * enum qca_wlan_vendor_dfs_precac_result - Result of CAC on a
+ * channel, reported in %QCA_WLAN_VENDOR_ATTR_DFS_PRECAC_RESULT.
+ *
+ * @QCA_WLAN_VENDOR_DFS_PRECAC_RESULT_IDLE: No CAC result is available,
+ *	either no CAC was run or the result was cleared together with the
+ *	CAC history. Only returned in the response to
+ *	%QCA_WLAN_VENDOR_DFS_PRECAC_OP_GET_STATUS, without
+ *	%QCA_WLAN_VENDOR_ATTR_DFS_PRECAC_CHAN_LIST and
+ *	%QCA_WLAN_VENDOR_ATTR_DFS_PRECAC_TIMESTAMP.
+ *
+ * @QCA_WLAN_VENDOR_DFS_PRECAC_RESULT_RUNNING: CAC is running on the channel.
+ *	%QCA_WLAN_VENDOR_ATTR_DFS_PRECAC_TIMESTAMP is not present.
+ *
+ * @QCA_WLAN_VENDOR_DFS_PRECAC_RESULT_NO_RADAR: CAC completed and no radar was
+ *	found on the channel. The driver adds the channel to the CAC history.
+ *
+ * @QCA_WLAN_VENDOR_DFS_PRECAC_RESULT_RADAR: Radar was found on the channel,
+ *	during CAC or, for an authorized channel, while it is in use. The
+ *	driver deletes the channel from the CAC history.
+ *
+ * @QCA_WLAN_VENDOR_DFS_PRECAC_RESULT_ABORTED: The CAC was terminated before
+ *	completion, e.g., by %QCA_WLAN_VENDOR_DFS_PRECAC_OP_STOP or by a new
+ *	connection that conflicts with the concurrency policy.
+ *
+ * @QCA_WLAN_VENDOR_DFS_PRECAC_RESULT_TIMEOUT: The authorize timer expired.
+ *	The channel is the authorized channel, see
+ *	%QCA_WLAN_VENDOR_ATTR_DFS_PRECAC_AUTHORIZE. When the timer expires,
+ *	the driver sets the CAC authorize state to false. The CAC history is
+ *	kept.
+ */
+enum qca_wlan_vendor_dfs_precac_result {
+	QCA_WLAN_VENDOR_DFS_PRECAC_RESULT_IDLE = 0,
+	QCA_WLAN_VENDOR_DFS_PRECAC_RESULT_RUNNING = 1,
+	QCA_WLAN_VENDOR_DFS_PRECAC_RESULT_NO_RADAR = 2,
+	QCA_WLAN_VENDOR_DFS_PRECAC_RESULT_RADAR = 3,
+	QCA_WLAN_VENDOR_DFS_PRECAC_RESULT_ABORTED = 4,
+	QCA_WLAN_VENDOR_DFS_PRECAC_RESULT_TIMEOUT = 5,
+};
+
+/**
+ * enum qca_wlan_vendor_attr_dfs_precac_chan - Attributes of one entry in a
+ * nested channel list %QCA_WLAN_VENDOR_ATTR_DFS_PRECAC_CHAN_LIST. The same
+ * format is used in the command, the event and the status response.
+ *
+ * Each entry carries an operating class and a channel number.
+ *
+ * @QCA_WLAN_VENDOR_ATTR_DFS_PRECAC_CHAN_OPCLASS: u8 attribute. Global operating
+ *	class as listed under IEEE Std 802.11-2024, Annex E,
+ *	Table E-4.
+ *
+ * @QCA_WLAN_VENDOR_ATTR_DFS_PRECAC_CHAN_NUMBER: u8 attribute. Channel number
+ *	within the operating class. For operating classes 128, 129, and 130,
+ *	this is the channel center frequency index, not the primary channel.
+ */
+enum qca_wlan_vendor_attr_dfs_precac_chan {
+	QCA_WLAN_VENDOR_ATTR_DFS_PRECAC_CHAN_INVALID = 0,
+	QCA_WLAN_VENDOR_ATTR_DFS_PRECAC_CHAN_OPCLASS = 1,
+	QCA_WLAN_VENDOR_ATTR_DFS_PRECAC_CHAN_NUMBER = 2,
+
+	/* keep last */
+	QCA_WLAN_VENDOR_ATTR_DFS_PRECAC_CHAN_AFTER_LAST,
+	QCA_WLAN_VENDOR_ATTR_DFS_PRECAC_CHAN_MAX =
+	QCA_WLAN_VENDOR_ATTR_DFS_PRECAC_CHAN_AFTER_LAST - 1,
+};
+
+/**
+ * enum qca_wlan_vendor_attr_dfs_precac - Attributes used by vendor command
+ * and event %QCA_NL80211_VENDOR_SUBCMD_DFS_PRECAC.
+ *
+ * @QCA_WLAN_VENDOR_ATTR_DFS_PRECAC_OPERATION: u8 attribute. Required in the
+ *	command. Operation to perform, see enum
+ *	qca_wlan_vendor_dfs_precac_operation.
+ *
+ * @QCA_WLAN_VENDOR_ATTR_DFS_PRECAC_CHAN_LIST: Array of nested attributes.
+ *	Each entry is a nested attribute with the attributes defined in enum
+ *	qca_wlan_vendor_attr_dfs_precac_chan. Required for
+ *	%QCA_WLAN_VENDOR_DFS_PRECAC_OP_START, where it is a channel or a
+ *	channel list. In the event and in the response to
+ *	%QCA_WLAN_VENDOR_DFS_PRECAC_OP_GET_STATUS it carries exactly one
+ *	entry, the channel that %QCA_WLAN_VENDOR_ATTR_DFS_PRECAC_RESULT
+ *	refers to.
+ *
+ * @QCA_WLAN_VENDOR_ATTR_DFS_PRECAC_AUTHORIZE: u8 attribute. Optional for
+ *	%QCA_WLAN_VENDOR_DFS_PRECAC_OP_START. 1 authorizes the first channel
+ *	in the channel list on which CAC completes with no radar found (the
+ *	authorized channel). While the authorization is valid, the driver
+ *	reuses the CAC result and skips the CAC when an AP or P2P GO starts
+ *	on, or switches to, the authorized channel. User space sets this
+ *	based on the local regulations. 0 (default) means the CAC result is
+ *	not authorized for reuse. The driver rejects the request if this is
+ *	1 and %QCA_WLAN_VENDOR_ATTR_DFS_PRECAC_AUTHORIZE_TIMEOUT is not
+ *	present.
+ *	No authorization is created unless CAC completes on a channel in the
+ *	list with no radar found.
+ *
+ *	The CAC history is the list of DFS channels on which CAC completed
+ *	and no radar was found. The driver invalidates the history, and any
+ *	authorization based on it, when it is no longer valid, e.g., on a
+ *	country code change. Then
+ *	%QCA_WLAN_VENDOR_DFS_PRECAC_OP_GET_STATUS returns
+ *	%QCA_WLAN_VENDOR_DFS_PRECAC_RESULT_IDLE. The driver continues radar
+ *	detection on the authorized channel while it is in use. If radar is
+ *	detected, the driver deletes the channel from the CAC history,
+ *	cancels the authorization (sets the CAC authorize state to false and
+ *	stops the authorize timer) and reports
+ *	%QCA_WLAN_VENDOR_DFS_PRECAC_RESULT_RADAR.
+ *
+ * @QCA_WLAN_VENDOR_ATTR_DFS_PRECAC_AUTHORIZE_TIMEOUT: u32 attribute, in
+ *	milliseconds. Required when
+ *	%QCA_WLAN_VENDOR_ATTR_DFS_PRECAC_AUTHORIZE is 1. After CAC completes
+ *	on the authorized channel, the driver starts a timer of this
+ *	duration. When the timer expires, the driver sets the CAC authorize
+ *	state to false and reports
+ *	%QCA_WLAN_VENDOR_DFS_PRECAC_RESULT_TIMEOUT.
+ *	Valid value range is 0 to 86400000 ms (24 hours), with 1 ms
+ *	granularity. The driver rejects the request if the value is out of
+ *	range. 0 means the authorization does not take effect: the driver
+ *	forces %QCA_WLAN_VENDOR_ATTR_DFS_PRECAC_AUTHORIZE to 0, does not
+ *	start a timer and does not reuse the CAC result.
+ *
+ *	If %QCA_WLAN_VENDOR_DFS_PRECAC_OP_START is received while an
+ *	authorization is active, the active authorization stays valid until
+ *	its own timeout, or until CAC of the new START completes on a channel
+ *	with no radar found. In the latter case the driver applies the new
+ *	authorization settings, replacing any existing authorization and
+ *	timer, so a successful START with
+ *	%QCA_WLAN_VENDOR_ATTR_DFS_PRECAC_AUTHORIZE 0 revokes the active
+ *	authorization. If CAC of the new START does not complete that way
+ *	(radar found on all channels, or interrupted by a conflicting
+ *	connection), the active authorization is not changed. If CAC is
+ *	stopped by %QCA_WLAN_VENDOR_DFS_PRECAC_OP_STOP, the active
+ *	authorization is cancelled. The new START does not extend the
+ *	active authorization.
+ *
+ * @QCA_WLAN_VENDOR_ATTR_DFS_PRECAC_CAPABILITY: u32 attribute. Used in the
+ *	response to %QCA_WLAN_VENDOR_DFS_PRECAC_OP_CAP_QUERY. Bitmap of the
+ *	supported capabilities, see enum
+ *	qca_wlan_vendor_dfs_precac_capability.
+ *
+ * @QCA_WLAN_VENDOR_ATTR_DFS_PRECAC_RESULT: u8 attribute. Used in the event
+ *	and in the response to %QCA_WLAN_VENDOR_DFS_PRECAC_OP_GET_STATUS.
+ *	Result of the CAC on the channel given by
+ *	%QCA_WLAN_VENDOR_ATTR_DFS_PRECAC_CHAN_LIST, see enum
+ *	qca_wlan_vendor_dfs_precac_result.
+ *
+ * @QCA_WLAN_VENDOR_ATTR_DFS_PRECAC_TIMESTAMP: u64 attribute, in
+ *	milliseconds. Used in the event and in the response to
+ *	%QCA_WLAN_VENDOR_DFS_PRECAC_OP_GET_STATUS. Time at which the result
+ *	was determined, in milliseconds since system boot (CLOCK_BOOTTIME,
+ *	which includes the time spent in suspend). User space can compare it
+ *	with its own CLOCK_BOOTTIME reading to find the age of the result.
+ *
+ * @QCA_WLAN_VENDOR_ATTR_DFS_PRECAC_PAD: Attribute used for padding for 64-bit
+ *	alignment.
+ */
+enum qca_wlan_vendor_attr_dfs_precac {
+	QCA_WLAN_VENDOR_ATTR_DFS_PRECAC_INVALID = 0,
+	QCA_WLAN_VENDOR_ATTR_DFS_PRECAC_OPERATION = 1,
+	QCA_WLAN_VENDOR_ATTR_DFS_PRECAC_CHAN_LIST = 2,
+	QCA_WLAN_VENDOR_ATTR_DFS_PRECAC_AUTHORIZE = 3,
+	QCA_WLAN_VENDOR_ATTR_DFS_PRECAC_AUTHORIZE_TIMEOUT = 4,
+	QCA_WLAN_VENDOR_ATTR_DFS_PRECAC_CAPABILITY = 5,
+	QCA_WLAN_VENDOR_ATTR_DFS_PRECAC_RESULT = 6,
+	QCA_WLAN_VENDOR_ATTR_DFS_PRECAC_TIMESTAMP = 7,
+	QCA_WLAN_VENDOR_ATTR_DFS_PRECAC_PAD = 8,
+
+	/* keep last */
+	QCA_WLAN_VENDOR_ATTR_DFS_PRECAC_AFTER_LAST,
+	QCA_WLAN_VENDOR_ATTR_DFS_PRECAC_MAX =
+	QCA_WLAN_VENDOR_ATTR_DFS_PRECAC_AFTER_LAST - 1,
 };
 
 /**
