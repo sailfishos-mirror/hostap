@@ -841,6 +841,8 @@ static int nan_sec_add_m1_attrs(struct nan_data *nan, struct nan_peer *peer,
 	if (os_get_random(ndp_sec->i_nonce, sizeof(ndp_sec->i_nonce)) < 0)
 		return -1;
 	ndp_sec->i_capab = nan->cfg->security_capab;
+	if (ndp_sec->local_gtk.csid == NAN_CS_NONE)
+		ndp_sec->i_capab &= ~NAN_CS_INFO_CAPA_GTK_SUPP_MASK;
 	ndp_sec->i_instance_id = peer->ndp_setup.publish_inst_id;
 
 	/* Compute the PMKID */
@@ -981,9 +983,27 @@ static int nan_sec_add_m2_attrs(struct nan_peer *peer, struct wpabuf *buf)
 }
 
 
-static int nan_sec_igtk_kde(struct nan_data *nan, struct wpabuf *buf)
+static bool nan_sec_igtk_supported(struct nan_ndp_sec *ndp_sec)
+{
+	return ((ndp_sec->i_capab & NAN_CS_INFO_CAPA_GTK_SUPP_MASK) >>
+		NAN_CS_INFO_CAPA_GTK_SUPP_POS) !=
+		NAN_CS_INFO_CAPA_GTK_SUPP_NONE &&
+		((ndp_sec->r_capab & NAN_CS_INFO_CAPA_GTK_SUPP_MASK) >>
+		 NAN_CS_INFO_CAPA_GTK_SUPP_POS) !=
+		NAN_CS_INFO_CAPA_GTK_SUPP_NONE;
+}
+
+
+static int nan_sec_igtk_kde(struct nan_data *nan, struct nan_ndp_sec *ndp_sec,
+			    struct wpabuf *buf)
 {
 	u8 tsc[RSN_PN_LEN];
+
+	if (!nan_sec_igtk_supported(ndp_sec)) {
+		wpa_printf(MSG_DEBUG,
+			   "NAN: IGTK not supported for this NDP");
+		return 0;
+	}
 
 	if (nan->cfg->get_seqnum(nan->cfg->cb_ctx, nan->igtk_id, tsc,
 				 NULL) < 0) {
@@ -1057,17 +1077,6 @@ static int nan_sec_gtk_kde(struct wpabuf *buf, struct nan_ndp_sec *ndp_sec)
 }
 
 
-static bool nan_sec_igtk_supported(struct nan_ndp_sec *ndp_sec)
-{
-	return ((ndp_sec->i_capab & NAN_CS_INFO_CAPA_GTK_SUPP_MASK) >>
-		NAN_CS_INFO_CAPA_GTK_SUPP_POS) !=
-		NAN_CS_INFO_CAPA_GTK_SUPP_NONE &&
-		((ndp_sec->r_capab & NAN_CS_INFO_CAPA_GTK_SUPP_MASK) >>
-		 NAN_CS_INFO_CAPA_GTK_SUPP_POS) !=
-		NAN_CS_INFO_CAPA_GTK_SUPP_NONE;
-}
-
-
 #define NAN_KDES_MAX_LEN                                           \
 	(KDE_HDR_LEN + sizeof(struct wpa_igtk_kde) + KDE_HDR_LEN + \
 	 sizeof(struct wpa_bigtk_kde) + KDE_HDR_LEN +              \
@@ -1099,7 +1108,7 @@ static int nan_sec_add_kdes(struct nan_data *nan, struct nan_ndp_sec *ndp_sec,
 		return -1;
 	}
 
-	if (nan_sec_igtk_kde(nan, kde_buf) < 0)
+	if (nan_sec_igtk_kde(nan, ndp_sec, kde_buf) < 0)
 		goto fail;
 
 	if (nan_sec_bigtk_kde(nan, ndp_sec, kde_buf) < 0)
@@ -1319,6 +1328,8 @@ int nan_sec_init_resp(struct nan_data *nan, struct nan_peer *peer)
 	if (os_get_random(ndp_sec->r_nonce, sizeof(ndp_sec->r_nonce)) < 0)
 		return -1;
 	ndp_sec->r_capab = nan->cfg->security_capab;
+	if (ndp_sec->local_gtk.csid == NAN_CS_NONE)
+		ndp_sec->r_capab &= ~NAN_CS_INFO_CAPA_GTK_SUPP_MASK;
 	ndp_sec->r_instance_id = peer->ndp_setup.publish_inst_id;
 
 	if (ndp_sec->i_instance_id != ndp_sec->r_instance_id) {
