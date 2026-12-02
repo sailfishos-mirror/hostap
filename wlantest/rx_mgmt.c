@@ -1719,6 +1719,12 @@ static void rx_mgmt_assoc_resp(struct wlantest *wt, const u8 *data, size_t len)
 		sta->state = STATE3;
 	}
 
+	if (elems.key_delivery)
+		learn_key_delivery_keys(wt, bss, sta,
+					ml ? bss->mld_mac_addr : NULL,
+					elems.key_delivery,
+					elems.key_delivery_len);
+
 	if (wpa_ft_parse_ies(ies, ies_len, &parse, 0, false) == 0) {
 		if (parse.r0kh_id) {
 			os_memcpy(bss->r0kh_id, parse.r0kh_id,
@@ -2469,6 +2475,12 @@ static void rx_mgmt_reassoc_resp(struct wlantest *wt, const u8 *data,
 			 MAC2STR(sta->addr), MAC2STR(bss->bssid));
 		sta->state = STATE3;
 	}
+
+	if (elems.key_delivery)
+		learn_key_delivery_keys(wt, bss, sta,
+					ml ? bss->mld_mac_addr : NULL,
+					elems.key_delivery,
+					elems.key_delivery_len);
 
 	if (elems.ftie) {
 		struct wpa_ft_ies parse;
@@ -3310,6 +3322,52 @@ static void rx_mgmt_action_protected_eht(struct wlantest *wt,
 }
 
 
+static void rx_mgmt_action_protected_uhr(struct wlantest *wt,
+					 struct wlantest_bss *bss,
+					 struct wlantest_sta *sta,
+					 const struct ieee80211_mgmt *mgmt,
+					 size_t len, int valid)
+{
+	struct ieee802_11_elems elems;
+	const u8 *pos, *end, *ap_mld_addr;
+	u16 status;
+
+	if (!valid ||
+	    len < offsetof(struct ieee80211_mgmt,
+			   u.action.u.uhr_link_reconf.variable) + 2 ||
+	    mgmt->u.action.u.uhr_link_reconf.action !=
+	    UHR_PROT_ACTION_LINK_RECONF_RESP ||
+	    mgmt->u.action.u.uhr_link_reconf.message_type !=
+	    UHR_LINK_RECONF_RESP_TYPE_ST_EXEC)
+		return;
+
+	pos = mgmt->u.action.u.uhr_link_reconf.variable;
+	end = ((const u8 *) mgmt) + len;
+	status = WPA_GET_LE16(pos);
+	pos += 2;
+	wpa_printf(MSG_DEBUG, "SMD: ST Execution Response from " MACSTR
+		   " (status=%u)", MAC2STR(mgmt->sa), status);
+	if (status != WLAN_STATUS_SUCCESS)
+		return;
+
+	if (ieee802_11_parse_elems(pos, end - pos, &elems, 0) == ParseFailed ||
+	    !elems.key_delivery)
+		return;
+
+	ap_mld_addr = get_basic_mle_mld_addr(elems.basic_mle,
+					     elems.basic_mle_len);
+	if (!ap_mld_addr) {
+		add_note(wt, MSG_INFO,
+			 "SMD: No target AP MLD address in ST Execution Response from "
+			 MACSTR, MAC2STR(mgmt->sa));
+		return;
+	}
+
+	learn_key_delivery_keys(wt, bss, sta, ap_mld_addr, elems.key_delivery,
+				elems.key_delivery_len);
+}
+
+
 static void
 rx_mgmt_location_measurement_report(struct wlantest *wt,
 				    const struct ieee80211_mgmt *mgmt,
@@ -3493,6 +3551,9 @@ static void rx_mgmt_action(struct wlantest *wt, const u8 *data, size_t len,
 		break;
 	case WLAN_ACTION_PROTECTED_EHT:
 		rx_mgmt_action_protected_eht(wt, sta, mgmt, len, valid);
+		break;
+	case WLAN_ACTION_PROTECTED_UHR:
+		rx_mgmt_action_protected_uhr(wt, bss, sta, mgmt, len, valid);
 		break;
 	}
 }

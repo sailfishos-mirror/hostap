@@ -721,7 +721,8 @@ static void learn_kde_keys_mlo(struct wlantest *wt, struct wlantest_bss *bss,
 
 static void learn_kde_keys(struct wlantest *wt, struct wlantest_bss *bss,
 			   struct wlantest_sta *sta,
-			   const u8 *buf, size_t len, const u8 *rsc)
+			   const u8 *buf, size_t len, const u8 *rsc,
+			   const u8 *ap_mld_addr)
 {
 	struct wpa_eapol_ie_parse ie;
 	int link_id;
@@ -898,6 +899,57 @@ static void learn_kde_keys(struct wlantest *wt, struct wlantest_bss *bss,
 			learn_kde_keys_mlo(wt, obss, NULL, link_id, &ie);
 		}
 	}
+
+	if (!ap_mld_addr)
+		return;
+
+	for (link_id = 0; link_id < MAX_NUM_MLD_LINKS; link_id++) {
+		struct wlantest_bss *lbss;
+
+		if (ie.mlo_link[link_id] ||
+		    (!ie.mlo_gtk[link_id] && !ie.mlo_igtk[link_id] &&
+		     !ie.mlo_bigtk[link_id]))
+			continue;
+		lbss = bss_find_mld(wt, ap_mld_addr, link_id);
+		if (!lbss) {
+			wpa_printf(MSG_DEBUG,
+				   "No BSS entry found for AP MLD " MACSTR
+				   " link ID %u",
+				   MAC2STR(ap_mld_addr), link_id);
+			continue;
+		}
+		wpa_printf(MSG_DEBUG,
+			   "Trying to learn keys for MLO link ID %u (BSSID "
+			   MACSTR ")", link_id, MAC2STR(lbss->bssid));
+		learn_kde_keys_mlo(wt, lbss, lbss == bss ? sta : NULL,
+				   link_id, &ie);
+	}
+}
+
+
+void learn_key_delivery_keys(struct wlantest *wt, struct wlantest_bss *bss,
+			     struct wlantest_sta *sta, const u8 *ap_mld_addr,
+			     const u8 *kd, size_t kd_len)
+{
+	struct wpabuf *buf;
+	const u8 *pos;
+	size_t len;
+
+	buf = ieee802_11_defrag(kd, kd_len, true);
+	if (!buf)
+		return;
+	pos = wpabuf_head(buf);
+	len = wpabuf_len(buf);
+	if (len < WPA_KEY_RSC_LEN) {
+		add_note(wt, MSG_INFO, "Too short Key Delivery element");
+		goto out;
+	}
+
+	wpa_hexdump(MSG_DEBUG, "Key Delivery - Key RSC", pos, WPA_KEY_RSC_LEN);
+	learn_kde_keys(wt, bss, sta, pos + WPA_KEY_RSC_LEN,
+		       len - WPA_KEY_RSC_LEN, pos, ap_mld_addr);
+out:
+	wpabuf_clear_free(buf);
 }
 
 
@@ -1137,7 +1189,8 @@ static void rx_data_eapol_key_3_of_4(struct wlantest *wt, const u8 *dst,
 
 	/* TODO: validate MDE and FTE match */
 
-	learn_kde_keys(wt, bss, sta, decrypted, decrypted_len, hdr->key_rsc);
+	learn_kde_keys(wt, bss, sta, decrypted, decrypted_len, hdr->key_rsc,
+		       NULL);
 	os_free(decrypted_buf);
 }
 
@@ -1322,7 +1375,7 @@ static void rx_data_eapol_key_1_of_2(struct wlantest *wt, const u8 *dst,
 	}
 	if (sta->proto & WPA_PROTO_RSN)
 		learn_kde_keys(wt, bss, sta, decrypted, decrypted_len,
-			       hdr->key_rsc);
+			       hdr->key_rsc, NULL);
 	else {
 		int klen = bss->group_cipher == WPA_CIPHER_TKIP ? 32 : 16;
 		if (decrypted_len == klen) {
