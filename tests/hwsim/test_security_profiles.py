@@ -2819,3 +2819,80 @@ def test_security_profile_1_wpa3_compat_mode_rsnxe(dev, apdev):
         hapd.wait_sta()
     finally:
         sta_cleanup(dev[0])
+
+# SP 9 (SAE-EXT-KEY) advertised in the Security Profile element while the RSNE
+# carries only a legacy base AKM (legacy SAE or WPA2-PSK). The STA co-lists the
+# base AKM and SAE-EXT-KEY with only the global security-profiles enable (no
+# per-network list) and must upgrade to SAE-EXT-KEY (AKM 24) on SP 9
+# (IEEE P802.11bn/D2.1, Table 9-bb17).
+def _sp9_akminf_ap(apdev, ssid, base_key_mgmt, passphrase):
+    params = hostapd.wpa2_params(ssid=ssid, passphrase=passphrase)
+    params["ieee80211ax"] = "1"
+    params["ieee80211be"] = "1"
+    params['wpa_key_mgmt'] = base_key_mgmt    # RSNE base AKM (NOT SAE-EXT-KEY)
+    params['ieee80211w'] = '2'
+    params['rsn_pairwise'] = 'GCMP-256'
+    params['group_cipher'] = 'GCMP-256'
+    params['group_mgmt_cipher'] = 'BIP-GMAC-256'
+    params['beacon_prot'] = '1'
+    params['sae_pwe'] = '2'
+    params['security_profiles'] = '9'
+    try:
+        return hostapd.add_ap(apdev, params)
+    except Exception as e:
+        if isinstance(e, Exception) and \
+           str(e) == "Failed to set hostapd parameter ieee80211be":
+            raise HwsimSkip("EHT not supported")
+        raise
+
+def _verify_sp9_akminf(dev, hapd):
+    status = dev.get_status()
+    if status['key_mgmt'] != 'SAE-EXT-KEY':
+        raise Exception("Unexpected key_mgmt: " + status['key_mgmt'])
+    if status['pairwise_cipher'] != 'GCMP-256':
+        raise Exception("Unexpected pairwise cipher: " + status['pairwise_cipher'])
+    hapd.wait_sta()
+    check_security_profile(hapd, dev, 9, akm='00-0f-ac-24')
+    hwsim_utils.test_connectivity(dev, hapd)
+
+def test_security_profile_9_akm_inference_sae_base(dev, apdev):
+    """Security profile 9: RSNE=SAE, STA configured with SAE + SAE-EXT-KEY but not secprof"""
+    check_sae_capab(dev[0])
+
+    ssid = "sp9-akminf-sae-base"
+    passphrase = "12345678"
+    hapd = _sp9_akminf_ap(apdev[0], ssid, 'SAE', passphrase)
+
+    try:
+        enable_sta_security_profiles(dev[0], 9)
+        dev[0].set("sae_pwe", "2")
+        # STA co-lists legacy SAE AND SAE-EXT-KEY.
+        dev[0].connect(ssid, sae_password=passphrase,
+                       key_mgmt="SAE SAE-EXT-KEY",
+                       ieee80211w="2", beacon_prot="1",
+                       pairwise="GCMP-256", group="GCMP-256",
+                       group_mgmt="BIP-GMAC-256", scan_freq="2412")
+        _verify_sp9_akminf(dev[0], hapd)
+    finally:
+        sta_cleanup(dev[0])
+
+def test_security_profile_9_akm_inference_psk_base(dev, apdev):
+    """Security profile 9: RSNE=WPA2-PSK, STA configured with WPA-PSK + SAE-EXT-KEY but no secprof"""
+    check_sae_capab(dev[0])
+
+    ssid = "sp9-akminf-psk-base"
+    passphrase = "12345678"
+    hapd = _sp9_akminf_ap(apdev[0], ssid, 'WPA-PSK', passphrase)
+
+    try:
+        enable_sta_security_profiles(dev[0], 9)
+        dev[0].set("sae_pwe", "2")
+        # STA co-lists WPA-PSK AND SAE-EXT-KEY.
+        dev[0].connect(ssid, psk=passphrase,
+                       key_mgmt="WPA-PSK SAE-EXT-KEY",
+                       ieee80211w="2", beacon_prot="1",
+                       pairwise="GCMP-256", group="GCMP-256",
+                       group_mgmt="BIP-GMAC-256", scan_freq="2412")
+        _verify_sp9_akminf(dev[0], hapd)
+    finally:
+        sta_cleanup(dev[0])
