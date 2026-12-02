@@ -11830,7 +11830,8 @@ static size_t hostapd_eid_nr_db_len(struct hostapd_data *hapd,
 		if (!nr->nr || wpabuf_len(nr->nr) < 12)
 			continue;
 
-		if (nr->short_ssid == hapd->conf->ssid.short_ssid)
+		/* Skip the reporting BSS's own entry */
+		if (ether_addr_equal(hapd->own_addr, nr->bssid))
 			continue;
 
 		/* Start a new element */
@@ -12299,7 +12300,8 @@ static u8 * hostapd_eid_nr_db(struct hostapd_data *hapd, u8 *eid,
 		if (!nr->nr || wpabuf_len(nr->nr) < 12)
 			continue;
 
-		if (nr->short_ssid == hapd->conf->ssid.short_ssid)
+		/* Skip the reporting BSS's own entry */
+		if (ether_addr_equal(hapd->own_addr, nr->bssid))
 			continue;
 
 		/* Start a new element */
