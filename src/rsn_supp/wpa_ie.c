@@ -471,6 +471,37 @@ bool security_profile_akm_matches(int profile_num, int key_mgmt)
 
 
 /*
+ * matches_security_profile_akm - Does any enabled security profile imply an
+ * AKM present in @sp_key_mgmt?
+ * @enabled_profiles: -1 terminated array of enabled security profile numbers
+ *     or %NULL
+ * @sp_key_mgmt: WPA_KEY_MGMT_* bitmask implied by the AP's Security Profile
+ *     element
+ * Returns: Whether an enabled profile's AKM intersects @sp_key_mgmt
+ *
+ * security_profile_get_key_mgmt() may report an AKM (e.g., a PQC 802.1X AKM)
+ * that is implied by an enabled profile but is not part of the locally
+ * configured ssid->key_mgmt. This helper lets the RSNE AKM augmentation accept
+ * such profile-implied AKMs as well.
+ */
+bool matches_security_profile_akm(const int *enabled_profiles, int sp_key_mgmt)
+{
+	int i;
+
+	if (!enabled_profiles || !sp_key_mgmt)
+		return false;
+
+	for (i = 0; enabled_profiles[i] != -1; i++) {
+		if (security_profile_akm_matches(enabled_profiles[i],
+						 sp_key_mgmt))
+			return true;
+	}
+
+	return false;
+}
+
+
+/*
  * security_profile_has_eppke - Does the AP's Security Profile element bitmap
  * advertise an EPPKE profile (0, 1, or 2) usable with @ssid_key_mgmt?
  * @sp: AP's Security Profile element

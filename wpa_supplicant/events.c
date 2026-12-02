@@ -906,10 +906,21 @@ static int wpa_supplicant_ssid_bss_match(struct wpa_supplicant *wpa_s,
 						"   Security Profile element overrides RSNE pairwise cipher");
 				ie.pairwise_cipher |= WPA_CIPHER_GCMP_256;
 			}
-			if (!(ie.key_mgmt & ssid->key_mgmt)) {
+			/*
+			 * Add the AKM implied by the advertised security
+			 * profile whenever it matches the local configuration
+			 * or an enabled security profile, even if a weaker
+			 * legacy AKM in the RSNE also matches. This lets the
+			 * stronger profile AKM (e.g., SAE-EXT-KEY for security
+			 * profile 9) be selected instead of the legacy one
+			 * (IEEE P802.11bn/D2.1, Table 9-bb17).
+			 */
+			if ((ssid->key_mgmt & sp_key_mgmt) ||
+			    matches_security_profile_akm(
+				    ssid->security_profiles, sp_key_mgmt)) {
 				if (debug_print)
 					wpa_dbg(wpa_s, MSG_DEBUG,
-						"   Security Profile element overrides RSNE key_mgmt");
+						"   Security Profile element adds profile AKM to RSNE key_mgmt");
 				ie.key_mgmt |= sp_key_mgmt;
 			}
 			/* All defined profiles mandate MFPC=1/MFPR=1 */

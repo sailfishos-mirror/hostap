@@ -2279,9 +2279,20 @@ int wpa_supplicant_set_suites(struct wpa_supplicant *wpa_s,
 				ie.pairwise_cipher |= WPA_CIPHER_GCMP_256;
 				ie.has_pairwise = 1;
 			}
-			if (!(ie.key_mgmt & ssid->key_mgmt)) {
+			/*
+			 * Add the AKM implied by the advertised security
+			 * profile whenever it matches the local configuration
+			 * or an enabled security profile, even if a weaker
+			 * legacy AKM in the RSNE also matches, so the stronger
+			 * profile AKM (e.g., SAE-EXT-KEY for security profile
+			 * 9) is selected instead of the legacy* one (IEEE
+			 * P802.11bn/D2.1, Table 9-bb17).
+			 */
+			if ((ssid->key_mgmt & sp_key_mgmt) ||
+			    matches_security_profile_akm(
+				    ssid->security_profiles, sp_key_mgmt)) {
 				wpa_dbg(wpa_s, MSG_DEBUG,
-					"RSN: Security Profile element overrides RSNE AKM (key_mgmt=0x%x)",
+					"RSN: Security Profile element adds profile AKM (key_mgmt=0x%x)",
 					sp_key_mgmt);
 				ie.key_mgmt |= sp_key_mgmt;
 			}
