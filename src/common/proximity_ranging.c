@@ -1407,12 +1407,14 @@ static void pr_process_op_mode(const u8 *caps, size_t caps_len,
 
 
 static void pr_choose_best_channel(struct pr_channels *common_channel,
+				   const struct pr_pasn_ranging_params *params,
 				   u8 *op_class, u8 *op_channel)
 {
 	int bw;
 	int max_bw = 0;
 	const struct oper_class_map *map;
-	size_t i;
+	size_t i, j;
+	unsigned int k, num_sta_freqs = 0;
 
 	if (!common_channel || !common_channel->op_classes ||
 	    !common_channel->op_class[0].channels) {
@@ -1436,6 +1438,39 @@ static void pr_choose_best_channel(struct pr_channels *common_channel,
 		}
 	}
 
+	if (params) {
+		num_sta_freqs = params->num_sta_freqs;
+		if (num_sta_freqs > PR_MAX_STA_FREQS)
+			num_sta_freqs = PR_MAX_STA_FREQS;
+	}
+
+	for (i = 0; num_sta_freqs && i < common_channel->op_classes; i++) {
+		const struct pr_op_class *op = &common_channel->op_class[i];
+
+		map = get_oper_class(NULL, op->op_class);
+		if (!map || oper_class_bw_to_int(map) != max_bw)
+			continue;
+
+		for (j = 0; j < op->channels; j++) {
+			int freq = ieee80211_chan_to_freq(NULL, op->op_class,
+							  op->channel[j]);
+
+			if (freq <= 0)
+				continue;
+			for (k = 0; k < num_sta_freqs; k++) {
+				if (freq != params->sta_freqs[k])
+					continue;
+				*op_class = op->op_class;
+				*op_channel = op->channel[j];
+				wpa_printf(MSG_DEBUG,
+					   "PR: Prefer station operating frequency %d MHz",
+					   freq);
+				goto done;
+			}
+		}
+	}
+
+done:
 	wpa_printf(MSG_DEBUG,
 		   "PR: Choose the operating class: %u, operating channel: %u",
 		   *op_class, *op_channel);
@@ -1557,7 +1592,8 @@ static u8 pr_pasn_get_best_op_mode(struct pr_data *pr, u8 peer_supp_roles,
 		pr_copy_channels(&res_op_mode->channels, &common_chan,
 				 pr->cfg->support_6ghz);
 	} else {
-		pr_choose_best_channel(&common_chan, &op_class, &op_channel);
+		pr_choose_best_channel(&common_chan, pr->pr_pasn_params,
+				       &op_class, &op_channel);
 		if (!op_class || !op_channel) {
 			wpa_printf(MSG_DEBUG,
 				   "PR: Couldn't choose a common channel for ranging in ISTA role");
@@ -1657,7 +1693,8 @@ static u8 pr_pasn_get_final_op_mode(struct pr_data *pr, u8 supp_roles,
 		return PR_NEGOTIATION_FAIL;
 	}
 
-	pr_choose_best_channel(&common_chan, &op_class, &op_channel);
+	pr_choose_best_channel(&common_chan, pr->pr_pasn_params, &op_class,
+			       &op_channel);
 	if (!op_class || !op_channel) {
 		wpa_printf(MSG_INFO,
 			   "PR: Couldn't choose a common channel for ranging");

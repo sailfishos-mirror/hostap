@@ -39,6 +39,8 @@ struct ieee80211_mgmt;
  */
 #define PR_MAX_PEER 100
 
+#define PR_MAX_STA_FREQS 4
+
 /*
  * Proximity Ranging negotiation status
  * Proximity Ranging Implementation Considerations for P2P Operation D1.8,
@@ -370,6 +372,8 @@ struct pr_pasn_ranging_params {
 	u32 continuous_ranging_session_time;
 
 	int forced_pr_freq;
+	int sta_freqs[PR_MAX_STA_FREQS];
+	unsigned int num_sta_freqs;
 	u8 ranging_op_class;
 	u16 channel_width; /* channel width in MHz (20/40/80/160/320) */
 	u8 format_bw;

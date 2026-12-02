@@ -1742,6 +1742,38 @@ wpas_pr_validate_ranging_request(struct wpa_supplicant *wpa_s,
 }
 
 
+static void wpas_pr_set_sta_freqs(struct wpa_supplicant *wpa_s,
+				  struct pr_pasn_ranging_params *params)
+{
+	struct wpa_used_freq_data *freqs;
+	unsigned int len = wpa_s->num_multichan_concurrent;
+	int i, num;
+
+	params->num_sta_freqs = 0;
+	os_memset(params->sta_freqs, 0, sizeof(params->sta_freqs));
+
+	if (!len)
+		return;
+
+	freqs = os_calloc(len, sizeof(*freqs));
+	if (!freqs)
+		return;
+
+	num = get_shared_radio_freqs_data(wpa_s, freqs, len, false);
+	for (i = 0; i < num && params->num_sta_freqs < PR_MAX_STA_FREQS; i++) {
+		if (freqs[i].freq <= 0 ||
+		    !(freqs[i].flags & WPA_FREQ_USED_BY_INFRA_STATION))
+			continue;
+		wpa_printf(MSG_DEBUG,
+			   "PR PASN: Station operating frequency hint %d MHz",
+			   freqs[i].freq);
+		params->sta_freqs[params->num_sta_freqs++] = freqs[i].freq;
+	}
+
+	os_free(freqs);
+}
+
+
 /**
  * wpas_pr_pasn_trigger - Entry point to trigger PASN authentication for PR
  */
@@ -1795,6 +1827,7 @@ int wpas_pr_pasn_trigger(struct wpa_supplicant *wpa_s,
 
 		os_memcpy(pr->pr_pasn_params, pr_pasn_params,
 			  sizeof(*pr->pr_pasn_params));
+		wpas_pr_set_sta_freqs(wpa_s, pr->pr_pasn_params);
 
 		/* Ensure peer device entry exists before setting credentials */
 		if (pr_pasn_params->pmk_len > 0 ||
