@@ -1845,7 +1845,6 @@ int wpas_idp_add_interface(struct wpa_supplicant *wpa_s,
 	os_strlcpy(session->pending_iface_name, ifname,
 		   sizeof(session->pending_iface_name));
 	os_memcpy(session->pending_iface_addr, if_addr, ETH_ALEN);
-	session->pending_iface_type = type;
 
 	wpa_printf(MSG_DEBUG, "IDP: Created interface %s addr=" MACSTR,
 		   ifname, MAC2STR(session->pending_iface_addr));
@@ -1907,6 +1906,17 @@ wpas_idp_init_interface(struct wpa_supplicant *wpa_s,
 }
 
 
+static void wpas_idp_drv_if_remove(struct wpa_supplicant *wpa_s,
+				   const char *ifname)
+{
+	/*
+	 * The interface is not a BSS of the driver context of wpa_s, so do not
+	 * request WPA_IF_AP_BSS removal, which would tear down that BSS.
+	 */
+	wpa_drv_if_remove(wpa_s, WPA_IF_STATION, ifname);
+}
+
+
 /**
  * wpas_idp_remove_interface - Tear down the IDP virtual interface
  * @wpa_s: wpa_supplicant structure
@@ -1918,7 +1928,6 @@ wpas_idp_init_interface(struct wpa_supplicant *wpa_s,
 void wpas_idp_remove_interface(struct wpa_supplicant *wpa_s,
 			       struct wpas_idp_session *session)
 {
-	enum wpa_driver_if_type type;
 	char ifname[IFNAMSIZ];
 
 	if (!wpa_s || !session || !session->group_wpa_s ||
@@ -1928,13 +1937,12 @@ void wpas_idp_remove_interface(struct wpa_supplicant *wpa_s,
 	wpa_printf(MSG_DEBUG, "IDP: Removing interface %s",
 		   session->iface_name);
 
-	type = session->pending_iface_type;
 	os_strlcpy(ifname, session->iface_name, sizeof(ifname));
 
 	wpa_supplicant_remove_iface(wpa_s->global, session->group_wpa_s, 0);
 	session->group_wpa_s = NULL;
 
-	wpa_drv_if_remove(wpa_s, type, ifname);
+	wpas_idp_drv_if_remove(wpa_s, ifname);
 
 	session->iface_name[0] = '\0';
 	os_memset(session->iface_addr, 0, ETH_ALEN);
@@ -2643,8 +2651,7 @@ static void idp_complete_termination(struct wpas_idp_session *session)
 		 * An interface created but never handed to wpa_supplicant is
 		 * only known to the driver, so it has to be removed there.
 		 */
-		wpa_drv_if_remove(wpa_s, session->pending_iface_type,
-				  session->pending_iface_name);
+		wpas_idp_drv_if_remove(wpa_s, session->pending_iface_name);
 		session->pending_iface_name[0] = '\0';
 	}
 
