@@ -19,18 +19,6 @@ from hwsim import HWSimRadio
 from p2p_utils import *
 from utils import *
 
-def set_country(country, dev=None):
-    subprocess.call(['iw', 'reg', 'set', country])
-    time.sleep(0.1)
-    if dev:
-        for i in range(10):
-            ev = dev.wait_global_event(["CTRL-EVENT-REGDOM-CHANGE"], timeout=15)
-            if ev is None:
-                raise Exception("No regdom change event seen")
-            if "type=COUNTRY alpha2=" + country in ev:
-                return
-        raise Exception("No matching regdom event seen for set_country(%s)" % country)
-
 def test_p2p_channel_5ghz(dev):
     """P2P group formation with 5 GHz preference"""
     try:

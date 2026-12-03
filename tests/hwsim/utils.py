@@ -460,6 +460,28 @@ def disable_ipv6(fn):
             sysctl_write('net.ipv6.conf.default.disable_ipv6=0')
     return cloned_wrapper(wrapper, fn)
 
+def set_country(country, dev=None):
+    logger.info("Set country code to " + country)
+    subprocess.call(['iw', 'reg', 'set', country])
+    time.sleep(0.1)
+    if dev:
+        for i in range(10):
+            ev = dev.wait_global_event(["CTRL-EVENT-REGDOM-CHANGE"], timeout=15)
+            if ev is None:
+                raise Exception("No regdom change event seen")
+            if "type=COUNTRY alpha2=" + country in ev:
+                return
+        raise Exception("No matching regdom event seen for set_country(%s)" % country)
+
+def country_US(fn):
+    def wrapper(dev, apdev, params):
+        try:
+            set_country("US")
+            var_arg_call(fn, dev, apdev, params)
+        finally:
+            set_country("00")
+    return cloned_wrapper(wrapper, fn)
+
 def parse_bool(s):
     # Try parsing as integer of any base (expected 10 or 16),
     # if that fails, try "True"/"False" literals

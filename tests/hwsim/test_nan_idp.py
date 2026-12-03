@@ -18,7 +18,6 @@ from hwsim import HWSimRadio
 from test_nan import (NanDevice, nan_sync_discovery, nan_sync_verify_event,
                       split_nan_event, check_nan_capab, hwsim_nan_radios,
                       run_nan_pairing)
-from test_p2p_channel import set_country
 
 def check_idp_support(dev):
     res = dev.request("IDP_LIST")

@@ -13,7 +13,6 @@ import hwsim_utils
 import hostapd
 from hwsim import HWSimRadio, HWSimController
 from contextlib import contextmanager, ExitStack
-from test_p2p_channel import set_country
 from tshark import run_tshark, run_tshark_json
 import hashlib
 import json
@@ -1683,33 +1682,30 @@ def test_nan_nik_config(dev, apdev, params):
                 f"{valid_nik} associated_nik 0102030405060708090a0b0c0d0e0f",
                 ok=False)
 
+@country_US
 def test_nan_sched(dev, apdev, params):
     """NAN configure schedule"""
-    set_country("US")
-    try:
-        with hwsim_nan_radios() as (wpas1, wpas2), \
-             NanDevice(wpas1, "nan0") as pub:
-            if "OK" not in pub.schedule_config((2437, "03000000"),
-                                               (5180, "0000ff00"),
-                                               (5825, "000000ff")):
-                raise Exception("Failed to configure schedule")
-            # Remove
-            if "OK" not in pub.remove_schedule():
-                raise Exception("Failed to remove schedule")
-            # Overlapping maps
-            if "FAIL" not in pub.schedule_config((2437, "03000000"),
-                                                 (5180, "0000ff00"),
-                                                 (5825, "050000ff")):
-                raise Exception("A schedule with overlapping time bitmaps was unexpectedly accepted")
-            # Same channel
-            if "FAIL" not in pub.schedule_config((2437, "03000000"),
-                                                 (2437, "0000ff00")):
-                raise Exception("A schedule with duplicate channel entries was unexpectedly accepted")
-            # Bad length
-            if "FAIL" not in pub.schedule_config((2437, "0300")):
-                raise Exception("Too short schedule bitmap accepted")
-    finally:
-        set_country("00")
+    with hwsim_nan_radios() as (wpas1, wpas2), \
+         NanDevice(wpas1, "nan0") as pub:
+        if "OK" not in pub.schedule_config((2437, "03000000"),
+                                           (5180, "0000ff00"),
+                                           (5825, "000000ff")):
+            raise Exception("Failed to configure schedule")
+        # Remove
+        if "OK" not in pub.remove_schedule():
+            raise Exception("Failed to remove schedule")
+        # Overlapping maps
+        if "FAIL" not in pub.schedule_config((2437, "03000000"),
+                                             (5180, "0000ff00"),
+                                             (5825, "050000ff")):
+            raise Exception("A schedule with overlapping time bitmaps was unexpectedly accepted")
+        # Same channel
+        if "FAIL" not in pub.schedule_config((2437, "03000000"),
+                                             (2437, "0000ff00")):
+            raise Exception("A schedule with duplicate channel entries was unexpectedly accepted")
+        # Bad length
+        if "FAIL" not in pub.schedule_config((2437, "0300")):
+            raise Exception("Too short schedule bitmap accepted")
 
 def _nan_peer_cdw_info(dev, peer_addr):
     info = dev.wpas.request(f"NAN_PEER_INFO {peer_addr} capa")
@@ -2048,21 +2044,15 @@ def test_nan_dp_open(dev, apdev, params):
     """NAN DP open"""
     run_nan_dp(use_interface_id=True)
 
+@country_US
 def test_nan_dp_open_2_ndps(dev, apdev, params):
     """NAN DP open - 2 NDPs with same peer"""
-    set_country("US")
-    try:
-        _run_nan_dp_2_ndps(secure_ndp2=False)
-    finally:
-        set_country("00")
+    _run_nan_dp_2_ndps(secure_ndp2=False)
 
+@country_US
 def test_nan_dp_open_2_ndps_security_upgrade(dev, apdev, params):
     """NAN DP - 2 NDPs with same peer, second with security upgrade"""
-    set_country("US")
-    try:
-        _run_nan_dp_2_ndps(secure_ndp2=True)
-    finally:
-        set_country("00")
+    _run_nan_dp_2_ndps(secure_ndp2=True)
 
 def _run_nan_dp_2_ndps(secure_ndp2=False):
     """
@@ -2133,36 +2123,33 @@ def test_nan_dp_open_counter_conditional(dev, apdev, params):
     """NAN DP open with counter proposal using conditional availability"""
     run_nan_dp(counter=True, force_conditional=True)
 
+@country_US
 def test_nan_peer_schedule_conditional_no_ndl(dev, apdev, params):
     """NAN peer schedule with conditional availability and without an NDL"""
-    set_country("US")
-    try:
-        with hwsim_nan_radios() as (wpas1, wpas2), \
-            NanDevice(wpas1, "nan0", "ndi0") as pub, \
-            NanDevice(wpas2, "nan1", "ndi1") as sub:
-            # The testing option makes the publisher advertise Conditional
-            # entries in its SDFs, as a non-compliant peer would (R5 5.1.2
-            # does not allow them without a negotiation)
-            pub.set("force_conditional_sched", "1")
-            _nan_schedule_config(pub, (2437, "0e000000"), (5180, "f0ffffff"))
+    with hwsim_nan_radios() as (wpas1, wpas2), \
+        NanDevice(wpas1, "nan0", "ndi0") as pub, \
+        NanDevice(wpas2, "nan1", "ndi1") as sub:
+        # The testing option makes the publisher advertise Conditional
+        # entries in its SDFs, as a non-compliant peer would (R5 5.1.2
+        # does not allow them without a negotiation)
+        pub.set("force_conditional_sched", "1")
+        _nan_schedule_config(pub, (2437, "0e000000"), (5180, "f0ffffff"))
 
-            pid, sid, paddr, saddr = _nan_discover_service(pub, sub,
-                                                           "test_service",
-                                                           "aabbccdd",
-                                                           "ddbbccaa",
-                                                           data_path=True)
+        pid, sid, paddr, saddr = _nan_discover_service(pub, sub,
+                                                       "test_service",
+                                                       "aabbccdd",
+                                                       "ddbbccaa",
+                                                       data_path=True)
 
-            # No NDL has been set up with the publisher
-            sched = sub.wpas.request(f"NAN_PEER_INFO {paddr} schedule")
-            logger.info(f"Peer schedule: {sched}")
-            if "PONG" not in sub.wpas.request("PING"):
-                raise Exception("wpa_supplicant did not survive the peer schedule query")
-            # Without an NDL, conditional slots are not reported as committed
-            if "freq=2437" not in sched or "committed=0" not in sched or \
-               "committed=1" in sched:
-                raise Exception(f"Unexpected peer schedule: {sched}")
-    finally:
-        set_country("00")
+        # No NDL has been set up with the publisher
+        sched = sub.wpas.request(f"NAN_PEER_INFO {paddr} schedule")
+        logger.info(f"Peer schedule: {sched}")
+        if "PONG" not in sub.wpas.request("PING"):
+            raise Exception("wpa_supplicant did not survive the peer schedule query")
+        # Without an NDL, conditional slots are not reported as committed
+        if "freq=2437" not in sched or "committed=0" not in sched or \
+           "committed=1" in sched:
+            raise Exception(f"Unexpected peer schedule: {sched}")
 
 def _nan_dp_expect_counter(pub, sub, pid, sid, paddr, saddr, ndc=None):
     """Request an NDP and verify that the publisher counters the proposal.
@@ -2244,50 +2231,44 @@ def _run_nan_dp_swapped_channels():
         _nan_test_connectivity(pub, sub)
         _nan_ndp_terminate(pub, sub, paddr, init_ndi, ndp_id)
 
+@country_US
 def test_nan_dp_swapped_channels(dev, apdev, params):
     """NAN DP - peers use the same slots on swapped channels"""
-    set_country("US")
-    try:
-        # The two devices advertise the same time bitmaps, but each one maps
-        # them to the other one's channel, so there is no slot on which both
-        # are on the same channel.
-        _run_nan_dp_swapped_channels()
-    finally:
-        set_country("00")
+    # The two devices advertise the same time bitmaps, but each one maps
+    # them to the other one's channel, so there is no slot on which both
+    # are on the same channel.
+    _run_nan_dp_swapped_channels()
 
+@country_US
 def test_nan_dp_different_bandwidth(dev, apdev, params):
     """NAN DP - peers use the same control channel with different bandwidths"""
-    set_country("US")
-    try:
-        with hwsim_nan_radios() as (wpas1, wpas2), \
-            NanDevice(wpas1, "nan0", "ndi0") as pub, \
-            NanDevice(wpas2, "nan1", "ndi1") as sub:
+    with hwsim_nan_radios() as (wpas1, wpas2), \
+        NanDevice(wpas1, "nan0", "ndi0") as pub, \
+        NanDevice(wpas2, "nan1", "ndi1") as sub:
 
-            # The publisher is limited to 20 MHz while the subscriber uses the
-            # widest channel it can, so the two advertise the same channel with
-            # a different operating class. They still share the control
-            # channel, so the NDP has to be established.
-            pub.set("max_bw", 20)
+        # The publisher is limited to 20 MHz while the subscriber uses the
+        # widest channel it can, so the two advertise the same channel with
+        # a different operating class. They still share the control
+        # channel, so the NDP has to be established.
+        pub.set("max_bw", 20)
 
-            pid, sid, paddr, saddr = _nan_discover_service(pub, sub,
-                                                           "test_service",
-                                                           "aabbccdd",
-                                                           "ddbbccaa",
-                                                           data_path=True)
+        pid, sid, paddr, saddr = _nan_discover_service(pub, sub,
+                                                       "test_service",
+                                                       "aabbccdd",
+                                                       "ddbbccaa",
+                                                       data_path=True)
 
-            _nan_schedule_config(sub, (5180, "f0ffffff"))
-            _nan_schedule_config(pub, (5180, "f0ffffff"))
+        _nan_schedule_config(sub, (5180, "f0ffffff"))
+        _nan_schedule_config(pub, (5180, "f0ffffff"))
 
-            ndp_id, init_ndi = _nan_ndp_request_and_accept(pub, sub, pid, sid,
-                                                           paddr, saddr,
-                                                           req_ssi="aabbcc",
-                                                           resp_ssi="ddeeff",
-                                                           configure_schedule=False)
+        ndp_id, init_ndi = _nan_ndp_request_and_accept(pub, sub, pid, sid,
+                                                       paddr, saddr,
+                                                       req_ssi="aabbcc",
+                                                       resp_ssi="ddeeff",
+                                                       configure_schedule=False)
 
-            _nan_test_connectivity(pub, sub)
-            _nan_ndp_terminate(pub, sub, paddr, init_ndi, ndp_id)
-    finally:
-        set_country("00")
+        _nan_test_connectivity(pub, sub)
+        _nan_ndp_terminate(pub, sub, paddr, init_ndi, ndp_id)
 
 def test_nan_dp_sk_ccmp128(dev, apdev, params):
     """NAN DP - 2way NDL + SK CCMP security"""
@@ -2935,13 +2916,10 @@ def _run_nan_pairing_bootstrap_ndp(pairing_type, password=None, csid=1):
 
         nan_sync_verify_event(ev, saddr, pid, sid, sssi)
 
+@country_US
 def test_nan_pairing_bootstrap_ndp_sk_ccmp128(dev, apdev, params):
     """NAN Pairing bootstrap followed by NDP with SK CCMP-128 security"""
-    set_country("US")
-    try:
-        _run_nan_pairing_bootstrap_ndp("SAE", password="password123", csid=1)
-    finally:
-        set_country("00")
+    _run_nan_pairing_bootstrap_ndp("SAE", password="password123", csid=1)
 
 def _run_nan_ndp_reconnect_after_terminate():
     pwd = "NAN"
@@ -2997,13 +2975,10 @@ def _run_nan_ndp_reconnect_after_terminate():
         # Cleanup
         _nan_ndp_terminate(pub, sub, paddr, init_ndi2, ndp_id2)
 
+@country_US
 def test_nan_ndp_reconnect_after_terminate(dev, apdev, params):
     """NAN NDP reconnection after termination"""
-    set_country("US")
-    try:
-        _run_nan_ndp_reconnect_after_terminate()
-    finally:
-        set_country("00")
+    _run_nan_ndp_reconnect_after_terminate()
 
 @long_duration_test
 def test_nan_dp_max_idle_period(dev, apdev, params):
@@ -3060,23 +3035,15 @@ def _run_nan_prot_mcast_followup(dev, apdev, mgmt_group_cipher):
 
         _nan_ndp_terminate(pub, sub, paddr, init_ndi, ndp_id)
 
+@country_US
 def test_nan_prot_mcast_followup_bip_cmac128(dev, apdev, params):
     """NAN NDP with multicast management frame protection using BIP-CMAC-128"""
-    set_country("US")
-    try:
-        _run_nan_prot_mcast_followup(dev, apdev,
-                                     mgmt_group_cipher="BIP-CMAC-128")
-    finally:
-        set_country("00")
+    _run_nan_prot_mcast_followup(dev, apdev, mgmt_group_cipher="BIP-CMAC-128")
 
+@country_US
 def test_nan_prot_mcast_followup_bip_gmac256(dev, apdev, params):
     """NAN NDP with multicast management frame protection using BIP-GMAC-256"""
-    set_country("US")
-    try:
-        _run_nan_prot_mcast_followup(dev, apdev,
-                                     mgmt_group_cipher="BIP-GMAC-256")
-    finally:
-        set_country("00")
+    _run_nan_prot_mcast_followup(dev, apdev, mgmt_group_cipher="BIP-GMAC-256")
 
 def verify_potential_availability(potential, expected_entries):
         lines = potential.strip().split('\n')
@@ -3239,9 +3206,9 @@ def test_nan_stopped_on_iface_removal(dev, apdev, params):
         if not radio1_destroyed:
             radio1.__exit__(None, None, None)
 
+@country_US
 def test_nan_stopped_on_iface_removal_with_ndp(dev, apdev, params):
     """NAN cluster, NDP establishment, then radio destruction reports NAN-STOPPED"""
-    set_country("US")
     controller = HWSimController()
     radio1 = HWSimRadio(n_channels=3, use_nan=True)
     radio1_id, ifname1 = radio1.__enter__()
@@ -3321,7 +3288,6 @@ def test_nan_stopped_on_iface_removal_with_ndp(dev, apdev, params):
     finally:
         if not radio1_destroyed:
             radio1.__exit__(None, None, None)
-        set_country("00")
 
 # Public Key Records, given as a PKRA body holding one signed record
 # (Wi-Fi Aware spec R5, Table 34 (PKR format) and Table 155 (PKRA format)):
@@ -3710,157 +3676,146 @@ def nan_cm_pair_ndp(pub, sub, *capas):
                                                    csid=1, pmk=nd_pmk)
     return pid, sid, ndp_id, init_ndi
 
-def test_nan_cm_keepalive(dev, apdev):
+@country_US
+def test_nan_cm_keepalive(dev, apdev, params):
     """NAN Connection Management keep alive with a paired peer"""
-    set_country("US")
-    try:
-        with hwsim_nan_radios() as (wpas1, wpas2), \
-             NanDevice(wpas1, "nan0", "ndi0") as pub, \
-             NanDevice(wpas2, "nan1", "ndi1") as sub:
-            nan_cm_pair_ndp(pub, sub, "default_ka")
+    with hwsim_nan_radios() as (wpas1, wpas2), \
+         NanDevice(wpas1, "nan0", "ndi0") as pub, \
+         NanDevice(wpas2, "nan1", "ndi1") as sub:
+        nan_cm_pair_ndp(pub, sub, "default_ka")
 
-            for dev, peer in ((pub, sub), (sub, pub)):
-                info = nan_cm_info(dev, peer)
-                if info.get("nm_tksa") != "1" or \
-                   info.get("ka_active") != "1":
-                    raise Exception("Unexpected CM state on %s: %s" %
-                                    (dev.ifname, info))
+        for dev, peer in ((pub, sub), (sub, pub)):
+            info = nan_cm_info(dev, peer)
+            if info.get("nm_tksa") != "1" or \
+               info.get("ka_active") != "1":
+                raise Exception("Unexpected CM state on %s: %s" %
+                                (dev.ifname, info))
 
-            # The NDP is reported in the KAAs and must remain established
-            # over several keep alive periods.
-            ev = pub.wpas.wait_event(["NAN-NDP-DISCONNECTED"], timeout=16)
-            if ev is not None:
-                raise Exception("NDP disconnected during keep alive: " + ev)
-            _nan_test_connectivity(pub, sub)
-            for dev, peer in ((pub, sub), (sub, pub)):
-                if nan_cm_info(dev, peer).get("ka_active") != "1":
-                    raise Exception("Keep alive stopped on " + dev.ifname)
-    finally:
-        set_country("00")
+        # The NDP is reported in the KAAs and must remain established
+        # over several keep alive periods.
+        ev = pub.wpas.wait_event(["NAN-NDP-DISCONNECTED"], timeout=16)
+        if ev is not None:
+            raise Exception("NDP disconnected during keep alive: " + ev)
+        _nan_test_connectivity(pub, sub)
+        for dev, peer in ((pub, sub), (sub, pub)):
+            if nan_cm_info(dev, peer).get("ka_active") != "1":
+                raise Exception("Keep alive stopped on " + dev.ifname)
 
-def test_nan_cm_keepalive_terminate_during_setup(dev, apdev):
+@country_US
+def test_nan_cm_keepalive_terminate_during_setup(dev, apdev, params):
     """NAN Connection Management keep alive NDP termination during NDP setup"""
-    set_country("US")
-    try:
-        with hwsim_nan_radios() as (wpas1, wpas2), \
-             NanDevice(wpas1, "nan0", "ndi0") as pub, \
-             NanDevice(wpas2, "nan1", "ndi1") as sub:
-            pid, sid, ndp_id, init_ndi = nan_cm_pair_ndp(pub, sub,
-                                                         "default_ka")
-            paddr = pub.wpas.own_addr()
-            saddr = sub.wpas.own_addr()
-            sub.cancel_subscribe(sid)
-            pub.wpas.dump_monitor()
-            sub.wpas.dump_monitor()
+    with hwsim_nan_radios() as (wpas1, wpas2), \
+         NanDevice(wpas1, "nan0", "ndi0") as pub, \
+         NanDevice(wpas2, "nan1", "ndi1") as sub:
+        pid, sid, ndp_id, init_ndi = nan_cm_pair_ndp(pub, sub, "default_ka")
+        paddr = pub.wpas.own_addr()
+        saddr = sub.wpas.own_addr()
+        sub.cancel_subscribe(sid)
+        pub.wpas.dump_monitor()
+        sub.wpas.dump_monitor()
 
-            pid2 = pub.publish("test_service2", ssi="aabbccdd", unsolicited=0,
-                               data_path=True)
-            sid2 = sub.subscribe("test_service2", ssi="ddbbccaa")
-            ev = sub.wpas.wait_event(["NAN-DISCOVERY-RESULT"], timeout=2)
-            if ev is None:
-                raise Exception("NAN-DISCOVERY-RESULT event not seen")
-            ndp_id2, init_ndi2 = _nan_ndp_request_and_accept(
-                pub, sub, pid2, sid2, paddr, saddr, req_ssi="112233",
-                resp_ssi="445566", csid=1, password="password123",
-                configure_schedule=False)
+        pid2 = pub.publish("test_service2", ssi="aabbccdd", unsolicited=0,
+                           data_path=True)
+        sid2 = sub.subscribe("test_service2", ssi="ddbbccaa")
+        ev = sub.wpas.wait_event(["NAN-DISCOVERY-RESULT"], timeout=2)
+        if ev is None:
+            raise Exception("NAN-DISCOVERY-RESULT event not seen")
+        ndp_id2, init_ndi2 = _nan_ndp_request_and_accept(
+            pub, sub, pid2, sid2, paddr, saddr, req_ssi="112233",
+            resp_ssi="445566", csid=1, password="password123",
+            configure_schedule=False)
 
-            # The subscriber removes the second NDP without the publisher
-            # processing the NDP Termination, so the publisher learns about
-            # it only from the KAAs.
-            pub.wpas.request("SET ext_mgmt_frame_handling 1")
-            sub.ndp_terminate(paddr, init_ndi2, ndp_id2)
-            ev = sub.wpas.wait_event(["NAN-NDP-DISCONNECTED"], timeout=5)
-            if ev is None:
-                raise Exception("NDP not terminated on subscriber")
-            ev = pub.wpas.wait_event(["MGMT-RX"], timeout=5)
-            if ev is None:
-                raise Exception("NDP Termination not seen on publisher")
-            pub.wpas.request("SET ext_mgmt_frame_handling 0")
-            pub.wpas.dump_monitor()
+        # The subscriber removes the second NDP without the publisher
+        # processing the NDP Termination, so the publisher learns about
+        # it only from the KAAs.
+        pub.wpas.request("SET ext_mgmt_frame_handling 1")
+        sub.ndp_terminate(paddr, init_ndi2, ndp_id2)
+        ev = sub.wpas.wait_event(["NAN-NDP-DISCONNECTED"], timeout=5)
+        if ev is None:
+            raise Exception("NDP not terminated on subscriber")
+        ev = pub.wpas.wait_event(["MGMT-RX"], timeout=5)
+        if ev is None:
+            raise Exception("NDP Termination not seen on publisher")
+        pub.wpas.request("SET ext_mgmt_frame_handling 0")
+        pub.wpas.dump_monitor()
 
-            # Start a new NDP setup and keep it in progress on the publisher
-            # while the KAAs from the subscriber no longer report the second
-            # NDP.
-            if "OK" not in sub.ndp_request(sub.ndi_name, sid2, paddr, pid2,
-                                           "223344", csid=1,
-                                           password="password123"):
-                raise Exception("NDP request failed")
-            ev = pub.wpas.wait_event(["NAN-NDP-REQUEST"], timeout=5)
-            if ev is None:
-                raise Exception("NAN-NDP-REQUEST not seen on publisher")
-            data = split_nan_event(ev)
-            ndp_id3 = data['ndp_id']
-            init_ndi3 = data['init_ndi']
+        # Start a new NDP setup and keep it in progress on the publisher
+        # while the KAAs from the subscriber no longer report the second
+        # NDP.
+        if "OK" not in sub.ndp_request(sub.ndi_name, sid2, paddr, pid2,
+                                       "223344", csid=1,
+                                       password="password123"):
+            raise Exception("NDP request failed")
+        ev = pub.wpas.wait_event(["NAN-NDP-REQUEST"], timeout=5)
+        if ev is None:
+            raise Exception("NAN-NDP-REQUEST not seen on publisher")
+        data = split_nan_event(ev)
+        ndp_id3 = data['ndp_id']
+        init_ndi3 = data['init_ndi']
 
-            ev = pub.wpas.wait_event(["NAN-NDP-DISCONNECTED"], timeout=16)
-            if ev is None:
-                raise Exception("NDP missing from KAAs not terminated")
-            data = split_nan_event(ev)
-            if data.get("ndp_id") != str(ndp_id2) or \
-               data.get("peer_ndi") != init_ndi2:
-                raise Exception("Unexpected NDP terminated: " + ev)
+        ev = pub.wpas.wait_event(["NAN-NDP-DISCONNECTED"], timeout=16)
+        if ev is None:
+            raise Exception("NDP missing from KAAs not terminated")
+        data = split_nan_event(ev)
+        if data.get("ndp_id") != str(ndp_id2) or \
+           data.get("peer_ndi") != init_ndi2:
+            raise Exception("Unexpected NDP terminated: " + ev)
 
-            # The NDP setup in progress is not affected
-            if "OK" not in pub.ndp_response("accept", saddr, ndi=pub.ndi_name,
-                                            ndp_id=ndp_id3,
-                                            init_ndi=init_ndi3, handle=pid2,
-                                            ssi="556677", csid=1,
-                                            password="password123"):
-                raise Exception("NDP response (accept) failed")
-            for d in (pub, sub):
-                ev = d.wpas.wait_event(["NAN-NDP-CONNECTED",
-                                        "NAN-NDP-DISCONNECTED"], timeout=5)
-                if ev is None or "NAN-NDP-CONNECTED" not in ev or \
-                   "ndp_id=%s " % ndp_id3 not in ev:
-                    raise Exception("NDP not connected on %s: %s" %
-                                    (d.ifname, ev))
+        # The NDP setup in progress is not affected
+        if "OK" not in pub.ndp_response("accept", saddr, ndi=pub.ndi_name,
+                                        ndp_id=ndp_id3,
+                                        init_ndi=init_ndi3, handle=pid2,
+                                        ssi="556677", csid=1,
+                                        password="password123"):
+            raise Exception("NDP response (accept) failed")
+        for d in (pub, sub):
+            ev = d.wpas.wait_event(["NAN-NDP-CONNECTED",
+                                    "NAN-NDP-DISCONNECTED"], timeout=5)
+            if ev is None or "NAN-NDP-CONNECTED" not in ev or \
+               "ndp_id=%s " % ndp_id3 not in ev:
+                raise Exception("NDP not connected on %s: %s" %
+                                (d.ifname, ev))
 
-            # The remaining NDPs are reported in the KAAs and stay
-            # established.
-            ev = pub.wpas.wait_event(["NAN-NDP-DISCONNECTED"], timeout=11)
-            if ev is not None:
-                raise Exception("NDP disconnected after the setup: " + ev)
-            _nan_test_connectivity(pub, sub)
-    finally:
-        set_country("00")
+        # The remaining NDPs are reported in the KAAs and stay
+        # established.
+        ev = pub.wpas.wait_event(["NAN-NDP-DISCONNECTED"], timeout=11)
+        if ev is not None:
+            raise Exception("NDP disconnected after the setup: " + ev)
+        _nan_test_connectivity(pub, sub)
 
-def test_nan_cm_keepalive_not_supported(dev, apdev):
+@country_US
+def test_nan_cm_keepalive_not_supported(dev, apdev, params):
     """NAN Connection Management keep alive not used without peer support"""
-    set_country("US")
-    try:
-        with hwsim_nan_radios() as (wpas1, wpas2), \
-             NanDevice(wpas1, "nan0", "ndi0") as pub, \
-             NanDevice(wpas2, "nan1", "ndi1") as sub:
-            sub.set("connection_mgmt", "2", ok=False)
-            sub.set("connection_mgmt", "0")
-            nan_cm_pair_ndp(pub, sub)
+    with hwsim_nan_radios() as (wpas1, wpas2), \
+         NanDevice(wpas1, "nan0", "ndi0") as pub, \
+         NanDevice(wpas2, "nan1", "ndi1") as sub:
+        sub.set("connection_mgmt", "2", ok=False)
+        sub.set("connection_mgmt", "0")
+        nan_cm_pair_ndp(pub, sub)
 
-            # No capability is used with the peer on either device
-            for dev, peer in ((pub, sub), (sub, pub)):
-                info = nan_cm_info(dev, peer)
-                for capa in NAN_CM_CAPAS:
-                    if info.get(capa) != "0":
-                        raise Exception("CM %s used on %s: %s" %
-                                        (capa, dev.ifname, info))
-                if info.get("nm_tksa") != "1" or \
-                   info.get("ka_active") != "0":
-                    raise Exception("Unexpected CM state on %s: %s" %
-                                    (dev.ifname, info))
-
-            ev = pub.wpas.wait_event(["NAN-NDP-DISCONNECTED"], timeout=16)
-            if ev is not None:
-                raise Exception("NDP disconnected without keep alive: " + ev)
-
-            # The peer indicated the capabilities, so they can be used once
-            # enabled locally
-            sub.set("connection_mgmt", "1")
-            info = nan_cm_info(sub, pub)
+        # No capability is used with the peer on either device
+        for dev, peer in ((pub, sub), (sub, pub)):
+            info = nan_cm_info(dev, peer)
             for capa in NAN_CM_CAPAS:
-                if info.get(capa) != "1":
-                    raise Exception("CM %s not enabled again: %s" %
-                                    (capa, info))
-    finally:
-        set_country("00")
+                if info.get(capa) != "0":
+                    raise Exception("CM %s used on %s: %s" %
+                                    (capa, dev.ifname, info))
+            if info.get("nm_tksa") != "1" or \
+               info.get("ka_active") != "0":
+                raise Exception("Unexpected CM state on %s: %s" %
+                                (dev.ifname, info))
+
+        ev = pub.wpas.wait_event(["NAN-NDP-DISCONNECTED"], timeout=16)
+        if ev is not None:
+            raise Exception("NDP disconnected without keep alive: " + ev)
+
+        # The peer indicated the capabilities, so they can be used once
+        # enabled locally
+        sub.set("connection_mgmt", "1")
+        info = nan_cm_info(sub, pub)
+        for capa in NAN_CM_CAPAS:
+            if info.get(capa) != "1":
+                raise Exception("CM %s not enabled again: %s" % (capa, info))
 
 def nan_cm_wait_info(dev, peer, field, value, timeout):
     for i in range(timeout * 10):
@@ -4124,37 +4079,34 @@ def test_nan_cm_rekey_responder(dev, apdev):
     """NAN Connection Management ND-TK rekey indicated by the NDP responder"""
     run_nan_cm_rekey(False)
 
-def test_nan_cm_rekey_not_supported(dev, apdev):
+@country_US
+def test_nan_cm_rekey_not_supported(dev, apdev, params):
     """NAN Connection Management ND-TK rekey without peer support"""
-    set_country("US")
-    try:
-        with hwsim_nan_radios() as (wpas1, wpas2), \
-             NanDevice(wpas1, "nan0", "ndi0") as pub, \
-             NanDevice(wpas2, "nan1", "ndi1") as sub:
-            pub.set("ndtk_rekey", "0")
-            # The other capabilities are not changed
-            pid, sid, ndp_id, init_ndi = nan_cm_pair_ndp(pub, sub,
-                                                         "default_ka",
-                                                         "deauth_sa_query",
-                                                         "termination_notif")
-            for dev, peer in ((sub, pub), (pub, sub)):
-                info = nan_cm_info(dev, peer)
-                if info.get("ndtk_rekey") != "0":
-                    raise Exception("ND-TK rekey used on %s: %s" %
-                                    (dev.ifname, info))
-                if "FAIL" not in dev.wpas.request(
-                        "NAN_CM_REKEY peer_nmi=%s init_ndi=%s ndp_id=%s" %
-                        (peer.wpas.own_addr(), init_ndi, ndp_id)):
-                    raise Exception("Rekey without support accepted")
-            _nan_test_connectivity(pub, sub)
+    with hwsim_nan_radios() as (wpas1, wpas2), \
+         NanDevice(wpas1, "nan0", "ndi0") as pub, \
+         NanDevice(wpas2, "nan1", "ndi1") as sub:
+        pub.set("ndtk_rekey", "0")
+        # The other capabilities are not changed
+        pid, sid, ndp_id, init_ndi = nan_cm_pair_ndp(pub, sub,
+                                                     "default_ka",
+                                                     "deauth_sa_query",
+                                                     "termination_notif")
+        for dev, peer in ((sub, pub), (pub, sub)):
+            info = nan_cm_info(dev, peer)
+            if info.get("ndtk_rekey") != "0":
+                raise Exception("ND-TK rekey used on %s: %s" %
+                                (dev.ifname, info))
+            if "FAIL" not in dev.wpas.request(
+                    "NAN_CM_REKEY peer_nmi=%s init_ndi=%s ndp_id=%s" %
+                    (peer.wpas.own_addr(), init_ndi, ndp_id)):
+                raise Exception("Rekey without support accepted")
+        _nan_test_connectivity(pub, sub)
 
-            # The peer indicated ND-TK rekey, so it can be used once enabled
-            # locally
-            pub.set("ndtk_rekey", "1")
-            if nan_cm_info(pub, sub).get("ndtk_rekey") != "1":
-                raise Exception("ND-TK rekey not enabled again")
-    finally:
-        set_country("00")
+        # The peer indicated ND-TK rekey, so it can be used once enabled
+        # locally
+        pub.set("ndtk_rekey", "1")
+        if nan_cm_info(pub, sub).get("ndtk_rekey") != "1":
+            raise Exception("ND-TK rekey not enabled again")
 
 def test_nan_dp_non_overlapping_schedule(dev, apdev, params):
     """NAN NDP rejected when peer schedules never overlap"""
@@ -4244,305 +4196,293 @@ def _nan_get_advertised_ndc(dev, addr):
                   info, re.MULTILINE)
     return (m.group(1), m.group(2)) if m else (None, None)
 
+@country_US
 def test_nan_dp_single_ndc_reuse(dev, apdev, params):
     """NAN DP - single NDC established and reused across NDLs with different peers"""
-    set_country("US")
-    try:
-        with hwsim_nan_radios(count=3) as (wpas1, wpas2, wpas3), \
-            NanDevice(wpas1, "nan0", "ndi0") as dev_a, \
-            NanDevice(wpas2, "nan1", "ndi1") as dev_b, \
-            NanDevice(wpas3, "nan2", "ndi2") as dev_c:
+    with hwsim_nan_radios(count=3) as (wpas1, wpas2, wpas3), \
+        NanDevice(wpas1, "nan0", "ndi0") as dev_a, \
+        NanDevice(wpas2, "nan1", "ndi1") as dev_b, \
+        NanDevice(wpas3, "nan2", "ndi2") as dev_c:
 
-            pssi = "aabbccdd001122334455667788"
-            sssi = "ddbbccaa001122334455667788"
+        pssi = "aabbccdd001122334455667788"
+        sssi = "ddbbccaa001122334455667788"
 
-            if _nan_get_ndc_id(dev_a) is not None:
-                raise Exception("NDC unexpectedly valid on A before any NDP")
-            if _nan_get_ndc_id(dev_b) is not None:
-                raise Exception("NDC unexpectedly valid on B before any NDP")
+        if _nan_get_ndc_id(dev_a) is not None:
+            raise Exception("NDC unexpectedly valid on A before any NDP")
+        if _nan_get_ndc_id(dev_b) is not None:
+            raise Exception("NDC unexpectedly valid on B before any NDP")
 
-            # NDP1: A (publisher) <-> B (subscriber), both without an
-            # established NDC yet, so B's Request is not expected to propose
-            # one; A negotiates a new NDC for this first NDL.
-            pid1, sid1, addr_a, addr_b = _nan_discover_service(
-                dev_a, dev_b, "svc1", pssi, sssi, data_path=True)
+        # NDP1: A (publisher) <-> B (subscriber), both without an
+        # established NDC yet, so B's Request is not expected to propose
+        # one; A negotiates a new NDC for this first NDL.
+        pid1, sid1, addr_a, addr_b = _nan_discover_service(
+            dev_a, dev_b, "svc1", pssi, sssi, data_path=True)
 
-            ndp_id1, init_ndi1 = _nan_ndp_request_and_accept(
-                dev_a, dev_b, pid1, sid1, addr_a, addr_b,
-                req_ssi="aabbcc", resp_ssi="ddeeff")
+        ndp_id1, init_ndi1 = _nan_ndp_request_and_accept(
+            dev_a, dev_b, pid1, sid1, addr_a, addr_b,
+            req_ssi="aabbcc", resp_ssi="ddeeff")
 
-            id_a = _nan_get_ndc_id(dev_a)
-            id_b = _nan_get_ndc_id(dev_b)
-            if id_a is None:
-                raise Exception("NDC not established on A (publisher) after NDP1")
-            if id_b is None:
-                raise Exception("NDC not established on B (subscriber) after NDP1")
-            if id_a != id_b:
-                raise Exception(f"NDC ID mismatch after NDP1: A={id_a} B={id_b}")
+        id_a = _nan_get_ndc_id(dev_a)
+        id_b = _nan_get_ndc_id(dev_b)
+        if id_a is None:
+            raise Exception("NDC not established on A (publisher) after NDP1")
+        if id_b is None:
+            raise Exception("NDC not established on B (subscriber) after NDP1")
+        if id_a != id_b:
+            raise Exception(f"NDC ID mismatch after NDP1: A={id_a} B={id_b}")
 
-            logger.info(f"Single NDC established after NDP1: id={id_a}")
+        logger.info(f"Single NDC established after NDP1: id={id_a}")
 
-            # A keeps publishing; verify its ongoing Publish SDFs actually
-            # carry the established NDC, as observed independently by C.
-            _, _, addr_a2, _ = _nan_discover_service(
-                dev_a, dev_c, "svc3", pssi, sssi)
+        # A keeps publishing; verify its ongoing Publish SDFs actually
+        # carry the established NDC, as observed independently by C.
+        _, _, addr_a2, _ = _nan_discover_service(
+            dev_a, dev_c, "svc3", pssi, sssi)
 
-            ndc_id, ndc_bitmap = _nan_get_advertised_ndc(dev_c, addr_a2)
-            if not ndc_bitmap:
-                raise Exception("A's Publish SDF did not advertise the established NDC time bitmap")
-            if ndc_id != id_a:
-                raise Exception(f"A advertised NDC id={ndc_id}, expected {id_a}")
+        ndc_id, ndc_bitmap = _nan_get_advertised_ndc(dev_c, addr_a2)
+        if not ndc_bitmap:
+            raise Exception("A's Publish SDF did not advertise the established NDC time bitmap")
+        if ndc_id != id_a:
+            raise Exception(f"A advertised NDC id={ndc_id}, expected {id_a}")
 
-            logger.info(f"Confirmed NDC advertised in A's Publish SDF: id={ndc_id} bitmap={ndc_bitmap}")
+        logger.info(f"Confirmed NDC advertised in A's Publish SDF: id={ndc_id} bitmap={ndc_bitmap}")
 
-            # NDP2: C (publisher) <-> B (subscriber). B already has an
-            # established NDC, so its Request to a brand-new peer (C) must
-            # explicitly propose it instead of leaving it to C to decide.
-            pid2, sid2, addr_c, addr_b2 = _nan_discover_service(
-                dev_c, dev_b, "svc2", pssi, sssi, ttl=10, data_path=True)
+        # NDP2: C (publisher) <-> B (subscriber). B already has an
+        # established NDC, so its Request to a brand-new peer (C) must
+        # explicitly propose it instead of leaving it to C to decide.
+        pid2, sid2, addr_c, addr_b2 = _nan_discover_service(
+            dev_c, dev_b, "svc2", pssi, sssi, ttl=10, data_path=True)
 
-            ndp_id2, init_ndi2 = _nan_ndp_request_and_accept(
-                dev_c, dev_b, pid2, sid2, addr_c, addr_b2,
-                req_ssi="112233", resp_ssi="445566")
+        ndp_id2, init_ndi2 = _nan_ndp_request_and_accept(
+            dev_c, dev_b, pid2, sid2, addr_c, addr_b2,
+            req_ssi="112233", resp_ssi="445566")
 
-            id_b2 = _nan_get_ndc_id(dev_b)
-            id_c = _nan_get_ndc_id(dev_c)
-            if id_b2 != id_a:
-                raise Exception("B's established NDC changed unexpectedly "
-                                f"after NDP2: id={id_b2} (was {id_a})")
-            if id_c is None:
-                raise Exception("NDC not established on C after NDP2")
-            if id_c != id_a:
-                raise Exception(f"C did not converge on the already established NDC: id={id_c} (expected {id_a})")
+        id_b2 = _nan_get_ndc_id(dev_b)
+        id_c = _nan_get_ndc_id(dev_c)
+        if id_b2 != id_a:
+            raise Exception("B's established NDC changed unexpectedly "
+                            f"after NDP2: id={id_b2} (was {id_a})")
+        if id_c is None:
+            raise Exception("NDC not established on C after NDP2")
+        if id_c != id_a:
+            raise Exception(f"C did not converge on the already established NDC: id={id_c} (expected {id_a})")
 
-            logger.info(f"Existing NDC correctly reused for NDP2: id={id_c}")
+        logger.info(f"Existing NDC correctly reused for NDP2: id={id_c}")
 
-            _nan_test_connectivity(dev_a, dev_b)
-            _nan_ndp_terminate(dev_a, dev_b, addr_a, init_ndi1, ndp_id1)
+        _nan_test_connectivity(dev_a, dev_b)
+        _nan_ndp_terminate(dev_a, dev_b, addr_a, init_ndi1, ndp_id1)
 
-            # A is left without any NDP, while B still has NDP2 with C
-            if _nan_get_ndc_id(dev_a) is not None:
-                raise Exception("NDC not released on A after its last NDP")
-            if _nan_get_ndc_id(dev_b) != id_a:
-                raise Exception("B released the NDC while NDP2 is still up")
+        # A is left without any NDP, while B still has NDP2 with C
+        if _nan_get_ndc_id(dev_a) is not None:
+            raise Exception("NDC not released on A after its last NDP")
+        if _nan_get_ndc_id(dev_b) != id_a:
+            raise Exception("B released the NDC while NDP2 is still up")
 
-            _nan_test_connectivity(dev_c, dev_b)
-            _nan_ndp_terminate(dev_c, dev_b, addr_c, init_ndi2, ndp_id2)
+        _nan_test_connectivity(dev_c, dev_b)
+        _nan_ndp_terminate(dev_c, dev_b, addr_c, init_ndi2, ndp_id2)
 
-            for nan_dev, name in ((dev_b, "B"), (dev_c, "C")):
-                if _nan_get_ndc_id(nan_dev) is not None:
-                    raise Exception(f"NDC not released on {name} after its last NDP")
-    finally:
-        set_country("00")
+        for nan_dev, name in ((dev_b, "B"), (dev_c, "C")):
+            if _nan_get_ndc_id(nan_dev) is not None:
+                raise Exception(f"NDC not released on {name} after its last NDP")
 
+@country_US
 def test_nan_dp_ndc_not_reusable(dev, apdev, params):
     """NAN DP - NDP rejected when the peer cannot adopt the established NDC"""
-    set_country("US")
-    try:
-        with hwsim_nan_radios(count=3) as (wpas1, wpas2, wpas3), \
-            NanDevice(wpas1, "nan0", "ndi0") as dev_a, \
-            NanDevice(wpas2, "nan1", "ndi1") as dev_b, \
-            NanDevice(wpas3, "nan2", "ndi2") as dev_c:
+    with hwsim_nan_radios(count=3) as (wpas1, wpas2, wpas3), \
+        NanDevice(wpas1, "nan0", "ndi0") as dev_a, \
+        NanDevice(wpas2, "nan1", "ndi1") as dev_b, \
+        NanDevice(wpas3, "nan2", "ndi2") as dev_c:
 
-            pssi = "aabbccdd001122334455667788"
-            sssi = "ddbbccaa001122334455667788"
+        pssi = "aabbccdd001122334455667788"
+        sssi = "ddbbccaa001122334455667788"
 
-            chans = ((2437, "0e000000"), (5180, "f0ffffff"))
+        chans = ((2437, "0e000000"), (5180, "f0ffffff"))
 
-            pid1, sid1, addr_a, addr_b = _nan_discover_service(
-                dev_a, dev_b, "svc1", pssi, sssi, data_path=True)
+        pid1, sid1, addr_a, addr_b = _nan_discover_service(
+            dev_a, dev_b, "svc1", pssi, sssi, data_path=True)
 
-            _nan_schedule_config(dev_a, *chans)
-            _nan_schedule_config(dev_b, *chans)
+        _nan_schedule_config(dev_a, *chans)
+        _nan_schedule_config(dev_b, *chans)
 
-            ndp_id1, init_ndi1 = _nan_ndp_request_and_accept(
-                dev_a, dev_b, pid1, sid1, addr_a, addr_b,
-                req_ssi="aabbcc", resp_ssi="ddeeff",
-                configure_schedule=False)
+        ndp_id1, init_ndi1 = _nan_ndp_request_and_accept(
+            dev_a, dev_b, pid1, sid1, addr_a, addr_b,
+            req_ssi="aabbcc", resp_ssi="ddeeff",
+            configure_schedule=False)
 
-            ndc_id = _nan_get_ndc_id(dev_b)
-            if ndc_id is None:
-                raise Exception("NDC not established after NDP1")
+        ndc_id = _nan_get_ndc_id(dev_b)
+        if ndc_id is None:
+            raise Exception("NDC not established after NDP1")
 
-            ndc_freq = _nan_get_ndc_freq(dev_b)
-            if ndc_freq is None:
-                raise Exception("NDC frequency not reported after NDP1")
+        ndc_freq = _nan_get_ndc_freq(dev_b)
+        if ndc_freq is None:
+            raise Exception("NDC frequency not reported after NDP1")
 
-            id_a = _nan_get_ndc_id(dev_a)
-            freq_a = _nan_get_ndc_freq(dev_a)
-            if id_a != ndc_id:
-                raise Exception(f"A did not converge on B's NDC: id={id_a} (expected {ndc_id})")
-            if freq_a != ndc_freq:
-                raise Exception(f"A's NDC is on {freq_a} MHz, expected {ndc_freq} MHz")
+        id_a = _nan_get_ndc_id(dev_a)
+        freq_a = _nan_get_ndc_freq(dev_a)
+        if id_a != ndc_id:
+            raise Exception(f"A did not converge on B's NDC: id={id_a} (expected {ndc_id})")
+        if freq_a != ndc_freq:
+            raise Exception(f"A's NDC is on {freq_a} MHz, expected {ndc_freq} MHz")
 
-            logger.info(f"NDC established on {ndc_freq} MHz: id={ndc_id}")
+        logger.info(f"NDC established on {ndc_freq} MHz: id={ndc_id}")
 
-            # Leave C on every channel but the one carrying the NDC, so that it
-            # still shares slots with B but cannot adopt B's established NDC.
-            other = [chan for chan in chans if chan[0] != ndc_freq]
-            if not other:
-                raise Exception(f"NDC on unexpected freq {ndc_freq}")
-            _nan_schedule_config(dev_c, *other)
+        # Leave C on every channel but the one carrying the NDC, so that it
+        # still shares slots with B but cannot adopt B's established NDC.
+        other = [chan for chan in chans if chan[0] != ndc_freq]
+        if not other:
+            raise Exception(f"NDC on unexpected freq {ndc_freq}")
+        _nan_schedule_config(dev_c, *other)
 
-            pid2, sid2, addr_c, addr_b2 = _nan_discover_service(
-                dev_c, dev_b, "svc2", pssi, sssi, data_path=True)
+        pid2, sid2, addr_c, addr_b2 = _nan_discover_service(
+            dev_c, dev_b, "svc2", pssi, sssi, data_path=True)
 
-            # B has to propose its established NDC to C
-            ndp_id2, init_ndi2 = _nan_dp_expect_counter(dev_c, dev_b, pid2,
-                                                        sid2, addr_c, addr_b2)
+        # B has to propose its established NDC to C
+        ndp_id2, init_ndi2 = _nan_dp_expect_counter(dev_c, dev_b, pid2,
+                                                    sid2, addr_c, addr_b2)
 
-            logger.info("C countered the NDC proposed by B")
+        logger.info("C countered the NDC proposed by B")
 
-            # B is pinned to the NDC by NDP1, so it cannot adopt the counter
-            if "OK" not in dev_b.ndp_response("accept", addr_c,
-                                              ndi=dev_b.ndi_name,
-                                              ndp_id=ndp_id2,
-                                              init_ndi=init_ndi2,
-                                              handle=sid2, ssi="778899"):
-                raise Exception("NDP response (confirm) failed")
+        # B is pinned to the NDC by NDP1, so it cannot adopt the counter
+        if "OK" not in dev_b.ndp_response("accept", addr_c,
+                                          ndi=dev_b.ndi_name,
+                                          ndp_id=ndp_id2,
+                                          init_ndi=init_ndi2,
+                                          handle=sid2, ssi="778899"):
+            raise Exception("NDP response (confirm) failed")
 
-            for nan_dev, name in ((dev_b, "B"), (dev_c, "C")):
-                ev = nan_dev.wpas.wait_event(["NAN-NDP-DISCONNECTED",
-                                              "NAN-NDP-CONNECTED"], timeout=5)
-                if ev is None or "NAN-NDP-DISCONNECTED" not in ev or \
-                   "failure=1" not in ev:
-                    raise Exception(f"NDP2 not rejected on {name}: {ev}")
+        for nan_dev, name in ((dev_b, "B"), (dev_c, "C")):
+            ev = nan_dev.wpas.wait_event(["NAN-NDP-DISCONNECTED",
+                                          "NAN-NDP-CONNECTED"], timeout=5)
+            if ev is None or "NAN-NDP-DISCONNECTED" not in ev or \
+               "failure=1" not in ev:
+                raise Exception(f"NDP2 not rejected on {name}: {ev}")
 
-            # The failed NDP must not have disturbed the NDC or NDP1
-            if _nan_get_ndc_id(dev_b) != ndc_id:
-                raise Exception("B's NDC changed after the rejected NDP")
-            if _nan_get_ndc_id(dev_c) is not None:
-                raise Exception("C established an NDC for the rejected NDP")
+        # The failed NDP must not have disturbed the NDC or NDP1
+        if _nan_get_ndc_id(dev_b) != ndc_id:
+            raise Exception("B's NDC changed after the rejected NDP")
+        if _nan_get_ndc_id(dev_c) is not None:
+            raise Exception("C established an NDC for the rejected NDP")
 
-            _nan_test_connectivity(dev_a, dev_b)
-            _nan_ndp_terminate(dev_a, dev_b, addr_a, init_ndi1, ndp_id1)
-    finally:
-        set_country("00")
+        _nan_test_connectivity(dev_a, dev_b)
+        _nan_ndp_terminate(dev_a, dev_b, addr_a, init_ndi1, ndp_id1)
 
 # TODO: Drop @disable_ipv6 once mac80211_hwsim is fixed - IPv6 MLD reports on
 # the NDI hit a "TX w/o channel" warning while the evacuation is in progress.
 @disable_ipv6
+@country_US
 def test_nan_dp_ndc_chan_not_evacuated(dev, apdev, params):
     """NAN DP - channel evacuation skips the NDC channel"""
-    set_country("US")
-    try:
-        # The radio supports only two channels, so bringing up a BSS on a
-        # third one forces the driver to evacuate one of the NAN channels.
-        with hwsim_nan_radios(count=2, n_channels=2) as [wpas1, wpas2], \
-             NanDevice(wpas1, "nan0", "ndi0") as pub, \
-             NanDevice(wpas2, "nan1", "ndi1") as sub:
+    # The radio supports only two channels, so bringing up a BSS on a
+    # third one forces the driver to evacuate one of the NAN channels.
+    with hwsim_nan_radios(count=2, n_channels=2) as [wpas1, wpas2], \
+         NanDevice(wpas1, "nan0", "ndi0") as pub, \
+         NanDevice(wpas2, "nan1", "ndi1") as sub:
 
-            pssi = "aabbccdd001122334455667788"
-            sssi = "ddbbccaa001122334455667788"
+        pssi = "aabbccdd001122334455667788"
+        sssi = "ddbbccaa001122334455667788"
 
-            # The NDC is expected on 2437 MHz, which has the fewest slots,
-            # i.e., it is the channel the driver would evacuate first if it
-            # were not protected.
-            chans = ((2437, "0e000000"), (5180, "f0000000"))
-            slots = {freq: _nan_bitmap_slots(bitmap) for freq, bitmap in chans}
+        # The NDC is expected on 2437 MHz, which has the fewest slots,
+        # i.e., it is the channel the driver would evacuate first if it
+        # were not protected.
+        chans = ((2437, "0e000000"), (5180, "f0000000"))
+        slots = {freq: _nan_bitmap_slots(bitmap) for freq, bitmap in chans}
 
-            pid, sid, paddr, saddr = _nan_discover_service(
-                pub, sub, "test_svc", pssi, sssi, data_path=True)
+        pid, sid, paddr, saddr = _nan_discover_service(
+            pub, sub, "test_svc", pssi, sssi, data_path=True)
 
-            _nan_schedule_config(sub, *chans)
-            _nan_schedule_config(pub, *chans)
+        _nan_schedule_config(sub, *chans)
+        _nan_schedule_config(pub, *chans)
 
-            ndp_id, init_ndi = _nan_ndp_request_and_accept(
-                pub, sub, pid, sid, paddr, saddr,
-                req_ssi="aabbcc", resp_ssi="ddeeff",
-                configure_schedule=False)
+        ndp_id, init_ndi = _nan_ndp_request_and_accept(
+            pub, sub, pid, sid, paddr, saddr,
+            req_ssi="aabbcc", resp_ssi="ddeeff",
+            configure_schedule=False)
 
-            if _nan_get_ndc_id(pub) is None:
-                raise Exception("NDC not established after NDP")
+        if _nan_get_ndc_id(pub) is None:
+            raise Exception("NDC not established after NDP")
 
-            ndc_freq = _nan_get_ndc_freq(pub)
-            if ndc_freq not in slots:
-                raise Exception(f"NDC on unexpected freq {ndc_freq}")
-            # mac80211 evacuates the least used channel first; the test only
-            # proves anything while that assumption holds
-            if slots[ndc_freq] != min(slots.values()):
-                raise Exception(
-                    f"NDC freq {ndc_freq} is not the cheapest evacuation candidate, the test would not prove anything")
+        ndc_freq = _nan_get_ndc_freq(pub)
+        if ndc_freq not in slots:
+            raise Exception(f"NDC on unexpected freq {ndc_freq}")
+        # mac80211 evacuates the least used channel first; the test only
+        # proves anything while that assumption holds
+        if slots[ndc_freq] != min(slots.values()):
+            raise Exception(
+                f"NDC freq {ndc_freq} is not the cheapest evacuation candidate, the test would not prove anything")
 
-            logger.info(f"NDC established on {ndc_freq} MHz")
+        logger.info(f"NDC established on {ndc_freq} MHz")
 
-            # Bring up a BSS on a channel that NAN is not using, leaving the
-            # driver no choice but to evacuate one of the NAN channels.
-            params_ap = {"ssid": "test-nan-bss", "channel": "1",
-                         "country_code": "US", "ieee80211n": "1"}
-            hostapd.add_ap(apdev[0], params_ap)
+        # Bring up a BSS on a channel that NAN is not using, leaving the
+        # driver no choice but to evacuate one of the NAN channels.
+        params_ap = {"ssid": "test-nan-bss", "channel": "1",
+                     "country_code": "US", "ieee80211n": "1"}
+        hostapd.add_ap(apdev[0], params_ap)
 
-            # mac80211_hwsim keeps the radio on the NDC channel, so the STA
-            # misses the authentication response and the association never
-            # completes. Only the evacuation decision is verified here.
-            # TODO: Wait for the connection and verify that the NDP survived
-            # it once mac80211_hwsim is fixed.
-            pub.wpas.dump_monitor()
-            wpas1.connect("test-nan-bss", key_mgmt="NONE", scan_freq="2412",
-                          wait_connect=False)
+        # mac80211_hwsim keeps the radio on the NDC channel, so the STA
+        # misses the authentication response and the association never
+        # completes. Only the evacuation decision is verified here.
+        # TODO: Wait for the connection and verify that the NDP survived
+        # it once mac80211_hwsim is fixed.
+        pub.wpas.dump_monitor()
+        wpas1.connect("test-nan-bss", key_mgmt="NONE", scan_freq="2412",
+                      wait_connect=False)
 
-            ev = pub.wpas.wait_event(["NAN-CHAN-EVACUATION"], timeout=10)
-            if ev is None:
-                raise Exception("No NAN channel was evacuated for the BSS")
+        ev = pub.wpas.wait_event(["NAN-CHAN-EVACUATION"], timeout=10)
+        if ev is None:
+            raise Exception("No NAN channel was evacuated for the BSS")
 
-            evac_freq = int(split_nan_event(ev)['freq'])
-            logger.info(f"Evacuated {evac_freq} MHz")
+        evac_freq = int(split_nan_event(ev)['freq'])
+        logger.info(f"Evacuated {evac_freq} MHz")
 
-            other_freq = next(freq for freq in slots if freq != ndc_freq)
-            if evac_freq != other_freq:
-                raise Exception(f"Expected {other_freq} MHz to be evacuated, got {evac_freq} MHz")
+        other_freq = next(freq for freq in slots if freq != ndc_freq)
+        if evac_freq != other_freq:
+            raise Exception(f"Expected {other_freq} MHz to be evacuated, got {evac_freq} MHz")
 
-            # The NDC survived, so the NDP is still usable.
-            if _nan_get_ndc_freq(pub) != ndc_freq:
-                raise Exception("NDC moved after the evacuation")
+        # The NDC survived, so the NDP is still usable.
+        if _nan_get_ndc_freq(pub) != ndc_freq:
+            raise Exception("NDC moved after the evacuation")
 
-            _nan_test_connectivity(pub, sub)
-            _nan_ndp_terminate(pub, sub, paddr, init_ndi, ndp_id)
-    finally:
-        set_country("00")
+        _nan_test_connectivity(pub, sub)
+        _nan_ndp_terminate(pub, sub, paddr, init_ndi, ndp_id)
 
+@country_US
 def test_nan_dp_ndc_override(dev, apdev, params):
     """NAN DP NDC of an NDP request overridden for testing"""
-    set_country("US")
-    try:
-        with hwsim_nan_radios() as (wpas1, wpas2), \
-             NanDevice(wpas1, "nan0", "ndi0") as pub, \
-             NanDevice(wpas2, "nan1", "ndi1") as sub:
-            pid, sid, paddr, saddr = _nan_discover_service(
-                pub, sub, "test_service", "aabbccdd", "ddbbccaa",
-                data_path=True)
-            _nan_schedule_config(sub, (2437, "0e000000"), (5180, "f0ffffff"))
+    with hwsim_nan_radios() as (wpas1, wpas2), \
+         NanDevice(wpas1, "nan0", "ndi0") as pub, \
+         NanDevice(wpas2, "nan1", "ndi1") as sub:
+        pid, sid, paddr, saddr = _nan_discover_service(
+            pub, sub, "test_service", "aabbccdd", "ddbbccaa",
+            data_path=True)
+        _nan_schedule_config(sub, (2437, "0e000000"), (5180, "f0ffffff"))
 
-            for ndc in ("5180", "0:10000000", "5500:10000000", "5180:",
-                        "5180:100", "5180:1x000000"):
-                if "FAIL" not in sub.ndp_request(sub.ndi_name, sid, paddr,
-                                                 pid, "aabbcc", ndc=ndc):
-                    raise Exception(f"Invalid ndc={ndc} accepted")
+        for ndc in ("5180", "0:10000000", "5500:10000000", "5180:",
+                    "5180:100", "5180:1x000000"):
+            if "FAIL" not in sub.ndp_request(sub.ndi_name, sid, paddr,
+                                             pid, "aabbcc", ndc=ndc):
+                raise Exception(f"Invalid ndc={ndc} accepted")
 
-            if "OK" not in sub.ndp_request(sub.ndi_name, sid, paddr, pid,
-                                           "aabbcc", ndc="5180:10000000"):
-                raise Exception("NDP request failed")
-            ev = pub.wpas.wait_event(["NAN-NDP-REQUEST"], timeout=5)
-            if ev is None:
-                raise Exception("NAN-NDP-REQUEST event not seen")
+        if "OK" not in sub.ndp_request(sub.ndi_name, sid, paddr, pid,
+                                       "aabbcc", ndc="5180:10000000"):
+            raise Exception("NDP request failed")
+        ev = pub.wpas.wait_event(["NAN-NDP-REQUEST"], timeout=5)
+        if ev is None:
+            raise Exception("NAN-NDP-REQUEST event not seen")
 
-            # The NDC uses the time bitmap parameters of the channel
-            sched = pub.wpas.request(f"NAN_PEER_INFO {saddr} schedule")
-            if not re.search(r'^\tndc: period=512 duration=16 offset=0 bitmap=10000000$',
-                             sched, re.MULTILINE):
-                raise Exception("Proposed NDC not seen: " + sched)
+        # The NDC uses the time bitmap parameters of the channel
+        sched = pub.wpas.request(f"NAN_PEER_INFO {saddr} schedule")
+        if not re.search(r'^\tndc: period=512 duration=16 offset=0 bitmap=10000000$',
+                         sched, re.MULTILINE):
+            raise Exception("Proposed NDC not seen: " + sched)
 
-            data = split_nan_event(ev)
-            if "OK" not in pub.ndp_response("reject", saddr,
-                                            ndp_id=data['ndp_id'],
-                                            init_ndi=data['init_ndi'],
-                                            reason_code=2):
-                raise Exception("NDP response (reject) failed")
-            ev = sub.wpas.wait_event(["NAN-NDP-DISCONNECTED"], timeout=5)
-            if ev is None:
-                raise Exception("NAN-NDP-DISCONNECTED event not seen")
-    finally:
-        set_country("00")
+        data = split_nan_event(ev)
+        if "OK" not in pub.ndp_response("reject", saddr,
+                                        ndp_id=data['ndp_id'],
+                                        init_ndi=data['init_ndi'],
+                                        reason_code=2):
+            raise Exception("NDP response (reject) failed")
+        ev = sub.wpas.wait_event(["NAN-NDP-DISCONNECTED"], timeout=5)
+        if ev is None:
+            raise Exception("NAN-NDP-DISCONNECTED event not seen")
 
 def _nan_ndp_request_counter_confirm(pub, sub, pid, sid, paddr, saddr,
                                      ndc=None):
@@ -4572,99 +4512,89 @@ def _nan_check_ndc(devs, freq, bitmap):
     if len(set(_nan_get_ndc_id(d) for d in devs)) != 1:
         raise Exception("NDC ID mismatch")
 
+@country_US
 def test_nan_dp_responder_joins_ndc(dev, apdev, params):
     """NAN DP responder joins the NDC of the initiator"""
-    set_country("US")
-    try:
-        with hwsim_nan_radios(count=3) as (wpas1, wpas2, wpas3), \
-            NanDevice(wpas1, "nan0", "ndi0") as dev_a, \
-            NanDevice(wpas2, "nan1", "ndi1") as dev_b, \
-            NanDevice(wpas3, "nan2", "ndi2") as dev_c:
-            pssi = "aabbccdd001122334455667788"
-            sssi = "ddbbccaa001122334455667788"
+    with hwsim_nan_radios(count=3) as (wpas1, wpas2, wpas3), \
+        NanDevice(wpas1, "nan0", "ndi0") as dev_a, \
+        NanDevice(wpas2, "nan1", "ndi1") as dev_b, \
+        NanDevice(wpas3, "nan2", "ndi2") as dev_c:
+        pssi = "aabbccdd001122334455667788"
+        sssi = "ddbbccaa001122334455667788"
 
-            # A does not have slot 1, the default NDC slot on 2437 MHz, so it
-            # creates the NDC in slot 4. C has slot 1.
-            _nan_schedule_config(dev_a, (2437, "f0000000"), (5180, "00ffffff"))
-            for d in (dev_b, dev_c):
-                _nan_schedule_config(d, (2437, "fe000000"), (5180, "00ffffff"))
+        # A does not have slot 1, the default NDC slot on 2437 MHz, so it
+        # creates the NDC in slot 4. C has slot 1.
+        _nan_schedule_config(dev_a, (2437, "f0000000"), (5180, "00ffffff"))
+        for d in (dev_b, dev_c):
+            _nan_schedule_config(d, (2437, "fe000000"), (5180, "00ffffff"))
 
-            pid1, sid1, addr_a, addr_b = _nan_discover_service(
-                dev_a, dev_b, "svc1", pssi, sssi, data_path=True)
-            ndp_id1, init_ndi1 = _nan_ndp_request_and_accept(
-                dev_a, dev_b, pid1, sid1, addr_a, addr_b, req_ssi="aabbcc",
-                resp_ssi="ddeeff", configure_schedule=False)
-            _nan_check_ndc((dev_a, dev_b), 2437, "10000000")
+        pid1, sid1, addr_a, addr_b = _nan_discover_service(
+            dev_a, dev_b, "svc1", pssi, sssi, data_path=True)
+        ndp_id1, init_ndi1 = _nan_ndp_request_and_accept(
+            dev_a, dev_b, pid1, sid1, addr_a, addr_b, req_ssi="aabbcc",
+            resp_ssi="ddeeff", configure_schedule=False)
+        _nan_check_ndc((dev_a, dev_b), 2437, "10000000")
 
-            # B proposes its NDC to C, which has no NDC yet. Instead of
-            # creating one in slot 1, C joins the NDC of B.
-            pid2, sid2, addr_c, addr_b2 = _nan_discover_service(
-                dev_c, dev_b, "svc2", pssi, sssi, data_path=True)
-            ndp_id2, init_ndi2 = _nan_ndp_request_and_accept(
-                dev_c, dev_b, pid2, sid2, addr_c, addr_b2, req_ssi="aabbcc",
-                resp_ssi="ddeeff", configure_schedule=False)
-            _nan_check_ndc((dev_a, dev_b, dev_c), 2437, "10000000")
+        # B proposes its NDC to C, which has no NDC yet. Instead of
+        # creating one in slot 1, C joins the NDC of B.
+        pid2, sid2, addr_c, addr_b2 = _nan_discover_service(
+            dev_c, dev_b, "svc2", pssi, sssi, data_path=True)
+        ndp_id2, init_ndi2 = _nan_ndp_request_and_accept(
+            dev_c, dev_b, pid2, sid2, addr_c, addr_b2, req_ssi="aabbcc",
+            resp_ssi="ddeeff", configure_schedule=False)
+        _nan_check_ndc((dev_a, dev_b, dev_c), 2437, "10000000")
 
-            _nan_test_connectivity(dev_b, dev_c)
-            _nan_ndp_terminate(dev_c, dev_b, addr_c, init_ndi2, ndp_id2)
-            _nan_ndp_terminate(dev_a, dev_b, addr_a, init_ndi1, ndp_id1)
-    finally:
-        set_country("00")
+        _nan_test_connectivity(dev_b, dev_c)
+        _nan_ndp_terminate(dev_c, dev_b, addr_c, init_ndi2, ndp_id2)
+        _nan_ndp_terminate(dev_a, dev_b, addr_a, init_ndi1, ndp_id1)
 
+@country_US
 def test_nan_dp_peer_ndc_other_chan(dev, apdev, params):
     """NAN DP responder does not join an NDC it has on another channel"""
-    set_country("US")
-    try:
-        with hwsim_nan_radios() as (wpas1, wpas2), \
-             NanDevice(wpas1, "nan0", "ndi0") as pub, \
-             NanDevice(wpas2, "nan1", "ndi1") as sub:
-            pid, sid, paddr, saddr = _nan_discover_service(
-                pub, sub, "test_service", "aabbccdd", "ddbbccaa",
-                data_path=True)
+    with hwsim_nan_radios() as (wpas1, wpas2), \
+         NanDevice(wpas1, "nan0", "ndi0") as pub, \
+         NanDevice(wpas2, "nan1", "ndi1") as sub:
+        pid, sid, paddr, saddr = _nan_discover_service(
+            pub, sub, "test_service", "aabbccdd", "ddbbccaa", data_path=True)
 
-            # Slot 4 is on 5180 MHz for the subscriber, but on 2437 MHz for
-            # the publisher, so the publisher cannot use an NDC in it.
-            _nan_schedule_config(sub, (5180, "fe000000"), (2437, "00ffffff"))
-            _nan_schedule_config(pub, (5180, "0e000000"), (2437, "f0ffffff"))
+        # Slot 4 is on 5180 MHz for the subscriber, but on 2437 MHz for
+        # the publisher, so the publisher cannot use an NDC in it.
+        _nan_schedule_config(sub, (5180, "fe000000"), (2437, "00ffffff"))
+        _nan_schedule_config(pub, (5180, "0e000000"), (2437, "f0ffffff"))
 
-            ndp_id, init_ndi = _nan_ndp_request_counter_confirm(
-                pub, sub, pid, sid, paddr, saddr, ndc="5180:10000000")
+        ndp_id, init_ndi = _nan_ndp_request_counter_confirm(
+            pub, sub, pid, sid, paddr, saddr, ndc="5180:10000000")
 
-            # The counter proposal moves the NDC to the first common slot
-            _nan_check_ndc((pub, sub), 5180, "02000000")
+        # The counter proposal moves the NDC to the first common slot
+        _nan_check_ndc((pub, sub), 5180, "02000000")
 
-            _nan_test_connectivity(pub, sub)
-            _nan_ndp_terminate(pub, sub, paddr, init_ndi, ndp_id)
-    finally:
-        set_country("00")
+        _nan_test_connectivity(pub, sub)
+        _nan_ndp_terminate(pub, sub, paddr, init_ndi, ndp_id)
 
+@country_US
 def test_nan_dp_peer_ndc_two_chans(dev, apdev, params):
     """NAN DP responder does not join an NDC on two channels of the initiator"""
-    set_country("US")
-    try:
-        with hwsim_nan_radios() as (wpas1, wpas2), \
-             NanDevice(wpas1, "nan0", "ndi0") as pub, \
-             NanDevice(wpas2, "nan1", "ndi1") as sub:
-            pid, sid, paddr, saddr = _nan_discover_service(
-                pub, sub, "test_service", "aabbccdd", "ddbbccaa",
-                data_path=True)
+    with hwsim_nan_radios() as (wpas1, wpas2), \
+         NanDevice(wpas1, "nan0", "ndi0") as pub, \
+         NanDevice(wpas2, "nan1", "ndi1") as sub:
+        pid, sid, paddr, saddr = _nan_discover_service(
+            pub, sub, "test_service", "aabbccdd", "ddbbccaa",
+            data_path=True)
 
-            # Slot 3 of the proposed NDC is on 2437 MHz and slot 4 on
-            # 5180 MHz for the subscriber. Both are on 2437 MHz for the
-            # publisher.
-            _nan_schedule_config(sub, (2437, "0e000000"), (5180, "f0ffffff"))
-            _nan_schedule_config(pub, (2437, "fe000000"), (5180, "00ffffff"))
+        # Slot 3 of the proposed NDC is on 2437 MHz and slot 4 on
+        # 5180 MHz for the subscriber. Both are on 2437 MHz for the
+        # publisher.
+        _nan_schedule_config(sub, (2437, "0e000000"), (5180, "f0ffffff"))
+        _nan_schedule_config(pub, (2437, "fe000000"), (5180, "00ffffff"))
 
-            ndp_id, init_ndi = _nan_ndp_request_counter_confirm(
-                pub, sub, pid, sid, paddr, saddr, ndc="2437:18000000")
+        ndp_id, init_ndi = _nan_ndp_request_counter_confirm(
+            pub, sub, pid, sid, paddr, saddr, ndc="2437:18000000")
 
-            # The counter proposal moves the NDC to the default slot
-            _nan_check_ndc((pub, sub), 2437, "02000000")
+        # The counter proposal moves the NDC to the default slot
+        _nan_check_ndc((pub, sub), 2437, "02000000")
 
-            _nan_test_connectivity(pub, sub)
-            _nan_ndp_terminate(pub, sub, paddr, init_ndi, ndp_id)
-    finally:
-        set_country("00")
+        _nan_test_connectivity(pub, sub)
+        _nan_ndp_terminate(pub, sub, paddr, init_ndi, ndp_id)
 
 def _nan_get_peer_immutable(dev, addr):
     """Return the (map_id, time bitmap) of each immutable schedule of a peer
@@ -4681,213 +4611,190 @@ def _nan_get_peer_immutable(dev, addr):
             res.append((map_id, m.group(1)))
     return res
 
+@country_US
 def test_nan_dp_include_immutable(dev, apdev, params):
     """NAN DP request with an immutable schedule"""
-    set_country("US")
-    try:
-        with hwsim_nan_radios() as (wpas1, wpas2), \
-             NanDevice(wpas1, "nan0", "ndi0") as pub, \
-             NanDevice(wpas2, "nan1", "ndi1") as sub:
-            pid, sid, paddr, saddr = _nan_discover_service(
-                pub, sub, "test_service", "aabbccdd", "ddbbccaa",
-                data_path=True)
-            ndp_id, init_ndi = _nan_ndp_request_and_accept(
-                pub, sub, pid, sid, paddr, saddr, req_ssi="aabbcc",
-                resp_ssi="ddeeff", immutable="5180:10000000")
+    with hwsim_nan_radios() as (wpas1, wpas2), \
+         NanDevice(wpas1, "nan0", "ndi0") as pub, \
+         NanDevice(wpas2, "nan1", "ndi1") as sub:
+        pid, sid, paddr, saddr = _nan_discover_service(
+            pub, sub, "test_service", "aabbccdd", "ddbbccaa", data_path=True)
+        ndp_id, init_ndi = _nan_ndp_request_and_accept(
+            pub, sub, pid, sid, paddr, saddr, req_ssi="aabbcc",
+            resp_ssi="ddeeff", immutable="5180:10000000")
 
-            # The immutable schedule is in map 1 on another channel than the NDC
-            immut = _nan_get_peer_immutable(pub, saddr)
-            if immut != [(1, "period=512 duration=16 offset=0 bitmap=10000000")]:
-                raise Exception(f"Unexpected immutable schedule: {immut}")
-            for d in (pub, sub):
-                if _nan_get_ndc_freq(d) != 2437:
-                    raise Exception("Unexpected NDC: " +
-                                    d.wpas.request("NAN_STATUS"))
+        # The immutable schedule is in map 1 on another channel than the NDC
+        immut = _nan_get_peer_immutable(pub, saddr)
+        if immut != [(1, "period=512 duration=16 offset=0 bitmap=10000000")]:
+            raise Exception(f"Unexpected immutable schedule: {immut}")
+        for d in (pub, sub):
+            if _nan_get_ndc_freq(d) != 2437:
+                raise Exception("Unexpected NDC: " +
+                                d.wpas.request("NAN_STATUS"))
 
-            _nan_test_connectivity(pub, sub)
-            _nan_ndp_terminate(pub, sub, paddr, init_ndi, ndp_id)
-    finally:
-        set_country("00")
+        _nan_test_connectivity(pub, sub)
+        _nan_ndp_terminate(pub, sub, paddr, init_ndi, ndp_id)
 
+@country_US
 def test_nan_dp_immutable_invalid(dev, apdev, params):
     """NAN DP request with an invalid immutable schedule"""
-    set_country("US")
-    try:
-        with hwsim_nan_radios() as (wpas1, wpas2), \
-             NanDevice(wpas1, "nan0", "ndi0") as pub, \
-             NanDevice(wpas2, "nan1", "ndi1") as sub:
-            pid, sid, paddr, saddr = _nan_discover_service(
-                pub, sub, "test_service", "aabbccdd", "ddbbccaa",
-                data_path=True)
-            _nan_schedule_config(sub, (2437, "0e000000"), (5180, "f0ffffff"))
+    with hwsim_nan_radios() as (wpas1, wpas2), \
+         NanDevice(wpas1, "nan0", "ndi0") as pub, \
+         NanDevice(wpas2, "nan1", "ndi1") as sub:
+        pid, sid, paddr, saddr = _nan_discover_service(
+            pub, sub, "test_service", "aabbccdd", "ddbbccaa",
+            data_path=True)
+        _nan_schedule_config(sub, (2437, "0e000000"), (5180, "f0ffffff"))
 
-            # Invalid format, no local channel on the frequency, or slots that
-            # are not in the schedule on the channel
-            for immutable in ("5180", "0:10000000", "5180:1000000",
-                              "5500:10000000", "2437:10000000",
-                              "5180:01000000"):
-                if "FAIL" not in sub.ndp_request(sub.ndi_name, sid, paddr,
-                                                 pid, "aabbcc",
-                                                 immutable=immutable):
-                    raise Exception(f"Invalid immutable={immutable} accepted")
-    finally:
-        set_country("00")
+        # Invalid format, no local channel on the frequency, or slots that
+        # are not in the schedule on the channel
+        for immutable in ("5180", "0:10000000", "5180:1000000",
+                          "5500:10000000", "2437:10000000",
+                          "5180:01000000"):
+            if "FAIL" not in sub.ndp_request(sub.ndi_name, sid, paddr,
+                                             pid, "aabbcc",
+                                             immutable=immutable):
+                raise Exception(f"Invalid immutable={immutable} accepted")
 
+@country_US
 def test_nan_dp_immutable_ndl_exists(dev, apdev, params):
     """NAN DP immutable schedule not proposed over an established NDL"""
-    set_country("US")
-    try:
-        with hwsim_nan_radios() as (wpas1, wpas2), \
-             NanDevice(wpas1, "nan0", "ndi0") as pub, \
-             NanDevice(wpas2, "nan1", "ndi1") as sub:
-            pssi = "aabbccdd001122334455667788"
-            sssi = "ddbbccaa001122334455667788"
-            pid1, sid1, paddr, saddr = _nan_discover_service(
-                pub, sub, "test_service1", pssi, sssi, data_path=True)
-            ndp_id, init_ndi = _nan_ndp_request_and_accept(
-                pub, sub, pid1, sid1, paddr, saddr, req_ssi="aabbcc",
-                resp_ssi="ddeeff")
+    with hwsim_nan_radios() as (wpas1, wpas2), \
+         NanDevice(wpas1, "nan0", "ndi0") as pub, \
+         NanDevice(wpas2, "nan1", "ndi1") as sub:
+        pssi = "aabbccdd001122334455667788"
+        sssi = "ddbbccaa001122334455667788"
+        pid1, sid1, paddr, saddr = _nan_discover_service(
+            pub, sub, "test_service1", pssi, sssi, data_path=True)
+        ndp_id, init_ndi = _nan_ndp_request_and_accept(
+            pub, sub, pid1, sid1, paddr, saddr, req_ssi="aabbcc",
+            resp_ssi="ddeeff")
 
-            # An NDP over the established NDL carries no NDL attribute
-            pid2, sid2, _, _ = _nan_discover_service(
-                pub, sub, "test_service2", pssi, sssi, data_path=True)
-            if "FAIL" not in sub.ndp_request(sub.ndi_name, sid2, paddr, pid2,
-                                             "aabbcc",
-                                             immutable="5180:10000000"):
-                raise Exception("Immutable schedule accepted over an established NDL")
+        # An NDP over the established NDL carries no NDL attribute
+        pid2, sid2, _, _ = _nan_discover_service(
+            pub, sub, "test_service2", pssi, sssi, data_path=True)
+        if "FAIL" not in sub.ndp_request(sub.ndi_name, sid2, paddr, pid2,
+                                         "aabbcc",
+                                         immutable="5180:10000000"):
+            raise Exception("Immutable schedule accepted over an established NDL")
 
-            _nan_test_connectivity(pub, sub)
-            _nan_ndp_terminate(pub, sub, paddr, init_ndi, ndp_id)
-    finally:
-        set_country("00")
+        _nan_test_connectivity(pub, sub)
+        _nan_ndp_terminate(pub, sub, paddr, init_ndi, ndp_id)
 
+@country_US
 def test_nan_dp_immutable_rejected(dev, apdev, params):
     """NAN DP responder rejects an immutable schedule that is not common"""
-    set_country("US")
-    try:
-        with hwsim_nan_radios() as (wpas1, wpas2), \
-             NanDevice(wpas1, "nan0", "ndi0") as pub, \
-             NanDevice(wpas2, "nan1", "ndi1") as sub:
-            pid, sid, paddr, saddr = _nan_discover_service(
-                pub, sub, "test_service", "aabbccdd", "ddbbccaa",
-                data_path=True)
+    with hwsim_nan_radios() as (wpas1, wpas2), \
+         NanDevice(wpas1, "nan0", "ndi0") as pub, \
+         NanDevice(wpas2, "nan1", "ndi1") as sub:
+        pid, sid, paddr, saddr = _nan_discover_service(
+            pub, sub, "test_service", "aabbccdd", "ddbbccaa",
+            data_path=True)
 
-            # Slot 4 is not in the schedule of the publisher
-            _nan_schedule_config(sub, (2437, "0e000000"), (5180, "f0ffffff"))
-            _nan_schedule_config(pub, (2437, "0e000000"), (5180, "e0ffffff"))
+        # Slot 4 is not in the schedule of the publisher
+        _nan_schedule_config(sub, (2437, "0e000000"), (5180, "f0ffffff"))
+        _nan_schedule_config(pub, (2437, "0e000000"), (5180, "e0ffffff"))
 
-            if "OK" not in sub.ndp_request(sub.ndi_name, sid, paddr, pid,
-                                           "aabbcc",
-                                           immutable="5180:10000000"):
-                raise Exception("NDP request failed")
-            ev = pub.wpas.wait_event(["NAN-NDP-REQUEST"], timeout=5)
-            if ev is None:
-                raise Exception("NAN-NDP-REQUEST event not seen")
-            data = split_nan_event(ev)
-            if "OK" not in pub.ndp_response("accept", saddr, ndi=pub.ndi_name,
-                                            ndp_id=data['ndp_id'],
-                                            init_ndi=data['init_ndi'],
-                                            handle=pid, ssi="ddeeff"):
-                raise Exception("NDP response failed")
+        if "OK" not in sub.ndp_request(sub.ndi_name, sid, paddr, pid,
+                                       "aabbcc",
+                                       immutable="5180:10000000"):
+            raise Exception("NDP request failed")
+        ev = pub.wpas.wait_event(["NAN-NDP-REQUEST"], timeout=5)
+        if ev is None:
+            raise Exception("NAN-NDP-REQUEST event not seen")
+        data = split_nan_event(ev)
+        if "OK" not in pub.ndp_response("accept", saddr, ndi=pub.ndi_name,
+                                        ndp_id=data['ndp_id'],
+                                        init_ndi=data['init_ndi'],
+                                        handle=pid, ssi="ddeeff"):
+            raise Exception("NDP response failed")
 
-            # The NDL attribute carries IMMUTABLE_UNACCEPTABLE, the NDP
-            # attribute NDL_UNACCEPTABLE
-            for d, local in ((sub, 0), (pub, 1)):
-                ev = d.wpas.wait_event(["NAN-NDP-CONNECTED",
-                                        "NAN-NDP-DISCONNECTED"], timeout=5)
-                if ev is None or "NAN-NDP-DISCONNECTED" not in ev or \
-                   "reason=11" not in ev or "failure=1" not in ev or \
-                   f"locally_generated={local}" not in ev:
-                    raise Exception(f"NDP not rejected: {ev}")
+        # The NDL attribute carries IMMUTABLE_UNACCEPTABLE, the NDP
+        # attribute NDL_UNACCEPTABLE
+        for d, local in ((sub, 0), (pub, 1)):
+            ev = d.wpas.wait_event(["NAN-NDP-CONNECTED",
+                                    "NAN-NDP-DISCONNECTED"], timeout=5)
+            if ev is None or "NAN-NDP-DISCONNECTED" not in ev or \
+               "reason=11" not in ev or "failure=1" not in ev or \
+               f"locally_generated={local}" not in ev:
+                raise Exception(f"NDP not rejected: {ev}")
 
-            # Without the immutable schedule, the same schedules are accepted
-            ndp_id, init_ndi = _nan_ndp_request_and_accept(
-                pub, sub, pid, sid, paddr, saddr, req_ssi="aabbcc",
-                resp_ssi="ddeeff", configure_schedule=False)
-            _nan_ndp_terminate(pub, sub, paddr, init_ndi, ndp_id)
-    finally:
-        set_country("00")
+        # Without the immutable schedule, the same schedules are accepted
+        ndp_id, init_ndi = _nan_ndp_request_and_accept(
+            pub, sub, pid, sid, paddr, saddr, req_ssi="aabbcc",
+            resp_ssi="ddeeff", configure_schedule=False)
+        _nan_ndp_terminate(pub, sub, paddr, init_ndi, ndp_id)
 
+@country_US
 def test_nan_dp_secure_unprotected_term(dev, apdev, params):
     """NAN DP secure NDP not terminated by an unprotected termination"""
-    set_country("US")
-    try:
-        with hwsim_nan_radios() as (wpas1, wpas2), \
-             NanDevice(wpas1, "nan0", "ndi0") as pub, \
-             NanDevice(wpas2, "nan1", "ndi1") as sub:
-            pid, sid, paddr, saddr = _nan_discover_service(
-                pub, sub, "test_service", "aabbccdd", "ddbbccaa", csid=1,
-                data_path=True)
-            ndp_id, init_ndi = _nan_ndp_request_and_accept(
-                pub, sub, pid, sid, paddr, saddr, req_ssi="aabbcc",
-                resp_ssi="ddeeff", csid=1, password="NAN")
+    with hwsim_nan_radios() as (wpas1, wpas2), \
+         NanDevice(wpas1, "nan0", "ndi0") as pub, \
+         NanDevice(wpas2, "nan1", "ndi1") as sub:
+        pid, sid, paddr, saddr = _nan_discover_service(
+            pub, sub, "test_service", "aabbccdd", "ddbbccaa", csid=1,
+            data_path=True)
+        ndp_id, init_ndi = _nan_ndp_request_and_accept(
+            pub, sub, pid, sid, paddr, saddr, req_ssi="aabbcc",
+            resp_ssi="ddeeff", csid=1, password="NAN")
 
-            # The publisher ignores it, so the NDP stays on both devices
-            if "OK" not in sub.ndp_terminate(paddr, init_ndi, ndp_id,
-                                             unprotected=True):
-                raise Exception("Unprotected termination not sent")
-            for d in (pub, sub):
-                ev = d.wpas.wait_event(["NAN-NDP-DISCONNECTED"], timeout=2)
-                if ev is not None:
-                    raise Exception("NDP terminated: " + ev)
-            _nan_test_connectivity(pub, sub)
+        # The publisher ignores it, so the NDP stays on both devices
+        if "OK" not in sub.ndp_terminate(paddr, init_ndi, ndp_id,
+                                         unprotected=True):
+            raise Exception("Unprotected termination not sent")
+        for d in (pub, sub):
+            ev = d.wpas.wait_event(["NAN-NDP-DISCONNECTED"], timeout=2)
+            if ev is not None:
+                raise Exception("NDP terminated: " + ev)
+        _nan_test_connectivity(pub, sub)
 
-            _nan_ndp_terminate(pub, sub, paddr, init_ndi, ndp_id)
-    finally:
-        set_country("00")
+        _nan_ndp_terminate(pub, sub, paddr, init_ndi, ndp_id)
 
+@country_US
 def test_nan_dp_open_unprotected_term(dev, apdev, params):
     """NAN DP unprotected termination probe not sent for an open NDP"""
-    set_country("US")
-    try:
-        with hwsim_nan_radios() as (wpas1, wpas2), \
-             NanDevice(wpas1, "nan0", "ndi0") as pub, \
-             NanDevice(wpas2, "nan1", "ndi1") as sub:
-            pid, sid, paddr, saddr = _nan_discover_service(
-                pub, sub, "test_service", "aabbccdd", "ddbbccaa",
-                data_path=True)
-            ndp_id, init_ndi = _nan_ndp_request_and_accept(
-                pub, sub, pid, sid, paddr, saddr, req_ssi="aabbcc",
-                resp_ssi="ddeeff")
+    with hwsim_nan_radios() as (wpas1, wpas2), \
+         NanDevice(wpas1, "nan0", "ndi0") as pub, \
+         NanDevice(wpas2, "nan1", "ndi1") as sub:
+        pid, sid, paddr, saddr = _nan_discover_service(
+            pub, sub, "test_service", "aabbccdd", "ddbbccaa", data_path=True)
+        ndp_id, init_ndi = _nan_ndp_request_and_accept(
+            pub, sub, pid, sid, paddr, saddr, req_ssi="aabbcc",
+            resp_ssi="ddeeff")
 
-            # The peer would terminate the NDP that is kept locally
-            if "FAIL" not in sub.ndp_terminate(paddr, init_ndi, ndp_id,
-                                               unprotected=True):
-                raise Exception("Unprotected termination sent for an open NDP")
-            _nan_ndp_terminate(pub, sub, paddr, init_ndi, ndp_id)
-    finally:
-        set_country("00")
+        # The peer would terminate the NDP that is kept locally
+        if "FAIL" not in sub.ndp_terminate(paddr, init_ndi, ndp_id,
+                                           unprotected=True):
+            raise Exception("Unprotected termination sent for an open NDP")
+        _nan_ndp_terminate(pub, sub, paddr, init_ndi, ndp_id)
 
+@country_US
 def test_nan_sched_clear_map_peer(dev, apdev, params):
     """NAN peer sees that a schedule map is cleared"""
-    set_country("US")
-    try:
-        with hwsim_nan_radios() as (wpas1, wpas2), \
-             NanDevice(wpas1, "nan0", "ndi0") as pub, \
-             NanDevice(wpas2, "nan1", "ndi1") as sub:
-            _nan_schedule_config(pub, (2437, "0e000000"), (5180, "f0ffffff"))
-            # The publisher has to keep sending SDFs after the update
-            pid, sid, paddr, saddr = _nan_discover_service(
-                pub, sub, "test_service", "aabbccdd", "ddbbccaa", ttl=10,
-                data_path=True)
+    with hwsim_nan_radios() as (wpas1, wpas2), \
+         NanDevice(wpas1, "nan0", "ndi0") as pub, \
+         NanDevice(wpas2, "nan1", "ndi1") as sub:
+        _nan_schedule_config(pub, (2437, "0e000000"), (5180, "f0ffffff"))
+        # The publisher has to keep sending SDFs after the update
+        pid, sid, paddr, saddr = _nan_discover_service(
+            pub, sub, "test_service", "aabbccdd", "ddbbccaa", ttl=10,
+            data_path=True)
+        sched = sub.wpas.request(f"NAN_PEER_INFO {paddr} schedule")
+        if "channel[" not in sched:
+            raise Exception("Schedule of the publisher not known: " +
+                            sched)
+
+        if "OK" not in pub.remove_schedule():
+            raise Exception("Failed to clear the schedule")
+
+        # The next Publish SDFs carry the cleared schedule
+        for i in range(30):
             sched = sub.wpas.request(f"NAN_PEER_INFO {paddr} schedule")
             if "channel[" not in sched:
-                raise Exception("Schedule of the publisher not known: " +
-                                sched)
-
-            if "OK" not in pub.remove_schedule():
-                raise Exception("Failed to clear the schedule")
-
-            # The next Publish SDFs carry the cleared schedule
-            for i in range(30):
-                sched = sub.wpas.request(f"NAN_PEER_INFO {paddr} schedule")
-                if "channel[" not in sched:
-                    break
-                time.sleep(0.1)
-            else:
-                raise Exception("Cleared schedule not seen: " + sched)
-    finally:
-        set_country("00")
+                break
+            time.sleep(0.1)
+        else:
+            raise Exception("Cleared schedule not seen: " + sched)
 
 def run_nan_dp_default_sched(apdev, dual_band):
     set_country("US")
@@ -4947,49 +4854,44 @@ def test_nan_dp_default_sched_dual_band(dev, apdev, params):
     """NAN DP with the default schedule on the channel of a station and dual band"""
     run_nan_dp_default_sched(apdev, True)
 
+@country_US
 def test_nan_dp_gsp_transport(dev, apdev, params):
     """NAN DP response with Generic Service Protocol transport information"""
-    set_country("US")
-    try:
-        with hwsim_nan_radios() as (wpas1, wpas2), \
-             NanDevice(wpas1, "nan0", "ndi0") as pub, \
-             NanDevice(wpas2, "nan1", "ndi1") as sub:
-            pid, sid, paddr, saddr = _nan_discover_service(
-                pub, sub, "test_service", "aabbccdd", "ddbbccaa",
-                data_path=True)
-            for d in (pub, sub):
-                _nan_schedule_config(d, (2437, "0e000000"), (5180, "f0ffffff"))
+    with hwsim_nan_radios() as (wpas1, wpas2), \
+         NanDevice(wpas1, "nan0", "ndi0") as pub, \
+         NanDevice(wpas2, "nan1", "ndi1") as sub:
+        pid, sid, paddr, saddr = _nan_discover_service(
+            pub, sub, "test_service", "aabbccdd", "ddbbccaa", data_path=True)
+        for d in (pub, sub):
+            _nan_schedule_config(d, (2437, "0e000000"), (5180, "f0ffffff"))
 
-            if "OK" not in sub.ndp_request(sub.ndi_name, sid, paddr, pid,
-                                           "aabbcc"):
-                raise Exception("NDP request failed")
-            ev = pub.wpas.wait_event(["NAN-NDP-REQUEST"], timeout=5)
+        if "OK" not in sub.ndp_request(sub.ndi_name, sid, paddr, pid, "aabbcc"):
+            raise Exception("NDP request failed")
+        ev = pub.wpas.wait_event(["NAN-NDP-REQUEST"], timeout=5)
+        if ev is None:
+            raise Exception("NAN-NDP-REQUEST event not seen")
+        req = split_nan_event(ev)
+
+        # The transport parameters are sent in the SSI of the Response,
+        # so no other SSI is given.
+        if "OK" not in pub.ndp_response("accept", saddr, ndi=pub.ndi_name,
+                                        ndp_id=req['ndp_id'],
+                                        init_ndi=req['init_ndi'],
+                                        handle=pid, trans_proto="udp",
+                                        trans_port=5000):
+            raise Exception("NDP response (accept) failed")
+
+        for d in (pub, sub):
+            ev = d.wpas.wait_event(["NAN-NDP-CONNECTED"], timeout=5)
             if ev is None:
-                raise Exception("NAN-NDP-REQUEST event not seen")
-            req = split_nan_event(ev)
+                raise Exception("NAN-NDP-CONNECTED event not seen")
+        data = split_nan_event(ev)
+        if data.get("trans_proto") != "0x11" or \
+           data.get("trans_port") != "5000":
+            raise Exception("Unexpected transport parameters: " + ev)
 
-            # The transport parameters are sent in the SSI of the Response,
-            # so no other SSI is given.
-            if "OK" not in pub.ndp_response("accept", saddr, ndi=pub.ndi_name,
-                                            ndp_id=req['ndp_id'],
-                                            init_ndi=req['init_ndi'],
-                                            handle=pid, trans_proto="udp",
-                                            trans_port=5000):
-                raise Exception("NDP response (accept) failed")
-
-            for d in (pub, sub):
-                ev = d.wpas.wait_event(["NAN-NDP-CONNECTED"], timeout=5)
-                if ev is None:
-                    raise Exception("NAN-NDP-CONNECTED event not seen")
-            data = split_nan_event(ev)
-            if data.get("trans_proto") != "0x11" or \
-               data.get("trans_port") != "5000":
-                raise Exception("Unexpected transport parameters: " + ev)
-
-            _nan_ndp_terminate(pub, sub, paddr, req['init_ndi'],
-                               req['ndp_id'])
-    finally:
-        set_country("00")
+        _nan_ndp_terminate(pub, sub, paddr, req['init_ndi'],
+                           req['ndp_id'])
 
 def _run_nan_dp_m4_response(m4_response, locally_generated):
     set_country("US")
@@ -5038,63 +4940,55 @@ def test_nan_dp_m4_response_badmic(dev, apdev, params):
     # The initiator discards the M4 response and fails the setup itself
     _run_nan_dp_m4_response("badmic", 1)
 
+@country_US
 def test_nan_dp_force_legacy(dev, apdev, params):
     """NAN legacy-only NDP Request rejected by an NDPE-capable responder"""
-    set_country("US")
-    try:
-        with hwsim_nan_radios() as (wpas1, wpas2), \
-             NanDevice(wpas1, "nan0", "ndi0") as pub, \
-             NanDevice(wpas2, "nan1", "ndi1") as sub:
-            pssi = "aabbccdd001122334455667788"
-            sssi = "ddbbccaa001122334455667788"
-            pid, sid, paddr, saddr = _nan_discover_service(
-                pub, sub, "test_force_legacy", pssi, sssi, data_path=True)
+    with hwsim_nan_radios() as (wpas1, wpas2), \
+         NanDevice(wpas1, "nan0", "ndi0") as pub, \
+         NanDevice(wpas2, "nan1", "ndi1") as sub:
+        pssi = "aabbccdd001122334455667788"
+        sssi = "ddbbccaa001122334455667788"
+        pid, sid, paddr, saddr = _nan_discover_service(
+            pub, sub, "test_force_legacy", pssi, sssi, data_path=True)
 
-            _nan_schedule_config(sub, (2437, "0e000000"),
-                                 (5180, "f0ffffff"))
-            if "OK" not in sub.ndp_request(sub.ndi_name, sid, paddr, pid,
-                                           "aabbcc",
-                                           force_legacy_ndp=True):
-                raise Exception("Legacy NDP request failed")
+        _nan_schedule_config(sub, (2437, "0e000000"), (5180, "f0ffffff"))
+        if "OK" not in sub.ndp_request(sub.ndi_name, sid, paddr, pid,
+                                       "aabbcc", force_legacy_ndp=True):
+            raise Exception("Legacy NDP request failed")
 
-            ev = sub.wpas.wait_event(["NAN-NDP-DISCONNECTED"], timeout=5)
-            if ev is None or "failure=1" not in ev:
-                raise Exception(f"Legacy NDP Request was not rejected: {ev}")
+        ev = sub.wpas.wait_event(["NAN-NDP-DISCONNECTED"], timeout=5)
+        if ev is None or "failure=1" not in ev:
+            raise Exception(f"Legacy NDP Request was not rejected: {ev}")
 
-            # The responder would have reported the Request before rejecting
-            ev = pub.wpas.wait_event(["NAN-NDP-REQUEST"], timeout=0.1)
-            if ev is not None:
-                raise Exception("Legacy NDP Request reported to the responder")
-    finally:
-        set_country("00")
+        # The responder would have reported the Request before rejecting
+        ev = pub.wpas.wait_event(["NAN-NDP-REQUEST"], timeout=0.1)
+        if ev is not None:
+            raise Exception("Legacy NDP Request reported to the responder")
 
+@country_US
 def test_nan_dp_ulw_update(dev, apdev, params):
     """NAN ULW update sent to the NDL peer in a Schedule Update Notification"""
-    set_country("US")
-    try:
-        with hwsim_nan_radios() as (wpas1, wpas2), \
-             NanDevice(wpas1, "nan0", "ndi0") as pub, \
-             NanDevice(wpas2, "nan1", "ndi1") as sub:
-            pid, sid, paddr, saddr = _nan_discover_service(
-                pub, sub, "test_service", "aabbccdd", "ddbbccaa",
-                data_path=True)
-            ndp_id, init_ndi = _nan_ndp_request_and_accept(
-                pub, sub, pid, sid, paddr, saddr, req_ssi="aabbcc",
-                resp_ssi="ddeeff")
+    with hwsim_nan_radios() as (wpas1, wpas2), \
+         NanDevice(wpas1, "nan0", "ndi0") as pub, \
+         NanDevice(wpas2, "nan1", "ndi1") as sub:
+        pid, sid, paddr, saddr = _nan_discover_service(
+            pub, sub, "test_service", "aabbccdd", "ddbbccaa",
+            data_path=True)
+        ndp_id, init_ndi = _nan_ndp_request_and_accept(
+            pub, sub, pid, sid, paddr, saddr, req_ssi="aabbcc",
+            resp_ssi="ddeeff")
 
-            # ULW of 10240 us every 524288 us for all maps, as if reported
-            # by the driver
-            pub.set("test_ulw", "1710000101000010000028000000000800ff01")
-            time.sleep(0.5)
+        # ULW of 10240 us every 524288 us for all maps, as if reported
+        # by the driver
+        pub.set("test_ulw", "1710000101000010000028000000000800ff01")
+        time.sleep(0.5)
 
-            _nan_test_connectivity(pub, sub)
-            _nan_ndp_terminate(pub, sub, paddr, init_ndi, ndp_id)
+        _nan_test_connectivity(pub, sub)
+        _nan_ndp_terminate(pub, sub, paddr, init_ndi, ndp_id)
 
-        # NAN OUI type 0x18, subtype 13 (Schedule Update Notification)
-        out = run_tshark(os.path.join(params['logdir'], "hwsim0.pcapng"),
-                         "wlan.fc.type_subtype == 0x000d && wlan.sa == %s && wlan.da == %s && frame contains 50:6f:9a:18:0d && frame contains 17:10:00:01:01" % (paddr, saddr),
-                         ["frame.number"])
-        if not out or not out.strip():
-            raise Exception("Schedule Update Notification with the ULW not seen")
-    finally:
-        set_country("00")
+    # NAN OUI type 0x18, subtype 13 (Schedule Update Notification)
+    out = run_tshark(os.path.join(params['logdir'], "hwsim0.pcapng"),
+                     "wlan.fc.type_subtype == 0x000d && wlan.sa == %s && wlan.da == %s && frame contains 50:6f:9a:18:0d && frame contains 17:10:00:01:01" % (paddr, saddr),
+                     ["frame.number"])
+    if not out or not out.strip():
+        raise Exception("Schedule Update Notification with the ULW not seen")

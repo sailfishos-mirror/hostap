@@ -16,11 +16,11 @@ import hostapd
 import hwsim_utils
 from wpasupplicant import WpaSupplicant
 from p2p_utils import *
+from utils import *
 from hwsim import HWSimRadio
 from tshark import run_tshark
 from test_gas import start_ap
 from test_cfg80211 import nl80211_remain_on_channel
-from test_p2p_channel import set_country
 
 @remote_compatible
 def test_discovery(dev):

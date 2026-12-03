@@ -13,7 +13,6 @@ logger = logging.getLogger()
 import hwsim_utils
 from utils import *
 from wpasupplicant import WpaSupplicant
-from test_p2p_channel import set_country
 from test_ap_psk import find_wpas_process, read_process_memory, verify_not_present, get_key_locations
 
 def wait_ap_ready(dev):
