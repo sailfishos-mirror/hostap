@@ -987,7 +987,7 @@ struct bitfield * nan_peer_schedule_intersection(
 	const struct nan_peer *peer, const struct nan_schedule *sched);
 bool nan_ndl_meets_qos(const struct nan_peer *peer,
 		       const struct bitfield *common_bf);
-bool nan_ndl_validate_peer_avail(struct nan_peer *peer);
+bool nan_ndl_validate_peer_avail(const struct nan_peer *peer);
 int nan_convert_chan_sched_to_bf(const struct nan_chan_schedule *chan,
 				 struct bitfield **avail_bf, u8 *map_id,
 				 u8 *op_class, u16 *cbm, u16 *pcbm);
@@ -1007,9 +1007,9 @@ int nan_sched_entries_to_avail_entries(struct dl_list *avail_entries,
 struct bitfield * nan_tbm_to_bf(const struct nan_time_bitmap *tbm);
 struct bitfield * nan_sched_to_bf(struct dl_list *sched,
 				  u8 *map_id, enum nan_reason *reason);
-bool nan_sched_covered_by_avail_entry(struct nan_avail_entry *avail,
+bool nan_sched_covered_by_avail_entry(const struct nan_avail_entry *avail,
 				      struct bitfield *sched_bf, u8 map_id);
-bool nan_sched_covered_by_avail_entries(struct dl_list *avail_entries,
+bool nan_sched_covered_by_avail_entries(const struct dl_list *avail_entries,
 					const u8 *sched, size_t sched_len);
 bool nan_sched_bf_covered_by_avail_entries_and_chan(
 	const struct dl_list *avail_entries,

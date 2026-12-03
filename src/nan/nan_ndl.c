@@ -272,7 +272,7 @@ static bool nan_ndl_peer_avail_overlaps(const struct nan_peer *peer)
  * or conditional slots of its map. Returns NAN_REASON_RESERVED if it is, or the
  * reason to reject the proposal.
  */
-static enum nan_reason nan_ndl_sched_in_avail(struct nan_peer *peer,
+static enum nan_reason nan_ndl_sched_in_avail(const struct nan_peer *peer,
 					      const u8 *sched, size_t len)
 {
 	while (len) {
@@ -304,7 +304,7 @@ static enum nan_reason nan_ndl_sched_in_avail(struct nan_peer *peer,
  * availability" is rejected with INVALID_AVAILABILITY (Wi-Fi Aware R5,
  * 6.2.3.3).
  */
-bool nan_ndl_validate_peer_avail(struct nan_peer *peer)
+bool nan_ndl_validate_peer_avail(const struct nan_peer *peer)
 {
 	struct nan_ndl *ndl = peer->ndl;
 	enum nan_reason reason;
@@ -384,7 +384,7 @@ enum nan_ndl_ver {
  * NAN_NDL_VER_SCHED_IDENTICAL_OF_LOCAL, meaning no constraints.
  */
 static enum nan_ndl_ver
-nan_ndl_match_sched_vs_common(struct dl_list *avail_entries,
+nan_ndl_match_sched_vs_common(const struct dl_list *avail_entries,
 			      const u8 *sched, size_t sched_len,
 			      const struct bitfield *common_bf,
 			      const struct nan_sched_chan *chan)
@@ -583,7 +583,7 @@ static bool nan_ndl_ndc_single_chan(const struct nan_peer *peer)
 
 /* Match each entry of the Immutable Schedule, which can be in any map */
 static enum nan_ndl_ver
-nan_ndl_match_immut_vs_common(struct nan_peer *peer,
+nan_ndl_match_immut_vs_common(const struct nan_peer *peer,
 			      const struct bitfield *common_bf)
 {
 	const u8 *sched = peer->ndl->immut_sched;
@@ -616,7 +616,7 @@ nan_ndl_match_immut_vs_common(struct nan_peer *peer,
 
 
 static enum nan_ndl_status nan_ndl_determine_status(struct nan_data *nan,
-						    struct nan_peer *peer,
+						    const struct nan_peer *peer,
 						    bool can_counter,
 						    enum nan_reason *reason)
 {
@@ -1220,7 +1220,7 @@ nan_ndl_local_ndc_chan(struct nan_data *nan, const struct nan_ndl *ndl)
  * the NDC that was last transmitted to the peer.
  */
 static bool nan_ndl_ndc_matches_proposed(struct nan_data *nan,
-					 struct nan_peer *peer,
+					 const struct nan_peer *peer,
 					 const u8 *ndc_sched,
 					 size_t ndc_sched_len)
 {

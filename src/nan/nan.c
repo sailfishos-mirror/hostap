@@ -998,9 +998,9 @@ static int nan_parse_avail_attr(struct nan_peer_info *peer_info,
 }
 
 
-static void nan_peer_dump_info(struct nan_peer_info *info)
+static void nan_peer_dump_info(const struct nan_peer_info *info)
 {
-	struct nan_avail_entry *entry;
+	const struct nan_avail_entry *entry;
 
 	wpa_printf(MSG_DEBUG,
 		   "NAN: info: seen=%lu.%lu, seq_id=%u",
@@ -1036,7 +1036,7 @@ static void nan_peer_dump_info(struct nan_peer_info *info)
 }
 
 
-static void nan_peer_dump(struct nan_peer *peer)
+static void nan_peer_dump(const struct nan_peer *peer)
 {
 	wpa_printf(MSG_DEBUG,
 		   "NAN: peer: " MACSTR " last_seen=%lu.%lu",
@@ -1233,7 +1233,7 @@ static void nan_merge_peer_info(struct nan_data *nan, struct nan_peer *peer,
 }
 
 
-static int nan_avail_info(struct nan_peer *peer, struct nan_attrs *attrs,
+static int nan_avail_info(const struct nan_peer *peer, struct nan_attrs *attrs,
 			  struct nan_peer_info *info)
 {
 	const struct nan_avail *avail_attr;
@@ -1847,7 +1847,8 @@ bool nan_peer_nm_tk_installed(struct nan_data *nan, const u8 *addr)
 }
 
 
-static void nan_action_build_header(struct nan_data *nan, struct nan_peer *peer,
+static void nan_action_build_header(struct nan_data *nan,
+				    const struct nan_peer *peer,
 				    struct wpabuf *buf,
 				    enum nan_subtype subtype, bool unprotected)
 {

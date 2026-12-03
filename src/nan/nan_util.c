@@ -1375,7 +1375,7 @@ fail:
  * @map_id: Map ID corresponding to the schedule
  * Returns true of schedule is covered by the entry; false otherwise
  */
-bool nan_sched_covered_by_avail_entry(struct nan_avail_entry *avail,
+bool nan_sched_covered_by_avail_entry(const struct nan_avail_entry *avail,
 				      struct bitfield *sched_bf, u8 map_id)
 {
 	struct bitfield *avail_bf = NULL;
@@ -1481,7 +1481,7 @@ fail:
  * @sched_len: Length of the &sched array
  * Returns: true if schedule is covered by the entries; otherwise false.
  */
-bool nan_sched_covered_by_avail_entries(struct dl_list *avail_entries,
+bool nan_sched_covered_by_avail_entries(const struct dl_list *avail_entries,
 					const u8 *sched, size_t sched_len)
 {
 	struct dl_list sched_entries;
