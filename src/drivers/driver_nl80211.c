@@ -6929,6 +6929,7 @@ static int nl80211_create_iface_once(struct wpa_driver_nl80211_data *drv,
 
 		ret = send_and_recv(drv, drv->global->nl_nan, msg,
 				    handler, arg, NULL, NULL, NULL);
+		msg = NULL;
 		if (ret) {
 			nl_destroy_handles(&drv->global->nl_nan);
 			goto fail;
@@ -6947,9 +6948,9 @@ static int nl80211_create_iface_once(struct wpa_driver_nl80211_data *drv,
 #endif /* CONFIG_NAN */
 	} else {
 		ret = send_and_recv_resp(drv, msg, handler, arg);
+		msg = NULL;
 	}
 
-	msg = NULL;
 	if (ret) {
 	fail:
 		nlmsg_free(msg);
