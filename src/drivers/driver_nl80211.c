@@ -6919,6 +6919,7 @@ static int nl80211_create_iface_once(struct wpa_driver_nl80211_data *drv,
 			wpa_printf(MSG_ERROR,
 				   "nl80211: Failed to create NAN interface %s: socket in use",
 				   ifname);
+			ret = -EBUSY;
 			goto fail;
 		}
 
