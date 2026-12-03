@@ -411,7 +411,8 @@ static void parse_basic_ml_elems(struct ieee802_11_elems *elems, bool ap,
 
 
 static void parse_reconfig_ml(const u8 *ie, size_t len,
-			      struct wlantest_sta *sta)
+			      u8 *mld_addr, u8 (*link_addr)[ETH_ALEN],
+			      u8 *target_ap_mld_addr)
 {
 	const u8 *pos, *end, *ci_end, *info_end, *li_end;
 	u16 ctrl, eml, cap, bitmap;
@@ -462,11 +463,11 @@ static void parse_reconfig_ml(const u8 *ie, size_t len,
 			return;
 		}
 		wpa_printf(MSG_DEBUG, "MLD MAC Address: " MACSTR, MAC2STR(pos));
-		if (sta && is_zero_ether_addr(sta->mld_mac_addr)) {
-			os_memcpy(sta->mld_mac_addr, pos, ETH_ALEN);
+		if (mld_addr && is_zero_ether_addr(mld_addr)) {
+			os_memcpy(mld_addr, pos, ETH_ALEN);
 			wpa_printf(MSG_DEBUG,
 				   "Learned non-AP STA MLD MAC Address from Reconfig MLE: "
-				   MACSTR, MAC2STR(sta->mld_mac_addr));
+				   MACSTR, MAC2STR(mld_addr));
 		}
 		pos += ETH_ALEN;
 	}
@@ -522,6 +523,19 @@ static void parse_reconfig_ml(const u8 *ie, size_t len,
 			   "Extended MLD Capabilities And Operations: 0x%x",
 			   WPA_GET_LE16(pos));
 		pos += 2;
+	}
+
+	if (bitmap & RECONF_MULTI_LINK_CTRL_PRES_TARGET_AP_MLD_ADDR) {
+		if (ci_end - pos < ETH_ALEN) {
+			wpa_printf(MSG_INFO,
+				   "No room for Target AP MLD MAC Address in Multi-Link Common Info");
+			return;
+		}
+		wpa_printf(MSG_DEBUG, "Target AP MLD MAC Address: " MACSTR,
+			   MAC2STR(pos));
+		if (target_ap_mld_addr)
+			os_memcpy(target_ap_mld_addr, pos, ETH_ALEN);
+		pos += ETH_ALEN;
 	}
 
 	if (pos < ci_end) {
@@ -610,9 +624,8 @@ static void parse_reconfig_ml(const u8 *ie, size_t len,
 			}
 			wpa_printf(MSG_DEBUG, "STA MAC Address: " MACSTR,
 				   MAC2STR(pos));
-			if (sta && link_id < MAX_NUM_MLD_LINKS) {
-				os_memcpy(sta->link_addr[link_id], pos,
-					  ETH_ALEN);
+			if (link_addr && link_id < MAX_NUM_MLD_LINKS) {
+				os_memcpy(link_addr[link_id], pos, ETH_ALEN);
 				wpa_printf(MSG_DEBUG,
 					   "Learned Link ID %u MAC address "
 					   MACSTR
@@ -678,7 +691,9 @@ static void parse_reconfig_ml_elems(struct ieee802_11_elems *elems,
 	mlbuf = ieee802_11_defrag(elems->reconf_mle, elems->reconf_mle_len,
 				  true);
 	if (mlbuf) {
-		parse_reconfig_ml(wpabuf_head(mlbuf), wpabuf_len(mlbuf), sta);
+		parse_reconfig_ml(wpabuf_head(mlbuf), wpabuf_len(mlbuf),
+				  sta ? sta->mld_mac_addr : NULL,
+				  sta ? sta->link_addr : NULL, NULL);
 		wpabuf_free(mlbuf);
 	}
 }
@@ -3322,36 +3337,91 @@ static void rx_mgmt_action_protected_eht(struct wlantest *wt,
 }
 
 
-static void rx_mgmt_action_protected_uhr(struct wlantest *wt,
-					 struct wlantest_bss *bss,
-					 struct wlantest_sta *sta,
-					 const struct ieee80211_mgmt *mgmt,
-					 size_t len, int valid)
+static void rx_mgmt_action_uhr_st_prep_req(struct wlantest *wt,
+					   struct wlantest_sta *sta,
+					   const u8 *pos, const u8 *end)
 {
 	struct ieee802_11_elems elems;
-	const u8 *pos, *end, *ap_mld_addr;
-	u16 status;
+	struct wpabuf *mlbuf;
+	u8 mld_addr[ETH_ALEN], target_ap_mld_addr[ETH_ALEN];
+	u8 link_addr[MAX_NUM_MLD_LINKS][ETH_ALEN];
+	struct wlantest_sta *tsta = NULL;
+	int link_id;
 
-	if (!valid ||
-	    len < offsetof(struct ieee80211_mgmt,
-			   u.action.u.uhr_link_reconf.variable) + 2 ||
-	    mgmt->u.action.u.uhr_link_reconf.action !=
-	    UHR_PROT_ACTION_LINK_RECONF_RESP ||
-	    mgmt->u.action.u.uhr_link_reconf.message_type !=
-	    UHR_LINK_RECONF_RESP_TYPE_ST_EXEC)
+	wpa_printf(MSG_DEBUG, "SMD: ST Preparation Request");
+	if (ieee802_11_parse_elems(pos, end - pos, &elems, 0) == ParseFailed ||
+	    !elems.reconf_mle)
 		return;
 
-	pos = mgmt->u.action.u.uhr_link_reconf.variable;
-	end = ((const u8 *) mgmt) + len;
+	mlbuf = ieee802_11_defrag(elems.reconf_mle, elems.reconf_mle_len, true);
+	if (!mlbuf)
+		return;
+	os_memset(mld_addr, 0, sizeof(mld_addr));
+	os_memset(target_ap_mld_addr, 0, sizeof(target_ap_mld_addr));
+	os_memset(link_addr, 0, sizeof(link_addr));
+	parse_reconfig_ml(wpabuf_head(mlbuf), wpabuf_len(mlbuf), mld_addr,
+			  link_addr, target_ap_mld_addr);
+	wpabuf_free(mlbuf);
+
+	if (is_zero_ether_addr(mld_addr) ||
+	    is_zero_ether_addr(target_ap_mld_addr))
+		return;
+
+	for (link_id = 0; link_id < MAX_NUM_MLD_LINKS && !tsta; link_id++) {
+		struct wlantest_bss *tbss;
+
+		if (is_zero_ether_addr(link_addr[link_id]))
+			continue;
+		tbss = bss_find_mld(wt, target_ap_mld_addr, link_id);
+		if (tbss)
+			tsta = sta_get(tbss, link_addr[link_id]);
+	}
+
+	if (!tsta) {
+		wpa_printf(MSG_DEBUG,
+			   "SMD: No BSS entry found for target AP MLD " MACSTR,
+			   MAC2STR(target_ap_mld_addr));
+		return;
+	}
+
+	os_memcpy(tsta->mld_mac_addr, mld_addr, ETH_ALEN);
+	os_memcpy(tsta->link_addr, link_addr, sizeof(link_addr));
+	tsta->proto = sta->proto;
+	tsta->pairwise_cipher = sta->pairwise_cipher;
+	tsta->group_cipher = sta->group_cipher;
+	tsta->key_mgmt = sta->key_mgmt;
+	tsta->rsn_capab = sta->rsn_capab;
+	/* Only valid without per-AP MLD PTK; else the PTK list is tried */
+	os_memcpy(&tsta->ptk, &sta->ptk, sizeof(sta->ptk));
+	tsta->ptk_set = sta->ptk_set;
+	tsta->state = sta->state;
+	wpa_printf(MSG_DEBUG, "SMD: STA MLD " MACSTR
+		   " prepared with target AP MLD " MACSTR " as " MACSTR,
+		   MAC2STR(mld_addr), MAC2STR(target_ap_mld_addr),
+		   MAC2STR(tsta->addr));
+}
+
+
+static void rx_mgmt_action_uhr_st_exec_resp(struct wlantest *wt,
+					    struct wlantest_bss *bss,
+					    struct wlantest_sta *sta,
+					    const u8 *sa,
+					    const u8 *pos, const u8 *end)
+{
+	struct ieee802_11_elems elems;
+	const u8 *ap_mld_addr;
+	u16 status;
+
+	if (end - pos < 2)
+		return;
 	status = WPA_GET_LE16(pos);
 	pos += 2;
 	wpa_printf(MSG_DEBUG, "SMD: ST Execution Response from " MACSTR
-		   " (status=%u)", MAC2STR(mgmt->sa), status);
+		   " (status=%u)", MAC2STR(sa), status);
 	if (status != WLAN_STATUS_SUCCESS)
 		return;
 
-	if (ieee802_11_parse_elems(pos, end - pos, &elems, 0) == ParseFailed ||
-	    !elems.key_delivery)
+	if (ieee802_11_parse_elems(pos, end - pos, &elems, 0) == ParseFailed)
 		return;
 
 	ap_mld_addr = get_basic_mle_mld_addr(elems.basic_mle,
@@ -3359,12 +3429,46 @@ static void rx_mgmt_action_protected_uhr(struct wlantest *wt,
 	if (!ap_mld_addr) {
 		add_note(wt, MSG_INFO,
 			 "SMD: No target AP MLD address in ST Execution Response from "
-			 MACSTR, MAC2STR(mgmt->sa));
+			 MACSTR, MAC2STR(sa));
 		return;
 	}
 
-	learn_key_delivery_keys(wt, bss, sta, ap_mld_addr, elems.key_delivery,
-				elems.key_delivery_len);
+	if (elems.key_delivery)
+		learn_key_delivery_keys(wt, bss, sta, ap_mld_addr,
+					elems.key_delivery,
+					elems.key_delivery_len);
+}
+
+
+static void rx_mgmt_action_protected_uhr(struct wlantest *wt,
+					 struct wlantest_bss *bss,
+					 struct wlantest_sta *sta,
+					 const struct ieee80211_mgmt *mgmt,
+					 size_t len, int valid)
+{
+	const u8 *pos, *end;
+
+	if (!valid ||
+	    len < offsetof(struct ieee80211_mgmt,
+			   u.action.u.uhr_link_reconf.variable))
+		return;
+
+	pos = mgmt->u.action.u.uhr_link_reconf.variable;
+	end = ((const u8 *) mgmt) + len;
+
+	switch (mgmt->u.action.u.uhr_link_reconf.action) {
+	case UHR_PROT_ACTION_LINK_RECONF_REQ:
+		if (mgmt->u.action.u.uhr_link_reconf.message_type ==
+		    UHR_LINK_RECONF_REQ_TYPE_ST_PREP)
+			rx_mgmt_action_uhr_st_prep_req(wt, sta, pos, end);
+		break;
+	case UHR_PROT_ACTION_LINK_RECONF_RESP:
+		if (mgmt->u.action.u.uhr_link_reconf.message_type ==
+		    UHR_LINK_RECONF_RESP_TYPE_ST_EXEC)
+			rx_mgmt_action_uhr_st_exec_resp(wt, bss, sta, mgmt->sa,
+							pos, end);
+		break;
+	}
 }
 
 
