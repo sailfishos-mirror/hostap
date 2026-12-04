@@ -3093,8 +3093,7 @@ static int hostapd_config_fill(struct hostapd_config *conf,
 			return 1;
 		if (hexstr2bin(pos, bss->ssid.wpa_psk->psk, PMK_LEN) ||
 		    pos[PMK_LEN * 2] != '\0') {
-			wpa_printf(MSG_ERROR, "Line %d: Invalid PSK '%s'.",
-				   line, pos);
+			wpa_printf(MSG_ERROR, "Line %d: Invalid PSK", line);
 			hostapd_config_clear_wpa_psk(&bss->ssid.wpa_psk);
 			return 1;
 		}
@@ -4146,8 +4145,7 @@ static int hostapd_config_fill(struct hostapd_config *conf,
 		if (hexstr2bin(pos, bss->multi_ap_backhaul_ssid.wpa_psk->psk,
 			       PMK_LEN) ||
 		    pos[PMK_LEN * 2] != '\0') {
-			wpa_printf(MSG_ERROR, "Line %d: Invalid PSK '%s'.",
-				   line, pos);
+			wpa_printf(MSG_ERROR, "Line %d: Invalid PSK", line);
 			hostapd_config_clear_wpa_psk(
 				&bss->multi_ap_backhaul_ssid.wpa_psk);
 			return 1;
