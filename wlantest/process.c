@@ -338,6 +338,12 @@ void wlantest_process(struct wlantest *wt, const u8 *data, size_t len)
 
 	if (rxflags && txflags)
 		return;
+
+	if (wt->copy_radiotap) {
+		wt->rx_radiotap = data;
+		wt->rx_radiotap_len = iter._max_length;
+	}
+
 	if (!txflags)
 		rx_frame(wt, frame, frame_len);
 	else {
@@ -347,6 +353,9 @@ void wlantest_process(struct wlantest *wt, const u8 *data, size_t len)
 		/* Process as RX frame to support local monitor interface */
 		rx_frame(wt, frame, frame_len);
 	}
+
+	wt->rx_radiotap = NULL;
+	wt->rx_radiotap_len = 0;
 }
 
 

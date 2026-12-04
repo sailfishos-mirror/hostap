@@ -21,7 +21,7 @@ static void wlantest_terminate(int sig, void *signal_ctx)
 
 static void usage(void)
 {
-	printf("wlantest [-cddehqqFNt] [-i<ifname>] [-r<pcap file>] "
+	printf("wlantest [-cddehkqqFNt] [-i<ifname>] [-r<pcap file>] "
 	       "[-p<passphrase>]\n"
 	       "         [-I<wired ifname>] [-R<wired pcap file>] "
 	       "[-P<RADIUS shared secret>]\n"
@@ -452,7 +452,7 @@ int main(int argc, char *argv[])
 	wlantest_init(&wt);
 
 	for (;;) {
-		c = getopt(argc, argv, "cdef:Fhi:I:L:n:Np:P:qr:R:tT:w:W:");
+		c = getopt(argc, argv, "cdef:Fhi:I:kL:n:Np:P:qr:R:tT:w:W:");
 		if (c < 0)
 			break;
 		switch (c) {
@@ -484,6 +484,9 @@ int main(int argc, char *argv[])
 			break;
 		case 'I':
 			ifname_wired = optarg;
+			break;
+		case 'k':
+			wt.copy_radiotap = 1;
 			break;
 		case 'L':
 			logfile = optarg;

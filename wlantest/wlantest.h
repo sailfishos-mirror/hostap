@@ -233,6 +233,9 @@ struct wlantest {
 	struct timeval write_pcap_time;
 	u8 *decrypted;
 	size_t decrypted_len;
+	/* radiotap header of the frame being processed, if to be copied */
+	const u8 *rx_radiotap;
+	size_t rx_radiotap_len;
 	FILE *pcapng;
 	u32 write_pcapng_time_high;
 	u32 write_pcapng_time_low;
@@ -244,6 +247,7 @@ struct wlantest {
 	unsigned int assume_fcs:1;
 	unsigned int pcap_no_buffer:1;
 	unsigned int ethernet:1;
+	unsigned int copy_radiotap:1;
 
 	char *notes[MAX_NOTES];
 	size_t num_notes;

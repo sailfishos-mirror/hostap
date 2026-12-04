@@ -11,6 +11,8 @@
 #include <pcap-bpf.h>
 
 #include "utils/common.h"
+#include "utils/radiotap.h"
+#include "utils/radiotap_iter.h"
 #include "wlantest.h"
 #include "common/qca-vendor.h"
 
@@ -66,6 +68,57 @@ void write_pcap_captured(struct wlantest *wt, const u8 *buf, size_t len)
 }
 
 
+/* valid radiotap requires alignment, 8 byte alignment may be needed */
+#define RX_RADIOTAP_MARKER_LEN 16
+
+static size_t copy_rx_radiotap(struct wlantest *wt, u8 *buf)
+{
+	static const u8 presence[] = {
+		0x00, 0x00, 0x00, 0xc0, /* vendor namespace, ext */
+		0x00, 0x00, 0x00, 0xa0, /* radiotap namespace, ext */
+	};
+	static const u8 vns[] = {
+		0x00, 0x13, 0x74, QCA_RADIOTAP_VID_WLANTEST,
+		0x02, 0x00, /* skip_length */
+		0x00, 0x00
+	};
+	struct ieee80211_radiotap_iterator iter;
+	const u8 *rx = wt->rx_radiotap;
+	size_t rx_len = wt->rx_radiotap_len, words = 4, len;
+
+	if (!rx || rx_len + RX_RADIOTAP_MARKER_LEN > 0xffff)
+		return 0;
+
+	while (WPA_GET_LE32(rx + words) & BIT(IEEE80211_RADIOTAP_EXT))
+		words += 4;
+	words += 4;
+
+	os_memcpy(buf, rx, 4);
+	len = 4;
+	os_memcpy(buf + len, presence, sizeof(presence));
+	len += sizeof(presence);
+	os_memcpy(buf + len, rx + 4, words - 4);
+	len += words - 4;
+	os_memcpy(buf + len, vns, sizeof(vns));
+	len += sizeof(vns);
+	os_memcpy(buf + len, rx + words, rx_len - words);
+	len += rx_len - words;
+	WPA_PUT_LE16(buf + 2, len);
+
+	if (ieee80211_radiotap_iterator_init(&iter, (void *) buf, len, NULL))
+		return len;
+
+	while (ieee80211_radiotap_iterator_next(&iter) == 0) {
+		if (iter.this_arg_index == IEEE80211_RADIOTAP_FLAGS &&
+		    iter.is_radiotap_ns)
+			*iter.this_arg &= ~(IEEE80211_RADIOTAP_F_FCS |
+					    IEEE80211_RADIOTAP_F_WEP);
+	}
+
+	return len;
+}
+
+
 void write_pcap_decrypted(struct wlantest *wt, const u8 *buf1, size_t len1,
 			  const u8 *buf2, size_t len2)
 {
@@ -79,24 +132,30 @@ void write_pcap_decrypted(struct wlantest *wt, const u8 *buf1, size_t len1,
 		0x00, 0x00
 	};
 	u8 *buf;
-	size_t len;
+	size_t len, rtap_len;
 
 	if (!wt->write_pcap_dumper && !wt->pcapng)
 		return;
 
 	os_free(wt->decrypted);
-	len = sizeof(rtap) + len1 + len2;
+	len = sizeof(rtap) + wt->rx_radiotap_len + RX_RADIOTAP_MARKER_LEN +
+		len1 + len2;
 	wt->decrypted = buf = os_malloc(len);
 	if (buf == NULL)
 		return;
+	rtap_len = copy_rx_radiotap(wt, buf);
+	if (!rtap_len) {
+		os_memcpy(buf, rtap, sizeof(rtap));
+		rtap_len = sizeof(rtap);
+	}
+	len = rtap_len + len1 + len2;
 	wt->decrypted_len = len;
-	os_memcpy(buf, rtap, sizeof(rtap));
 	if (buf1) {
-		os_memcpy(buf + sizeof(rtap), buf1, len1);
-		buf[sizeof(rtap) + 1] &= ~0x40; /* Clear Protected flag */
+		os_memcpy(buf + rtap_len, buf1, len1);
+		buf[rtap_len + 1] &= ~0x40; /* Clear Protected flag */
 	}
 	if (buf2)
-		os_memcpy(buf + sizeof(rtap) + len1, buf2, len2);
+		os_memcpy(buf + rtap_len + len1, buf2, len2);
 
 	if (!wt->write_pcap_dumper)
 		return;
