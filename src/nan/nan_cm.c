@@ -1816,7 +1816,12 @@ int nan_cm_peer_info(struct nan_data *nan, const u8 *addr, char *buf,
 void nan_cm_unpair_peer(struct nan_data *nan, struct nan_peer *peer)
 {
 	nan_cm_keepalive_stop(nan, peer);
-	eloop_cancel_timeout(nan_cm_nm_tksa_term_timeout, nan, peer);
+	if (eloop_cancel_timeout(nan_cm_nm_tksa_term_timeout, nan, peer) > 0 &&
+	    peer->cm.nm_tksa_term_pending) {
+		wpa_printf(MSG_DEBUG,
+			   "NAN CM: TX status for NM-TKSA termination frame is still pending - handle through timeout");
+		nan_cm_nm_tksa_term_timeout(nan, peer);
+	}
 	eloop_cancel_timeout(nan_cm_sa_query_timeout, nan, peer);
 	peer->cm.nm_tksa = false;
 	peer->cm.nm_tksa_term_pending = false;
