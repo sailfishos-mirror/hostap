@@ -128,7 +128,7 @@ if [ -x $KERNEL ]; then
 	unset KVM
 else
 	KVM=kvm
-	for kvmprog in kvm qemu-kvm; do
+	for kvmprog in kvm qemu-kvm qemu-system-aarch64; do
 		if $kvmprog --version &> /dev/null; then
 			KVM=$kvmprog
 			break
