@@ -91,8 +91,9 @@ def test_pmksa_cache_and_reauth(dev, apdev):
                    eap="GPSK", identity="gpsk user",
                    password="abcdefghijklmnop0123456789abcdef",
                    scan_freq="2412")
+    hapd.wait_sta()
 
-    hostapd.add_ap(apdev[1], params)
+    hapd2 = hostapd.add_ap(apdev[1], params)
     bssid2 = apdev[1]['bssid']
 
     dev[0].dump_monitor()
@@ -111,6 +112,7 @@ def test_pmksa_cache_and_reauth(dev, apdev):
     if ev is None:
         raise Exception("EAP success timed out")
     dev[0].wait_connected(timeout=10, error="Roaming timed out")
+    hapd2.wait_sta()
 
     dev[0].dump_monitor()
     logger.info("Roam back to AP1")
@@ -122,6 +124,7 @@ def test_pmksa_cache_and_reauth(dev, apdev):
         raise Exception("Roaming with the AP timed out")
     if "CTRL-EVENT-EAP-STARTED" in ev:
         raise Exception("Unexpected EAP exchange")
+    hapd.wait_sta()
 
     # Verify EAPOL reauthentication after PMKSA caching
     hapd.request("EAPOL_REAUTH " + dev[0].own_addr())
@@ -142,8 +145,9 @@ def test_pmksa_cache_and_ptk_rekey_ap(dev, apdev):
                    eap="GPSK", identity="gpsk user",
                    password="abcdefghijklmnop0123456789abcdef",
                    scan_freq="2412")
+    hapd.wait_sta()
 
-    hostapd.add_ap(apdev[1], params)
+    hapd2 = hostapd.add_ap(apdev[1], params)
     bssid2 = apdev[1]['bssid']
 
     dev[0].dump_monitor()
@@ -162,6 +166,7 @@ def test_pmksa_cache_and_ptk_rekey_ap(dev, apdev):
     if ev is None:
         raise Exception("EAP success timed out")
     dev[0].wait_connected(timeout=10, error="Roaming timed out")
+    hapd2.wait_sta()
 
     dev[0].dump_monitor()
     logger.info("Roam back to AP1")
@@ -173,6 +178,7 @@ def test_pmksa_cache_and_ptk_rekey_ap(dev, apdev):
         raise Exception("Roaming with the AP timed out")
     if "CTRL-EVENT-EAP-STARTED" in ev:
         raise Exception("Unexpected EAP exchange")
+    hapd.wait_sta()
 
     # Verify PTK rekeying after PMKSA caching
     ev = dev[0].wait_event(["WPA: Key negotiation completed"], timeout=3)
@@ -182,19 +188,20 @@ def test_pmksa_cache_and_ptk_rekey_ap(dev, apdev):
 def test_pmksa_cache_opportunistic_only_on_sta(dev, apdev):
     """Opportunistic PMKSA caching enabled only on station"""
     params = hostapd.wpa2_eap_params(ssid="test-pmksa-cache")
-    hostapd.add_ap(apdev[0], params)
+    hapd = hostapd.add_ap(apdev[0], params)
     bssid = apdev[0]['bssid']
     dev[0].connect("test-pmksa-cache", proto="RSN", key_mgmt="WPA-EAP",
                    eap="GPSK", identity="gpsk user",
                    password="abcdefghijklmnop0123456789abcdef", okc=True,
                    scan_freq="2412")
+    hapd.wait_sta()
     pmksa = dev[0].get_pmksa(bssid)
     if pmksa is None:
         raise Exception("No PMKSA cache entry created")
     if pmksa['opportunistic'] != '0':
         raise Exception("Unexpected opportunistic PMKSA cache entry")
 
-    hostapd.add_ap(apdev[1], params)
+    hapd2 = hostapd.add_ap(apdev[1], params)
     bssid2 = apdev[1]['bssid']
 
     dev[0].dump_monitor()
@@ -205,6 +212,7 @@ def test_pmksa_cache_opportunistic_only_on_sta(dev, apdev):
     if ev is None:
         raise Exception("EAP success timed out")
     dev[0].wait_connected(timeout=10, error="Roaming timed out")
+    hapd2.wait_sta()
     pmksa2 = dev[0].get_pmksa(bssid2)
     if pmksa2 is None:
         raise Exception("No PMKSA cache entry found")
@@ -221,6 +229,7 @@ def test_pmksa_cache_opportunistic_only_on_sta(dev, apdev):
         raise Exception("Roaming with the AP timed out")
     if "CTRL-EVENT-EAP-STARTED" in ev:
         raise Exception("Unexpected EAP exchange")
+    hapd.wait_sta()
     pmksa1b = dev[0].get_pmksa(bssid)
     if pmksa1b is None:
         raise Exception("No PMKSA cache entry found")
@@ -231,19 +240,20 @@ def test_pmksa_cache_opportunistic(dev, apdev):
     """Opportunistic PMKSA caching"""
     params = hostapd.wpa2_eap_params(ssid="test-pmksa-cache")
     params['okc'] = "1"
-    hostapd.add_ap(apdev[0], params)
+    hapd = hostapd.add_ap(apdev[0], params)
     bssid = apdev[0]['bssid']
     dev[0].connect("test-pmksa-cache", proto="RSN", key_mgmt="WPA-EAP",
                    eap="GPSK", identity="gpsk user",
                    password="abcdefghijklmnop0123456789abcdef", okc=True,
                    scan_freq="2412")
+    hapd.wait_sta()
     pmksa = dev[0].get_pmksa(bssid)
     if pmksa is None:
         raise Exception("No PMKSA cache entry created")
     if pmksa['opportunistic'] != '0':
         raise Exception("Unexpected opportunistic PMKSA cache entry")
 
-    hostapd.add_ap(apdev[1], params)
+    hapd2 = hostapd.add_ap(apdev[1], params)
     bssid2 = apdev[1]['bssid']
 
     dev[0].dump_monitor()
@@ -256,6 +266,7 @@ def test_pmksa_cache_opportunistic(dev, apdev):
         raise Exception("Roaming with the AP timed out")
     if "CTRL-EVENT-EAP-STARTED" in ev:
         raise Exception("Unexpected EAP exchange")
+    hapd2.wait_sta()
     pmksa2 = dev[0].get_pmksa(bssid2)
     if pmksa2 is None:
         raise Exception("No PMKSA cache entry created")
@@ -270,6 +281,7 @@ def test_pmksa_cache_opportunistic(dev, apdev):
         raise Exception("Roaming with the AP timed out")
     if "CTRL-EVENT-EAP-STARTED" in ev:
         raise Exception("Unexpected EAP exchange")
+    hapd.wait_sta()
 
     pmksa1b = dev[0].get_pmksa(bssid)
     if pmksa1b is None:
@@ -281,7 +293,7 @@ def test_pmksa_cache_opportunistic_connect(dev, apdev):
     """Opportunistic PMKSA caching with connect API"""
     params = hostapd.wpa2_eap_params(ssid="test-pmksa-cache")
     params['okc'] = "1"
-    hostapd.add_ap(apdev[0], params)
+    hapd = hostapd.add_ap(apdev[0], params)
     bssid = apdev[0]['bssid']
     wpas = WpaSupplicant(global_iface='/tmp/wpas-wlan5')
     wpas.interface_add("wlan5", drv_params="force_connect_cmd=1")
@@ -289,13 +301,14 @@ def test_pmksa_cache_opportunistic_connect(dev, apdev):
                  eap="GPSK", identity="gpsk user",
                  password="abcdefghijklmnop0123456789abcdef", okc=True,
                  scan_freq="2412")
+    hapd.wait_sta()
     pmksa = wpas.get_pmksa(bssid)
     if pmksa is None:
         raise Exception("No PMKSA cache entry created")
     if pmksa['opportunistic'] != '0':
         raise Exception("Unexpected opportunistic PMKSA cache entry")
 
-    hostapd.add_ap(apdev[1], params)
+    hapd2 = hostapd.add_ap(apdev[1], params)
     bssid2 = apdev[1]['bssid']
 
     wpas.dump_monitor()
@@ -308,6 +321,7 @@ def test_pmksa_cache_opportunistic_connect(dev, apdev):
         raise Exception("Roaming with the AP timed out")
     if "CTRL-EVENT-EAP-STARTED" in ev:
         raise Exception("Unexpected EAP exchange")
+    hapd2.wait_sta()
     pmksa2 = wpas.get_pmksa(bssid2)
     if pmksa2 is None:
         raise Exception("No PMKSA cache entry created")
@@ -322,6 +336,7 @@ def test_pmksa_cache_opportunistic_connect(dev, apdev):
         raise Exception("Roaming with the AP timed out")
     if "CTRL-EVENT-EAP-STARTED" in ev:
         raise Exception("Unexpected EAP exchange")
+    hapd.wait_sta()
 
     pmksa1b = wpas.get_pmksa(bssid)
     if pmksa1b is None:
@@ -628,14 +643,15 @@ def test_pmksa_cache_disabled(dev, apdev):
     """PMKSA cache disabling on AP"""
     params = hostapd.wpa2_eap_params(ssid="test-pmksa-cache")
     params['disable_pmksa_caching'] = '1'
-    hostapd.add_ap(apdev[0], params)
+    hapd = hostapd.add_ap(apdev[0], params)
     bssid = apdev[0]['bssid']
     dev[0].connect("test-pmksa-cache", proto="RSN", key_mgmt="WPA-EAP",
                    eap="GPSK", identity="gpsk user",
                    password="abcdefghijklmnop0123456789abcdef",
                    scan_freq="2412")
+    hapd.wait_sta()
 
-    hostapd.add_ap(apdev[1], params)
+    hapd2 = hostapd.add_ap(apdev[1], params)
     bssid2 = apdev[1]['bssid']
 
     dev[0].dump_monitor()
@@ -646,6 +662,7 @@ def test_pmksa_cache_disabled(dev, apdev):
     if ev is None:
         raise Exception("EAP success timed out")
     dev[0].wait_connected(timeout=10, error="Roaming timed out")
+    hapd2.wait_sta()
 
     dev[0].dump_monitor()
     logger.info("Roam back to AP1")
@@ -660,6 +677,7 @@ def test_pmksa_cache_disabled(dev, apdev):
     ev = dev[0].wait_event(["CTRL-EVENT-CONNECTED"], timeout=20)
     if ev is None:
         raise Exception("Roaming with the AP timed out")
+    hapd.wait_sta()
 
 def test_pmksa_cache_ap_expiration(dev, apdev):
     """PMKSA cache entry expiring on AP"""
