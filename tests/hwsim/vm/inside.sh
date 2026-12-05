@@ -2,7 +2,7 @@
 
 # Work around uutils/Rust coreutils argv[0] check since this script is running
 # as the init process and /proc/self/exe mapping breaks the checks.
-if busybox > /dev/null 2>&1; then
+if which busybox; then
     MKDIR="busybox mkdir"
     LN="busybox ln"
 else
