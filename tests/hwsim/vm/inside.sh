@@ -199,3 +199,6 @@ fi
 
 # and shut down the machine again
 halt -f -p
+# If halt happens to be the busybox one without support for -p, fall back to
+# poweroff
+poweroff -f
