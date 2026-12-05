@@ -15,6 +15,9 @@ fi
 # increase the memory size if you want to run with valgrind, 512 MB works
 MEMORY=256
 
+# Directory on the host system that is used as the root filesystem on the guest
+ROOTFS=/
+
 # Some ubuntu systems (notably 12.04) have issues with this - since the guest
 # mounts as read-only it should be safe to not specify ,readonly. Override in
 # vm-config if needed (see below)
@@ -133,10 +136,11 @@ else
 	done
 fi
 
-argsfile=$(mktemp)
+argsfile=$(mktemp -p "$ROOTFS/tmp")
 if [ $? -ne 0 ] ; then
 	exit 2
 fi
+vmargsfile=/tmp/$(basename "$argsfile")
 function finish {
 	rm -f $argsfile
 }
@@ -159,7 +163,7 @@ A+="TIMEWARP=$TIMEWARP "
 A+="MODULEDIR=$MODULEDIR "
 A+="TELNET=$TELNET_ARG "
 A+="EPATH=$EPATH "
-A+="ARGS=$argsfile "
+A+="ARGS=$vmargsfile "
 A+="console=$KVMOUT "
 COMMITID="$(git rev-parse HEAD)"
 if [ -n "$COMMITID" ]; then
@@ -194,7 +198,7 @@ else
 	    $KVMARGS \
 	    -m $MEMORY \
 	    -nographic \
-	    -fsdev local,security_model=none,id=fsdev-root,path=/$ROTAG \
+	    -fsdev local,security_model=none,id=fsdev-root,path=$ROOTFS$ROTAG \
 	    -device virtio-9p-pci,id=fs-root,fsdev=fsdev-root,mount_tag=/dev/root \
 	    -fsdev local,security_model=none,id=fsdev-logs,path="$LOGDIR",writeout=immediate \
 	    -device virtio-9p-pci,id=fs-logs,fsdev=fsdev-logs,mount_tag=logshare \
