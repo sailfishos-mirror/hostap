@@ -148,8 +148,13 @@ class Message(object):
 
 class Connection(object):
     def __init__(self, nltype, groups=0, unexpected_msg_handler=None):
-        self.descriptor = socket.socket(socket.AF_NETLINK,
-                                        socket.SOCK_RAW, nltype)
+        try:
+            self.descriptor = socket.socket(socket.AF_NETLINK,
+                                            socket.SOCK_RAW, nltype)
+        except:
+            # Work around missing socket.AF_NETLINK on non-Linux hosts for VM
+            # testing.
+            return
         self.descriptor.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 65536)
         self.descriptor.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 65536)
         self.descriptor.bind((0, groups))
