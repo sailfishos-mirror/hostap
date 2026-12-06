@@ -6952,7 +6952,7 @@ static void wpas_event_assoc_reject(struct wpa_supplicant *wpa_s,
 				   rssi_rej[2], rssi_rej[3]);
 			wpa_bss_tmp_disallow(wpa_s,
 					     reject_bss->bssid,
-					     rssi_rej[3],
+					     rssi_rej[3] * 1000,
 					     rssi_rej[2] + reject_bss->level);
 			if (wpas_oce_ml_link_reject(wpa_s, reject_bss))
 				return;

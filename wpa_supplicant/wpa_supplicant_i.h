@@ -2210,7 +2210,7 @@ struct hostapd_hw_modes * get_mode_with_freq(struct hostapd_hw_modes *modes,
 					     u16 num_modes, int freq);
 
 void wpa_bss_tmp_disallow(struct wpa_supplicant *wpa_s, const u8 *bssid,
-			  unsigned int sec, int rssi_threshold);
+			  unsigned int msec, int rssi_threshold);
 int wpa_is_bss_tmp_disallowed(struct wpa_supplicant *wpa_s,
 			      struct wpa_bss *bss);
 void free_bss_tmp_disallowed(struct wpa_supplicant *wpa_s);

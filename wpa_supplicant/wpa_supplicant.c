@@ -11275,7 +11275,7 @@ static void wpa_bss_tmp_disallow_timeout(void *eloop_ctx, void *timeout_ctx)
 
 
 void wpa_bss_tmp_disallow(struct wpa_supplicant *wpa_s, const u8 *bssid,
-			  unsigned int sec, int rssi_threshold)
+			  unsigned int msec, int rssi_threshold)
 {
 	struct wpa_bss_tmp_disallowed *bss;
 
@@ -11298,8 +11298,8 @@ void wpa_bss_tmp_disallow(struct wpa_supplicant *wpa_s, const u8 *bssid,
 
 finish:
 	bss->rssi_threshold = rssi_threshold;
-	eloop_register_timeout(sec, 0, wpa_bss_tmp_disallow_timeout,
-			       wpa_s, bss);
+	eloop_register_timeout(msec / 1000, (msec % 1000) * 1000,
+			       wpa_bss_tmp_disallow_timeout, wpa_s, bss);
 }
 
 
