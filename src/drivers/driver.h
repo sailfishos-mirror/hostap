@@ -6743,6 +6743,16 @@ enum wpa_event_type {
 	 * is not exposed through this event interface.
 	 */
 	EVENT_ROAM_STATUS,
+
+	/**
+	 * EVENT_MLME_ASSOC_COMEBACK - Association rejected temporarily
+	 *
+	 * The driver's MLME reports this when the AP rejects the association
+	 * temporarily with an association comeback time and the driver will
+	 * try again after that time. union wpa_event_data::assoc_comeback is
+	 * used to provide more details.
+	 */
+	EVENT_MLME_ASSOC_COMEBACK,
 };
 
 
@@ -7896,6 +7906,16 @@ union wpa_event_data {
 		u8 bssid[ETH_ALEN];
 		u8 ap_mld_addr[ETH_ALEN];
 	} roam_auth_status;
+
+	/**
+	 * struct assoc_comeback - Data for EVENT_MLME_ASSOC_COMEBACK
+	 * @addr: AP address (AP MLD address for an ML association)
+	 * @timeout: Association comeback time in TUs
+	 */
+	struct assoc_comeback {
+		const u8 *addr;
+		u32 timeout;
+	} assoc_comeback;
 };
 
 /**

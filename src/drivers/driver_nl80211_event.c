@@ -4450,11 +4450,18 @@ send_event:
 static void nl80211_assoc_comeback(struct wpa_driver_nl80211_data *drv,
 				   struct nlattr *mac, struct nlattr *timeout)
 {
+	union wpa_event_data event;
+
 	if (!mac || !timeout)
 		return;
 	wpa_printf(MSG_DEBUG, "nl80211: Association comeback requested by "
-		   MACSTR " (timeout: %u ms)",
+		   MACSTR " (timeout: %u TUs)",
 		   MAC2STR((u8 *) nla_data(mac)), nla_get_u32(timeout));
+
+	os_memset(&event, 0, sizeof(event));
+	event.assoc_comeback.addr = nla_data(mac);
+	event.assoc_comeback.timeout = nla_get_u32(timeout);
+	wpa_supplicant_event(drv->ctx, EVENT_MLME_ASSOC_COMEBACK, &event);
 }
 
 
