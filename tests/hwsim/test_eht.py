@@ -850,6 +850,71 @@ def test_eht_mld_sae_two_links_bridge(dev, apdev):
     """AP MLD with two links in a bridge"""
     run_eht_mld_sae_two_links(dev, apdev, bridge=True)
 
+def test_eht_mld_assoc_comeback_other_ap_return(dev, apdev):
+    """AP MLD association comeback over the max wait: disallow all links, use the other AP, then return"""
+    with HWSimRadio(use_mlo=True) as (hapd_radio, hapd_iface), \
+        HWSimRadio(use_mlo=True) as (wpas_radio, wpas_iface):
+
+        wpas = WpaSupplicant(global_iface='/tmp/wpas-wlan5')
+        wpas.interface_add(wpas_iface)
+        check_sae_capab(wpas)
+
+        ssid = "mld_comeback"
+        params = eht_mld_ap_wpa2_params(ssid, "12345678", key_mgmt="SAE",
+                                        pwe='1')
+        hapd0 = eht_mld_enable_ap(hapd_iface, 0, params)
+        params['channel'] = '6'
+        hapd1 = eht_mld_enable_ap(hapd_iface, 1, params)
+
+        # Non-MLD AP of the same network, used only while the AP MLD is
+        # disallowed
+        params2 = hostapd.wpa2_params(ssid=ssid, passphrase="12345678",
+                                      wpa_key_mgmt="SAE", ieee80211w="2")
+        params2['sae_pwe'] = '1'
+        hapd2 = hostapd.add_ap(apdev[0], params2)
+
+        wpas.set("mld_connect_bssid_pref", hapd0.own_addr())
+        wpas.set("sae_pwe", "1")
+        hapd0.set("ext_mgmt_frame_handling", "1")
+        wpas.connect(ssid, sae_password="12345678", key_mgmt="SAE",
+                     ieee80211w="2", scan_freq="2412 2437",
+                     wait_connect=False)
+        while True:
+            msg = hapd0.mgmt_rx()
+            if msg is None:
+                raise Exception("Association Request frame not received")
+            if msg['subtype'] == 0:
+                break
+            hapd0.request(f"MGMT_RX_PROCESS freq=2412 datarate=0 ssi_signal=-30 frame={msg['frame'].hex()}")
+
+        # Capability, status 30, AID and a 6000 TU association comeback
+        hapd0.mgmt_tx({'fc': 0x10, 'da': msg['sa'], 'sa': msg['bssid'],
+                       'bssid': msg['bssid'],
+                       'payload': struct.pack('<HHHBBBI', 0, 30, 0, 56, 5, 3,
+                                              6000)})
+        hapd0.set("ext_mgmt_frame_handling", "0")
+
+        # All AP MLD links are disallowed
+        for hapd in [hapd0, hapd1]:
+            ev = wpas.wait_event(["SME: Association comeback too long; disallow AP MLD"],
+                                 timeout=5)
+            if ev is None or f"BSSID {hapd.own_addr()}" not in ev:
+                raise Exception(f"AP MLD link not disallowed: {ev}")
+
+        ev = wpas.wait_connected(timeout=5)
+        if hapd2.own_addr() not in ev:
+            raise Exception(f"Alternative AP not used during the comeback: {ev}")
+
+        ev = wpas.wait_event(["SME: Association comeback disallow ended; AP allowed again",
+                              "CTRL-EVENT-CONNECTED"], timeout=10)
+        if ev is None:
+            raise Exception("Association comeback not over")
+        if "CTRL-EVENT-CONNECTED" in ev:
+            raise Exception("AP MLD used before the comeback ended")
+        wpas.wait_connected(timeout=10)
+        if wpas.get_status_field("ap_mld_addr") != hapd0.own_mld_addr():
+            raise Exception("AP MLD not used again")
+
 def test_eht_mld_sae_ext_one_link(dev, apdev):
     """EHT MLD AP with MLD client SAE-EXT H2E connection using single link"""
     with HWSimRadio(use_mlo=True) as (hapd_radio, hapd_iface), \

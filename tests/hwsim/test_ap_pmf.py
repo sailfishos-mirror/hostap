@@ -243,13 +243,16 @@ def test_ap_pmf_assoc_comeback_10000tu(dev, apdev):
     """WPA2-PSK AP with PMF association comeback (10000 TUs)"""
     run_ap_pmf_assoc_comeback(dev, apdev, comeback=10000)
 
-def run_ap_pmf_assoc_comeback(dev, apdev, comeback=None):
+def run_ap_pmf_assoc_comeback(dev, apdev, comeback=None, max_wait=None,
+                              flush=False):
     ssid = "assoc-comeback"
     params = hostapd.wpa2_params(ssid=ssid, passphrase="12345678")
     params["wpa_key_mgmt"] = "WPA-PSK-SHA256"
     params["ieee80211w"] = "2"
     if comeback is not None:
         params["assoc_sa_query_max_timeout"] = str(comeback)
+    if max_wait is not None:
+        dev[0].set("assoc_max_comeback_wait", str(max_wait))
     hapd = hostapd.add_ap(apdev[0], params)
     Wlantest.setup(hapd)
     wt = Wlantest()
@@ -267,7 +270,32 @@ def run_ap_pmf_assoc_comeback(dev, apdev, comeback=None):
         raise Exception("Deauthentication frame RX not reported")
     hapd.set("ext_mgmt_frame_handling", "0")
     dev[0].request("REASSOCIATE")
-    dev[0].wait_connected(timeout=20, error="Timeout on re-connection")
+    disallowed = comeback and comeback * 1024 > (max_wait or 4000) * 1000
+    if disallowed:
+        # Longer than the max wait: the AP is disallowed instead
+        if dev[0].wait_event(["SME: Association comeback too long"],
+                             timeout=5) is None:
+            raise Exception("AP not disallowed")
+        if flush:
+            dev[0].request("FLUSH")
+            if dev[0].wait_event(["SME: Association comeback disallow ended; AP allowed again"],
+                                 timeout=5):
+                raise Exception("Comeback end handled after FLUSH")
+            return
+        ev = dev[0].wait_event(["CTRL-EVENT-SSID-TEMP-DISABLED",
+                                "SME: Association comeback disallow ended; AP allowed again"],
+                               timeout=15)
+        if ev is None or "allowed again" not in ev:
+            raise Exception(f"Network disabled before the comeback was over: {ev}")
+    elif dev[0].wait_event(["Trying to associate"], timeout=5) is None:
+        raise Exception("Association not started")
+    events = ["CTRL-EVENT-CONNECTED", "SME: Association comeback too long"]
+    if not disallowed:
+        # A new association attempt means the comeback was not waited for
+        events.append("Trying to associate")
+    ev = dev[0].wait_event(events, timeout=20)
+    if ev is None or "CTRL-EVENT-CONNECTED" not in ev:
+        raise Exception(f"No re-connection after waiting for the comeback: {ev}")
     hapd.wait_4way_hs()
     if wt.get_sta_counter("assocresp_comeback", apdev[0]['bssid'],
                           dev[0].p2p_interface_addr()) < 1:
@@ -327,6 +355,152 @@ def test_ap_pmf_assoc_comeback_in_wpas(dev, apdev):
         raise Exception("Unexpected result: " + ev)
     dev[0].wait_connected(timeout=20, error="Timeout on re-connection with misbehaving AP")
     hapd.wait_4way_hs()
+
+def run_ap_pmf_assoc_comeback_other_ap(dev, apdev, comeback, max_wait=None,
+                                       end_while_connecting=False):
+    params = hostapd.wpa2_params(ssid="assoc-comeback", passphrase="12345678")
+    params["ieee80211w"] = "2"
+    params["assoc_sa_query_max_timeout"] = str(comeback)
+    if max_wait is not None:
+        dev[0].set("assoc_max_comeback_wait", str(max_wait))
+    hapd = hostapd.add_ap(apdev[0], params)
+    dev[0].connect("assoc-comeback", psk="12345678", ieee80211w="2",
+                   scan_freq="2412")
+    hapd.wait_sta(wait_4way_hs=True)
+
+    # Non-HT AP of the same network, used only while the first one is disallowed
+    params2 = dict(params)
+    params2["ieee80211n"] = "0"
+    if end_while_connecting:
+        # Enough EAPOL-Key retries to hold the 4-way handshake past the comeback
+        params2["wpa_pairwise_update_count"] = "12"
+    hapd2 = hostapd.add_ap(apdev[1], params2)
+    dev[0].scan_for_bss(hapd2.own_addr(), freq="2412")
+    if end_while_connecting:
+        hapd2.set("ext_eapol_frame_io", "1")
+
+    # Reconnect while the AP still has the STA, so that it asks for a comeback
+    hapd.set("ext_mgmt_frame_handling", "1")
+    dev[0].request("DISCONNECT")
+    dev[0].wait_disconnected()
+    if hapd.wait_event(["MGMT-RX"], timeout=1) is None:
+        raise Exception("Deauthentication frame RX not reported")
+    hapd.set("ext_mgmt_frame_handling", "0")
+    dev[0].request("RECONNECT")
+    if dev[0].wait_event(["SME: Association comeback too long"],
+                         timeout=5) is None:
+        raise Exception("AP not disallowed")
+
+    if end_while_connecting:
+        if hapd2.wait_event(["EAPOL-TX"], timeout=5) is None:
+            raise Exception("Other AP did not start the 4-way handshake")
+        # The comeback ends during the 4-way handshake; AP selection waits for
+        # it
+        if dev[0].wait_event(["SME: Association comeback disallow ended; AP allowed again"],
+                             timeout=4):
+            raise Exception("AP selection not deferred while connecting")
+        hapd2.set("ext_eapol_frame_io", "0")
+
+    ev = dev[0].wait_connected(timeout=5)
+    if hapd2.own_addr() not in ev:
+        raise Exception(f"Other AP not used during the comeback: {ev}")
+
+    ev = dev[0].wait_event(["SME: Association comeback disallow ended; AP allowed again",
+                            "CTRL-EVENT-CONNECTED"], timeout=10)
+    if ev is None or "allowed again" not in ev:
+        raise Exception(f"Comeback not over before the next connection: {ev}")
+    ev = dev[0].wait_connected(timeout=10)
+    if hapd.own_addr() not in ev:
+        raise Exception(f"AP not used again after the comeback: {ev}")
+    hwsim_utils.test_connectivity(dev[0], hapd)
+
+def test_ap_pmf_assoc_comeback_other_ap_return(dev, apdev):
+    """PMF association comeback over the default max wait: use the other AP, then return"""
+    run_ap_pmf_assoc_comeback_other_ap(dev, apdev, comeback=6000)
+
+def test_ap_pmf_assoc_comeback_max_wait_same_ap_return(dev, apdev):
+    """PMF association comeback over the max wait, no other AP: return after the comeback"""
+    run_ap_pmf_assoc_comeback(dev, apdev, comeback=3000, max_wait=1500)
+
+def test_ap_pmf_assoc_comeback_max_wait_flush(dev, apdev):
+    """PMF association comeback over the max wait: FLUSH cancels the return"""
+    run_ap_pmf_assoc_comeback(dev, apdev, comeback=3000, max_wait=1500,
+                              flush=True)
+
+def test_ap_pmf_assoc_comeback_max_wait_other_ap_connecting(dev, apdev):
+    """PMF association comeback over the max wait ends while connecting to the other AP"""
+    run_ap_pmf_assoc_comeback_other_ap(dev, apdev, comeback=3000, max_wait=1500,
+                                       end_while_connecting=True)
+
+def test_ap_pmf_assoc_comeback_70000tu(dev, apdev):
+    """PMF association comeback over 60000 TUs: handled as a regular failure"""
+    params = hostapd.wpa2_params(ssid="assoc-comeback", passphrase="12345678")
+    params["ieee80211w"] = "2"
+    params["assoc_sa_query_max_timeout"] = "70000"
+    hapd = hostapd.add_ap(apdev[0], params)
+    dev[0].connect("assoc-comeback", psk="12345678", ieee80211w="2",
+                   scan_freq="2412")
+    hapd.wait_sta(wait_4way_hs=True)
+
+    # Reconnect while the AP still has the STA, so that it asks for a comeback
+    hapd.set("ext_mgmt_frame_handling", "1")
+    dev[0].request("DISCONNECT")
+    dev[0].wait_disconnected()
+    if hapd.wait_event(["MGMT-RX"], timeout=1) is None:
+        raise Exception("Deauthentication frame RX not reported")
+    hapd.set("ext_mgmt_frame_handling", "0")
+    dev[0].request("RECONNECT")
+
+    ev = dev[0].wait_event(["CTRL-EVENT-SSID-TEMP-DISABLED",
+                            "SME: Association comeback too long",
+                            "CTRL-EVENT-CONNECTED"], timeout=10)
+    if ev is None or "CTRL-EVENT-SSID-TEMP-DISABLED" not in ev:
+        raise Exception(f"Overly long comeback not handled as a failure: {ev}")
+    if hapd.own_addr() not in dev[0].request("BSSID_IGNORE"):
+        raise Exception("AP not added to the BSSID ignore list")
+
+def test_ap_pmf_assoc_comeback_reason6(dev, apdev):
+    """PMF association comeback, then reason code 6 on the retry: use the AP again"""
+    params = hostapd.wpa2_params(ssid="assoc-comeback", passphrase="12345678")
+    params["ieee80211w"] = "2"
+    params["assoc_sa_query_max_timeout"] = "2000"
+    hapd = hostapd.add_ap(apdev[0], params)
+    dev[0].connect("assoc-comeback", psk="12345678", ieee80211w="2",
+                   scan_freq="2412")
+    hapd.wait_sta(wait_4way_hs=True)
+
+    # Non-HT AP of the same network, used if the first AP were ignored
+    params["ieee80211n"] = "0"
+    hapd2 = hostapd.add_ap(apdev[1], params)
+    dev[0].scan_for_bss(hapd2.own_addr(), freq="2412")
+
+    # Reconnect while the AP still has the STA, so that it asks for a comeback
+    hapd.set("ext_mgmt_frame_handling", "1")
+    dev[0].request("DISCONNECT")
+    dev[0].wait_disconnected()
+    if hapd.wait_event(["MGMT-RX"], timeout=1) is None:
+        raise Exception("Deauthentication frame RX not reported")
+    dev[0].request("RECONNECT")
+    while True:
+        msg = hapd.mgmt_rx()
+        if msg is None:
+            raise Exception("Association Request frame not received")
+        hapd.request(f"MGMT_RX_PROCESS freq=2412 datarate=0 ssi_signal=-30 frame={msg['frame'].hex()}")
+        if msg['subtype'] == 0:
+            break
+
+    # Drop the STA without telling it, so that the retry gets reason code 6
+    hapd.request(f"DEAUTHENTICATE {dev[0].own_addr()} tx=0")
+    hapd.set("ext_mgmt_frame_handling", "0")
+
+    ev = dev[0].wait_disconnected(timeout=5)
+    if "reason=6" not in ev:
+        raise Exception(f"Retry not rejected with reason code 6: {ev}")
+    if hapd.own_addr() in dev[0].request("BSSID_IGNORE"):
+        raise Exception("AP added to the BSSID ignore list")
+    ev = dev[0].wait_connected(timeout=5)
+    if hapd.own_addr() not in ev:
+        raise Exception(f"AP not used again: {ev}")
 
 @remote_compatible
 def test_ap_pmf_assoc_comeback2(dev, apdev):
