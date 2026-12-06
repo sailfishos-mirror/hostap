@@ -420,6 +420,7 @@ radio_work_pending(struct wpa_supplicant *wpa_s, const char *type);
 struct wpa_connect_work {
 	unsigned int sme:1;
 	unsigned int bss_removed:1;
+	unsigned int comeback_received:1;
 	struct wpa_bss *bss;
 	struct wpa_ssid *ssid;
 };

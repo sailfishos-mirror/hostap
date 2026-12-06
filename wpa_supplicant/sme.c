@@ -6355,7 +6355,8 @@ int sme_update_ft_ies(struct wpa_supplicant *wpa_s, const u8 *md,
 }
 
 
-static void sme_deauth(struct wpa_supplicant *wpa_s, const u8 **link_bssids)
+static void sme_deauth(struct wpa_supplicant *wpa_s, const u8 **link_bssids,
+		       bool ignore_bss)
 {
 	int bssid_changed;
 	const u8 *bssid;
@@ -6374,7 +6375,8 @@ static void sme_deauth(struct wpa_supplicant *wpa_s, const u8 **link_bssids)
 	}
 	wpa_s->sme.prev_bssid_set = 0;
 
-	wpas_connection_failed(wpa_s, true, wpa_s->pending_bssid, link_bssids);
+	wpas_connection_failed(wpa_s, ignore_bss, wpa_s->pending_bssid,
+			       link_bssids);
 	wpa_supplicant_set_state(wpa_s, WPA_DISCONNECTED);
 
 #ifdef CONFIG_ENC_ASSOC
@@ -6415,6 +6417,86 @@ static void sme_assoc_comeback_timer(void *eloop_ctx, void *timeout_ctx)
 	sme_associate(wpa_s, wpa_s->current_ssid->mode,
 		      wpa_s->current_bss->bssid,
 		      wpa_s->sme.assoc_auth_type);
+}
+
+
+static void sme_comeback_disallow_timeout(void *eloop_ctx, void *timeout_ctx)
+{
+	struct wpa_supplicant *wpa_s = eloop_ctx;
+
+	if (wpa_s->disconnected) {
+		wpa_dbg(wpa_s, MSG_DEBUG,
+			"SME: Association comeback disallow ended; ignore (disconnected)");
+		return;
+	}
+
+	/* Check again once the ongoing connection attempt is done */
+	if (wpa_s->wpa_state >= WPA_AUTHENTICATING &&
+	    wpa_s->wpa_state != WPA_COMPLETED) {
+		wpa_dbg(wpa_s, MSG_DEBUG,
+			"SME: Association comeback disallow ended; connection in progress");
+		eloop_register_timeout(1, 0, sme_comeback_disallow_timeout,
+				       wpa_s, NULL);
+		return;
+	}
+
+	wpa_msg(wpa_s, MSG_INFO,
+		"SME: Association comeback disallow ended; AP allowed again");
+
+	/*
+	 * Let AP selection consider the AP again, also when connected to
+	 * another AP. Recent scan results are used without a new scan; if
+	 * they are too old or do not lead to a connection attempt, scan.
+	 */
+	if (wpa_supplicant_fast_associate(wpa_s) != 1)
+		wpa_supplicant_req_scan(wpa_s, 0, 0);
+}
+
+
+static void sme_skip_comeback_disallow_ap(struct wpa_supplicant *wpa_s,
+					  u32 comeback_tu)
+{
+	struct wpa_bss *bss = wpa_s->current_bss;
+	unsigned int comeback_usec = TU_TO_USEC(comeback_tu);
+	unsigned int comeback_msec = comeback_usec / 1000;
+	int i;
+
+	if (wpa_s->valid_links) {
+		/* Disallow all AP MLD links, not only the requested ones */
+		u16 links = bss ? bss->valid_links : wpa_s->valid_links;
+
+		for_each_link(links, i) {
+			const u8 *addr = bss ? bss->mld_links[i].bssid :
+				wpa_s->links[i].bssid;
+
+			wpa_msg(wpa_s, MSG_INFO,
+				"SME: Association comeback too long; disallow AP MLD "
+				MACSTR " link %d BSSID " MACSTR " for %u ms",
+				MAC2STR(wpa_s->ap_mld_addr), i, MAC2STR(addr),
+				comeback_msec);
+			wpa_bss_tmp_disallow(wpa_s, addr, comeback_msec, 0);
+		}
+	} else {
+		wpa_msg(wpa_s, MSG_INFO,
+			"SME: Association comeback too long; disallow AP "
+			MACSTR " for %u ms",
+			MAC2STR(wpa_s->pending_bssid), comeback_msec);
+		wpa_bss_tmp_disallow(wpa_s, wpa_s->pending_bssid,
+				     comeback_msec, 0);
+	}
+
+	/* The temporary disallow keeps the AP out; do not ignore it as well */
+	sme_deauth(wpa_s, NULL, false);
+
+	/* Run AP selection again when the comeback time has passed */
+	if (eloop_replenish_timeout(comeback_usec / 1000000,
+				    comeback_usec % 1000000,
+				    sme_comeback_disallow_timeout,
+				    wpa_s, NULL) < 0)
+		eloop_register_timeout(comeback_usec / 1000000,
+				       comeback_usec % 1000000,
+				       sme_comeback_disallow_timeout,
+				       wpa_s, NULL);
 }
 
 
@@ -6570,7 +6652,7 @@ void sme_event_assoc_reject(struct wpa_supplicant *wpa_s,
 	 * benefit from using the previous authentication, so this could be
 	 * optimized in the future.
 	 */
-	sme_deauth(wpa_s, link_bssids);
+	sme_deauth(wpa_s, link_bssids, true);
 }
 
 
@@ -6589,6 +6671,47 @@ void sme_event_assoc_timed_out(struct wpa_supplicant *wpa_s,
 	wpa_dbg(wpa_s, MSG_DEBUG, "SME: Association timed out");
 	wpas_connection_failed(wpa_s, true, wpa_s->pending_bssid, NULL);
 	wpa_supplicant_mark_disassoc(wpa_s);
+}
+
+
+void sme_event_assoc_comeback(struct wpa_supplicant *wpa_s,
+			      union wpa_event_data *data)
+{
+	const u8 *bssid;
+	u32 comeback_tu = data->assoc_comeback.timeout;
+	u32 max_wait_tu =
+		USEC_TO_TU(wpa_s->conf->assoc_max_comeback_wait * 1000);
+
+	if (wpa_s->wpa_state != WPA_ASSOCIATING) {
+		wpa_printf(MSG_DEBUG,
+			   "Association comeback: not associating");
+		return;
+	}
+
+	if (wpa_s->valid_links)
+		bssid = wpa_s->ap_mld_addr;
+	else
+		bssid = wpa_s->pending_bssid;
+
+	if (!ether_addr_equal(data->assoc_comeback.addr, bssid)) {
+		wpa_printf(MSG_DEBUG, "Association comeback: BSSID mismatch");
+		return;
+	}
+
+	if (comeback_tu <= max_wait_tu)
+		return;
+
+	/* The comeback time is unprotected; do not trust a very long one */
+	if (comeback_tu > MAX_COMEBACK_TIME_TU) {
+		wpa_msg(wpa_s, MSG_DEBUG,
+			"SME: Ignore overly long association comeback interval: %u TUs",
+			comeback_tu);
+		sme_deauth(wpa_s, NULL, true);
+		return;
+	}
+
+	/* Do not wait; another AP can be used meanwhile */
+	sme_skip_comeback_disallow_ap(wpa_s, comeback_tu);
 }
 
 
@@ -6654,7 +6777,7 @@ static void sme_auth_timer(void *eloop_ctx, void *timeout_ctx)
 		wpabuf_free(wpa_s->sme.sae_token);
 		wpa_s->sme.sae_token = NULL;
 #endif /* CONFIG_SAE */
-		sme_deauth(wpa_s, NULL);
+		sme_deauth(wpa_s, NULL, true);
 	}
 }
 
@@ -6664,7 +6787,7 @@ static void sme_assoc_timer(void *eloop_ctx, void *timeout_ctx)
 	struct wpa_supplicant *wpa_s = eloop_ctx;
 	if (wpa_s->wpa_state == WPA_ASSOCIATING) {
 		wpa_msg(wpa_s, MSG_DEBUG, "SME: Association timeout");
-		sme_deauth(wpa_s, NULL);
+		sme_deauth(wpa_s, NULL, true);
 	}
 }
 
@@ -6719,6 +6842,13 @@ void sme_deinit(struct wpa_supplicant *wpa_s)
 #if defined(CONFIG_ENC_ASSOC) || defined(CONFIG_IEEE8021X_AUTH)
 	eloop_cancel_timeout(sme_auth_comeback_timer, wpa_s, NULL);
 #endif /* CONFIG_ENC_ASSOC || CONFIG_IEEE8021X_AUTH */
+	sme_comeback_disallow_cancel(wpa_s);
+}
+
+
+void sme_comeback_disallow_cancel(struct wpa_supplicant *wpa_s)
+{
+	eloop_cancel_timeout(sme_comeback_disallow_timeout, wpa_s, NULL);
 }
 
 

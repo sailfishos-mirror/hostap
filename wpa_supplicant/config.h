@@ -49,6 +49,7 @@
 #define DEFAULT_SCAN_RES_VALID_FOR_CONNECT 5
 #define DEFAULT_MLD_CONNECT_BAND_PREF MLD_CONNECT_BAND_PREF_AUTO
 #define DEFAULT_SECURITY_PROFILES 0
+#define DEFAULT_ASSOC_MAX_COMEBACK_WAIT 4000
 
 #include "config_ssid.h"
 #include "wps/wps.h"
@@ -1085,6 +1086,21 @@ struct wpa_config {
 	 * a new scan is triggered prior to the association.
 	 */
 	int scan_res_valid_for_connect;
+
+	/**
+	 * assoc_max_comeback_wait - Maximum association comeback wait
+	 *
+	 * This is used with the SME in wpa_supplicant when the driver handles
+	 * the association comeback (e.g., mac80211). If the Association
+	 * Comeback time is not longer than this (in milliseconds),
+	 * wpa_supplicant waits for the driver to retry the association.
+	 * Otherwise, it aborts the attempt and temporarily disallows the AP
+	 * (or all links of an AP MLD) for the Association Comeback time, so
+	 * that another AP can be used meanwhile.
+	 *
+	 * Range: 200..4000. By default: 4000 milliseconds.
+	 */
+	int assoc_max_comeback_wait;
 
 	/**
 	 * changed_parameters - Bitmap of changed parameters since last update

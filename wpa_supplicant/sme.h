@@ -25,6 +25,8 @@ void sme_event_auth_timed_out(struct wpa_supplicant *wpa_s,
 			      union wpa_event_data *data);
 void sme_event_assoc_timed_out(struct wpa_supplicant *wpa_s,
 			       union wpa_event_data *data);
+void sme_event_assoc_comeback(struct wpa_supplicant *wpa_s,
+			      union wpa_event_data *data);
 void sme_event_deauth(struct wpa_supplicant *wpa_s, struct deauth_info *info);
 void sme_event_disassoc(struct wpa_supplicant *wpa_s,
 			struct disassoc_info *info);
@@ -35,6 +37,7 @@ void sme_sa_query_rx(struct wpa_supplicant *wpa_s, const u8 *da, const u8 *sa,
 		     const u8 *data, size_t len);
 void sme_state_changed(struct wpa_supplicant *wpa_s);
 void sme_clear_on_disassoc(struct wpa_supplicant *wpa_s);
+void sme_comeback_disallow_cancel(struct wpa_supplicant *wpa_s);
 void sme_deinit(struct wpa_supplicant *wpa_s);
 
 int sme_proc_obss_scan(struct wpa_supplicant *wpa_s);
@@ -82,6 +85,11 @@ static inline void sme_event_assoc_timed_out(struct wpa_supplicant *wpa_s,
 {
 }
 
+static inline void sme_event_assoc_comeback(struct wpa_supplicant *wpa_s,
+					    union wpa_event_data *data)
+{
+}
+
 static inline void sme_event_deauth(struct wpa_supplicant *wpa_s,
 				    struct deauth_info *info)
 {
@@ -107,6 +115,10 @@ static inline void sme_state_changed(struct wpa_supplicant *wpa_s)
 }
 
 static inline void sme_clear_on_disassoc(struct wpa_supplicant *wpa_s)
+{
+}
+
+static inline void sme_comeback_disallow_cancel(struct wpa_supplicant *wpa_s)
 {
 }
 

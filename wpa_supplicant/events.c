@@ -1768,11 +1768,11 @@ static bool wpa_scan_res_ok(struct wpa_supplicant *wpa_s, struct wpa_ssid *ssid,
 				(unsigned int) diff.usec);
 		return false;
 	}
-#ifdef CONFIG_MBO
 #ifdef CONFIG_TESTING_OPTIONS
 	if (wpa_s->ignore_assoc_disallow)
 		goto skip_assoc_disallow;
 #endif /* CONFIG_TESTING_OPTIONS */
+#ifdef CONFIG_MBO
 	assoc_disallow = wpas_mbo_check_assoc_disallow(bss);
 	if (assoc_disallow && assoc_disallow[1] >= 1) {
 		if (debug_print)
@@ -1781,6 +1781,7 @@ static bool wpa_scan_res_ok(struct wpa_supplicant *wpa_s, struct wpa_ssid *ssid,
 				assoc_disallow[2]);
 		return false;
 	}
+#endif /* CONFIG_MBO */
 
 	if (wpa_is_bss_tmp_disallowed(wpa_s, bss)) {
 		if (debug_print)
@@ -1791,7 +1792,6 @@ static bool wpa_scan_res_ok(struct wpa_supplicant *wpa_s, struct wpa_ssid *ssid,
 #ifdef CONFIG_TESTING_OPTIONS
 skip_assoc_disallow:
 #endif /* CONFIG_TESTING_OPTIONS */
-#endif /* CONFIG_MBO */
 
 #ifdef CONFIG_DPP
 	if ((ssid->key_mgmt & WPA_KEY_MGMT_DPP) &&
@@ -5572,8 +5572,30 @@ static void wpa_supplicant_event_disassoc_finish(struct wpa_supplicant *wpa_s,
 	bssid = wpa_s->bssid;
 	if (is_zero_ether_addr(bssid))
 		bssid = wpa_s->pending_bssid;
-	if (wpa_s->wpa_state >= WPA_AUTHENTICATING)
-		wpas_connection_failed(wpa_s, true, bssid, NULL);
+
+	if (wpa_s->wpa_state >= WPA_AUTHENTICATING) {
+		struct wpa_connect_work *cwork;
+		bool ignore_bss = !wpa_s->reassociate;
+
+		cwork = wpa_s->connect_work ? wpa_s->connect_work->ctx : NULL;
+
+		/*
+		 * If we get a CLASS2_FRAME_FROM_NONAUTH_STA or
+		 * STA_REQ_ASSOC_WITHOUT_AUTH error after a comeback event then
+		 * we probably got a DEAUTH for an old connection from the AP
+		 * without noticing it. This can happen in MLD when the link
+		 * address changes and the AP does an SA Query to confirm the
+		 * reassociation.
+		 * Do not add the BSS to the ignore list, instead, try again.
+		 */
+		if (cwork && cwork->comeback_received &&
+		    (reason_code == WLAN_REASON_CLASS2_FRAME_FROM_NONAUTH_STA ||
+		     reason_code == WLAN_REASON_STA_REQ_ASSOC_WITHOUT_AUTH))
+			ignore_bss = false;
+
+		wpas_connection_failed(wpa_s, ignore_bss, bssid, NULL);
+	}
+
 	wpa_sm_notify_disassoc(wpa_s->wpa);
 	ptksa_cache_flush(wpa_s->ptksa, wpa_s->bssid, WPA_CIPHER_NONE);
 
@@ -8407,6 +8429,17 @@ void wpa_supplicant_event(void *ctx, enum wpa_event_type event,
 	case EVENT_UNPROT_BEACON:
 		wpas_event_unprot_beacon(wpa_s, &data->unprot_beacon);
 		break;
+	case EVENT_MLME_ASSOC_COMEBACK: {
+		struct wpa_connect_work *cwork;
+
+		if (!data || !(wpa_s->drv_flags & WPA_DRIVER_FLAGS_SME))
+			break;
+		cwork = wpa_s->connect_work ? wpa_s->connect_work->ctx : NULL;
+		if (cwork)
+			cwork->comeback_received = true;
+		sme_event_assoc_comeback(wpa_s, data);
+		break;
+	}
 	case EVENT_TX_WAIT_EXPIRE:
 #ifdef CONFIG_DPP
 		wpas_dpp_tx_wait_expire(wpa_s);

@@ -1663,6 +1663,11 @@ static void wpa_config_write_global(FILE *f, struct wpa_config *config)
 		fprintf(f, "scan_res_valid_for_connect=%d\n",
 			config->scan_res_valid_for_connect);
 
+	if (config->assoc_max_comeback_wait !=
+	    DEFAULT_ASSOC_MAX_COMEBACK_WAIT)
+		fprintf(f, "assoc_max_comeback_wait=%d\n",
+			config->assoc_max_comeback_wait);
+
 	if (config->sched_scan_interval)
 		fprintf(f, "sched_scan_interval=%u\n",
 			config->sched_scan_interval);

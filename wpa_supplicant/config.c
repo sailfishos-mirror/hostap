@@ -4988,6 +4988,8 @@ struct wpa_config * wpa_config_alloc_empty(const char *ctrl_interface,
 	config->access_network_type = DEFAULT_ACCESS_NETWORK_TYPE;
 	config->scan_cur_freq = DEFAULT_SCAN_CUR_FREQ;
 	config->scan_res_valid_for_connect = DEFAULT_SCAN_RES_VALID_FOR_CONNECT;
+	config->assoc_max_comeback_wait =
+		DEFAULT_ASSOC_MAX_COMEBACK_WAIT;
 	config->wmm_ac_params[0] = ac_be;
 	config->wmm_ac_params[1] = ac_bk;
 	config->wmm_ac_params[2] = ac_vi;
@@ -6016,6 +6018,7 @@ static const struct global_parse_data global_fields[] = {
 	{ FUNC(initial_freq_list), 0},
 	{ INT(scan_cur_freq), 0 },
 	{ INT(scan_res_valid_for_connect), 0},
+	{ INT_RANGE(assoc_max_comeback_wait, 200, 4000), 0 },
 	{ INT(sched_scan_interval), 0 },
 	{ INT(sched_scan_start_delay), 0 },
 	{ INT(tdls_external_control), 0},
