@@ -729,7 +729,12 @@ int wpa_ft_process_response(struct wpa_sm *sm, const u8 *ies, size_t ies_len,
 		goto fail;
 	}
 
-	if (sm->mfp == 2 && !(parse.rsn_capab & WPA_CAPABILITY_MFPC)) {
+	/* Ignore this FT-specific check for PMF is RSNO is enabled since the
+	 * FT Authentication frame and FT Action frame cases do not include the
+	 * RSNOE/RSNO2E/RSNXEO and the target AP capabilities are handled for
+	 * association. */
+	if (sm->mfp == 2 && !(parse.rsn_capab & WPA_CAPABILITY_MFPC) &&
+	    !wpa_sm_rsn_overriding_supported(sm)) {
 		wpa_printf(MSG_INFO,
 			   "FT: Target AP does not support PMF, but local configuration requires that");
 		goto fail;
