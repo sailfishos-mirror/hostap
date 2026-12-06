@@ -199,6 +199,7 @@ int wpa_sm_set_ft_params(struct wpa_sm *sm, const u8 *ies, size_t ies_len)
  * @ric_ies_len: Length of ric_ies buffer in octets
  * @ap_mdie: Mobility Domain IE from the target AP
  * @omit_rsnxe: Whether RSNXE is omitted from Reassociation Request frame
+ * @assoc: Whether this is for a Reasssociation Request frame
  * Returns: Pointer to buffer with IEs or %NULL on failure
  *
  * Caller is responsible for freeing the returned buffer with os_free();
@@ -208,7 +209,7 @@ static u8 * wpa_ft_gen_req_ies(struct wpa_sm *sm, size_t *len,
 			       const u8 *kck, size_t kck_len,
 			       const u8 *target_ap,
 			       const u8 *ric_ies, size_t ric_ies_len,
-			       const u8 *ap_mdie, int omit_rsnxe)
+			       const u8 *ap_mdie, int omit_rsnxe, bool assoc)
 {
 	size_t buf_len;
 	u8 *buf, *pos, *ftie_len, *ftie_pos, *fte_mic, *elem_count;
@@ -454,16 +455,21 @@ static u8 * wpa_ft_gen_req_ies(struct wpa_sm *sm, size_t *len,
 
 	if (kck) {
 		/*
-		 * IEEE Std 802.11r-2008, 11A.8.4
+		 * IEEE P802.11REVmf/D4.0, 13.8.4 and WPA3 spec 4.0
 		 * MIC shall be calculated over:
-		 * non-AP STA MAC address
-		 * Target AP MAC address
+		 * FTO's MAC address
+		 * Target FTR's MAC address
 		 * Transaction seq number (5 for ReassocReq, 3 otherwise)
-		 * RSN IE
-		 * MDIE
-		 * FTIE (with MIC field set to 0)
+		 * RSIE
+		 * MDE
+		 * FTE (with MIC field set to 0)
 		 * RIC-Request (if present)
 		 * RSNXE (if present)
+		 * Non-AP STA MAC address corresponding to all the rquested
+		 *     links in increasing order of link ID if Basic MLE is
+		 *     included in the Reassociation Request frame
+		 * RSN Selection element when RSN overriding is used and this
+		 *     MIC is for a Reassociation Request frame
 		 */
 		/* Information element count */
 		*elem_count = 3 + ieee802_11_ie_count(ric_ies, ric_ies_len);
@@ -542,7 +548,8 @@ int wpa_ft_prepare_auth_request(struct wpa_sm *sm, const u8 *mdie)
 	}
 
 	ft_ies = wpa_ft_gen_req_ies(sm, &ft_ies_len, NULL, sm->pmk_r0_name,
-				    NULL, 0, sm->bssid, NULL, 0, mdie, 0);
+				    NULL, 0, sm->bssid, NULL, 0, mdie, 0,
+				    false);
 	if (ft_ies) {
 		wpa_sm_update_ft_ies(sm, sm->mobility_domain,
 				     ft_ies, ft_ies_len);
@@ -748,7 +755,7 @@ int wpa_ft_process_response(struct wpa_sm *sm, const u8 *ies, size_t ies_len,
 				    kck, kck_len, bssid,
 				    ric_ies, ric_ies_len,
 				    parse.mdie ? parse.mdie - 2 : NULL,
-				    !sm->ap_rsnxe);
+				    !sm->ap_rsnxe, true);
 	if (ft_ies) {
 		wpa_sm_update_ft_ies(sm, sm->mobility_domain,
 				     ft_ies, ft_ies_len);
@@ -1332,7 +1339,8 @@ int wpa_ft_start_over_ds(struct wpa_sm *sm, const u8 *target_ap,
 	}
 
 	ft_ies = wpa_ft_gen_req_ies(sm, &ft_ies_len, NULL, sm->pmk_r0_name,
-				    NULL, 0, target_ap, NULL, 0, mdie, 0);
+				    NULL, 0, target_ap, NULL, 0, mdie, 0,
+				    false);
 	if (ft_ies) {
 		sm->over_the_ds_in_progress = 1;
 		os_memcpy(sm->target_ap, target_ap, ETH_ALEN);
