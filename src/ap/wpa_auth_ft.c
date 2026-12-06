@@ -2627,6 +2627,7 @@ u8 * wpa_sm_write_assoc_resp_ies(struct wpa_state_machine *sm, u8 *pos,
 				 const u8 *req_ies, size_t req_ies_len,
 				 int omit_rsnxe, bool reassoc, int vlan_id)
 {
+	struct wpa_authenticator *wpa_auth;
 	u8 *end, *mdie, *ftie, *rsnie = NULL, *r0kh_id, *subelem = NULL;
 	u8 *fte_mic, *elem_count;
 	size_t mdie_len, ftie_len, rsnie_len = 0, r0kh_id_len, subelem_len = 0;
@@ -2641,9 +2642,11 @@ u8 * wpa_sm_write_assoc_resp_ies(struct wpa_state_machine *sm, u8 *pos,
 	const u8 *kck;
 	size_t kck_len;
 	size_t key_len;
+	struct wpabuf *extra = NULL;
 
 	if (sm == NULL)
 		return pos;
+	wpa_auth = sm->wpa_auth;
 
 	conf = &sm->wpa_auth->conf;
 
@@ -2906,6 +2909,60 @@ u8 * wpa_sm_write_assoc_resp_ies(struct wpa_state_machine *sm, u8 *pos,
 	if (auth_alg == WLAN_AUTH_FT && rsnxe_len)
 		*elem_count += 1;
 
+	if (auth_alg == WLAN_AUTH_FT &&
+	    rsn_is_snonce_cookie(sm->SNonce) &&
+	    (wpa_auth->conf.rsn_override_key_mgmt ||
+	     wpa_auth->conf.rsn_override_key_mgmt_2)) {
+		const u8 *rsnoe, *rsno2e, *rsnxoe;
+		size_t rsnoe_len, rsno2e_len, rsnxoe_len;
+
+		rsnoe = get_vendor_ie(wpa_auth->wpa_ie,
+				      wpa_auth->wpa_ie_len,
+				      RSNE_OVERRIDE_IE_VENDOR_TYPE);
+		rsnoe_len = rsnoe ? 2 + rsnoe[1] : 0;
+
+		rsno2e = get_vendor_ie(wpa_auth->wpa_ie,
+				       wpa_auth->wpa_ie_len,
+				       RSNE_OVERRIDE_2_IE_VENDOR_TYPE);
+		rsno2e_len = rsno2e ? 2 + rsno2e[1] : 0;
+
+		rsnxoe = get_vendor_ie(wpa_auth->wpa_ie,
+				       wpa_auth->wpa_ie_len,
+				       RSNXE_OVERRIDE_IE_VENDOR_TYPE);
+		rsnxoe_len = rsnxoe ? 2 + rsnxoe[1] : 0;
+
+		extra = wpabuf_alloc(rsnoe_len + rsno2e_len + rsnxoe_len);
+		if (!extra) {
+			pos = NULL;
+			goto fail;
+		}
+
+		if (rsnoe) {
+			*elem_count += 1;
+			wpabuf_put_data(extra, rsnoe, rsnoe_len);
+		}
+
+		if (rsno2e) {
+			*elem_count += 1;
+			wpabuf_put_data(extra, rsno2e, rsno2e_len);
+		}
+
+		if (rsnxoe) {
+			*elem_count += 1;
+			wpabuf_put_data(extra, rsnxoe, rsnxoe_len);
+		}
+
+		wpa_hexdump_buf(MSG_DEBUG,
+				"FT: RSNO elements in FTE MIC calculation",
+				extra);
+		if ((int) wpabuf_len(extra) > end - pos) {
+			pos = NULL;
+			goto fail;
+		}
+		os_memcpy(pos, wpabuf_head(extra), wpabuf_len(extra));
+		pos += wpabuf_len(extra);
+	}
+
 	if (wpa_key_mgmt_fils(sm->wpa_key_mgmt)) {
 		kck = sm->PTK.kck2;
 		kck_len = sm->PTK.kck2_len;
@@ -2924,7 +2981,7 @@ u8 * wpa_sm_write_assoc_resp_ies(struct wpa_state_machine *sm, u8 *pos,
 		       rsnie, rsnie_len,
 		       ric_start, ric_start ? pos - ric_start : 0,
 		       rsnxe_len ? rsnxe : NULL, rsnxe_len,
-		       NULL,
+		       extra,
 		       fte_mic) < 0) {
 		wpa_printf(MSG_DEBUG, "FT: Failed to calculate MIC");
 		pos = NULL;
@@ -2941,6 +2998,7 @@ u8 * wpa_sm_write_assoc_resp_ies(struct wpa_state_machine *sm, u8 *pos,
 
 fail:
 	wpa_ft_parse_ies_free(&parse);
+	wpabuf_free(extra);
 	return pos;
 }
 

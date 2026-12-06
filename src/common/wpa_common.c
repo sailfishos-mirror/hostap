@@ -1522,6 +1522,33 @@ int wpa_ft_parse_ies(const u8 *ies, size_t ies_len, struct wpa_ft_ies *parse,
 					    pos, len);
 				parse->rsn_selection = pos + 4;
 				parse->rsn_selection_len = len - 4;
+				break;
+			}
+			if (len >= 4 &&
+			    WPA_GET_BE32(pos) == RSNE_OVERRIDE_IE_VENDOR_TYPE) {
+				wpa_hexdump(MSG_DEBUG, "FT: RSNOE",
+					    pos, len);
+				parse->rsnoe = pos + 4;
+				parse->rsnoe_len = len - 4;
+				break;
+			}
+			if (len >= 4 &&
+			    WPA_GET_BE32(pos) ==
+			    RSNE_OVERRIDE_2_IE_VENDOR_TYPE) {
+				wpa_hexdump(MSG_DEBUG, "FT: RSNO2E",
+					    pos, len);
+				parse->rsno2e = pos + 4;
+				parse->rsno2e_len = len - 4;
+				break;
+			}
+			if (len >= 4 &&
+			    WPA_GET_BE32(pos) ==
+			    RSNXE_OVERRIDE_IE_VENDOR_TYPE) {
+				wpa_hexdump(MSG_DEBUG, "FT: RSNXOE",
+					    pos, len);
+				parse->rsnxoe = pos + 4;
+				parse->rsnxoe_len = len - 4;
+				break;
 			}
 			break;
 		case WLAN_EID_MOBILITY_DOMAIN:
@@ -1626,6 +1653,12 @@ int wpa_ft_parse_ies(const u8 *ies, size_t ies_len, struct wpa_ft_ies *parse,
 	if (parse->ftie)
 		prot_ie_count--;
 	if (parse->rsn_selection)
+		prot_ie_count--;
+	if (parse->rsnoe)
+		prot_ie_count--;
+	if (parse->rsno2e)
+		prot_ie_count--;
+	if (parse->rsnxoe)
 		prot_ie_count--;
 	if (prot_ie_count < 0) {
 		wpa_printf(MSG_DEBUG, "FT: Some required IEs not included in "

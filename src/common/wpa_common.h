@@ -620,6 +620,12 @@ struct wpa_ft_ies {
 	const u8 *rsn_pmkid;
 	const u8 *rsn_selection;
 	size_t rsn_selection_len;
+	const u8 *rsnoe;
+	size_t rsnoe_len;
+	const u8 *rsno2e;
+	size_t rsno2e_len;
+	const u8 *rsnxoe;
+	size_t rsnxoe_len;
 	const u8 *tie;
 	size_t tie_len;
 	const u8 *igtk;

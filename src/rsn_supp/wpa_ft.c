@@ -1087,6 +1087,7 @@ int wpa_ft_validate_reassoc_resp(struct wpa_sm *sm, const u8 *ies,
 	int own_rsnxe_used;
 	size_t mic_len;
 	int ret = -1;
+	struct wpabuf *extra = NULL;
 
 	os_memset(&parse, 0, sizeof(parse));
 
@@ -1193,6 +1194,33 @@ int wpa_ft_validate_reassoc_resp(struct wpa_sm *sm, const u8 *ies,
 		count += ieee802_11_ie_count(parse.ric, parse.ric_len);
 	if (parse.rsnxe)
 		count++;
+
+	if (parse.rsnoe || parse.rsno2e) {
+		extra = wpabuf_alloc(parse.rsnoe_len + 6 +
+				     parse.rsno2e_len + 6 +
+				     parse.rsnxoe_len + 6);
+		if (!extra)
+			goto fail;
+
+		if (parse.rsnoe) {
+			wpabuf_put_data(extra, parse.rsnoe - 6,
+					parse.rsnoe_len + 6);
+			count++;
+		}
+
+		if (parse.rsno2e) {
+			wpabuf_put_data(extra, parse.rsno2e - 6,
+					parse.rsno2e_len + 6);
+			count++;
+		}
+
+		if (parse.rsnxoe) {
+			wpabuf_put_data(extra, parse.rsnxoe - 6,
+					parse.rsnxoe_len + 6);
+			count++;
+		}
+	}
+
 	if (parse.fte_elem_count != count) {
 		wpa_printf(MSG_DEBUG, "FT: Unexpected IE count in MIC "
 			   "Control: received %u expected %u",
@@ -1218,7 +1246,7 @@ int wpa_ft_validate_reassoc_resp(struct wpa_sm *sm, const u8 *ies,
 		       parse.ric, parse.ric_len,
 		       parse.rsnxe ? parse.rsnxe - 2 : NULL,
 		       parse.rsnxe ? parse.rsnxe_len + 2 : 0,
-		       NULL,
+		       extra,
 		       mic) < 0) {
 		wpa_printf(MSG_DEBUG, "FT: Failed to calculate MIC");
 		goto fail;
@@ -1295,6 +1323,66 @@ int wpa_ft_validate_reassoc_resp(struct wpa_sm *sm, const u8 *ies,
 		goto fail;
 	}
 
+	if (wpa_sm_rsn_overriding_supported(sm) &&
+	    ((sm->ap_rsne_override && !parse.rsnoe) ||
+	     (!sm->ap_rsne_override && parse.rsnoe) ||
+	     (sm->ap_rsne_override && parse.rsnoe &&
+	      (sm->ap_rsne_override_len != parse.rsnoe_len + 6 ||
+	       os_memcmp(sm->ap_rsne_override, parse.rsnoe - 6,
+			 sm->ap_rsne_override_len) != 0)))) {
+		wpa_msg(sm->ctx->msg_ctx, MSG_INFO,
+			"FT: RSNE Override element mismatch between Beacon/ProbeResp and FT protocol Reassociation Response frame");
+		wpa_hexdump(MSG_INFO,
+			    "RSNE Override element in Beacon/ProbeResp",
+			    sm->ap_rsne_override,
+			    sm->ap_rsne_override_len);
+		if (parse.rsnoe)
+			wpa_hexdump(MSG_INFO,
+				    "RSNE Override element in FT protocol Reassociation Response frame",
+				    parse.rsnoe - 6, parse.rsnoe_len + 6);
+		goto fail;
+	}
+
+	if (wpa_sm_rsn_overriding_supported(sm) &&
+	    ((sm->ap_rsne_override_2 && !parse.rsno2e) ||
+	     (!sm->ap_rsne_override_2 && parse.rsno2e) ||
+	     (sm->ap_rsne_override_2 && parse.rsno2e &&
+	      (sm->ap_rsne_override_2_len != parse.rsno2e_len + 6 ||
+	       os_memcmp(sm->ap_rsne_override_2, parse.rsno2e - 6,
+			 sm->ap_rsne_override_2_len) != 0)))) {
+		wpa_msg(sm->ctx->msg_ctx, MSG_INFO,
+			"RSN: RSNE Override 2 element mismatch between Beacon/ProbeResp and FT protocol Reassociation Response frame");
+		wpa_hexdump(MSG_INFO,
+			    "RSNE Override 2 element in Beacon/ProbeResp",
+			    sm->ap_rsne_override_2,
+			    sm->ap_rsne_override_2_len);
+		if (parse.rsno2e)
+			wpa_hexdump(MSG_INFO,
+				    "RSNE Override 2 element in FT protocol Reassociation Response frame",
+				    parse.rsno2e - 6, parse.rsno2e_len + 6);
+		goto fail;
+	}
+
+	if (wpa_sm_rsn_overriding_supported(sm) &&
+	    ((sm->ap_rsnxe_override && !parse.rsnxoe) ||
+	     (!sm->ap_rsnxe_override && parse.rsnxoe) ||
+	     (sm->ap_rsnxe_override && parse.rsnxoe &&
+	      (sm->ap_rsnxe_override_len != parse.rsnxoe_len + 6 ||
+	       os_memcmp(sm->ap_rsnxe_override, parse.rsnxoe - 6,
+			 sm->ap_rsnxe_override_len) != 0)))) {
+		wpa_msg(sm->ctx->msg_ctx, MSG_INFO,
+			"RSN: RSNXE Override element mismatch between Beacon/ProbeResp and FT protocol Reassociation Response frame");
+		wpa_hexdump(MSG_INFO,
+			    "RSNXE Override element in Beacon/ProbeResp",
+			    sm->ap_rsnxe_override,
+			    sm->ap_rsnxe_override_len);
+		if (parse.rsnxoe)
+			wpa_hexdump(MSG_INFO,
+				    "RSNXE Override element in FT protocol Reassociation Response frame",
+				    parse.rsnxoe - 6, parse.rsnxoe_len + 6);
+		goto fail;
+	}
+
 #ifdef CONFIG_OCV
 	if (wpa_sm_ocv_enabled(sm)) {
 		struct wpa_channel_info ci;
@@ -1343,6 +1431,7 @@ int wpa_ft_validate_reassoc_resp(struct wpa_sm *sm, const u8 *ies,
 	ret = 0;
 fail:
 	wpa_ft_parse_ies_free(&parse);
+	wpabuf_free(extra);
 	return ret;
 }
 
