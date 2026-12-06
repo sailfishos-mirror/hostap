@@ -221,6 +221,7 @@ static u8 * wpa_ft_gen_req_ies(struct wpa_sm *sm, size_t *len,
 	int rsnxe_used;
 	int res;
 	u8 mic_control;
+	struct wpabuf *extra = NULL;
 
 	sm->ft_completed = 0;
 	sm->ft_reassoc_completed = 0;
@@ -475,6 +476,41 @@ static u8 * wpa_ft_gen_req_ies(struct wpa_sm *sm, size_t *len,
 		*elem_count = 3 + ieee802_11_ie_count(ric_ies, ric_ies_len);
 		if (rsnxe_len)
 			*elem_count += 1;
+
+		/* WPA3 spec v4.0 is not exactly clear on the rule when to
+		 * include the RSN Selection element: "when RSN overriding is
+		 * used with the FT protocol". If this were to be done when the
+		 * STA supports RSNO but the target AP does not, the AP would be
+		 * unlikely to be able to accept this MIC, so interpret the rule
+		 * to be based on the AP advertising RSNOE/RSNOE2 in addition to
+		 * STA supporting RSNO. */
+		if (assoc && sm->rsn_override != RSN_OVERRIDE_NOT_USED &&
+		    (sm->ap_rsne_override || sm->ap_rsne_override_2)) {
+			extra = wpabuf_alloc(2 + 4 + 1);
+			if (!extra) {
+				os_free(buf);
+				return NULL;
+			}
+			wpabuf_put_u8(extra, WLAN_EID_VENDOR_SPECIFIC);
+			wpabuf_put_u8(extra, 4 + 1);
+			wpabuf_put_be32(extra, RSN_SELECTION_IE_VENDOR_TYPE);
+			if (sm->rsn_override == RSN_OVERRIDE_RSNE)
+				wpabuf_put_u8(extra, RSN_SELECTION_RSNE);
+			else if (sm->rsn_override == RSN_OVERRIDE_RSNE_OVERRIDE)
+				wpabuf_put_u8(extra,
+					      RSN_SELECTION_RSNE_OVERRIDE);
+			else if (sm->rsn_override ==
+				 RSN_OVERRIDE_RSNE_OVERRIDE_2) {
+				wpabuf_put_u8(extra,
+					      RSN_SELECTION_RSNE_OVERRIDE_2);
+			} else {
+				os_free(buf);
+				wpabuf_free(extra);
+				return NULL;
+			}
+			*elem_count += 1;
+		}
+
 		wpa_printf(MSG_DEBUG,
 			   "FT: Calculate FTE MIC - element count %d, omit_rsnxe=%d",
 			   *elem_count, omit_rsnxe);
@@ -484,15 +520,17 @@ static u8 * wpa_ft_gen_req_ies(struct wpa_sm *sm, size_t *len,
 			       ftie_pos, 2 + *ftie_len,
 			       (u8 *) rsnie, 2 + rsnie->len, ric_ies,
 			       ric_ies_len, rsnxe_len ? rsnxe : NULL, rsnxe_len,
-			       NULL,
+			       extra,
 			       fte_mic) < 0) {
 			wpa_printf(MSG_INFO, "FT: Failed to calculate MIC");
 			os_free(buf);
+			wpabuf_free(extra);
 			return NULL;
 		}
 	}
 
 	*len = pos - buf;
+	wpabuf_free(extra);
 
 	return buf;
 }
