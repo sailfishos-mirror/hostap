@@ -67,6 +67,7 @@ class SigmaDut:
             self.dev.set("dpp_config_processing", "0", allow_fail=True)
             self.dev.set("dpp_connector_privacy_default", "0", allow_fail=True)
             self.dev.set("sae_pwe", "0", allow_fail=True)
+            self.dev.set("rsn_overriding", "0", allow_fail=True)
             self.dev.request("VENDOR_ELEM_REMOVE 14 *")
 
         self.stop()
