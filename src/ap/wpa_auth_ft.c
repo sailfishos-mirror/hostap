@@ -2913,6 +2913,10 @@ u8 * wpa_sm_write_assoc_resp_ies(struct wpa_state_machine *sm, u8 *pos,
 		kck = sm->PTK.kck;
 		kck_len = sm->PTK.kck_len;
 	}
+	if (auth_alg == WLAN_AUTH_FT)
+		wpa_printf(MSG_DEBUG,
+			   "FT: Calculate FTE MIC - element count %d",
+			   *elem_count);
 	if (auth_alg == WLAN_AUTH_FT &&
 	    wpa_ft_mic(sm->wpa_key_mgmt, kck, kck_len,
 		       sm->addr, sm->wpa_auth->addr, 6,
@@ -3757,6 +3761,9 @@ int wpa_ft_validate_reassoc(struct wpa_state_machine *sm, const u8 *ies,
 		kck = sm->PTK.kck;
 		kck_len = sm->PTK.kck_len;
 	}
+	wpa_printf(MSG_DEBUG,
+		   "FT: Calculate FTE MIC for validating Reassociation Request frame - element count %d",
+		   count);
 	if (wpa_ft_mic(sm->wpa_key_mgmt, kck, kck_len,
 		       sm->addr, sm->wpa_auth->addr, 5,
 		       parse.mdie - 2, parse.mdie_len + 2,
