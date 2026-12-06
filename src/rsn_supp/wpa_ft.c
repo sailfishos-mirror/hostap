@@ -546,6 +546,8 @@ int wpa_ft_prepare_auth_request(struct wpa_sm *sm, const u8 *mdie)
 		wpa_printf(MSG_INFO, "FT: Failed to generate a new SNonce");
 		return -1;
 	}
+	if (wpa_sm_rsn_overriding_supported(sm))
+		rsn_set_snonce_cookie(sm->snonce);
 
 	ft_ies = wpa_ft_gen_req_ies(sm, &ft_ies_len, NULL, sm->pmk_r0_name,
 				    NULL, 0, sm->bssid, NULL, 0, mdie, 0,
