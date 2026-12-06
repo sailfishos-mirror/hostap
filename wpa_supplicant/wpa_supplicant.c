@@ -3062,8 +3062,8 @@ int wpa_supplicant_set_suites(struct wpa_supplicant *wpa_s,
 				"Security Profile: no matching profile found in AP bitmap (key_mgmt=0x%x pairwise=0x%x eap_over_auth=%d eppke=%d)",
 				wpa_s->key_mgmt, wpa_s->pairwise_cipher,
 				eap_over_auth, eppke);
-			wpas_connection_failed(wpa_s, wpa_s->pending_bssid,
-					       NULL);
+			wpas_connection_failed(wpa_s, true,
+					       wpa_s->pending_bssid, NULL);
 			wpa_supplicant_set_state(wpa_s, WPA_DISCONNECTED);
 			return -1;
 		}
@@ -6187,8 +6187,8 @@ static void wpas_start_assoc_cb(struct wpa_radio_work *work, int deinit)
 			 * can stop right here; the association will not
 			 * succeed.
 			 */
-			wpas_connection_failed(wpa_s, wpa_s->pending_bssid,
-					       NULL);
+			wpas_connection_failed(wpa_s, true,
+					       wpa_s->pending_bssid, NULL);
 			wpa_supplicant_set_state(wpa_s, WPA_DISCONNECTED);
 			os_memset(wpa_s->pending_bssid, 0, ETH_ALEN);
 			return;
@@ -10260,11 +10260,11 @@ int wpa_supplicant_update_config(struct wpa_supplicant *wpa_s)
 }
 
 
-void wpas_connection_failed(struct wpa_supplicant *wpa_s, const u8 *bssid,
-			    const u8 **link_bssids)
+void wpas_connection_failed(struct wpa_supplicant *wpa_s, bool ignore_bss,
+			    const u8 *bssid, const u8 **link_bssids)
 {
 	int timeout;
-	int count;
+	int count = 0;
 
 	wpas_connect_work_done(wpa_s);
 
@@ -10291,7 +10291,7 @@ void wpas_connection_failed(struct wpa_supplicant *wpa_s, const u8 *bssid,
 	}
 
 	/* Also mark links as failed */
-	while (link_bssids && *link_bssids) {
+	while (ignore_bss && link_bssids && *link_bssids) {
 		wpa_bssid_ignore_add(wpa_s, *link_bssids);
 		link_bssids++;
 	}
@@ -10300,7 +10300,8 @@ void wpas_connection_failed(struct wpa_supplicant *wpa_s, const u8 *bssid,
 	 * Add the failed BSSID into the ignore list and speed up next scan
 	 * attempt if there could be other APs that could accept association.
 	 */
-	count = wpa_bssid_ignore_add(wpa_s, bssid);
+	if (ignore_bss)
+		count = wpa_bssid_ignore_add(wpa_s, bssid);
 
 	/*
 	 * This BSS was not in the ignore list before. If there is

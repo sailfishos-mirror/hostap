@@ -2618,7 +2618,8 @@ skip_setup:
 			/* Initialize EPPKE just for the first Authentication
 			 * frame */
 			if (wpas_eppke_initialize(wpa_s, bss, ssid) < 0) {
-				wpas_connection_failed(wpa_s, bss->bssid, NULL);
+				wpas_connection_failed(wpa_s, true, bss->bssid,
+						       NULL);
 				return;
 			}
 
@@ -2628,7 +2629,7 @@ skip_setup:
 			resp = wpas_pasn_build_auth_3(&wpa_s->pasn, 0);
 		}
 		if (!resp) {
-			wpas_connection_failed(wpa_s, bss->bssid, NULL);
+			wpas_connection_failed(wpa_s, true, bss->bssid, NULL);
 			return;
 		}
 		params.auth_data = wpabuf_head(resp);
@@ -2665,7 +2666,7 @@ skip_setup:
 		else
 			resp = sme_auth_build_sae_confirm(wpa_s, 0);
 		if (resp == NULL) {
-			wpas_connection_failed(wpa_s, bss->bssid, NULL);
+			wpas_connection_failed(wpa_s, true, bss->bssid, NULL);
 			return;
 		}
 		params.auth_data = wpabuf_head(resp);
@@ -2698,7 +2699,7 @@ skip_setup:
 		resp = sme_build_802_1x_auth_request(wpa_s, bss, ssid, start,
 						     false);
 		if (!resp) {
-			wpas_connection_failed(wpa_s, bss->bssid, NULL);
+			wpas_connection_failed(wpa_s, true, bss->bssid, NULL);
 			return;
 		}
 		params.auth_data = wpabuf_head(resp);
@@ -2820,7 +2821,8 @@ no_fils:
 			if (wpas_p2p_handle_frequency_conflicts(wpa_s,
 								params.freq,
 								ssid) < 0) {
-				wpas_connection_failed(wpa_s, bss->bssid, NULL);
+				wpas_connection_failed(wpa_s, true,
+						       bss->bssid, NULL);
 				wpa_supplicant_mark_disassoc(wpa_s);
 				wpabuf_free(resp);
 				wpas_connect_work_done(wpa_s);
@@ -2859,7 +2861,7 @@ no_fils:
 #ifdef CONFIG_IEEE8021X_AUTH
 	fail:
 #endif /* CONFIG_IEEE8021X_AUTH */
-		wpas_connection_failed(wpa_s, bss->bssid, NULL);
+		wpas_connection_failed(wpa_s, true, bss->bssid, NULL);
 		wpa_supplicant_mark_disassoc(wpa_s);
 		wpabuf_free(resp);
 		wpas_connect_work_done(wpa_s);
@@ -4145,7 +4147,7 @@ static void sme_handle_eppke_unknown_password_id(struct wpa_supplicant *wpa_s,
 		sme_send_external_auth_status(
 			wpa_s, WLAN_STATUS_UNKNOWN_PASSWORD_IDENTIFIER);
 	} else {
-		wpas_connection_failed(wpa_s, bssid, NULL);
+		wpas_connection_failed(wpa_s, true, bssid, NULL);
 		wpa_supplicant_set_state(wpa_s, WPA_DISCONNECTED);
 	}
 }
@@ -5279,8 +5281,8 @@ cleanup:
 		if (external)
 			sme_send_external_auth_status(wpa_s, ext_status);
 		else {
-			wpas_connection_failed(wpa_s, wpa_s->pending_bssid,
-					       NULL);
+			wpas_connection_failed(wpa_s, true,
+					       wpa_s->pending_bssid, NULL);
 			wpa_supplicant_set_state(wpa_s, WPA_DISCONNECTED);
 		}
 	}
@@ -5377,8 +5379,8 @@ void sme_event_auth(struct wpa_supplicant *wpa_s, union wpa_event_data *data)
 					    data->auth.ies, data->auth.ies_len,
 					    &pasn_params);
 		if (res < 0) {
-			wpas_connection_failed(wpa_s, wpa_s->pending_bssid,
-					       NULL);
+			wpas_connection_failed(wpa_s, true,
+					       wpa_s->pending_bssid, NULL);
 			wpa_supplicant_set_state(wpa_s, WPA_DISCONNECTED);
 			return;
 		}
@@ -5400,8 +5402,8 @@ void sme_event_auth(struct wpa_supplicant *wpa_s, union wpa_event_data *data)
 					wpa_s, wpa_s->pending_bssid);
 				if (!bss) {
 					wpas_connection_failed(
-						wpa_s, wpa_s->pending_bssid,
-						NULL);
+						wpa_s, true,
+						wpa_s->pending_bssid, NULL);
 					wpa_supplicant_mark_disassoc(wpa_s);
 					return;
 				}
@@ -5481,8 +5483,8 @@ void sme_event_auth(struct wpa_supplicant *wpa_s, union wpa_event_data *data)
 			    data->auth.status_code ==
 			    WLAN_STATUS_CHALLENGE_FAIL)
 				wpas_notify_sae_password_mismatch(wpa_s);
-			wpas_connection_failed(wpa_s, wpa_s->pending_bssid,
-					       NULL);
+			wpas_connection_failed(wpa_s, true,
+					       wpa_s->pending_bssid, NULL);
 			wpa_supplicant_set_state(wpa_s, WPA_DISCONNECTED);
 
 			if (wpa_s->sme.sae_rejected_groups &&
@@ -5532,8 +5534,8 @@ void sme_event_auth(struct wpa_supplicant *wpa_s, union wpa_event_data *data)
 		    WLAN_STATUS_NOT_SUPPORTED_AUTH_ALG ||
 		    wpa_s->sme.auth_alg == data->auth.auth_type ||
 		    wpa_s->current_ssid->auth_alg == WPA_AUTH_ALG_LEAP) {
-			wpas_connection_failed(wpa_s, wpa_s->pending_bssid,
-					       NULL);
+			wpas_connection_failed(wpa_s, true,
+					       wpa_s->pending_bssid, NULL);
 			wpa_supplicant_set_state(wpa_s, WPA_DISCONNECTED);
 			return;
 		}
@@ -5582,8 +5584,8 @@ void sme_event_auth(struct wpa_supplicant *wpa_s, union wpa_event_data *data)
 				" reason=%d locally_generated=1",
 				MAC2STR(wpa_s->pending_bssid),
 				WLAN_REASON_DEAUTH_LEAVING);
-			wpas_connection_failed(wpa_s, wpa_s->pending_bssid,
-					       NULL);
+			wpas_connection_failed(wpa_s, true,
+					       wpa_s->pending_bssid, NULL);
 			wpa_supplicant_mark_disassoc(wpa_s);
 			return;
 		}
@@ -5607,8 +5609,8 @@ void sme_event_auth(struct wpa_supplicant *wpa_s, union wpa_event_data *data)
 				" reason=%d locally_generated=1",
 				MAC2STR(wpa_s->pending_bssid),
 				WLAN_REASON_DEAUTH_LEAVING);
-			wpas_connection_failed(wpa_s, wpa_s->pending_bssid,
-					       NULL);
+			wpas_connection_failed(wpa_s, true,
+					       wpa_s->pending_bssid, NULL);
 			wpa_supplicant_mark_disassoc(wpa_s);
 			return;
 		}
@@ -5622,8 +5624,8 @@ void sme_event_auth(struct wpa_supplicant *wpa_s, union wpa_event_data *data)
 				" reason=%d locally_generated=1",
 				MAC2STR(wpa_s->pending_bssid),
 				WLAN_REASON_DEAUTH_LEAVING);
-			wpas_connection_failed(wpa_s, wpa_s->pending_bssid,
-					       NULL);
+			wpas_connection_failed(wpa_s, true,
+					       wpa_s->pending_bssid, NULL);
 			wpa_supplicant_mark_disassoc(wpa_s);
 			return;
 		}
@@ -5640,7 +5642,7 @@ void sme_event_auth(struct wpa_supplicant *wpa_s, union wpa_event_data *data)
 			" reason=%d locally_generated=1",
 			MAC2STR(wpa_s->pending_bssid),
 			WLAN_REASON_DEAUTH_LEAVING);
-		wpas_connection_failed(wpa_s, wpa_s->pending_bssid, NULL);
+		wpas_connection_failed(wpa_s, true, wpa_s->pending_bssid, NULL);
 		wpa_supplicant_deauthenticate(wpa_s,
 					      WLAN_REASON_DEAUTH_LEAVING);
 		wpa_printf(MSG_DEBUG,
@@ -6297,8 +6299,8 @@ mscs_fail:
 			wpa_supplicant_mark_disassoc(wpa_s);
 			wpas_request_connection(wpa_s);
 		} else {
-			wpas_connection_failed(wpa_s, wpa_s->pending_bssid,
-					       NULL);
+			wpas_connection_failed(wpa_s, true,
+					       wpa_s->pending_bssid, NULL);
 			wpa_supplicant_set_state(wpa_s, WPA_DISCONNECTED);
 
 #ifdef CONFIG_ENC_ASSOC
@@ -6372,7 +6374,7 @@ static void sme_deauth(struct wpa_supplicant *wpa_s, const u8 **link_bssids)
 	}
 	wpa_s->sme.prev_bssid_set = 0;
 
-	wpas_connection_failed(wpa_s, wpa_s->pending_bssid, link_bssids);
+	wpas_connection_failed(wpa_s, true, wpa_s->pending_bssid, link_bssids);
 	wpa_supplicant_set_state(wpa_s, WPA_DISCONNECTED);
 
 #ifdef CONFIG_ENC_ASSOC
@@ -6576,7 +6578,7 @@ void sme_event_auth_timed_out(struct wpa_supplicant *wpa_s,
 			      union wpa_event_data *data)
 {
 	wpa_dbg(wpa_s, MSG_DEBUG, "SME: Authentication timed out");
-	wpas_connection_failed(wpa_s, wpa_s->pending_bssid, NULL);
+	wpas_connection_failed(wpa_s, true, wpa_s->pending_bssid, NULL);
 	wpa_supplicant_mark_disassoc(wpa_s);
 }
 
@@ -6585,7 +6587,7 @@ void sme_event_assoc_timed_out(struct wpa_supplicant *wpa_s,
 			       union wpa_event_data *data)
 {
 	wpa_dbg(wpa_s, MSG_DEBUG, "SME: Association timed out");
-	wpas_connection_failed(wpa_s, wpa_s->pending_bssid, NULL);
+	wpas_connection_failed(wpa_s, true, wpa_s->pending_bssid, NULL);
 	wpa_supplicant_mark_disassoc(wpa_s);
 }
 
