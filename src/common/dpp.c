@@ -3190,7 +3190,8 @@ static enum dpp_akm dpp_akm_from_str(const char *akm)
 			psk = 1;
 		else if (os_strncasecmp(pos, "000FAC06", 8) == 0)
 			psk = 1;
-		else if (os_strncasecmp(pos, "000FAC08", 8) == 0)
+		else if (os_strncasecmp(pos, "000FAC08", 8) == 0 ||
+			 os_strncasecmp(pos, "000FAC18", 8) == 0)
 			sae = 1;
 		else if (os_strncasecmp(pos, "000FAC01", 8) == 0)
 			dot1x = 1;
