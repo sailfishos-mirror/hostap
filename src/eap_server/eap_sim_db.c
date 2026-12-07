@@ -1368,7 +1368,9 @@ int eap_sim_db_get_reauth_entry(struct eap_sim_db_data *data,
 		r = r->next;
 	}
 
+#ifdef CONFIG_SQLITE
 cont:
+#endif /* CONFIG_SQLITE */
 	if (!r)
 		return -1;
 
