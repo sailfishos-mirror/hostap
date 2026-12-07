@@ -1201,8 +1201,12 @@ def test_gas_anqp_extra_elements(dev, apdev):
     supl_fqdn = "supl.example.com"
     supl = struct.pack('BBB', 0, 1 + len(supl_fqdn), 1) + supl_fqdn.encode()
     public_id = binascii.hexlify(held + supl).decode()
+    civic = "01000b0011223344556677889900998877665544332211aabbccddeeff"
+    lci = "01000800101298c0b512926666f6c2f1001c00004104050000c00012"
     params = {"ssid": "gas/anqp",
               "interworking": "1",
+              "civic": civic,
+              "lci": lci,
               "anqp_elem": ["265:" + geo_loc,
                             "266:" + civic_loc,
                             "262:1122334455",
