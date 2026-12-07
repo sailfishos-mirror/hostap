@@ -1675,6 +1675,7 @@ int nan_parse_device_attrs(struct nan_data *nan, struct nan_peer *peer,
 		goto out;
 	}
 
+	nan_parse_peer_device_capa(peer, &attrs);
 	nan_merge_peer_info(nan, peer, &peer->info, &info);
 	if (attrs.conn_capa_valid) {
 		peer->info.conn_capa = attrs.conn_capa;
@@ -1686,7 +1687,6 @@ int nan_parse_device_attrs(struct nan_data *nan, struct nan_peer *peer,
 			   peer->info.conn_capa,
 			   !!(peer->info.conn_capa & NAN_CONN_CAPA_IDP));
 	}
-	nan_parse_peer_device_capa(peer, &attrs);
 	nan_parse_peer_elem_container(peer, &attrs);
 	nan_parse_peer_dev_capa_ext(peer, &attrs);
 	nan_parse_npba(peer, &attrs);
