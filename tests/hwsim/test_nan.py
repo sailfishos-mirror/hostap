@@ -514,7 +514,8 @@ def nan_check_same_cluster(*nan_devs, timeout=1):
 def nan_sync_discovery(pub, sub, service_name, pssi, sssi,
                        unsolicited=1, solicited=1, active=1,
                        expect_discovery=True,
-                       timeout=2, cipher_suites=None, ssi_in_sdea=False):
+                       timeout=2, cipher_suites=None, ssi_in_sdea=False,
+                       ttl=None):
     nan_check_same_cluster(pub, sub)
 
     paddr = pub.wpas.own_addr()
@@ -522,7 +523,7 @@ def nan_sync_discovery(pub, sub, service_name, pssi, sssi,
 
     pid = pub.publish(service_name, ssi=pssi, unsolicited=unsolicited,
                       solicited=solicited, cipher_suites=cipher_suites,
-                      ssi_in_sdea=ssi_in_sdea)
+                      ssi_in_sdea=ssi_in_sdea, ttl=ttl)
     sid = sub.subscribe(service_name, ssi=sssi, active=active,
                         ssi_in_sdea=ssi_in_sdea)
 
@@ -2516,17 +2517,27 @@ def test_nan_dp_pwd_hex(dev, apdev, params):
     """NAN DP - SK CCMP security with password specified as hex"""
     run_nan_dp(csid=1, use_pwd_hex=True)
 
-def run_nan_pairing(sub, pub, pid, sid, pairing_type, password=None):
+def run_nan_pairing(sub, pub, pid, sid, pairing_type, password=None,
+                    passive_sub=False):
     if pairing_type == "SAE":
         if password is not None:
             pass
         else:
             raise Exception("Password must be provided for SAE pairing")
 
-    pub.pairing_request(sub, sid, pid, pairing_type, responder=True,
-                        password=password)
-    sub.pairing_request(pub, sid, pid, pairing_type, responder=False,
-                        password=password)
+    if passive_sub:
+        # The publisher learns about a passive subscriber only from PASN M1
+        sub.pairing_request(pub, sid, pid, pairing_type, responder=False,
+                            password=password)
+        if pub.wpas.wait_event(["NAN-PAIRING-REQUEST"], timeout=5) is None:
+            raise Exception("NAN-PAIRING-REQUEST not seen on publisher")
+        pub.pairing_request(sub, sid, pid, pairing_type, responder=True,
+                            password=password)
+    else:
+        pub.pairing_request(sub, sid, pid, pairing_type, responder=True,
+                            password=password)
+        sub.pairing_request(pub, sid, pid, pairing_type, responder=False,
+                            password=password)
 
     ev_sub = sub.wpas.wait_event(["NAN-PAIRING-STATUS"], timeout=5)
     if ev_sub is None:
@@ -2801,6 +2812,33 @@ def test_nan_prot_ucast_followup_after_verification(dev, apdev, params):
     """NAN protected unicast follow-up after pairing verification"""
     run_nan_pairing_verification("SAE", password="nanpassword",
                                  send_followup=True)
+
+def test_nan_pairing_passive_subscriber(dev, apdev, params):
+    """NAN pairing setup and verification by a passive subscriber"""
+    with hwsim_nan_radios(count=2) as [wpas1, wpas2], \
+        NanDevice(wpas1, "nan0") as pub, NanDevice(wpas2, "nan1") as sub:
+        for d in (pub, sub):
+            if "OK" not in d.schedule_config((2437, "0e000000")):
+                raise Exception("Failed to configure schedule")
+
+        # Unsolicited publish without TTL ends before the NIK exchange
+        pid, sid, _, _ = nan_sync_discovery(pub, sub, "test_service",
+                                            pssi="aabbccdd", sssi="ddbbccaa",
+                                            active=0, ttl=60)
+        run_nan_pairing(sub, pub, pid, sid, "SAE", "nanpassword",
+                        passive_sub=True)
+
+        # NAN_FLUSH does not clear the cached NPK/NIK
+        for d in (pub, sub):
+            if "OK" not in d.wpas.request("NAN_FLUSH"):
+                raise Exception("NAN_FLUSH failed")
+            d.wpas.dump_monitor()
+
+        # Another service, so an SDF queued before the flush can't match
+        pid, sid, _, _ = nan_sync_discovery(pub, sub, "test_service2",
+                                            pssi="aabbccee", sssi="ddbbccee",
+                                            active=0)
+        run_nan_pairing(sub, pub, pid, sid, "PMK", passive_sub=True)
 
 def test_nan_publish_with_pmk(dev, apdev, params):
     """NAN publish with PMK and cipher suites"""
