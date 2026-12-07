@@ -7691,7 +7691,11 @@ out:
 		struct wpa_state_machine *sm = sta->wpa_sm;
 
 #ifdef CONFIG_IEEE80211BE
-		clear_wpa_sm_for_each_partner_link(hapd, sta);
+		/* Preserve the live association link's wpa_sm while
+		 * validating a partner link.
+		 */
+		if (!assoc_wpa_sm)
+			clear_wpa_sm_for_each_partner_link(hapd, sta);
 		clear_wpa_sm_for_all_sta(hapd, sm);
 #endif /* CONFIG_IEEE80211BE */
 
@@ -7709,9 +7713,6 @@ out:
 #endif /* CONFIG_IEEE80211BE */
 		} else {
 			sta->wpa_sm = NULL;
-#ifdef CONFIG_IEEE80211BE
-			clear_wpa_sm_for_each_partner_link(hapd, sta);
-#endif /* CONFIG_IEEE80211BE */
 		}
 	}
 
