@@ -216,13 +216,17 @@ void pasn_set_custom_pmkid(struct pasn_data *pasn, const u8 *pmkid)
 int pasn_set_extra_ies(struct pasn_data *pasn, const u8 *extra_ies,
 		       size_t extra_ies_len)
 {
-	if (!pasn || !extra_ies_len || !extra_ies)
+	if (!pasn)
 		return -1;
 
 	if (pasn->extra_ies) {
 		os_free(pasn->extra_ies);
+		pasn->extra_ies = NULL;
 		pasn->extra_ies_len = 0;
 	}
+
+	if (!extra_ies_len || !extra_ies)
+		return 0;
 
 	pasn->extra_ies = os_memdup(extra_ies, extra_ies_len);
 	if (!pasn->extra_ies) {
