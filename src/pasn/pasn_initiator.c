@@ -998,18 +998,20 @@ static int wpas_pasn_set_pmk(struct pasn_data *pasn,
 		return 0;
 	}
 
-	if (wpa_key_mgmt_ft(pasn->akmp) && pasn->pmk_r1_len > 0) {
 #ifdef CONFIG_IEEE80211R
+	if (wpa_key_mgmt_ft(pasn->akmp) && pasn->pmk_r1_len > 0) {
 		wpa_printf(MSG_DEBUG, "PASN: FT: Using PMK-R1");
 		pasn->pmk_len = pasn->pmk_r1_len;
 		os_memcpy(pasn->pmk, pasn->pmk_r1, pasn->pmk_r1_len);
 		pasn->using_pmksa = true;
 		return 0;
+	}
 #else /* CONFIG_IEEE80211R */
+	if (wpa_key_mgmt_ft(pasn->akmp)) {
 		wpa_printf(MSG_DEBUG, "PASN: FT: Not supported");
 		return -1;
-#endif /* CONFIG_IEEE80211R */
 	}
+#endif /* CONFIG_IEEE80211R */
 
 	if (rsn_data->num_pmkid) {
 		int ret;
