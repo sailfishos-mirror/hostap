@@ -2235,6 +2235,9 @@ static int nan_pairing_handle_auth_2(struct nan_data *nan_data,
 	wpabuf_free(peer->pairing.peer_key_auth);
 	peer->pairing.peer_key_auth = nan_pairing_get_key_auth(mgmt, len);
 
+	/* The NAN element is only for M1, M3 doesn't include it */
+	pasn_set_extra_ies(pasn, NULL, 0);
+
 	if (wpa_pasn_auth_rx(peer->pairing.pasn, (const u8 *)mgmt, len,
 			     &pasn_data) < 0) {
 		wpa_printf(MSG_DEBUG,
