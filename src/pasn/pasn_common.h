@@ -15,6 +15,8 @@
 #include "common/wpa_common.h"
 #ifdef CONFIG_SAE
 #include "common/sae.h"
+#else /* CONFIG_SAE */
+struct sae_pt;
 #endif /* CONFIG_SAE */
 
 #ifdef __cplusplus
