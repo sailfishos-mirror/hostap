@@ -1392,6 +1392,8 @@ static void nan_pairing_cache_pik(struct nan_data *nan, struct nan_peer *peer)
  * This function adds a NAN element containing the NAN attributes that shall be
  * included in the first and second PASN frames for NAN pairing.
  * The added attributes are:
+ * - Device Capability attribute, not required by the spec, so that a peer
+ *   that has not seen any SDF from this device knows its committed DWs
  * - Device Capability Extension attribute (DCEA)
  * - Cipher Suite Information attribute (CSIA) with the service's configured
  *   cipher suite list (responder) or the selected NCS-PK-PASN cipher suite
@@ -1417,6 +1419,12 @@ static void nan_pairing_prepare_pasn_elems(struct nan_data *nan_data,
 	wpabuf_put_be32(extra_ies, NAN_IE_VENDOR_TYPE);
 
 	nan_pairing_add_csia(nan_data, peer, extra_ies, publish_id);
+#ifdef CONFIG_TESTING_OPTIONS
+	if (!nan_data->pasn_no_dev_capa)
+		nan_add_dev_capa_attr(nan_data, extra_ies);
+#else /* CONFIG_TESTING_OPTIONS */
+	nan_add_dev_capa_attr(nan_data, extra_ies);
+#endif /* CONFIG_TESTING_OPTIONS */
 	nan_add_dev_capa_ext_attr(nan_data, extra_ies);
 
 	if (auth_mode == NAN_PASN_AUTH_MODE_SAE ||

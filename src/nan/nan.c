@@ -4557,6 +4557,17 @@ int nan_ndp_send_unprotected_term(struct nan_data *nan,
 	return ret;
 }
 
+
+/**
+ * nan_set_pasn_no_dev_capa - Omit Device Capability attribute in PASN frames
+ * @nan: NAN module context
+ * @val: Whether to omit the attribute
+ */
+void nan_set_pasn_no_dev_capa(struct nan_data *nan, bool val)
+{
+	if (nan)
+		nan->pasn_no_dev_capa = val;
+}
 #endif /* CONFIG_TESTING_OPTIONS */
 
 

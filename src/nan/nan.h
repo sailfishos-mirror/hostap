@@ -1084,6 +1084,7 @@ enum nan_m4_response {
 void nan_set_m4_response(struct nan_data *nan, enum nan_m4_response response);
 int nan_ndp_send_unprotected_term(struct nan_data *nan,
 				  const struct nan_ndp_id *ndp_id);
+void nan_set_pasn_no_dev_capa(struct nan_data *nan, bool val);
 
 bool nan_peer_pairing_supported(struct nan_data *nan, const u8 *addr);
 bool nan_peer_npk_nik_caching_supported(struct nan_data *nan, const u8 *addr);

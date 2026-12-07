@@ -3006,6 +3006,13 @@ int wpas_nan_set(struct wpa_supplicant *wpa_s, char *cmd)
 		wpabuf_free(ulw);
 		return 0;
 	}
+
+	if (os_strcmp("pasn_no_dev_capa", cmd) == 0) {
+		if (!nan)
+			return -1;
+		nan_set_pasn_no_dev_capa(nan, !!atoi(param));
+		return 0;
+	}
 #endif /* CONFIG_TESTING_OPTIONS */
 
 	if (os_strcmp("max_ndl_idle_period", cmd) == 0) {

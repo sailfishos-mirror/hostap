@@ -843,6 +843,7 @@ struct nan_data {
 
 #ifdef CONFIG_TESTING_OPTIONS
 	enum nan_m4_response m4_response;
+	bool pasn_no_dev_capa;
 #endif /* CONFIG_TESTING_OPTIONS */
 };
 
