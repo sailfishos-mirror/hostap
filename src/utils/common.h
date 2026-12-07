@@ -667,4 +667,24 @@ void * __hide_aliasing_typecast(void *foo);
 #define offsetofend(type, member) (offsetof(type, member) + sizeof(((type *) 0)->member))
 #endif
 
+
+static inline u64 field_multiplier(u64 field)
+{
+	/* keep the lowest bit in field */
+	return field & (~field + 1);
+}
+
+#define DEFINE_GET_BITS(type)						\
+static inline type							\
+type ## _get_bits(type val, type field)					\
+{									\
+	return (val & field) / field_multiplier(field);			\
+}
+
+DEFINE_GET_BITS(u64)
+DEFINE_GET_BITS(u32)
+DEFINE_GET_BITS(u16)
+DEFINE_GET_BITS(u8)
+#undef DEFINE_GET_BITS
+
 #endif /* COMMON_H */
