@@ -2010,7 +2010,7 @@ int nan_configure_peer_schedule(struct nan_data *nan, struct nan_peer *peer,
 {
 	int ret;
 	struct nan_dev_capa_entry *cur;
-	struct nan_device_capabilities *capa = NULL;
+	struct nan_device_capabilities *capa = NULL, dw_only;
 	struct nan_peer_schedule sched;
 	struct bitfield *common_bf;
 	struct wpabuf *ulw_elems;
@@ -2045,9 +2045,12 @@ int nan_configure_peer_schedule(struct nan_data *nan, struct nan_peer *peer,
 	}
 
 	if (!capa) {
+		/* E.g., PASN M1 has only CSIA and NIRA (spec v4.0, 7.6.5) */
 		wpa_printf(MSG_DEBUG,
-			   "NAN: Cannot configure peer NMI STA - no device capabilities");
-		return -1;
+			   "NAN: No peer device capabilities - assume 2.4 GHz DWs only");
+		os_memset(&dw_only, 0, sizeof(dw_only));
+		dw_only.cdw_info = 1 << NAN_CDW_INFO_2G_POS;
+		capa = &dw_only;
 	}
 
 	ulw_elems = nan_peer_build_ulw_attrs(&peer->info);
