@@ -4420,6 +4420,7 @@ def test_sigma_dut_venue_url(dev, apdev):
         params = hostapd.wpa2_params(ssid=ssid, passphrase="12345678")
         params["wpa_key_mgmt"] = "WPA-PSK-SHA256"
         params["ieee80211w"] = "2"
+        params["interworking"] = "1"
 
         venue_group = 1
         venue_type = 13

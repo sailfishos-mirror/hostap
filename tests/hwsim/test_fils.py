@@ -606,6 +606,7 @@ def test_fils_sk_multiple_realms(dev, apdev, params):
     params['wpa_key_mgmt'] = "FILS-SHA256"
     params['auth_server_port'] = "18128"
     params['erp_domain'] = 'example.com'
+    params["interworking"] = "1"
     fils_realms = ['r1.example.org', 'r2.EXAMPLE.org', 'r3.example.org',
                    'r4.example.org', 'r5.example.org', 'r6.example.org',
                    'r7.example.org', 'r8.example.org',
