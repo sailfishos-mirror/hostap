@@ -2813,13 +2813,13 @@ def test_nan_prot_ucast_followup_after_verification(dev, apdev, params):
     run_nan_pairing_verification("SAE", password="nanpassword",
                                  send_followup=True)
 
-def test_nan_pairing_passive_subscriber(dev, apdev, params):
-    """NAN pairing setup and verification by a passive subscriber"""
+def run_nan_pairing_passive_subscriber(dev_capa):
     with hwsim_nan_radios(count=2) as [wpas1, wpas2], \
         NanDevice(wpas1, "nan0") as pub, NanDevice(wpas2, "nan1") as sub:
         for d in (pub, sub):
             if "OK" not in d.schedule_config((2437, "0e000000")):
                 raise Exception("Failed to configure schedule")
+        sub.set("pasn_no_dev_capa", "0" if dev_capa else "1")
 
         # Unsolicited publish without TTL ends before the NIK exchange
         pid, sid, _, _ = nan_sync_discovery(pub, sub, "test_service",
@@ -2839,6 +2839,19 @@ def test_nan_pairing_passive_subscriber(dev, apdev, params):
                                             pssi="aabbccee", sssi="ddbbccee",
                                             active=0)
         run_nan_pairing(sub, pub, pid, sid, "PMK", passive_sub=True)
+
+        capa = pub.wpas.request("NAN_PEER_INFO " + sub.wpas.own_addr() +
+                                " capa")
+        if dev_capa != ("cdw_info=" in capa):
+            raise Exception(f"Unexpected peer capabilities: {capa}")
+
+def test_nan_pairing_passive_subscriber(dev, apdev, params):
+    """NAN pairing setup and verification by a passive subscriber, no DCA"""
+    run_nan_pairing_passive_subscriber(False)
+
+def test_nan_pairing_passive_subscriber_dev_capa(dev, apdev, params):
+    """NAN pairing setup and verification by a passive subscriber, with DCA"""
+    run_nan_pairing_passive_subscriber(True)
 
 def test_nan_publish_with_pmk(dev, apdev, params):
     """NAN publish with PMK and cipher suites"""
