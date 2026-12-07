@@ -12,8 +12,8 @@ else
 	LOGS=/tmp/hwsim-test-logs
 fi
 
-# increase the memory size if you want to run with valgrind, 512 MB works
-MEMORY=256
+# increase the memory size if you want to run with valgrind
+MEMORY=768
 
 # Directory on the host system that is used as the root filesystem on the guest
 ROOTFS=/
