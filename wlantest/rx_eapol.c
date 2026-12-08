@@ -121,7 +121,7 @@ static void rx_data_eapol_key_1_of_4(struct wlantest *wt, const u8 *dst,
 	}
 	if (bss == NULL)
 		return;
-	sta = sta_get(bss, dst);
+	sta = sta_get(wt, bss, dst);
 	if (sta == NULL)
 		return;
 
@@ -385,7 +385,7 @@ static void rx_data_eapol_key_2_of_4(struct wlantest *wt, const u8 *dst,
 	}
 	if (bss == NULL)
 		return;
-	sta = sta_get(bss, src);
+	sta = sta_get(wt, bss, src);
 	if (sta == NULL)
 		return;
 
@@ -989,7 +989,7 @@ static void rx_data_eapol_key_3_of_4(struct wlantest *wt, const u8 *dst,
 	}
 	if (bss == NULL)
 		return;
-	sta = sta_get(bss, dst);
+	sta = sta_get(wt, bss, dst);
 	if (sta == NULL)
 		return;
 	mic_len = determine_mic_len(sta);
@@ -1222,7 +1222,7 @@ static void rx_data_eapol_key_4_of_4(struct wlantest *wt, const u8 *dst,
 	}
 	if (bss == NULL)
 		return;
-	sta = sta_get(bss, src);
+	sta = sta_get(wt, bss, src);
 	if (sta == NULL)
 		return;
 
@@ -1293,7 +1293,7 @@ static void rx_data_eapol_key_1_of_2(struct wlantest *wt, const u8 *dst,
 	}
 	if (bss == NULL)
 		return;
-	sta = sta_get(bss, dst);
+	sta = sta_get(wt, bss, dst);
 	if (sta == NULL)
 		return;
 	mic_len = determine_mic_len(sta);
@@ -1430,7 +1430,7 @@ static void rx_data_eapol_key_2_of_2(struct wlantest *wt, const u8 *dst,
 	}
 	if (bss == NULL)
 		return;
-	sta = sta_get(bss, src);
+	sta = sta_get(wt, bss, src);
 	if (sta == NULL)
 		return;
 
@@ -1476,7 +1476,7 @@ static void rx_data_eapol_key(struct wlantest *wt, const u8 *bssid,
 	bss = bss_get(wt, bssid);
 	if (bss) {
 		if (sta_addr)
-			sta = sta_get(bss, sta_addr);
+			sta = sta_get(wt, bss, sta_addr);
 		else
 			sta = NULL;
 		mic_len = determine_mic_len(sta);

@@ -76,7 +76,8 @@ struct wlantest_sta * sta_find_mlo(struct wlantest *wt,
 }
 
 
-struct wlantest_sta * sta_get(struct wlantest_bss *bss, const u8 *addr)
+struct wlantest_sta * sta_get(struct wlantest *wt, struct wlantest_bss *bss,
+			       const u8 *addr)
 {
 	struct wlantest_sta *sta;
 

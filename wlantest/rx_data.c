@@ -465,7 +465,7 @@ static void rx_data_bss_prot(struct wlantest *wt,
 			return;
 		sta = sta_find_mlo(wt, bss, hdr->addr2);
 		if (!sta)
-			sta = sta_get(bss, hdr->addr2);
+			sta = sta_get(wt, bss, hdr->addr2);
 		if (sta)
 			sta->counters[WLANTEST_STA_COUNTER_PROT_DATA_TX]++;
 		a1_is_sta = NO;
@@ -475,7 +475,7 @@ static void rx_data_bss_prot(struct wlantest *wt,
 			return;
 		sta = sta_find_mlo(wt, bss, hdr->addr1);
 		if (!sta)
-			sta = sta_get(bss, hdr->addr1);
+			sta = sta_get(wt, bss, hdr->addr1);
 		if (sta)
 			a1_is_sta = YES;
 	} else {
@@ -817,7 +817,7 @@ static void rx_data_bss(struct wlantest *wt, const struct ieee80211_hdr *hdr,
 
 			sta = sta_find_mlo(wt, bss, sta_addr);
 			if (!sta)
-				sta = sta_get(bss, sta_addr);
+				sta = sta_get(wt, bss, sta_addr);
 
 			if (sta) {
 				if (qos) {

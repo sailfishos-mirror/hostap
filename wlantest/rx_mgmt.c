@@ -1180,9 +1180,9 @@ static void rx_mgmt_auth(struct wlantest *wt, const u8 *data, size_t len)
 		return;
 	from_ap = ether_addr_equal(mgmt->sa, mgmt->bssid);
 	if (from_ap)
-		sta = sta_get(bss, mgmt->da);
+		sta = sta_get(wt, bss, mgmt->da);
 	else
-		sta = sta_get(bss, mgmt->sa);
+		sta = sta_get(wt, bss, mgmt->sa);
 	if (sta == NULL)
 		return;
 
@@ -1266,9 +1266,9 @@ static void rx_mgmt_deauth(struct wlantest *wt, const u8 *data, size_t len,
 	if (bss == NULL)
 		return;
 	if (ether_addr_equal(mgmt->sa, mgmt->bssid))
-		sta = sta_get(bss, mgmt->da);
+		sta = sta_get(wt, bss, mgmt->da);
 	else
-		sta = sta_get(bss, mgmt->sa);
+		sta = sta_get(wt, bss, mgmt->sa);
 
 	if (len < 24 + 2) {
 		add_note(wt, MSG_INFO, "Too short Deauthentication frame from "
@@ -1489,7 +1489,7 @@ static void rx_mgmt_assoc_req(struct wlantest *wt, const u8 *data, size_t len)
 	bss = bss_get(wt, mgmt->bssid);
 	if (bss == NULL)
 		return;
-	sta = sta_get(bss, mgmt->sa);
+	sta = sta_get(wt, bss, mgmt->sa);
 	if (sta == NULL)
 		return;
 
@@ -1651,7 +1651,7 @@ static void rx_mgmt_assoc_resp(struct wlantest *wt, const u8 *data, size_t len)
 	bss = bss_get(wt, mgmt->bssid);
 	if (bss == NULL)
 		return;
-	sta = sta_get(bss, mgmt->da);
+	sta = sta_get(wt, bss, mgmt->da);
 	if (sta == NULL)
 		return;
 
@@ -1826,7 +1826,7 @@ static void rx_mgmt_reassoc_req(struct wlantest *wt, const u8 *data,
 		}
 	}
 	if (!sta)
-		sta = sta_get(bss, mgmt->sa);
+		sta = sta_get(wt, bss, mgmt->sa);
 	if (!sta)
 		return;
 
@@ -2407,7 +2407,7 @@ static void rx_mgmt_reassoc_resp(struct wlantest *wt, const u8 *data,
 		return;
 	sta = sta_find_mlo(wt, bss, mgmt->da);
 	if (!sta)
-		sta = sta_get(bss, mgmt->da);
+		sta = sta_get(wt, bss, mgmt->da);
 	if (sta == NULL)
 		return;
 
@@ -2849,9 +2849,9 @@ static void rx_mgmt_disassoc(struct wlantest *wt, const u8 *data, size_t len,
 	if (bss == NULL)
 		return;
 	if (ether_addr_equal(mgmt->sa, mgmt->bssid))
-		sta = sta_get(bss, mgmt->da);
+		sta = sta_get(wt, bss, mgmt->da);
 	else
-		sta = sta_get(bss, mgmt->sa);
+		sta = sta_get(wt, bss, mgmt->sa);
 
 	if (len < 24 + 2) {
 		add_note(wt, MSG_INFO, "Too short Disassociation frame from "
@@ -2959,7 +2959,7 @@ static void rx_mgmt_action_ft_request(struct wlantest *wt,
 
 	sta = sta_find_mlo(wt, bss, spa);
 	if (!sta)
-		sta = sta_get(bss, spa);
+		sta = sta_get(wt, bss, spa);
 	if (!sta)
 		goto out;
 
@@ -3041,7 +3041,7 @@ static void rx_mgmt_action_ft_response(struct wlantest *wt,
 
 	new_sta = sta_find_mlo(wt, bss, spa);
 	if (!new_sta)
-		new_sta = sta_get(bss, spa);
+		new_sta = sta_get(wt, bss, spa);
 	if (!new_sta)
 		goto out;
 	os_memcpy(new_sta->pmk_r0, sta->pmk_r0, sta->pmk_r0_len);
@@ -3374,7 +3374,7 @@ static void rx_mgmt_action_uhr_st_prep_req(struct wlantest *wt,
 			continue;
 		tbss = bss_find_mld(wt, target_ap_mld_addr, link_id);
 		if (tbss)
-			tsta = sta_get(tbss, link_addr[link_id]);
+			tsta = sta_get(wt, tbss, link_addr[link_id]);
 	}
 
 	if (!tsta) {
@@ -3630,11 +3630,11 @@ static void rx_mgmt_action(struct wlantest *wt, const u8 *data, size_t len,
 	if (ether_addr_equal(mgmt->sa, mgmt->bssid)) {
 		sta = sta_find_mlo(wt, bss, mgmt->da);
 		if (!sta)
-			sta = sta_get(bss, mgmt->da);
+			sta = sta_get(wt, bss, mgmt->da);
 	} else {
 		sta = sta_find_mlo(wt, bss, mgmt->sa);
 		if (!sta)
-			sta = sta_get(bss, mgmt->sa);
+			sta = sta_get(wt, bss, mgmt->sa);
 	}
 	if (sta == NULL)
 		return;
@@ -3953,11 +3953,11 @@ static u8 * mgmt_decrypt(struct wlantest *wt, const u8 *data, size_t len,
 	if (ether_addr_equal(hdr->addr1, hdr->addr3)) {
 		sta = sta_find_mlo(wt, bss, hdr->addr2);
 		if (!sta)
-			sta = sta_get(bss, hdr->addr2);
+			sta = sta_get(wt, bss, hdr->addr2);
 	} else {
 		sta = sta_find_mlo(wt, bss, hdr->addr1);
 		if (!sta)
-			sta = sta_get(bss, hdr->addr1);
+			sta = sta_get(wt, bss, hdr->addr1);
 	}
 	if (sta == NULL || !sta->ptk_set) {
 		decrypted = mgmt_decrypt_tk(wt, data, len, dlen);
@@ -4063,9 +4063,9 @@ static int check_mgmt_ccmp_gcmp(struct wlantest *wt, const u8 *data, size_t len)
 	if (bss == NULL)
 		return 0;
 	if (ether_addr_equal(mgmt->da, mgmt->bssid))
-		sta = sta_get(bss, mgmt->sa);
+		sta = sta_get(wt, bss, mgmt->sa);
 	else
-		sta = sta_get(bss, mgmt->da);
+		sta = sta_get(wt, bss, mgmt->da);
 	if (sta == NULL)
 		return 0;
 
@@ -4209,9 +4209,9 @@ static void rx_mgmt_deauth_ack(struct wlantest *wt,
 	if (bss == NULL)
 		return;
 	if (ether_addr_equal(mgmt->sa, mgmt->bssid))
-		sta = sta_get(bss, mgmt->da);
+		sta = sta_get(wt, bss, mgmt->da);
 	else
-		sta = sta_get(bss, mgmt->sa);
+		sta = sta_get(wt, bss, mgmt->sa);
 	if (sta == NULL)
 		return;
 
@@ -4239,9 +4239,9 @@ static void rx_mgmt_disassoc_ack(struct wlantest *wt,
 	if (bss == NULL)
 		return;
 	if (ether_addr_equal(mgmt->sa, mgmt->bssid))
-		sta = sta_get(bss, mgmt->da);
+		sta = sta_get(wt, bss, mgmt->da);
 	else
-		sta = sta_get(bss, mgmt->sa);
+		sta = sta_get(wt, bss, mgmt->sa);
 	if (sta == NULL)
 		return;
 
