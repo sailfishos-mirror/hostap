@@ -4563,6 +4563,13 @@ static int hostapd_ctrl_iface_receive_process(struct hostapd_data *hapd,
 		/* note: preserve the space for hostapd_parse_freq_params() */
 		if (hostapd_ctrl_iface_set_bw(hapd->iface, buf + 6))
 			reply_len = -1;
+	} else if (os_strncmp(buf, "NOTIF_DISASSOC ", 15) == 0) {
+		u8 addr[ETH_ALEN];
+
+		if (hwaddr_aton(buf + 15, addr) == 0)
+			hostapd_notif_disassoc(hapd, addr);
+		else
+			reply_len = -1;
 #endif /* CONFIG_TESTING_OPTIONS */
 	} else if (os_strncmp(buf, "CHAN_SWITCH ", 12) == 0) {
 		if (hostapd_ctrl_iface_chan_switch(hapd->iface, buf + 12))

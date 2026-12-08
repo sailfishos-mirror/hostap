@@ -3284,3 +3284,189 @@ def test_eht_mld_preferred_bssid(dev, apdev):
                                                  bssid=unknown_bssid)
         except:
             logger.info(f"Connection failed as expected with unknown bssid: {unknown_bssid}")
+
+
+def run_eht_mld_notif_disassoc(dev, apdev, trigger_on_assoc_link=False):
+    with HWSimRadio(use_mlo=True) as (hapd_radio, hapd_iface), \
+         HWSimRadio(use_mlo=True) as (wpas_radio, wpas_iface):
+
+        ssid = "mld_ap_sae_two_link"
+        passphrase = 'qwertyuiop'
+        params = eht_mld_ap_wpa2_params(ssid, passphrase, key_mgmt="SAE",
+                                        mfp="2", pwe='1')
+        hapd0 = eht_mld_enable_ap(hapd_iface, 0, params)
+        params['channel'] = '6'
+        hapd1 = eht_mld_enable_ap(hapd_iface, 1, params)
+
+        wpas = WpaSupplicant(global_iface='/tmp/wpas-wlan5')
+        wpas.interface_add(wpas_iface)
+        check_sae_capab(wpas)
+        wpas.set("sae_pwe", "1")
+        wpas.connect(ssid, sae_password=passphrase, scan_freq="2412 2437",
+                     key_mgmt="SAE", ieee80211w="2", beacon_prot="1")
+        sta_addr = wpas.own_addr()
+
+        for hapd, name in ((hapd0, "hapd0 (non-assoc)"),
+                           (hapd1, "hapd1 (assoc)")):
+            if "FAIL" in hapd.request("STA " + sta_addr):
+                raise Exception("STA not present on %s before NOTIF_DISASSOC" % name)
+
+        # Suppress STA disconnect/reconnect handling so we can observe the
+        # effect of NOTIF_DISASSOC cleanly without a race with wpa_supplicant.
+        hapd0.set("ext_mgmt_frame_handling", "1")
+        hapd1.set("ext_mgmt_frame_handling", "1")
+        wpas.set("ext_mgmt_frame_handling", "1")
+
+        trigger_hapd = hapd1 if trigger_on_assoc_link else hapd0
+        link_desc = "hapd1 (assoc link)" if trigger_on_assoc_link else "hapd0 (non-assoc link)"
+        logger.info("Sending NOTIF_DISASSOC on %s..." % link_desc)
+        trigger_hapd.request("NOTIF_DISASSOC " + sta_addr)
+
+        # Give eloop a moment to process the removal.
+        time.sleep(0.3)
+
+        hapd0.set("ext_mgmt_frame_handling", "0")
+        hapd1.set("ext_mgmt_frame_handling", "0")
+        wpas.set("ext_mgmt_frame_handling", "0")
+
+        if trigger_on_assoc_link:
+            if "FAIL" not in hapd0.request("STA " + sta_addr):
+                raise Exception("STA still present on hapd0 (non-assoc link) after NOTIF_DISASSOC on assoc link -- MLD link teardown did not remove non-assoc link STA")
+            if "FAIL" not in hapd1.request("STA " + sta_addr):
+                raise Exception("STA still present on hapd1 (assoc link) after NOTIF_DISASSOC")
+            logger.info("Both link STAs removed after NOTIF_DISASSOC on assoc link")
+        else:
+            if "FAIL" not in hapd0.request("STA " + sta_addr):
+                raise Exception("STA still present on hapd0 (non-assoc link) after NOTIF_DISASSOC")
+            if "FAIL" not in hapd1.request("STA " + sta_addr):
+                raise Exception("STA still present on hapd1 (assoc link) after NOTIF_DISASSOC on non-assoc link -- MLD link teardown did not remove assoc link STA")
+            logger.info("Both link STAs removed after NOTIF_DISASSOC on non-assoc link")
+
+def test_eht_mld_notif_disassoc_nonassoc_link(dev, apdev):
+    """EHT MLD: NOTIF_DISASSOC on non-assoc link tears down all MLD link STAs"""
+    run_eht_mld_notif_disassoc(dev, apdev)
+
+def test_eht_mld_notif_disassoc_assoc_link(dev, apdev):
+    """EHT MLD: NOTIF_DISASSOC on assoc link tears down all MLD link STAs"""
+    run_eht_mld_notif_disassoc(dev, apdev, trigger_on_assoc_link=True)
+
+def run_eht_mld_notif_disassoc_nonmld_sta(dev, apdev):
+    with HWSimRadio(use_mlo=True) as (hapd_radio, hapd_iface):
+
+        ssid = "mld_ap_psk_two_link"
+        passphrase = 'qwertyuiop'
+        params = eht_mld_ap_wpa2_params(ssid, passphrase, mfp="1")
+        hapd0 = eht_mld_enable_ap(hapd_iface, 0, params)
+        params['channel'] = '6'
+        hapd1 = eht_mld_enable_ap(hapd_iface, 1, params)
+
+        # Connect as a legacy (non-MLD) STA -- scan both link channels.
+        dev[0].connect(ssid, psk=passphrase, scan_freq="2412 2437",
+                       key_mgmt="WPA-PSK-SHA256")
+        sta_addr = dev[0].own_addr()
+        logger.info("non-ML STA connected: %s" % sta_addr)
+
+        # Find which link the non-ML STA associated on.
+        connected_hapd = None
+        other_hapd = None
+        for hapd, name in ((hapd0, "hapd0 ch=1"), (hapd1, "hapd1 ch=6")):
+            if "FAIL" not in hapd.request("STA " + sta_addr):
+                logger.info("non-ML STA present on %s" % name)
+                if connected_hapd is None:
+                    connected_hapd = hapd
+                else:
+                    # Non-ML STA should appear on exactly one link.
+                    raise Exception("Non-ML STA unexpectedly present on both links")
+            else:
+                other_hapd = hapd
+
+        if connected_hapd is None:
+            raise Exception("Non-ML STA not found on any link after connect")
+
+        hapd0.set("ext_mgmt_frame_handling", "1")
+        hapd1.set("ext_mgmt_frame_handling", "1")
+        dev[0].set("ext_mgmt_frame_handling", "1")
+
+        logger.info("Sending NOTIF_DISASSOC on connected link (%s)..." %
+                    ("hapd0" if connected_hapd is hapd0 else "hapd1"))
+        connected_hapd.request("NOTIF_DISASSOC " + sta_addr)
+
+        # Allow time for eloop to process; a crash (uninitialized assoc_hapd)
+        # would surface here as a hostapd abort.
+        time.sleep(0.3)
+
+        hapd0.set("ext_mgmt_frame_handling", "0")
+        hapd1.set("ext_mgmt_frame_handling", "0")
+        dev[0].set("ext_mgmt_frame_handling", "0")
+
+        if "FAIL" not in connected_hapd.request("STA " + sta_addr):
+            raise Exception("Non-ML STA still present on connected link after NOTIF_DISASSOC")
+
+        # Other link should never have had the non-ML STA.
+        if other_hapd and "FAIL" not in other_hapd.request("STA " + sta_addr):
+            raise Exception("Non-ML STA unexpectedly present on other link after NOTIF_DISASSOC")
+
+        logger.info("Non-ML STA removed cleanly after NOTIF_DISASSOC on ML VAP")
+
+def test_eht_mld_notif_disassoc_nonmld_sta(dev, apdev):
+    """EHT MLD: NOTIF_DISASSOC for a non-ML STA associated on an ML VAP"""
+    run_eht_mld_notif_disassoc_nonmld_sta(dev, apdev)
+
+def run_eht_mld_notif_disassoc_hapd_sta_mismatch(dev, apdev):
+    with HWSimRadio(use_mlo=True) as (hapd_radio, hapd_iface), \
+         HWSimRadio(use_mlo=True) as (wpas_radio, wpas_iface):
+
+        ssid = "mld_ap_sae_two_link"
+        passphrase = 'qwertyuiop'
+        params = eht_mld_ap_wpa2_params(ssid, passphrase, key_mgmt="SAE",
+                                        mfp="2", pwe='1')
+        # hapd0 (ch1): short inactivity to trigger ap_free_sta without teardown
+        params["ap_max_inactivity"] = "2"
+        params["skip_inactivity_poll"] = "1"
+        hapd0 = eht_mld_enable_ap(hapd_iface, 0, params)
+        # hapd1 (ch6): long inactivity so orphaned sta_B stays on this link
+        params['channel'] = '6'
+        params["ap_max_inactivity"] = "100"
+        params["skip_inactivity_poll"] = "0"
+        hapd1 = eht_mld_enable_ap(hapd_iface, 1, params)
+
+        wpas = WpaSupplicant(global_iface='/tmp/wpas-wlan5')
+        wpas.interface_add(wpas_iface)
+        check_sae_capab(wpas)
+        wpas.set("sae_pwe", "1")
+        wpas.connect(ssid, sae_password=passphrase, scan_freq="2412 2437",
+                     key_mgmt="SAE", ieee80211w="2", beacon_prot="1")
+        sta_addr = wpas.own_addr()
+
+        for hapd, link in ((hapd0, "hapd0"), (hapd1, "hapd1")):
+            if "FAIL" in hapd.request("STA " + sta_addr):
+                raise Exception("STA not present on %s before test" % link)
+
+        # Block Deauth processing; STA disconnects (stops all traffic).
+        hapd0.set("ext_mgmt_frame_handling", "1")
+        hapd1.set("ext_mgmt_frame_handling", "1")
+        wpas.request("DISCONNECT")
+        wpas.wait_disconnected(timeout=5)
+        wpas.set("ext_mgmt_frame_handling", "1")
+
+        logger.info("STEP 1: waiting for hapd0 inactivity (t=2s)...")
+        ev0 = hapd0.wait_event(["AP-STA-DISCONNECTED"], timeout=15)
+        if ev0 is None:
+            raise Exception("AP-STA-DISCONNECTED not seen on hapd0")
+        logger.info("hapd0: %s" % ev0.strip())
+
+        time.sleep(3)
+
+        logger.info("Injecting NOTIF_DISASSOC on hapd0 (simulates probe no-ACK)...")
+        hapd0.request("NOTIF_DISASSOC " + sta_addr)
+
+        # Give time for double-free to crash hostapd (async via eloop)
+        time.sleep(0.5)
+
+        hapd0.set("ext_mgmt_frame_handling", "0")
+        hapd1.set("ext_mgmt_frame_handling", "0")
+        wpas.set("ext_mgmt_frame_handling", "0")
+
+def test_eht_mld_notif_disassoc_hapd_sta_mismatch(dev, apdev):
+    """EHT MLD: NOTIF_DISASSOC hapd/sta mismatch causing double-free"""
+    run_eht_mld_notif_disassoc_hapd_sta_mismatch(dev, apdev)
