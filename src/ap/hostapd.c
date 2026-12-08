@@ -5629,3 +5629,39 @@ u8 hostapd_get_oper_class_of_bss(struct hostapd_data *hapd)
 
 	return op_class;
 }
+
+
+struct sta_info *
+hostapd_handle_partner_links(struct hostapd_data *hapd,
+			     struct sta_info *sta,
+			     struct hostapd_data **assoc_hapd,
+			     void (*cb)(struct hostapd_data *hapd,
+					struct sta_info *sta, void *ctx),
+			     void *ctx)
+{
+#ifdef CONFIG_IEEE80211BE
+	struct hostapd_data *tmp_hapd, *origin_hapd;
+	struct sta_info *assoc_sta, *tmp_sta;
+
+	assoc_sta = hostapd_ml_get_assoc_sta(hapd, sta, assoc_hapd);
+	if (!assoc_sta)
+		return NULL;
+
+	origin_hapd = *assoc_hapd;
+	for_each_mld_link(tmp_hapd, origin_hapd) {
+		if (tmp_hapd == *assoc_hapd)
+			continue;
+
+		if (!assoc_sta->mld_info.links[tmp_hapd->mld_link_id].valid)
+			continue;
+
+		tmp_sta = ap_get_sta(tmp_hapd, assoc_sta->addr);
+		if (tmp_sta && cb)
+			 cb(tmp_hapd, tmp_sta, ctx);
+	}
+
+	return assoc_sta;
+#else /* CONFIG_IEEE80211BE */
+	return NULL;
+#endif /* CONFIG_IEEE80211BE */
+}

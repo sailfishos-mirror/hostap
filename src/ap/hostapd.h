@@ -1037,4 +1037,12 @@ hostapd_is_uhr_enabled(struct hostapd_data *hapd)
 	return hapd->iconf->ieee80211bn && !hapd->conf->disable_11bn;
 }
 
+struct sta_info *
+hostapd_handle_partner_links(struct hostapd_data *hapd,
+			     struct sta_info *sta,
+			     struct hostapd_data **assoc_hapd,
+			     void (*cb)(struct hostapd_data *hapd,
+					struct sta_info *sta, void *ctx),
+			     void *ctx);
+
 #endif /* HOSTAPD_H */

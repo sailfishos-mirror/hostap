@@ -1049,11 +1049,19 @@ static void hostapd_remove_sta(struct hostapd_data *hapd, struct sta_info *sta)
 
 
 #ifdef CONFIG_IEEE80211BE
+
+static void ap_free_partner_sta(struct hostapd_data *hapd,
+				struct sta_info *sta, void *ctx)
+{
+	ap_free_sta(hapd, sta);
+}
+
+
 void hostapd_notif_disassoc_mld(struct hostapd_data *hapd,
 				struct sta_info *sta, const u8 *addr)
 {
 	struct hostapd_data *tmp_hapd, *assoc_hapd;
-	struct sta_info *assoc_sta, *tmp_sta;
+	struct sta_info *assoc_sta;
 
 	if (!sta) {
 		for_each_mld_link(tmp_hapd, hapd) {
@@ -1078,24 +1086,13 @@ void hostapd_notif_disassoc_mld(struct hostapd_data *hapd,
 	if (!ap_sta_is_mld(hapd, sta))
 		return hostapd_remove_sta(hapd, sta);
 
-	assoc_sta = hostapd_ml_get_assoc_sta(hapd, sta, &assoc_hapd);
+	assoc_sta = hostapd_handle_partner_links(hapd, sta, &assoc_hapd,
+						 ap_free_partner_sta, NULL);
 	if (!assoc_sta) {
 		wpa_printf(MSG_DEBUG,
 			   "Assoc link not found for STA " MACSTR,
 			   MAC2STR(addr));
 		return;
-	}
-
-	for_each_mld_link(tmp_hapd, assoc_hapd) {
-		if (tmp_hapd == assoc_hapd)
-			continue;
-
-		if (!assoc_sta->mld_info.links[tmp_hapd->mld_link_id].valid)
-			continue;
-
-		tmp_sta = ap_get_sta(tmp_hapd, assoc_sta->addr);
-		if (tmp_sta)
-			ap_free_sta(tmp_hapd, tmp_sta);
 	}
 
 	wpa_printf(MSG_DEBUG, "Remove sta %p in assoc_hapd %p", assoc_sta,
