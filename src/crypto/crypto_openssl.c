@@ -803,6 +803,209 @@ int aes_128_cbc_decrypt(const u8 *key, const u8 *iv, u8 *data, size_t data_len)
 }
 
 
+#ifndef OPENSSL_IS_BORINGSSL
+
+static const EVP_CIPHER * aes_get_evp_gcm_cipher(size_t keylen)
+{
+	switch (keylen) {
+	case 16:
+		return EVP_aes_128_gcm();
+	case 24:
+		return EVP_aes_192_gcm();
+	case 32:
+		return EVP_aes_256_gcm();
+	default:
+		return NULL;
+	}
+}
+
+
+int aes_gcm_ae(const u8 *key, size_t key_len, const u8 *iv, size_t iv_len,
+	       const u8 *plain, size_t plain_len,
+	       const u8 *aad, size_t aad_len, u8 *crypt, u8 *tag)
+{
+	EVP_CIPHER_CTX *ctx;
+	const EVP_CIPHER *type;
+	int len, res = -1;
+	u8 buf[16];
+
+	if (TEST_FAIL())
+		return -1;
+
+	type = aes_get_evp_gcm_cipher(key_len);
+	if (!type)
+		return -1;
+
+	ctx = EVP_CIPHER_CTX_new();
+	if (!ctx)
+		return -1;
+
+	if (EVP_EncryptInit_ex(ctx, type, NULL, NULL, NULL) == 1 &&
+	    EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_GCM_SET_IVLEN, iv_len,
+				NULL) == 1 &&
+	    EVP_EncryptInit_ex(ctx, NULL, NULL, key, iv) == 1 &&
+	    (!aad_len ||
+	     EVP_EncryptUpdate(ctx, NULL, &len, aad, aad_len) == 1) &&
+	    (!plain_len ||
+	     (EVP_EncryptUpdate(ctx, crypt, &len, plain, plain_len) == 1 &&
+	      len == (int) plain_len)) &&
+	    EVP_EncryptFinal_ex(ctx, buf, &len) == 1 &&
+	    EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_GCM_GET_TAG, 16, tag) == 1)
+		res = 0;
+
+	EVP_CIPHER_CTX_free(ctx);
+	return res;
+}
+
+
+int aes_gcm_ad(const u8 *key, size_t key_len, const u8 *iv, size_t iv_len,
+	       const u8 *crypt, size_t crypt_len,
+	       const u8 *aad, size_t aad_len, const u8 *tag, u8 *plain)
+{
+	EVP_CIPHER_CTX *ctx;
+	const EVP_CIPHER *type;
+	int len, res = -1;
+	u8 buf[16];
+
+	if (TEST_FAIL())
+		return -1;
+
+	type = aes_get_evp_gcm_cipher(key_len);
+	if (!type)
+		return -1;
+
+	ctx = EVP_CIPHER_CTX_new();
+	if (!ctx)
+		return -1;
+
+	if (EVP_DecryptInit_ex(ctx, type, NULL, NULL, NULL) == 1 &&
+	    EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_GCM_SET_IVLEN, iv_len,
+				NULL) == 1 &&
+	    EVP_DecryptInit_ex(ctx, NULL, NULL, key, iv) == 1 &&
+	    (!aad_len ||
+	     EVP_DecryptUpdate(ctx, NULL, &len, aad, aad_len) == 1) &&
+	    (!crypt_len ||
+	     (EVP_DecryptUpdate(ctx, plain, &len, crypt, crypt_len) == 1 &&
+	      len == (int) crypt_len)) &&
+	    EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_GCM_SET_TAG, 16,
+				(void *) tag) == 1 &&
+	    EVP_DecryptFinal_ex(ctx, buf, &len) == 1)
+		res = 0;
+
+	EVP_CIPHER_CTX_free(ctx);
+	return res;
+}
+
+
+int aes_gmac(const u8 *key, size_t key_len, const u8 *iv, size_t iv_len,
+	     const u8 *aad, size_t aad_len, u8 *tag)
+{
+	return aes_gcm_ae(key, key_len, iv, iv_len, NULL, 0, aad, aad_len, NULL,
+			  tag);
+}
+
+
+static const EVP_CIPHER * aes_get_evp_ccm_cipher(size_t keylen)
+{
+	switch (keylen) {
+	case 16:
+		return EVP_aes_128_ccm();
+	case 24:
+		return EVP_aes_192_ccm();
+	case 32:
+		return EVP_aes_256_ccm();
+	default:
+		return NULL;
+	}
+}
+
+
+int aes_ccm_ae(const u8 *key, size_t key_len, const u8 *nonce,
+	       size_t M, const u8 *plain, size_t plain_len,
+	       const u8 *aad, size_t aad_len, u8 *crypt, u8 *auth)
+{
+	const size_t L = 2;
+	EVP_CIPHER_CTX *ctx;
+	const EVP_CIPHER *type;
+	int len, res = -1;
+	u8 buf[16];
+
+	if (TEST_FAIL())
+		return -1;
+
+	if (aad_len > 30 || M > 16)
+		return -1;
+
+	type = aes_get_evp_ccm_cipher(key_len);
+	if (!type)
+		return -1;
+
+	ctx = EVP_CIPHER_CTX_new();
+	if (!ctx)
+		return -1;
+
+	if (EVP_EncryptInit_ex(ctx, type, NULL, NULL, NULL) == 1 &&
+	    EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_CCM_SET_IVLEN, 15 - L,
+				NULL) == 1 &&
+	    EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_CCM_SET_TAG, M, NULL) == 1 &&
+	    EVP_EncryptInit_ex(ctx, NULL, NULL, key, nonce) == 1 &&
+	    EVP_EncryptUpdate(ctx, NULL, &len, NULL, plain_len) == 1 &&
+	    (!aad_len ||
+	     EVP_EncryptUpdate(ctx, NULL, &len, aad, aad_len) == 1) &&
+	    EVP_EncryptUpdate(ctx, crypt, &len, plain, plain_len) == 1 &&
+	    len == (int) plain_len &&
+	    EVP_EncryptFinal_ex(ctx, buf, &len) == 1 &&
+	    EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_CCM_GET_TAG, M, auth) == 1)
+		res = 0;
+
+	EVP_CIPHER_CTX_free(ctx);
+	return res;
+}
+
+
+int aes_ccm_ad(const u8 *key, size_t key_len, const u8 *nonce,
+	       size_t M, const u8 *crypt, size_t crypt_len,
+	       const u8 *aad, size_t aad_len, const u8 *auth, u8 *plain)
+{
+	const size_t L = 2;
+	EVP_CIPHER_CTX *ctx;
+	const EVP_CIPHER *type;
+	int len, res = -1;
+
+	if (TEST_FAIL())
+		return -1;
+
+	if (aad_len > 30 || M > 16)
+		return -1;
+
+	type = aes_get_evp_ccm_cipher(key_len);
+	if (!type)
+		return -1;
+
+	ctx = EVP_CIPHER_CTX_new();
+	if (!ctx)
+		return -1;
+
+	if (EVP_DecryptInit_ex(ctx, type, NULL, NULL, NULL) == 1 &&
+	    EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_CCM_SET_IVLEN, 15 - L,
+				NULL) == 1 &&
+	    EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_CCM_SET_TAG, M,
+				(void *) auth) == 1 &&
+	    EVP_DecryptInit_ex(ctx, NULL, NULL, key, nonce) == 1 &&
+	    EVP_DecryptUpdate(ctx, NULL, &len, NULL, crypt_len) == 1 &&
+	    (!aad_len ||
+	     EVP_DecryptUpdate(ctx, NULL, &len, aad, aad_len) == 1) &&
+	    EVP_DecryptUpdate(ctx, plain, &len, crypt, crypt_len) == 1 &&
+	    len == (int) crypt_len)
+		res = 0;
+
+	EVP_CIPHER_CTX_free(ctx);
+	return res;
+}
+
+#endif /* OPENSSL_IS_BORINGSSL */
+
+
 int crypto_dh_init(u8 generator, const u8 *prime, size_t prime_len, u8 *privkey,
 		   u8 *pubkey)
 {
