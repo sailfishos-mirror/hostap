@@ -72,7 +72,7 @@ struct sta_info * ap_get_sta(struct hostapd_data *hapd, const u8 *sta)
 	struct sta_info *s;
 
 	s = hapd->sta_hash[STA_HASH(sta)];
-	while (s != NULL && os_memcmp(s->addr, sta, 6) != 0)
+	while (s && !ether_addr_equal(s->addr, sta))
 		s = s->hnext;
 	return s;
 }
