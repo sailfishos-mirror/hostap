@@ -80,6 +80,7 @@ struct wlantest_sta * sta_get(struct wlantest *wt, struct wlantest_bss *bss,
 			       const u8 *addr)
 {
 	struct wlantest_sta *sta;
+	struct wlantest_mld_map *m;
 
 	if (addr[0] & 0x01)
 		return NULL; /* Skip group addressed frames */
@@ -100,6 +101,16 @@ struct wlantest_sta * sta_get(struct wlantest *wt, struct wlantest_bss *bss,
 		   " (MLD " MACSTR ")",
 		   MAC2STR(sta->addr),
 		   MAC2STR(bss->bssid), MAC2STR(bss->mld_mac_addr));
+
+	dl_list_for_each(m, &wt->mld_map, struct wlantest_mld_map, list) {
+		if (!ether_addr_equal(m->addr, addr))
+			continue;
+		os_memcpy(sta->mld_mac_addr, m->mld_addr, ETH_ALEN);
+		wpa_printf(MSG_DEBUG, "STA MLD address from map: " MACSTR,
+			   MAC2STR(sta->mld_mac_addr));
+		break;
+	}
+
 	return sta;
 }
 

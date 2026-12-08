@@ -195,6 +195,12 @@ struct wlantest_radius {
 	struct radius_msg *last_req;
 };
 
+struct wlantest_mld_map {
+	struct dl_list list;
+	u8 addr[ETH_ALEN];
+	u8 mld_addr[ETH_ALEN];
+};
+
 
 #define MAX_CTRL_CONNECTIONS 10
 #define MAX_NOTES 10
@@ -221,6 +227,7 @@ struct wlantest {
 	struct dl_list pmk; /* struct wlantest_pmk */
 	struct dl_list ptk; /* struct wlantest_ptk */
 	struct dl_list wep; /* struct wlantest_wep */
+	struct dl_list mld_map; /* struct wlantest_mld_map */
 
 	unsigned int rx_mgmt;
 	unsigned int rx_ctrl;

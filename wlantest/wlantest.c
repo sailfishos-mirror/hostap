@@ -27,7 +27,8 @@ static void usage(void)
 	       "[-P<RADIUS shared secret>]\n"
 	       "         [-n<write pcapng file>]\n"
 	       "         [-w<write pcap file>] [-f<MSK/PMK file>]\n"
-	       "         [-L<log file>] [-T<PTK file>] [-W<WEP key>]\n");
+	       "         [-L<log file>] [-T<PTK file>] [-W<WEP key>]\n"
+	       "         [-M<STA MLD address map file>]\n");
 }
 
 
@@ -60,6 +61,7 @@ static void wlantest_init(struct wlantest *wt)
 	dl_list_init(&wt->pmk);
 	dl_list_init(&wt->ptk);
 	dl_list_init(&wt->wep);
+	dl_list_init(&wt->mld_map);
 }
 
 
@@ -92,6 +94,7 @@ static void wlantest_deinit(struct wlantest *wt)
 	struct wlantest_pmk *pmk, *np;
 	struct wlantest_ptk *ptk, *npt;
 	struct wlantest_wep *wep, *nw;
+	struct wlantest_mld_map *m, *nm;
 
 	if (wt->ctrl_sock >= 0)
 		ctrl_deinit(wt);
@@ -112,6 +115,11 @@ static void wlantest_deinit(struct wlantest *wt)
 		ptk_deinit(ptk);
 	dl_list_for_each_safe(wep, nw, &wt->wep, struct wlantest_wep, list)
 		wep_deinit(wep);
+	dl_list_for_each_safe(m, nm, &wt->mld_map, struct wlantest_mld_map,
+			      list) {
+		dl_list_del(&m->list);
+		os_free(m);
+	}
 	write_pcap_deinit(wt);
 	write_pcapng_deinit(wt);
 	clear_notes(wt);
@@ -317,6 +325,60 @@ static int add_ptk_file(struct wlantest *wt, const char *ptk_file)
 }
 
 
+/* Each line: <STA MLD address> <link address> [<link address> ...] */
+static int add_mld_map_file(struct wlantest *wt, const char *fname)
+{
+	FILE *f;
+	char buf[512], *token, *ctx;
+	u8 mld_addr[ETH_ALEN];
+	struct wlantest_mld_map *m;
+	int ret = -1;
+
+	f = fopen(fname, "r");
+	if (!f) {
+		wpa_printf(MSG_ERROR, "Could not open '%s'", fname);
+		return -1;
+	}
+
+	while (fgets(buf, sizeof(buf), f)) {
+		token = os_strchr(buf, '#');
+		if (token)
+			*token = '\0';
+		ctx = NULL;
+		token = str_token(buf, " \t\r\n", &ctx);
+		if (!token)
+			continue;
+		if (hwaddr_aton(token, mld_addr)) {
+			wpa_printf(MSG_ERROR, "Invalid MLD address '%s' in '%s'",
+				   token, fname);
+			goto out;
+		}
+
+		while ((token = str_token(buf, " \t\r\n", &ctx))) {
+			m = os_zalloc(sizeof(*m));
+			if (!m)
+				goto out;
+			if (hwaddr_aton(token, m->addr)) {
+				wpa_printf(MSG_ERROR,
+					   "Invalid link address '%s' in '%s'",
+					   token, fname);
+				os_free(m);
+				goto out;
+			}
+			os_memcpy(m->mld_addr, mld_addr, ETH_ALEN);
+			dl_list_add(&wt->mld_map, &m->list);
+			wpa_printf(MSG_DEBUG, "MLD map: " MACSTR " -> " MACSTR,
+				   MAC2STR(m->addr), MAC2STR(m->mld_addr));
+		}
+	}
+
+	ret = 0;
+out:
+	fclose(f);
+	return ret;
+}
+
+
 int add_wep(struct wlantest *wt, const char *key)
 {
 	struct wlantest_wep *w;
@@ -452,7 +514,7 @@ int main(int argc, char *argv[])
 	wlantest_init(&wt);
 
 	for (;;) {
-		c = getopt(argc, argv, "cdef:Fhi:I:kL:n:Np:P:qr:R:tT:w:W:");
+		c = getopt(argc, argv, "cdef:Fhi:I:kL:M:n:Np:P:qr:R:tT:w:W:");
 		if (c < 0)
 			break;
 		switch (c) {
@@ -490,6 +552,12 @@ int main(int argc, char *argv[])
 			break;
 		case 'L':
 			logfile = optarg;
+			break;
+		case 'M':
+			if (add_mld_map_file(&wt, optarg) < 0) {
+				ret = -1;
+				goto deinit;
+			}
 			break;
 		case 'n':
 			wt.pcapng_file = optarg;
