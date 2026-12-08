@@ -3928,7 +3928,7 @@ int wpa_ft_action_rx(struct wpa_state_machine *sm, const u8 *data, size_t len)
 	u8 action;
 	struct ft_rrb_frame *frame;
 
-	if (sm == NULL)
+	if (!sm || !wpa_key_mgmt_ft(sm->wpa_key_mgmt))
 		return -1;
 
 	/*
