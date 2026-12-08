@@ -497,6 +497,8 @@ void ap_sta_free_sta_profile(struct mld_info *info);
 void ap_sta_free_ml_kem_data(struct eap_over_auth_data *auth_data);
 
 void hostapd_free_link_stas(struct hostapd_data *hapd);
+void ap_free_partner_sta(struct hostapd_data *hapd,
+			 struct sta_info *sta, void *ctx);
 void set_wpa_sm_for_each_partner_link(struct hostapd_data *hapd,
 				      struct sta_info *psta, void *wpa_sm);
 void clear_wpa_sm_for_each_partner_link(struct hostapd_data *hapd,

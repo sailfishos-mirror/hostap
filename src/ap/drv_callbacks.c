@@ -1049,14 +1049,6 @@ static void hostapd_remove_sta(struct hostapd_data *hapd, struct sta_info *sta)
 
 
 #ifdef CONFIG_IEEE80211BE
-
-static void ap_free_partner_sta(struct hostapd_data *hapd,
-				struct sta_info *sta, void *ctx)
-{
-	ap_free_sta(hapd, sta);
-}
-
-
 void hostapd_notif_disassoc_mld(struct hostapd_data *hapd,
 				struct sta_info *sta, const u8 *addr)
 {

@@ -615,6 +615,7 @@ void hostapd_free_stas(struct hostapd_data *hapd)
 
 
 #ifdef CONFIG_IEEE80211BE
+
 void hostapd_free_link_stas(struct hostapd_data *hapd)
 {
 	struct sta_info *sta, *prev;
@@ -632,7 +633,40 @@ void hostapd_free_link_stas(struct hostapd_data *hapd)
 		ap_free_sta(hapd, prev);
 	}
 }
+
+
+void ap_free_partner_sta(struct hostapd_data *hapd,
+			 struct sta_info *sta, void *ctx)
+{
+	ap_free_sta(hapd, sta);
+}
+
 #endif /* CONFIG_IEEE80211BE */
+
+
+static void ap_free_assoc_sta(struct hostapd_data *hapd, struct sta_info *sta)
+{
+#ifdef CONFIG_IEEE80211BE
+	if (ap_sta_is_mld(hapd, sta)) {
+		struct hostapd_data *assoc_hapd;
+		struct sta_info *assoc_sta;
+
+		assoc_sta = hostapd_handle_partner_links(hapd, sta, &assoc_hapd,
+							 ap_free_partner_sta,
+							 NULL);
+		if (!assoc_sta) {
+			wpa_printf(MSG_DEBUG,
+				   "Assoc link not found for STA " MACSTR,
+				   MAC2STR(sta->addr));
+			return;
+		}
+		ap_free_sta(assoc_hapd, assoc_sta);
+		return;
+	}
+#endif /* CONFIG_IEEE80211BE */
+
+	ap_free_sta(hapd, sta);
+}
 
 
 /**
@@ -658,7 +692,7 @@ void ap_handle_timer(void *eloop_ctx, void *timeout_ctx)
 		hostapd_logger(hapd, sta->addr, HOSTAPD_MODULE_IEEE80211,
 			       HOSTAPD_LEVEL_INFO, "deauthenticated due to "
 			       "local deauth request");
-		ap_free_sta(hapd, sta);
+		ap_free_assoc_sta(hapd, sta);
 		return;
 	}
 
@@ -826,7 +860,7 @@ skip_poll:
 		mlme_deauthenticate_indication(
 			hapd, sta,
 			WLAN_REASON_PREV_AUTH_NOT_VALID);
-		ap_free_sta(hapd, sta);
+		ap_free_assoc_sta(hapd, sta);
 		break;
 	}
 }
