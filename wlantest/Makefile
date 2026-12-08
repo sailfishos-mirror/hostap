@@ -15,7 +15,23 @@ LIBS += -lrt
 endif
 
 OWN_LIBS += ../src/utils/libutils.a
+
+ifeq ($(CONFIG_TLS), openssl)
+CFLAGS += -DCONFIG_SHA256
+CRYPTO_OBJS += ../src/crypto/crypto_openssl.o
+CRYPTO_OBJS += ../src/crypto/aes-ctr.o
+CRYPTO_OBJS += ../src/crypto/aes-siv.o
+CRYPTO_OBJS += ../src/crypto/sha1-prf.o
+CRYPTO_OBJS += ../src/crypto/sha256-prf.o
+CRYPTO_OBJS += ../src/crypto/sha256-kdf.o
+CRYPTO_OBJS += ../src/crypto/sha384-prf.o
+CRYPTO_OBJS += ../src/crypto/sha384-kdf.o
+CRYPTO_OBJS += ../src/crypto/sha512-prf.o
+CRYPTO_OBJS += ../src/crypto/sha512-kdf.o
+LIBS += -lcrypto
+else
 OWN_LIBS += ../src/crypto/libcrypto.a
+endif
 
 CFLAGS += -DCONFIG_OCV
 CFLAGS += -DCONFIG_IEEE80211R
@@ -54,6 +70,7 @@ OBJS += inject.o
 OBJS += wep.o
 OBJS += bip.o
 OBJS += gcmp.o
+OBJS += $(CRYPTO_OBJS)
 
 LIBS += -lpcap
 
@@ -63,6 +80,7 @@ TOBJS += tkip.o
 TOBJS += wep.o
 TOBJS += bip.o
 TOBJS += gcmp.o
+TOBJS += $(CRYPTO_OBJS)
 
 
 OBJS_cli = wlantest_cli.o
