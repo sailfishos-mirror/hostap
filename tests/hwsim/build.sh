@@ -27,7 +27,7 @@ while [ "$1" != "" ]; do
 done
 
 JOBS=`nproc`
-if [ -z "$ABC" ]; then
+if [ -z "$JOBS" ]; then
     JOBS=8
 fi
 
