@@ -519,10 +519,10 @@ static inline bool ap_sta_support_enc_assoc(struct hostapd_data *hapd,
 					    const u8 *rsnxe, size_t rsnxe_len)
 {
 #ifdef CONFIG_ENC_ASSOC
-		return (hapd->conf->assoc_frame_encryption &&
-			ieee802_11_rsnx_capab_len(rsnxe,
-						  rsnxe_len,
-						  WLAN_RSNX_CAPAB_ASSOC_FRAME_ENCRYPTION));
+	return hapd->conf->assoc_frame_encryption &&
+		ieee802_11_rsnx_capab_len(
+			rsnxe, rsnxe_len,
+			WLAN_RSNX_CAPAB_ASSOC_FRAME_ENCRYPTION);
 #else /* CONFIG_ENC_ASSOC */
 	return false;
 #endif /* CONFIG_ENC_ASSOC */
