@@ -1799,6 +1799,10 @@ int wpas_pr_pasn_trigger(struct wpa_supplicant *wpa_s,
 		return -1;
 	}
 
+	if (pr_pasn_params->ranging_type &
+	    (PR_NTB_SECURE_LTF_BASED_RANGING | PR_NTB_OPEN_BASED_RANGING))
+		pr_pasn_params->lmr_feedback = true;
+
 	/* Validate request before proceeding */
 	if (wpas_pr_validate_ranging_request(wpa_s, pr_pasn_params) < 0) {
 		wpa_printf(MSG_DEBUG, "PR PASN: Request validation failed");

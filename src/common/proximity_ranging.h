@@ -344,8 +344,8 @@ struct pr_pasn_ranging_params {
 
 	/**
 	 * @lmr_feedback: Negotiate LMR feedback for NTB ranging.
-	 * Only valid when NTB ranging type is set. Required for RSTA
-	 * to report measurement results back to the initiator.
+	 * Only valid when NTB ranging type is set. Set on both ISTA and
+	 * RSTA.
 	 */
 	bool lmr_feedback;
 
@@ -365,7 +365,7 @@ struct pr_pasn_ranging_params {
 
 	/**
 	 * @pr_suppress_results: Suppress ranging results for PD requests.
-	 * Cannot be used with range_report or lmr_feedback.
+	 * Measurements are still performed but not reported to userspace.
 	 */
 	bool pr_suppress_results;
 

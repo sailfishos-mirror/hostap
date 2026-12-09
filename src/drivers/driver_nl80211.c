@@ -16984,11 +16984,11 @@ static int nl80211_start_peer_measurement(void *priv, const u8 *peer_addr,
 		goto fail;
 
 	/*
-	 * LMR feedback: set for RSTA role in NTB ranging so that
-	 * the RSTA reports its measurement results back to the ISTA.
+	 * LMR feedback: negotiate LMR feedback in NTB ranging. Set for
+	 * both ISTA and RSTA roles.
 	 * Only valid when NON_TRIGGER_BASED is set.
 	 */
-	if (params->ranging_role == PR_RSTA_SUPPORT &&
+	if (params->lmr_feedback &&
 	    (params->ranging_type & (PR_NTB_SECURE_LTF_BASED_RANGING |
 				     PR_NTB_OPEN_BASED_RANGING)) &&
 	    nla_put_flag(msg, NL80211_PMSR_FTM_REQ_ATTR_LMR_FEEDBACK))
