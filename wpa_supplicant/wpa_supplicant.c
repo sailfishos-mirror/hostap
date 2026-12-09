@@ -2207,7 +2207,9 @@ int wpa_supplicant_set_suites(struct wpa_supplicant *wpa_s,
 	struct rsn_pmksa_cache_entry *pmksa;
 	const struct security_profile_entry *sel_sp = NULL;
 	int sp_key_mgmt = 0;
+#ifndef CONFIG_NO_WPA
 	int cipher;
+#endif /* CONFIG_NO_WPA */
 
 	if (bss) {
 		bss_wpa = wpa_bss_get_vendor_ie(bss, WPA_IE_VENDOR_TYPE);
