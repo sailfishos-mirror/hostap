@@ -660,14 +660,14 @@ static u16 auth_shared_key(struct hostapd_data *hapd, struct sta_info *sta,
 			if (sta->challenge == NULL)
 				return WLAN_STATUS_UNSPECIFIED_FAILURE;
 
-			if (os_get_random(key, sizeof(key)) < 0) {
+			if (os_get_random(key, sizeof(key)) < 0 ||
+			    rc4_skip(key, sizeof(key), 0,
+				     sta->challenge, WLAN_AUTH_CHALLENGE_LEN) <
+			    0) {
 				os_free(sta->challenge);
 				sta->challenge = NULL;
 				return WLAN_STATUS_UNSPECIFIED_FAILURE;
 			}
-
-			rc4_skip(key, sizeof(key), 0,
-				 sta->challenge, WLAN_AUTH_CHALLENGE_LEN);
 		}
 		return 0;
 	}
