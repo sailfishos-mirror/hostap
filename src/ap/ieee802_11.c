@@ -3889,9 +3889,11 @@ static void handle_auth_802_1x(struct hostapd_data *hapd, struct sta_info *sta,
 	eapol_pdu = (struct ieee802_1x_hdr *) pos;
 
 	if (auth_transaction == 1 &&
-	    eapol_pdu->type != IEEE802_1X_TYPE_EAPOL_START) {
+	    (encap_len < sizeof(*eapol_pdu) ||
+	     eapol_pdu->type != IEEE802_1X_TYPE_EAPOL_START)) {
 		wpa_printf(MSG_INFO,
-			   "Received unexpected EAPOL PDU type %u in the first Authentication frame",
+			   "Received unexpected EAPOL PDU type %d or truncated EAPOL PDU in the first Authentication frame",
+			   encap_len < sizeof(*eapol_pdu) ? -1 :
 			   eapol_pdu->type);
 		resp = WLAN_STATUS_UNSPECIFIED_FAILURE;
 		goto fail;
