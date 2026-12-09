@@ -15,6 +15,11 @@ if [ ! -r "$CONF" ]; then
    exit 1
 fi
 
+JOBS=`nproc`
+if [ -z "$JOBS" ]; then
+    JOBS=8
+fi
+
 NAME=`echo $CONF | sed s/^build-hostapd-// | sed s/\.config$//`
 echo -n "hostapd build: $NAME - "
 
@@ -25,7 +30,7 @@ popd > /dev/null
 cp $CONF $DIR/hostap-build/hostapd/.config
 
 pushd $DIR/hostap-build/hostapd > /dev/null
-if make -j8 > $DIR/hostapd-$NAME.log 2>&1; then
+if make -j$JOBS > $DIR/hostapd-$NAME.log 2>&1; then
     mv $DIR/hostapd-$NAME.log{,-OK}
     echo OK
 else

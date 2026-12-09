@@ -15,6 +15,11 @@ if [ ! -r "$CONF" ]; then
    exit 1
 fi
 
+JOBS=`nproc`
+if [ -z "$JOBS" ]; then
+    JOBS=8
+fi
+
 NAME=`echo $CONF | sed s/^build-wpa_supplicant-// | sed s/\.config$//`
 echo -n "wpa_supplicant build: $NAME - "
 
@@ -25,7 +30,7 @@ popd > /dev/null
 cp $CONF $DIR/hostap-build/wpa_supplicant/.config
 
 pushd $DIR/hostap-build/wpa_supplicant > /dev/null
-if make -j8 > $DIR/wpa_supplicant-$NAME.log 2>&1; then
+if make -j$JOBS > $DIR/wpa_supplicant-$NAME.log 2>&1; then
     mv $DIR/wpa_supplicant-$NAME.log{,-OK}
     echo OK
 else
