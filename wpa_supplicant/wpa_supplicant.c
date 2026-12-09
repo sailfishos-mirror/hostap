@@ -322,7 +322,7 @@ static void check_eap_fast_pac_file(struct wpa_supplicant *wpa_s,
 	if (!fname)
 		goto remove;
 
-	if (os_strncmp(wpa_s->confname, prefix, os_strlen(prefix)) != 0) {
+	if (os_strncmp(fname, prefix, os_strlen(prefix)) != 0) {
 		wpa_printf(MSG_INFO,
 			   "EAP-FAST: Specified PAC file (%s) does not start with the required prefix (%s)",
 			   fname, prefix);
