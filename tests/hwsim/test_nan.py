@@ -4424,6 +4424,52 @@ def test_nan_dp_ndc_not_reusable(dev, apdev, params):
         _nan_test_connectivity(dev_a, dev_b)
         _nan_ndp_terminate(dev_a, dev_b, addr_a, init_ndi1, ndp_id1)
 
+@country_US
+def test_nan_dp_ndc_counter_outside_dw(dev, apdev, params):
+    """NAN DP - responder counters with an NDC outside the DWs"""
+    with hwsim_nan_radios(count=2) as [wpas1, wpas2], \
+         NanDevice(wpas1, "nan0", "ndi0") as pub, \
+         NanDevice(wpas2, "nan1", "ndi1") as sub:
+
+        pssi = "aabbccdd001122334455667788"
+        sssi = "ddbbccaa001122334455667788"
+
+        pid, sid, paddr, saddr = _nan_discover_service(
+            pub, sub, "test_svc", pssi, sssi, data_path=True)
+
+        # The responder selects the NDC from its own schedule, outside the
+        # DWs, i.e., slot 1. The initiator isn't available there, so the
+        # responder has to counter.
+        _nan_schedule_config(sub, (5240, "f0000000"))
+        _nan_schedule_config(pub, (5240, "ffffffff"))
+
+        ndp_id, init_ndi = _nan_dp_expect_counter(pub, sub, pid, sid,
+                                                  paddr, saddr)
+
+        _nan_schedule_config(sub, (5240, "f2000000"))
+        if "OK" not in sub.ndp_response("accept", paddr,
+                                        ndi=sub.ndi_name, ndp_id=ndp_id,
+                                        init_ndi=init_ndi, handle=sid,
+                                        ssi="11223344"):
+            raise Exception("NDP response (confirm) failed")
+
+        for nan_dev in (pub, sub):
+            ev = nan_dev.wpas.wait_event(["NAN-NDP-CONNECTED"], timeout=5)
+            if ev is None:
+                raise Exception("NAN-NDP-CONNECTED not seen")
+
+        _nan_check_ndc((pub, sub), 5240, "02000000")
+
+        # Only a schedule that keeps slot 1 is accepted
+        _nan_schedule_config(sub, (5240, "0f000000"))
+        _nan_check_ndc((pub, sub), 5240, "02000000")
+
+        if "FAIL" not in sub.schedule_config((5240, "f0000000")):
+            raise Exception("Schedule that drops the NDC accepted")
+
+        _nan_test_connectivity(pub, sub)
+        _nan_ndp_terminate(pub, sub, paddr, init_ndi, ndp_id)
+
 # TODO: Drop @disable_ipv6 once mac80211_hwsim is fixed - IPv6 MLD reports on
 # the NDI hit a "TX w/o channel" warning while the evacuation is in progress.
 @disable_ipv6
