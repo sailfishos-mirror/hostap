@@ -16,6 +16,7 @@ from utils import *
 from tshark import run_tshark
 from wpasupplicant import WpaSupplicant
 from hwsim import HWSimRadio
+from tshark import run_tshark
 from test_eht import eht_mld_ap_wpa2_params, eht_mld_enable_ap, eht_verify_status
 from test_eap_pqc import check_mldsa_support
 
@@ -752,6 +753,172 @@ def test_ieee8021x_auth_mlo_single_link(dev, apdev):
                           valid_links=1, active_links=1)
         hwsim_utils.test_connectivity(wpas, hapd0)
 
+def check_auth_comeback_result(params, known_sta):
+    out = run_tshark(os.path.join(params['logdir'], "hwsim0.pcapng"),
+                     "wlan.fc.type_subtype == 0x000b && wlan.fixed.status_code == 0x00a9",
+                     display=['frame.number'])
+
+    if not known_sta and not out.splitlines():
+        raise Exception("Authentication frame with statusCode AUTH_REFUSED_TEMPORARILY not found")
+
+    if known_sta and out.splitlines():
+        raise Exception("Unexpected AUTH_REFUSED_TEMPORARILY with known STA identification")
+
+def check_auth_comeback_cleanup(hapds):
+    for hapd in hapds:
+        ev = hapd.wait_event(["AP-STA-DISCONNECTED"], timeout=20)
+        if ev:
+            return
+
+    raise Exception("Expected old association cleanup after SA Query timeout")
+
+def run_reassoc_change_sta_link_addr(dev, apdev, params, known_sta=False):
+    """Authentication comeback on reassociation with a different STA link address"""
+    with HWSimRadio(use_mlo=True) as (hapd_radio, hapd_iface), \
+        HWSimRadio(use_mlo=True) as (wpas_radio, wpas_iface):
+
+        wpas = WpaSupplicant(global_iface='/tmp/wpas-wlan5')
+        wpas.interface_add(wpas_iface)
+
+        passphrase = '1234567890'
+        ssid = "test-eppke-authentication"
+        ap_params = eht_mld_ap_wpa2_params(ssid, passphrase,
+                                           key_mgmt="WPA-EAP-SHA256", mfp="2",
+                                           pwe='1', beacon_prot=1)
+        ap_params.update(hostapd.radius_params())
+        ap_params["ieee8021x"] = "1"
+        ap_params['rsn_pairwise'] = "CCMP GCMP-256"
+        ap_params['assoc_frame_encryption'] = '1'
+        ap_params['pmksa_caching_privacy'] = '1'
+        ap_params["eap_using_authentication_frames"] = "1"
+        if known_sta:
+            ap_params['known_sta_identification'] = '1'
+        hapd0 = eht_mld_enable_ap(hapd_iface, 0, ap_params)
+
+
+        wpas.connect(ssid,
+                     key_mgmt="WPA-EAP-SHA256",
+                     ieee80211w="2",  # PMF required for MLO
+                     eap="TLS",
+                     identity="tls user",
+                     ca_cert="auth_serv/ca.pem",
+                     client_cert="auth_serv/user.pem",
+                     private_key="auth_serv/user.key",
+                     scan_freq="2412",
+		     eap_over_auth_frame="1")
+
+        wpas.request("REASSOCIATE")
+
+        check_auth_comeback_result(params, known_sta)
+        check_auth_comeback_cleanup([hapd0])
+
+        wpas.wait_connected(timeout=10)
+        eht_verify_status(wpas, hapd0, 2412, 20, is_ht=True, mld=True,
+                          valid_links=1, active_links=1)
+
+def test_ieee8021x_auth_reassoc_change_sta_link_addr(dev, apdev, params):
+    """Authentication comeback on reassociation with a different STA link address"""
+    run_reassoc_change_sta_link_addr(dev, apdev, params)
+
+def test_ieee8021x_auth_reassoc_change_sta_link_addr_known_sta(dev, apdev,
+                                                               params):
+    """Single link reassociation with Known STA Identification"""
+    run_reassoc_change_sta_link_addr(dev, apdev, params, known_sta=True)
+
+# Initial:
+#    AP MLD-0 <-> STA Link Addr=L1, STA MLD Addr=M1
+
+# Roam:
+#    AP MLD-1 <-> STA Link Addr=L2, STA MLD Addr=M1
+#
+def run_slo_roam_across_different_ap_mlds(dev, apdev, params,
+                                          ieee8021x_auth_on_initial=True,
+                                          ieee8021x_auth_on_reassociate=True):
+    with HWSimRadio(use_mlo=True) as (hapd0_radio, hapd0_iface), \
+        HWSimRadio(use_mlo=True) as (hapd1_radio, hapd1_iface), \
+        HWSimRadio(use_mlo=True) as (wpas_radio, wpas_iface):
+
+        wpas = WpaSupplicant(global_iface='/tmp/wpas-wlan5')
+        wpas.interface_add(wpas_iface)
+        check_sae_capab(wpas)
+
+        # Start the first AP MLD
+        ssid = "mld_ap_one_link"
+        passphrase = 'qwertyuiop'
+        ap_params = eht_mld_ap_wpa2_params(ssid, passphrase,
+                                           key_mgmt="WPA-EAP-SHA256", mfp="2",
+                                           pwe='1', beacon_prot=1)
+        ap_params.update(hostapd.radius_params())
+        ap_params["ieee8021x"] = "1"
+        ap_params['rsn_pairwise'] = "CCMP GCMP-256"
+        if ieee8021x_auth_on_initial is True:
+            ap_params['assoc_frame_encryption'] = '1'
+            ap_params['pmksa_caching_privacy'] = '1'
+            ap_params["eap_using_authentication_frames"] = "1"
+        ap_params['known_sta_identification'] = '1'
+
+        hapd0 = eht_mld_enable_ap(hapd0_iface, 0, ap_params)
+
+        id = wpas.connect(ssid,
+                          key_mgmt="WPA-EAP-SHA256",
+                          ieee80211w="2",  # PMF required for MLO
+                          eap="TLS",
+                          identity="tls user",
+                          ca_cert="auth_serv/ca.pem",
+                          client_cert="auth_serv/user.pem",
+                          private_key="auth_serv/user.key",
+                          scan_freq="2412",
+		          eap_over_auth_frame="1")
+
+        # Start the second AP MLD
+        ap_params = eht_mld_ap_wpa2_params(ssid, passphrase,
+                                           key_mgmt="WPA-EAP-SHA256",
+                                           mfp="2", pwe='1', beacon_prot=1)
+        ap_params["channel"] = '6'
+        ap_params.update(hostapd.radius_params())
+        ap_params["ieee8021x"] = "1"
+        ap_params['rsn_pairwise'] = "CCMP GCMP-256"
+        if ieee8021x_auth_on_reassociate is True:
+            ap_params['assoc_frame_encryption'] = '1'
+            ap_params['pmksa_caching_privacy'] = '1'
+            ap_params["eap_using_authentication_frames"] = "1"
+        ap_params['known_sta_identification'] = '1'
+
+        hapd1 = eht_mld_enable_ap(hapd1_iface, 0, ap_params)
+
+        wpas.set_network(id, 'scan_freq', '2412 2437')
+        wpas.set_network(id, 'bssid_ignore', hapd0.own_addr())
+        wpas.request("REASSOCIATE")
+
+        if ieee8021x_auth_on_reassociate is True:
+            out = run_tshark(os.path.join(params['logdir'], "hwsim0.pcapng"),
+                             "wlan.fc.type_subtype == 0x000b && wlan.fixed.status_code == 0x00a9",
+                             display=['frame.number'])
+            if not out.splitlines():
+                raise Exception("Authentication frame with statusCode AUTH_REFUSED_TEMPORARILY not found")
+
+            ev = hapd0.wait_event(["AP-STA-DISCONNECTED"], timeout=20)
+            if ev is None:
+                raise Exception("Expected old Association cleanup post SA Query timeout")
+
+        wpas.wait_connected(timeout=10)
+        eht_verify_status(wpas, hapd1, 2437, 20, is_ht=True, mld=True,
+                          valid_links=1, active_links=1)
+
+def test_ieee8021x_auth_roam_across_different_ap_mlds(dev, apdev, params):
+    """Authentication comeback while roaming between AP MLDs"""
+    run_slo_roam_across_different_ap_mlds(dev, apdev, params)
+
+def test_ieee8021x_auth_non_11bi_to_11bi(dev, apdev, params):
+    """Roam from non-11bi to 11bi connection"""
+    run_slo_roam_across_different_ap_mlds(dev, apdev, params,
+                                          ieee8021x_auth_on_initial=False)
+
+def test_ieee8021x_auth_11bi_to_non_11bi(dev, apdev, params):
+    """Roam from 11bi to non-11bi connection"""
+    run_slo_roam_across_different_ap_mlds(dev, apdev, params,
+                                          ieee8021x_auth_on_reassociate=False)
+
 def test_ieee8021x_auth_mlo_two_links(dev, apdev):
     """IEEE 802.1X Authentication frames: MLO two-link EAP-TLS"""
     ssid = "test-ieee8021x-auth-mlo-2l"
@@ -803,6 +970,64 @@ def test_ieee8021x_auth_mlo_two_links(dev, apdev):
         eht_verify_status(wpas, hapd0, 2412, 20, is_ht=True, mld=True,
                           valid_links=3, active_links=3)
         hwsim_utils.test_connectivity(wpas, hapd0)
+
+def run_reassoc_two_link_change_sta_link_addr(dev, apdev, params,
+                                              known_sta=False):
+    with HWSimRadio(use_mlo=True) as (hapd_radio, hapd_iface), \
+        HWSimRadio(use_mlo=True) as (wpas_radio, wpas_iface):
+
+        wpas = WpaSupplicant(global_iface='/tmp/wpas-wlan5')
+        wpas.interface_add(wpas_iface)
+
+        passphrase = '1234567890'
+        ssid = "test-eppke-authentication"
+        ap_params = eht_mld_ap_wpa2_params(ssid, passphrase,
+                                           key_mgmt="WPA-EAP-SHA256", mfp="2",
+                                           pwe='1', beacon_prot=1)
+        ap_params.update(hostapd.radius_params())
+        ap_params["ieee8021x"] = "1"
+        ap_params['rsn_pairwise'] = "CCMP GCMP-256"
+        ap_params['assoc_frame_encryption'] = '1'
+        ap_params['pmksa_caching_privacy'] = '1'
+        if known_sta:
+            ap_params['known_sta_identification'] = '1'
+        ap_params['eap_using_authentication_frames'] = '1'
+        hapd0 = eht_mld_enable_ap(hapd_iface, 0, ap_params)
+
+        ap_params['channel'] = '6'
+        hapd1 = eht_mld_enable_ap(hapd_iface, 1, ap_params)
+
+        wpas.connect(ssid,
+                     key_mgmt="WPA-EAP-SHA256",
+                     ieee80211w="2",  # PMF required for MLO
+                     eap="TLS",
+                     identity="tls user",
+                     ca_cert="auth_serv/ca.pem",
+                     client_cert="auth_serv/user.pem",
+                     private_key="auth_serv/user.key",
+                     scan_freq="2412 2437",
+                     eap_over_auth_frame="1")
+
+        eht_verify_status(wpas, hapd0, 2412, 20, is_ht=True, mld=True,
+                          valid_links=3, active_links=3)
+        wpas.request("REASSOCIATE")
+
+        check_auth_comeback_result(params, known_sta)
+        check_auth_comeback_cleanup([hapd0, hapd1])
+
+        wpas.wait_connected(timeout=10)
+        eht_verify_status(wpas, hapd0, 2412, 20, is_ht=True, mld=True,
+                          valid_links=3, active_links=3)
+
+def test_ieee8021x_auth_2link_reassoc_change_sta_link_addr(dev, apdev, params):
+    """Two-link reassociation with STA link address change"""
+    run_reassoc_two_link_change_sta_link_addr(dev, apdev, params)
+
+def test_ieee8021x_auth_2link_reassoc_change_sta_link_addr_known_sta(dev, apdev,
+                                                                     params):
+    """Two-link reassociation with Known STA Identification"""
+    run_reassoc_two_link_change_sta_link_addr(dev, apdev, params,
+                                              known_sta=True)
 
 def test_ieee8021x_auth_mlo_three_links(dev, apdev):
     """IEEE 802.1X Authentication frames: MLO three-link EAP-TLS"""

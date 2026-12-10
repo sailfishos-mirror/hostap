@@ -14,6 +14,7 @@ from utils import *
 from tshark import run_tshark
 from hwsim import HWSimRadio
 from test_eht import eht_mld_ap_wpa2_params, eht_mld_enable_ap, traffic_test, eht_verify_status
+from tshark import run_tshark
 
 def check_eppke_capab(dev):
     if "EPPKE" not in dev.get_capability("auth_alg"):
@@ -1682,3 +1683,267 @@ def test_eppke_sae_ptk_rekey_group_20(dev, apdev):
 def test_eppke_sae_ptk_rekey_group_21(dev, apdev):
     """EPPKE[SAE] authentication and PTK rekeying with group 21"""
     run_eppke_sae_ptk_rekey(dev, apdev, 21)
+
+def check_auth_comeback_result(params, known_sta):
+    out = run_tshark(os.path.join(params['logdir'], "hwsim0.pcapng"),
+                     "wlan.fc.type_subtype == 0x000b && wlan.fixed.status_code == 0x00a9",
+                     display=['frame.number'])
+    if not known_sta and not out.splitlines():
+        raise Exception("Authentication frame 2 with statusCode AUTH_REFUSED_TEMPORARILY not found")
+
+    if known_sta and out.splitlines():
+        raise Exception("Unexpected AUTH_REFUSED_TEMPORARILY with Known STA identification")
+
+def check_auth_comeback_cleanup(hapds):
+    for hapd in hapds:
+        ev = hapd.wait_event(["AP-STA-DISCONNECTED"], timeout=20)
+        if ev:
+            return
+
+    # A missing disconnected event could indicate either:
+    # - No EPPKE Auth1 received post SA Query time out, or
+    # - Cleanup was not performed on receipt of EPPKE Auth1 after SA Query
+    #   timed out.
+    raise Exception("Expected old association cleanup after SA Query timeout")
+
+def run_reassoc_change_sta_link_addr(dev, apdev, params, known_sta=False):
+    """Authentication comeback on reassociation with a different STA link address"""
+    with HWSimRadio(use_mlo=True) as (hapd_radio, hapd_iface), \
+        HWSimRadio(use_mlo=True) as (wpas_radio, wpas_iface):
+
+        wpas = WpaSupplicant(global_iface='/tmp/wpas-wlan5')
+        wpas.interface_add(wpas_iface)
+
+        passphrase = '1234567890'
+        ssid = "test-eppke-authentication"
+        ap_params = eht_mld_ap_wpa2_params(ssid, passphrase,
+                                           key_mgmt="SAE-EXT-KEY EPPKE",
+                                           mfp="2", pwe='1', beacon_prot=1)
+        ap_params['rsn_pairwise'] = "CCMP GCMP-256"
+        ap_params['assoc_frame_encryption'] = '1'
+        ap_params['pmksa_caching_privacy'] = '1'
+        if known_sta:
+            ap_params['known_sta_identification'] = '1'
+        hapd0 = eht_mld_enable_ap(hapd_iface, 0, ap_params)
+
+        wpas.set("sae_groups", "")
+        wpas.set("sae_pwe", "1")
+        wpas.connect(ssid, sae_password=passphrase, scan_freq="2412",
+                     key_mgmt="SAE-EXT-KEY EPPKE", ieee80211w="2",
+                     beacon_prot="1", pairwise="CCMP GCMP-256")
+        eht_verify_status(wpas, hapd0, 2412, 20, is_ht=True, mld=True,
+                          valid_links=1, active_links=1)
+
+        wpas.request("REASSOCIATE")
+
+        check_auth_comeback_result(params, known_sta)
+        check_auth_comeback_cleanup([hapd0])
+
+        wpas.wait_connected(timeout=10)
+        eht_verify_status(wpas, hapd0, 2412, 20, is_ht=True, mld=True,
+                          valid_links=1, active_links=1)
+
+def test_eppke_reassoc_change_sta_link_addr(dev, apdev, params):
+    """Single link reassociation with STA link address change"""
+    run_reassoc_change_sta_link_addr(dev, apdev, params)
+
+def test_eppke_reassoc_change_sta_link_addr_known_sta(dev, apdev, params):
+    """Single link reassociation with Known STA identification"""
+    run_reassoc_change_sta_link_addr(dev, apdev, params, known_sta=True)
+
+def run_reassoc_two_link_change_sta_link_addr(dev, apdev, params,
+                                              known_sta=False):
+    with HWSimRadio(use_mlo=True) as (hapd_radio, hapd_iface), \
+        HWSimRadio(use_mlo=True) as (wpas_radio, wpas_iface):
+
+        wpas = WpaSupplicant(global_iface='/tmp/wpas-wlan5')
+        wpas.interface_add(wpas_iface)
+
+        passphrase = '1234567890'
+        ssid = "test-eppke-authentication"
+        ap_params = eht_mld_ap_wpa2_params(ssid, passphrase,
+                                           key_mgmt="SAE-EXT-KEY EPPKE",
+                                           mfp="2", pwe='1', beacon_prot=1)
+        ap_params['rsn_pairwise'] = "CCMP GCMP-256"
+        ap_params['assoc_frame_encryption'] = '1'
+        ap_params['pmksa_caching_privacy'] = '1'
+        if known_sta:
+            ap_params['known_sta_identification'] = '1'
+        hapd0 = eht_mld_enable_ap(hapd_iface, 0, ap_params)
+
+        ap_params['channel'] = '6'
+        hapd1 = eht_mld_enable_ap(hapd_iface, 1, ap_params)
+
+        wpas.set("sae_groups", "")
+        wpas.set("sae_pwe", "1")
+        wpas.connect(ssid, sae_password=passphrase, scan_freq="2412 2437",
+                     key_mgmt="SAE-EXT-KEY EPPKE", ieee80211w="2",
+                     beacon_prot="1", pairwise="CCMP GCMP-256")
+        eht_verify_status(wpas, hapd0, 2412, 20, is_ht=True, mld=True,
+                          valid_links=3, active_links=3)
+        wpas.request("REASSOCIATE")
+
+        check_auth_comeback_result(params, known_sta)
+        check_auth_comeback_cleanup([hapd0, hapd1])
+
+        wpas.wait_connected(timeout=10)
+        eht_verify_status(wpas, hapd1, 2412, 20, is_ht=True, mld=True,
+                          valid_links=3, active_links=3)
+
+def test_eppke_two_link_reassoc_change_sta_link_addr(dev, apdev, params):
+    """Two link reassociation with STA link address change"""
+    run_reassoc_two_link_change_sta_link_addr(dev, apdev, params)
+
+def test_eppke_two_link_reassoc_change_sta_link_addr_known_sta(dev, apdev,
+                                                               params):
+    """Two link reassociation with known STA identification"""
+    run_reassoc_two_link_change_sta_link_addr(dev, apdev, params,
+                                              known_sta=True)
+
+# Initial:
+#    AP MLD Link-1 (2.412 GHz) <-> STA Link Addr=L1, STA MLD Addr=M1
+#
+# Roam:
+#    AP MLD Link-2 (2.437 GHz) <-> STA Link Addr=L2, STA MLD Addr=M1
+#
+def run_roam_across_links_in_ap_mld(dev, apdev, params, known_sta=False):
+    """Authentication comeback while roaming across AP MLD links"""
+    with HWSimRadio(use_mlo=True) as (hapd_radio, hapd_iface), \
+        HWSimRadio(use_mlo=True) as (wpas_radio, wpas_iface):
+
+        wpas = WpaSupplicant(global_iface='/tmp/wpas-wlan5')
+        wpas.interface_add(wpas_iface)
+
+        passphrase = '1234567890'
+        ssid = "test-eppke-authentication"
+        ap_params = eht_mld_ap_wpa2_params(ssid, passphrase,
+                                           key_mgmt="SAE-EXT-KEY EPPKE",
+                                           mfp="2", pwe='1', beacon_prot=1)
+        ap_params['rsn_pairwise'] = "CCMP GCMP-256"
+        ap_params['assoc_frame_encryption'] = '1'
+        ap_params['pmksa_caching_privacy'] = '1'
+        ap_params['bssid'] = '00:11:22:33:44:01'
+        if known_sta:
+            ap_params['known_sta_identification'] = '1'
+        hapd0 = eht_mld_enable_ap(hapd_iface, 0, ap_params)
+
+        ap_params['channel'] = '6'
+        ap_params['bssid'] = '00:11:22:33:44:02'
+        hapd1 = eht_mld_enable_ap(hapd_iface, 1, ap_params)
+
+        wpas.set("sae_groups", "")
+        wpas.set("sae_pwe", "1")
+        wpas.set("mld_connect_bssid_pref", "00:11:22:33:44:01")
+        wpas.set("mld_force_single_link", "1")
+        id = wpas.connect(ssid, sae_password=passphrase, scan_freq="2412",
+                          key_mgmt="SAE-EXT-KEY EPPKE", ieee80211w="2",
+                          beacon_prot="1", pairwise="CCMP GCMP-256")
+        eht_verify_status(wpas, hapd0, 2412, 20, is_ht=True, mld=True,
+                          valid_links=1, active_links=1)
+
+        wpas.set("mld_force_single_link", "1")
+
+        wpas.set_network(id, 'scan_freq', '2412 2437')
+        wpas.set_network(id, 'bssid_ignore', hapd0.own_addr())
+        wpas.request("REASSOCIATE")
+
+        check_auth_comeback_result(params, known_sta)
+        check_auth_comeback_cleanup([hapd0])
+
+        wpas.wait_connected(timeout=10)
+        eht_verify_status(wpas, hapd1, 2437, 20, is_ht=True, mld=True,
+                          valid_links=2, active_links=2)
+
+def test_eppke_roam_across_links_in_ap_mld(dev, apdev, params):
+    """Authentication comeback while roaming across AP MLD links"""
+    run_roam_across_links_in_ap_mld(dev, apdev, params)
+
+def test_eppke_roam_across_links_in_ap_mld_known_sta(dev, apdev, params):
+    """Authentication comeback while roaming across AP MLD links with a Known STA"""
+    run_roam_across_links_in_ap_mld(dev, apdev, params, known_sta=True)
+
+# Initial:
+#    AP MLD-0 <-> STA Link Addr=L1, STA MLD Addr=M1
+
+# Roam:
+#    AP MLD-1 <-> STA Link Addr=L2, STA MLD Addr=M1
+#
+def run_eppke_slo_roam_across_different_ap_mlds(dev, apdev, params,
+                                                eppke_on_initial=True,
+                                                eppke_on_reassociate=True):
+    with HWSimRadio(use_mlo=True) as (hapd0_radio, hapd0_iface), \
+        HWSimRadio(use_mlo=True) as (hapd1_radio, hapd1_iface), \
+        HWSimRadio(use_mlo=True) as (wpas_radio, wpas_iface):
+
+        wpas = WpaSupplicant(global_iface='/tmp/wpas-wlan5')
+        wpas.interface_add(wpas_iface)
+        check_sae_capab(wpas)
+
+        # Start the first AP MLD
+        ssid = "mld_ap_one_link"
+        passphrase = 'qwertyuiop'
+        ap_params = eht_mld_ap_wpa2_params(ssid, passphrase,
+                                           key_mgmt="SAE-EXT-KEY EPPKE",
+                                           mfp="2", pwe='1', beacon_prot=1)
+        ap_params['rsn_pairwise'] = "CCMP GCMP-256"
+        if eppke_on_initial:
+            ap_params['assoc_frame_encryption'] = '1'
+            ap_params['pmksa_caching_privacy'] = '1'
+        ap_params['known_sta_identification'] = '1'
+        hapd0 = eht_mld_enable_ap(hapd0_iface, 0, ap_params)
+
+        wpas.set("sae_pwe", "1")
+        id = wpas.connect(ssid, sae_password=passphrase, scan_freq="2412",
+                          key_mgmt="SAE-EXT-KEY EPPKE", ieee80211w="2",
+                          beacon_prot="1", pairwise="CCMP GCMP-256")
+        eht_verify_status(wpas, hapd0, 2412, 20, is_ht=True, mld=True,
+                          valid_links=1, active_links=1)
+
+        # Start the second AP MLD
+        ap_params = eht_mld_ap_wpa2_params(ssid, passphrase,
+                                           key_mgmt="SAE-EXT-KEY EPPKE",
+                                           mfp="2", beacon_prot=1)
+        ap_params["channel"] = '6'
+        ap_params['rsn_pairwise'] = "CCMP GCMP-256"
+        if eppke_on_reassociate:
+            ap_params['assoc_frame_encryption'] = '1'
+            ap_params['pmksa_caching_privacy'] = '1'
+        ap_params['known_sta_identification'] = '1'
+        hapd1 = eht_mld_enable_ap(hapd1_iface, 0, ap_params)
+
+        wpas.set_network(id, 'scan_freq', '2412 2437')
+        wpas.set_network(id, 'bssid_ignore', hapd0.own_addr())
+        wpas.request("REASSOCIATE")
+
+        if eppke_on_reassociate:
+            out = run_tshark(os.path.join(params['logdir'], "hwsim0.pcapng"),
+                             "wlan.fc.type_subtype == 0x000b && wlan.fixed.status_code == 0x00a9",
+                             display=['frame.number'])
+            if not out.splitlines():
+                raise Exception("Authentication frame 2 with statusCode AUTH_REFUSED_TEMPORARILY not found")
+
+            ev = hapd0.wait_event(["AP-STA-DISCONNECTED"], timeout=20)
+            # A missing disconnected event could indicate either:
+            # - No EPPKE Auth1 received post SA Query time out, or
+            # - Cleanup was not performed on receipt of EPPKE Auth1 after
+            #   SA Query timed out.
+            if ev is None:
+                raise Exception("Expected old Association cleanup on incoming EPPKE Auth post SA Query timeout on hapd0")
+
+        wpas.wait_connected(timeout=10)
+        eht_verify_status(wpas, hapd1, 2437, 20, is_ht=True, mld=True,
+                          valid_links=1, active_links=1)
+
+def test_eppke_roam_across_different_ap_mlds(dev, apdev, params):
+    """Authentication comeback while roaming between AP MLDs"""
+    run_eppke_slo_roam_across_different_ap_mlds(dev, apdev, params)
+
+def test_eppke_roam_non_11bi_to_11bi(dev, apdev, params):
+    """Authentication comeback for non-11bi to 11bi connection"""
+    run_eppke_slo_roam_across_different_ap_mlds(dev, apdev, params,
+                                                eppke_on_initial=False)
+
+def test_eppke_roam_11bi_to_non_11bi(dev, apdev, params):
+    """Roam from 11bi to non-11bi connection"""
+    run_eppke_slo_roam_across_different_ap_mlds(dev, apdev, params,
+                                                eppke_on_reassociate=False)
