@@ -4903,6 +4903,25 @@ static void sme_process_802_1x_auth_response(struct wpa_supplicant *wpa_s,
 
 	if (auth->status_code != WLAN_STATUS_SUCCESS &&
 	    auth->status_code != WLAN_STATUS_802_1_X_AUTH_SUCCESS) {
+		if (auth->status_code == WLAN_STATUS_AUTH_REFUSED_TEMPORARILY) {
+			wpa_msg(wpa_s, MSG_DEBUG,
+				"EAP-AUTH: Authentication temporarily rejected by "
+				MACSTR, MAC2STR(auth->peer));
+
+			eloop_cancel_timeout(sme_auth_comeback_timer,
+					     wpa_s, NULL);
+			if (sme_try_auth_comeback(wpa_s, auth->ies,
+						  auth->ies_len)) {
+				wpa_msg(wpa_s, MSG_INFO,
+					WPA_EVENT_AUTH_REJECT MACSTR
+					" auth_type=%u auth_transaction=%u status_code=%u",
+					MAC2STR(auth->peer), WLAN_AUTH_802_1X,
+					auth->auth_transaction,
+					auth->status_code);
+				return;
+			}
+		}
+
 		wpa_msg(wpa_s, MSG_INFO,
 			"IEEE 802.1X: Authentication failed (status=%u)",
 			auth->status_code);
