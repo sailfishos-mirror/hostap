@@ -938,6 +938,58 @@ def test_owe_invalid_assoc_resp(dev, apdev):
     dev[0].request("REMOVE_NETWORK all")
     dev[0].dump_monitor()
 
+def test_owe_invalid_dh_len_valid_x(dev, apdev):
+    """Opportunistic Wireless Encryption - DH public key with invalid length"""
+    check_owe_capab(dev[0])
+    params = {"ssid": "owe",
+              "ieee80211n": "0",
+              "wpa": "2",
+              "ieee80211w": "2",
+              "wpa_key_mgmt": "OWE",
+              "rsn_pairwise": "CCMP"}
+    hapd = hostapd.add_ap(apdev[0], params)
+    bssid = hapd.own_addr()
+
+    dev[0].scan_for_bss(bssid, freq="2412")
+
+    hapd.set("ext_mgmt_frame_handling", "1")
+    # Diffie-Hellman Parameter element for group 19, which uses a 32-octet
+    # public key (x coordinate only), with a public key of unexpected length.
+    # If the whole public key were used as the x coordinate and reduced modulo
+    # the prime, each of these would map to a valid point on the curve, so
+    # they are rejected only if the public key length is validated.
+    tests = []
+    # 33 octets of 0xff
+    tests += [("33 octets", binascii.unhexlify('ff24201300' + 33*'ff'))]
+    # 64 octets: x and y coordinates of the P-256 generator (uncompressed
+    # representation)
+    g = "6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296" + \
+        "4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5"
+    tests += [("64 octets (x||y)", binascii.unhexlify('ff43201300' + g))]
+    # Empty public key, which would result in x = 0
+    tests += [("0 octets", binascii.unhexlify('ff03201300'))]
+
+    accepted = []
+    for name, extra in tests:
+        dev[0].connect("owe", key_mgmt="OWE", owe_group="19", ieee80211w="2",
+                       scan_freq="2412", wait_connect=False)
+        hapd_auth(hapd)
+        hapd_assoc(hapd, extra)
+        ev = dev[0].wait_event(["CTRL-EVENT-DISCONNECTED", "PMKSA-CACHE-ADDED"],
+                               timeout=5)
+        if ev is None:
+            raise Exception("No result reported for " + name)
+        if "PMKSA-CACHE-ADDED" in ev:
+            logger.info("DH public key with " + name + " accepted")
+            accepted.append(name)
+
+        dev[0].request("REMOVE_NETWORK all")
+        dev[0].dump_monitor()
+
+    if accepted:
+        raise Exception("Invalid length DH public key accepted: " +
+                        ", ".join(accepted))
+
 def test_owe_double_assoc(dev, apdev):
     """Opportunistic Wireless Encryption - duplicated association attempt"""
     check_owe_capab(dev[0])
