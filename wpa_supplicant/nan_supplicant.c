@@ -4079,7 +4079,7 @@ static int wpas_nan_select_ndc(struct wpa_supplicant *wpa_s,
 {
 	struct nan_time_bitmap *tbm;
 	bool slot_selected = false;
-	int i;
+	int i, pass;
 
 	if (ndp->type == NAN_NDP_ACTION_REQ && !wpa_s->nan_ndc_in_req) {
 		/*
@@ -4162,12 +4162,18 @@ static int wpas_nan_select_ndc(struct wpa_supplicant *wpa_s,
 		}
 	}
 
-	/* Otherwise, select the first available slot */
-	if (!slot_selected) {
+	/* Otherwise, select the first available slot, preferably not in a DW */
+	for (pass = 0; !slot_selected && pass < 2; pass++) {
 		for (i = 0; i < NAN_TIME_BITMAP_MAX_LEN; i++) {
-			if (tbm->bitmap[i]) {
-				ndp->sched.ndc.bitmap[i] =
-					tbm->bitmap[i] & (~tbm->bitmap[i] + 1);
+			u8 avail = tbm->bitmap[i];
+
+			/* With 16 TU slots, bits 0 and 8 are the DW slots */
+			if (!pass && wpa_s->nan_capa.slot_duration == 16 &&
+			    i < 2)
+				avail &= ~BIT(0);
+
+			if (avail) {
+				ndp->sched.ndc.bitmap[i] = avail & (~avail + 1);
 				slot_selected = true;
 				break;
 			}
