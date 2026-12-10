@@ -3570,7 +3570,7 @@ fail:
 static int wpa_supplicant_use_own_rsne_params(struct wpa_supplicant *wpa_s,
 					      union wpa_event_data *data)
 {
-	int sel;
+	int sel, key_mgmt;
 	const u8 *p;
 	int l, len;
 	bool found = false;
@@ -3624,8 +3624,11 @@ static int wpa_supplicant_use_own_rsne_params(struct wpa_supplicant *wpa_s,
 
 	/* Update AKMP suite from (Re)Association Request frame info */
 	sel = ie.key_mgmt;
-	if (ssid->key_mgmt)
-		sel &= ssid->key_mgmt;
+	key_mgmt = ssid->key_mgmt;
+	if (ssid->security_profiles)
+		key_mgmt |= sec_prof_implied_key_mgmt(ssid->security_profiles);
+	if (key_mgmt)
+		sel &= key_mgmt;
 
 	wpa_dbg(wpa_s, MSG_DEBUG,
 		"WPA: AP key_mgmt 0x%x network key_mgmt 0x%x; available key_mgmt 0x%x",
