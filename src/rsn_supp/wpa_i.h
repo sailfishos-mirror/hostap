@@ -282,6 +282,8 @@ struct wpa_sm {
 	unsigned int last_kck_key_mgmt;
 	int last_kck_eapol_key_ver;
 	u8 last_kck_aa[ETH_ALEN];
+	int last_kck_pairwise_cipher; /* pairwise cipher of previous session */
+	enum rsn_hash_alg last_kck_hash_alg; /* hash_alg for Known STA ID MIC */
 	int last_eapol_key_ver;
 
 	bool wnm_sleep_mode;

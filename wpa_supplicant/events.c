@@ -4066,6 +4066,16 @@ static int wpas_rx_enc_assoc_resp(struct wpa_supplicant *wpa_s, const u8 *aa,
 			       entry->ptk.kck, entry->ptk.kck_len,
 			       entry->ptk.kek, entry->ptk.kek_len);
 
+	/*
+	 * Save the KCK from the completed security association for subsequent
+	 * known STA identification generation.
+	 */
+	wpa_sm_set_last_kck(wpa_s->wpa, entry->ptk.kck, entry->ptk.kck_len,
+			    entry->akmp, entry->ptk.kck_len, aa,
+			    entry->auth_alg == WLAN_AUTH_802_1X ?
+			    RSN_HASH_NOT_SPECIFIED : entry->ptk.hash_alg,
+			    entry->cipher);
+
 #ifdef CONFIG_TESTING_OPTIONS
 	wpa_sm_set_ptk_tk(wpa_s->wpa, entry->ptk.tk, entry->ptk.tk_len);
 #endif /* CONFIG_TESTING_OPTIONS */

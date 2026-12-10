@@ -4879,6 +4879,14 @@ ptk_derived:
 			pairwise_cipher, dot11RSNAConfigPMKLifetime,
 			&ptk, NULL, NULL, key_mgmt, WLAN_AUTH_802_1X);
 
+	/*
+	 * Save the KCK for subsequent known STA identification generation.
+	 * Let wpa_eapol_key_mic() select the hash algorithm based on the AKM.
+	 */
+	wpa_sm_set_last_kck(wpa_s->wpa,  ptk.kck, ptk.kck_len,
+			    key_mgmt, ptk.kck_len, peer_addr,
+			    RSN_HASH_NOT_SPECIFIED, pairwise_cipher);
+
 	forced_memzero(&ptk, sizeof(ptk));
 	return 0;
 }
