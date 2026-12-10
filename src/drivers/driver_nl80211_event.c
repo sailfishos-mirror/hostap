@@ -3639,6 +3639,7 @@ static void qca_nl80211_external_auth(struct wpa_driver_nl80211_data *drv,
 
 	os_memset(&event, 0, sizeof(event));
 	ea = &event.external_auth;
+	ea->sec_profile = SEC_PROF_NONE;
 	act = nla_get_u32(tb[QCA_WLAN_VENDOR_ATTR_EXTERNAL_AUTH_ACTION]);
 	switch (act) {
 	case QCA_WLAN_VENDOR_EXTERNAL_AUTH_START:
@@ -3687,14 +3688,18 @@ static void qca_nl80211_external_auth(struct wpa_driver_nl80211_data *drv,
 			    MAC2STR(ea->mld_addr));
 	}
 
+	if (tb[QCA_WLAN_VENDOR_ATTR_EXTERNAL_AUTH_SEC_PROFILE])
+		ea->sec_profile =
+			nla_get_u8(tb[QCA_WLAN_VENDOR_ATTR_EXTERNAL_AUTH_SEC_PROFILE]);
+
 	wpa_printf(MSG_DEBUG,
 		   "nl80211: %s: %u, AKM=0x%x, SSID=%s, auth algo=%d, pairwise_cipher=%u, group_cipher=%u, group_mgmt_cipher=%u, rsn_capab=0x%x, BSSID="
-		   MACSTR "%s",
+		   MACSTR "%s, sec_profile=%d",
 		   __func__, ea->action, ea->key_mgmt_suite,
 		   wpa_ssid_txt(ea->ssid, ea->ssid_len),
 		   ea->auth_alg, ea->pairwise_cipher, ea->group_cipher,
 		   ea->group_mgmt_cipher, ea->rsn_capab,
-		   MAC2STR(ea->bssid), mld_addr);
+		   MAC2STR(ea->bssid), mld_addr, ea->sec_profile);
 	drv->qca_vendor_ext_auth = 1;
 	wpa_supplicant_event(drv->ctx, EVENT_EXTERNAL_AUTH, &event);
 }
@@ -4162,6 +4167,7 @@ static void nl80211_external_auth(struct wpa_driver_nl80211_data *drv,
 		return;
 
 	os_memset(&event, 0, sizeof(event));
+	event.external_auth.sec_profile = SEC_PROF_NONE;
 	act = nla_get_u32(tb[NL80211_ATTR_EXTERNAL_AUTH_ACTION]);
 	switch (act) {
 	case NL80211_EXTERNAL_AUTH_START:

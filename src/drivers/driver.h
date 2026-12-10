@@ -3282,6 +3282,9 @@ enum wpa_drv_update_connect_params_mask {
 	WPA_DRV_UPDATE_AUTH_TYPE	= BIT(2),
 };
 
+/* No security profile number indicated by the driver. */
+#define SEC_PROF_NONE			(-1)
+
 /**
  * struct external_auth - External authentication trigger parameters
  *
@@ -3311,6 +3314,9 @@ enum wpa_drv_update_connect_params_mask {
  * @kck: Key Confirmation Key (KCK) to pass to driver for IEEE 802.1X
  *	Authentication offload
  * @kck_len: Length of the KCK
+ * @sec_profile: Security profile number selected by the driver for the
+ *	current authentication session, %SEC_PROF_NONE if the driver did
+ *	not indicate one.
  */
 struct external_auth {
 	enum {
@@ -3334,6 +3340,7 @@ struct external_auth {
 
 	const u8 *kck;
 	size_t kck_len;
+	int sec_profile;
 };
 
 #define WPAS_MAX_PASN_PEERS 10
