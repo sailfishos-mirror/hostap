@@ -801,6 +801,16 @@ static enum nan_ndl_status nan_ndl_determine_status(struct nan_data *nan,
 		goto out;
 	}
 
+	/* Counter an NDC that the peer is not available on */
+	if (!bitfield_is_subset(common_bf, ndc_bf)) {
+		wpa_printf(MSG_DEBUG,
+			   "NAN: NDL: NDC is not covered by the common schedule");
+
+		*reason = NAN_REASON_NDL_UNACCEPTABLE;
+		ret = NAN_NDL_STATUS_CONTINUED;
+		goto out;
+	}
+
 	/*
 	 * In case the peer included an NDC, check if it is identical to
 	 * the locally generated one.
