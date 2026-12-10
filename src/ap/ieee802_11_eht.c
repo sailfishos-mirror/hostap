@@ -1570,6 +1570,28 @@ void ml_deinit_link_reconf_req(struct link_reconf_req_list **req_list_ptr)
 }
 
 
+static void hostapd_ml_clear_link_info(struct hostapd_data *hapd,
+				       const u8 *sta_addr, u8 link_id)
+{
+	struct hostapd_data *other_hapd;
+	struct sta_info *other_sta;
+
+	for_each_mld_link(other_hapd, hapd) {
+		struct mld_link_info *link;
+
+		other_sta = ap_get_sta(other_hapd, sta_addr);
+		if (!other_sta)
+			continue;
+
+		link = &other_sta->mld_info.links[link_id];
+		os_free(link->resp_sta_profile);
+		link->resp_sta_profile = NULL;
+		link->resp_sta_profile_len = 0;
+		link->valid = false;
+	}
+}
+
+
 void hostapd_link_reconf_resp_tx_status(struct hostapd_data *hapd,
 					struct sta_info *sta,
 					const struct ieee80211_mgmt *mgmt,
@@ -1634,6 +1656,10 @@ void hostapd_link_reconf_resp_tx_status(struct hostapd_data *hapd,
 
 			if (lsta)
 				ap_free_sta(lhapd, lsta);
+			if (lhapd)
+				hostapd_ml_clear_link_info(
+					lhapd, req_list->sta_mld_addr,
+					info->link_id);
 		}
 		goto exit;
 	}
@@ -1735,20 +1761,7 @@ void hostapd_link_reconf_resp_tx_status(struct hostapd_data *hapd,
 			WPA_EVENT_LINK_STA_REMOVED "sta=" MACSTR " link_id=%u",
 			MAC2STR(lsta->addr), link_id);
 		ap_free_sta(lhapd, lsta);
-
-		for_each_mld_link(other_hapd, lhapd) {
-			struct mld_link_info *link;
-
-			other_sta = ap_get_sta(other_hapd, mgmt->da);
-			if (!other_sta)
-				continue;
-
-			link = &other_sta->mld_info.links[link_id];
-			os_free(link->resp_sta_profile);
-			link->resp_sta_profile = NULL;
-			link->resp_sta_profile_len = 0;
-			link->valid = false;
-		}
+		hostapd_ml_clear_link_info(lhapd, mgmt->da, link_id);
 		wpa_auth_set_ml_info(assoc_sta->wpa_sm,
 				     assoc_sta->mld_assoc_link_id,
 				     &assoc_sta->mld_info);
@@ -1867,6 +1880,10 @@ hostapd_reject_all_reconf_req(struct hostapd_data *hapd, u8 *pos,
 
 			if (lsta)
 				ap_free_sta(lhapd, lsta);
+			if (lhapd)
+				hostapd_ml_clear_link_info(
+					lhapd, req_list->sta_mld_addr,
+					info->link_id);
 
 			info->status = WLAN_STATUS_UNSPECIFIED_FAILURE;
 		}
@@ -2594,6 +2611,10 @@ hostapd_validate_link_reconf_req(struct hostapd_data *hapd,
 
 			if (lsta)
 				ap_free_sta(lhapd, lsta);
+			if (lhapd)
+				hostapd_ml_clear_link_info(
+					lhapd, req_list->sta_mld_addr,
+					info->link_id);
 		} else {
 			total_kde_len += link_kde_len;
 			links_add_ok |= BIT(info->link_id);
