@@ -1085,11 +1085,13 @@ static int sme_add_to_auth_transcript(struct wpa_supplicant *wpa_s,
 
 static struct wpabuf * sme_build_802_1x_auth_start(struct wpa_supplicant *wpa_s,
 						   struct wpa_ssid *ssid,
-						   bool external)
+						   bool external,
+						   struct wpa_bss *bss)
 {
 	struct wpabuf *buf, *eapol_pdu;
 	size_t buf_len, sp_len;
 	struct wpabuf *buf_for_ptk = NULL;
+	struct wpabuf *known_sta_elem = NULL;
 	int key_mgmt = sme_get_key_mgmt(wpa_s, external);
 	u8 sp_elem[2 + 255];
 	int ret;
@@ -1126,10 +1128,21 @@ static struct wpabuf * sme_build_802_1x_auth_start(struct wpa_supplicant *wpa_s,
 
 	buf_len += sp_len;
 
+	if (bss &&
+	    wpa_bss_ext_capab(bss, WLAN_EXT_CAPAB_KNOWN_STA_IDENTIFICATION)) {
+		const u8 *aa = sme_get_peer_addr(wpa_s, external);
+
+		known_sta_elem = wpa_sm_known_sta_identification(wpa_s->wpa, aa,
+								 bss->tsf);
+		if (known_sta_elem)
+			buf_len += wpabuf_len(known_sta_elem);
+	}
+
 	buf = wpabuf_alloc(buf_len);
 	if (!buf) {
 		wpabuf_free(eapol_pdu);
 		wpabuf_free(buf_for_ptk);
+		wpabuf_free(known_sta_elem);
 		return NULL;
 	}
 
@@ -1159,6 +1172,13 @@ static struct wpabuf * sme_build_802_1x_auth_start(struct wpa_supplicant *wpa_s,
 		wpabuf_put_data(buf, sp_elem, sp_len);
 		wpa_printf(MSG_DEBUG,
 			   "IEEE 802.1X: Including Security Profile element in auth start frame");
+	}
+
+	if (known_sta_elem) {
+		wpa_printf(MSG_DEBUG,
+			   "EAP-AUTH: Adding Known STA Identification element to Auth frame 1");
+		wpabuf_put_buf(buf, known_sta_elem);
+		wpabuf_free(known_sta_elem);
 	}
 
 	wpabuf_free(eapol_pdu);
@@ -1320,7 +1340,7 @@ sme_build_802_1x_auth_request(struct wpa_supplicant *wpa_s,
 		}
 
 		wpa_s->auth_1x->auth_trans = 1;
-		return sme_build_802_1x_auth_start(wpa_s, ssid, external);
+		return sme_build_802_1x_auth_start(wpa_s, ssid, external, bss);
 	}
 
 	return sme_build_802_1x_auth_continue(wpa_s);
