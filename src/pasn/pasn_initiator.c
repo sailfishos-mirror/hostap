@@ -916,6 +916,7 @@ void wpa_pasn_reset(struct pasn_data *pasn)
 	pasn->trans_seq = 0;
 	pasn->pmk_len = 0;
 	pasn->using_pmksa = false;
+	pasn->sec_profile = NULL;
 
 	forced_memzero(pasn->pmk, sizeof(pasn->pmk));
 	forced_memzero(&pasn->ptk, sizeof(pasn->ptk));

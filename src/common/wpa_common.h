@@ -904,6 +904,7 @@ bool sec_prof_list_includes(const int *profiles, int num);
 #ifndef CONFIG_NO_WPA
 
 const struct security_profile_entry * sec_prof_get(int p);
+int sec_prof_akm(const struct security_profile_entry *sp);
 
 #else /* CONFIG_NO_WPA */
 

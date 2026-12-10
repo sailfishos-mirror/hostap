@@ -5380,6 +5380,31 @@ const struct security_profile_entry * sec_prof_get(int p)
 }
 
 
+/**
+ * sec_prof_akm - Get the AKM used with a security profile
+ * @sp: Security profile entry
+ * Returns: AKM (WPA_KEY_MGMT_*) used in the authentication exchange
+ *
+ * Most security profiles use a single AKM. For security profiles that use
+ * mutual authentication within another AKM, this function returns the AKM used
+ * for actual authentication of the device (e.g., SAE for EPPKE).
+ */
+int sec_prof_akm(const struct security_profile_entry *sp)
+{
+	if (!sp)
+		return 0;
+
+	switch (sp->number) {
+	case SEC_PROF_EPPKE_SAE:
+		return WPA_KEY_MGMT_SAE_EXT_KEY;
+	case SEC_PROF_EPPKE_FT_SAE:
+		return WPA_KEY_MGMT_FT_SAE_EXT_KEY;
+	default:
+		return sp->key_mgmt;
+	}
+}
+
+
 #ifdef CONFIG_PQC
 
 /*

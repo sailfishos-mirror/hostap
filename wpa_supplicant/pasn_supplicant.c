@@ -47,6 +47,7 @@ struct wpa_pasn_auth_work {
 	u16 rsn_capab;
 	u8 *rsnxe_data;
 	bool is_ml_peer;
+	const struct security_profile_entry *sec_profile;
 #endif /* CONFIG_ENC_ASSOC */
 };
 
@@ -607,7 +608,8 @@ static void wpas_pasn_configure_next_peer(struct wpa_supplicant *wpa_s,
 					 peer->comeback, peer->comeback_len,
 					 WLAN_AUTH_PASN, 0, 0, 0, NULL,
 					 false,
-					 peer->ltf_keyseed_required)) {
+					 peer->ltf_keyseed_required,
+					 NULL)) {
 			peer->status = PASN_STATUS_FAILURE;
 			wpa_msg(wpa_s, MSG_INFO, PASN_AUTH_STATUS MACSTR
 				" akmp=%s, status=%u",
@@ -913,22 +915,35 @@ static int wpas_pasn_sec_prof_eppke(struct wpa_supplicant *wpa_s,
 	bitmap = sp + 5;
 
 	/*
-	 * Use security_profile_select_num() to uniquely identify the profile.
-	 *
-	 * For EPPKE external auth, eap_over_auth is always false (EPPKE is not
-	 * 802.1X). EPPKE sub-profile disambiguation (profiles 0/1/2) is handled
-	 * by awork->akmp itself. Per IEEE P802.11bn/D2.0, Table 9-bb18,
-	 * profiles 1 and 2 use the SAE_EXT_KEY (hash-to-element) AKM variants
-	 * specifically, not the legacy SAE/FT-SAE AKMs:
-	 *   WPA_KEY_MGMT_EPPKE          -> profile 0
-	 *   WPA_KEY_MGMT_SAE_EXT_KEY    -> profile 1
-	 *   WPA_KEY_MGMT_FT_SAE_EXT_KEY -> profile 2
-	 * No new driver attribute is required.
+	 * Use the validated driver-selected security profile, if available.
+	 * Otherwise, derive it from the negotiated RSN parameters.
 	 */
-	profile = security_profile_select(awork->akmp, awork->cipher,
-					  false, true,
-					  ssid ? ssid->security_profiles : NULL,
-					  bitmap, bitmap_len);
+	if (awork->sec_profile) {
+		profile = awork->sec_profile;
+	} else {
+		/*
+		 * Use security_profile_select_num() to uniquely identify the
+		 * profile.
+		 *
+		 * For EPPKE external auth, eap_over_auth is always false
+		 * (EPPKE is not 802.1X). EPPKE sub-profile disambiguation
+		 * (profiles 0/1/2) is handled by awork->akmp itself. Per
+		 * IEEE P802.11bn/D2.1, Table 9-bb17, profiles 1 and 2 use
+		 * the SAE_EXT_KEY (hash-to-element) AKM variants specifically,
+		 * not the legacy SAE/FT-SAE AKMs:
+		 *   WPA_KEY_MGMT_EPPKE          -> profile 0
+		 *   WPA_KEY_MGMT_SAE_EXT_KEY    -> profile 1
+		 *   WPA_KEY_MGMT_FT_SAE_EXT_KEY -> profile 2
+		 * No new driver attribute is required.
+		 */
+		wpa_printf(MSG_DEBUG,
+			   "EPPKE: Deriving security profile from RSN parameters");
+		profile = security_profile_select(
+			awork->akmp, awork->cipher, false, true,
+			ssid ? ssid->security_profiles : NULL,
+			bitmap, bitmap_len);
+	}
+
 	if (!profile)
 		return 0;
 
@@ -1245,6 +1260,7 @@ static void wpas_pasn_auth_start_cb(struct wpa_radio_work *work, int deinit)
 	pasn->rsn_capab = awork->rsn_capab;
 	pasn_set_rsnxe_ie(pasn, awork->rsnxe_data);
 	pasn->is_ml_peer = awork->is_ml_peer;
+	pasn->sec_profile = awork->sec_profile;
 	/*
 	 * Set network_ctx so the PMKSA entry is stored with the correct
 	 * network context for lookup on reconnection.
@@ -1301,7 +1317,8 @@ int wpas_pasn_auth_start(struct wpa_supplicant *wpa_s,
 			 unsigned int auth_alg, int group_cipher,
 			 int group_mgmt_cipher, u16 rsn_capab,
 			 const u8 *rsnxe_data, bool is_ml_peer,
-			 bool ltf_keyseed_required)
+			 bool ltf_keyseed_required,
+			 const struct security_profile_entry *sec_profile)
 {
 	struct wpa_pasn_auth_work *awork;
 	struct wpa_bss *bss;
@@ -1370,6 +1387,7 @@ int wpas_pasn_auth_start(struct wpa_supplicant *wpa_s,
 #ifdef CONFIG_ENC_ASSOC
 	awork->rsn_capab = rsn_capab;
 	awork->is_ml_peer = is_ml_peer;
+	awork->sec_profile = sec_profile;
 
 	if (rsnxe_data) {
 		awork->rsnxe_data = os_memdup(rsnxe_data, 2 + rsnxe_data[1]);
@@ -1443,6 +1461,7 @@ static int wpas_pasn_immediate_retry(struct wpa_supplicant *wpa_s,
 	int akmp = pasn_get_akmp(pasn);
 	int cipher = pasn_get_cipher(pasn);
 	u16 group = pasn->group;
+	const struct security_profile_entry *sec_profile = pasn->sec_profile;
 	u8 own_addr[ETH_ALEN];
 	u8 peer_addr[ETH_ALEN];
 	int network_id;
@@ -1486,7 +1505,7 @@ static int wpas_pasn_immediate_retry(struct wpa_supplicant *wpa_s,
 				   pasn->group_cipher,
 				   pasn->group_mgmt_cipher, pasn->rsn_capab,
 				   rsnxe, pasn->is_ml_peer,
-				   ltf_keyseed_required);
+				   ltf_keyseed_required, sec_profile);
 	os_free(rsnxe);
 	return ret;
 }

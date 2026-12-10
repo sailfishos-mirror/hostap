@@ -2264,7 +2264,8 @@ int wpas_pasn_auth_start(struct wpa_supplicant *wpa_s, const u8 *own_addr,
 			 unsigned int auth_alg, int group_cipher,
 			 int group_mgmt_cipher, u16 rsn_capab,
 			 const u8 *rsnxe_data, bool is_ml_peer,
-			 bool ltf_keyseed_required);
+			 bool ltf_keyseed_required,
+			 const struct security_profile_entry *sec_profile);
 void wpas_pasn_auth_stop(struct wpa_supplicant *wpa_s);
 void wpas_pasn_free_params(struct wpa_supplicant *wpa_s);
 int wpas_pasn_auth_tx_status(struct wpa_supplicant *wpa_s,

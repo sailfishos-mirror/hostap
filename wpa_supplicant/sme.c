@@ -3202,6 +3202,8 @@ static bool is_eppke_auth_key_mgmt_suite(struct wpa_supplicant *wpa_s,
 static int sme_handle_eppke_external_auth_start(struct wpa_supplicant *wpa_s,
 						struct external_auth *ext_auth)
 {
+	const struct security_profile_entry *sp =
+		wpa_s->sme.ext_auth_sec_profile;
 	struct wpa_ssid *ssid;
 	size_t ssid_str_len = ext_auth->ssid_len;
 	const u8 *ssid_str = ext_auth->ssid;
@@ -3251,17 +3253,27 @@ static int sme_handle_eppke_external_auth_start(struct wpa_supplicant *wpa_s,
 		return -1;
 	}
 
+	/*
+	 * When the driver selects a security profile, use the AKM and pairwise
+	 * cipher defined by that profile.
+	 */
+	if (sp) {
+		wpa_s->sme.ext_auth_key_mgmt = sec_prof_akm(sp);
+		wpa_s->sme.ext_pairwise_cipher = sp->pairwise_cipher;
+	} else {
+		wpa_s->sme.ext_pairwise_cipher = ext_auth->pairwise_cipher;
+	}
+
 	return wpas_pasn_auth_start(wpa_s, wpa_s->own_addr, peer_addr,
-				    rsn_key_mgmt_to_wpa_akm(
-					    ext_auth->key_mgmt_suite),
-				    ext_auth->pairwise_cipher,
+				    wpa_s->sme.ext_auth_key_mgmt,
+				    wpa_s->sme.ext_pairwise_cipher,
 				    group, ssid->id, NULL, 0,
 				    ext_auth->auth_alg,
 				    ext_auth->group_cipher,
 				    ext_auth->group_mgmt_cipher,
 				    ext_auth->rsn_capab,
 				    ext_auth->rsnxe_data,
-				    is_ml_peer, false);
+				    is_ml_peer, false, sp);
 }
 
 #endif /* CONFIG_ENC_ASSOC */

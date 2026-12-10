@@ -60,6 +60,7 @@ struct pasn_data {
 	int group_cipher;
 	int group_mgmt_cipher;
 	u16 rsn_capab;
+	const struct security_profile_entry *sec_profile;
 
 #ifdef CONFIG_SAE
 	struct sae_pt *pt;
