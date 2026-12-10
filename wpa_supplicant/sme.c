@@ -7027,6 +7027,13 @@ void sme_event_unprot_disconnect(struct wpa_supplicant *wpa_s, const u8 *sa,
 		return;
 	if (wpa_s->sme.sa_query_count > 0)
 		return;
+#if defined(CONFIG_ENC_ASSOC) || defined(CONFIG_IEEE8021X_AUTH)
+	if (wpa_s->sme.auth_comeback_pending) {
+		wpa_dbg(wpa_s, MSG_DEBUG,
+			"SME: Skip SA Query initiation during authentication comeback");
+		return;
+	}
+#endif /* CONFIG_ENC_ASSOC || CONFIG_IEEE8021X_AUTH */
 #ifdef CONFIG_TESTING_OPTIONS
 	if (wpa_s->disable_sa_query)
 		return;
@@ -7161,6 +7168,16 @@ void sme_sa_query_rx(struct wpa_supplicant *wpa_s, const u8 *da, const u8 *sa,
 
 	wpa_dbg(wpa_s, MSG_DEBUG, "SME: Received SA Query frame from "
 		MACSTR " (trans_id %02x%02x)", MAC2STR(sa), data[1], data[2]);
+
+#if defined(CONFIG_ENC_ASSOC) || defined(CONFIG_IEEE8021X_AUTH)
+	if (data[0] == WLAN_SA_QUERY_REQUEST &&
+	    wpa_s->sme.auth_comeback_pending) {
+		wpa_dbg(wpa_s, MSG_DEBUG,
+			"SME: Ignore SA Query Request from " MACSTR
+			" during authentication comeback", MAC2STR(sa));
+		return;
+	}
+#endif /* CONFIG_ENC_ASSOC || CONFIG_IEEE8021X_AUTH */
 
 #ifdef CONFIG_OCV
 	if (wpa_sm_ocv_enabled(wpa_s->wpa)) {
