@@ -2696,6 +2696,16 @@ hostapd_handle_link_reconf_req(struct hostapd_data *hapd, const u8 *buf,
 		goto out;
 	}
 
+	/* The request and the response have to be protected (the response to
+	 * an add link request includes the group keys of the added links), so
+	 * the exchange is allowed only with an established RSNA and MFP. */
+	if (!assoc_sta->wpa_sm || !ap_sta_is_authorized(assoc_sta) ||
+	    !(sta->flags & WLAN_STA_MFP)) {
+		wpa_printf(MSG_DEBUG,
+			   "MLD: STA does not have an RSNA with MFP; drop Link Reconfiguration Request");
+		goto out;
+	}
+
 	if (assoc_sta->reconf_req) {
 		wpa_printf(MSG_INFO,
 			   "MLD: Link Reconfiguration Request from this STA with token=%u is already in progress",
