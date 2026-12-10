@@ -1901,6 +1901,22 @@ static int wpas_eppke_initialize(struct wpa_supplicant *wpa_s,
 				   "EPPKE: Including empty Security Profile element in EPPKE Auth1 frame");
 	}
 
+	if (wpa_bss_ext_capab(bss, WLAN_EXT_CAPAB_KNOWN_STA_IDENTIFICATION)) {
+		struct wpabuf *known_sta_ie;
+		const u8 *aa = pasn->is_ml_peer ? pasn->peer_addr :
+			bss->bssid;
+
+		known_sta_ie = wpa_sm_known_sta_identification(wpa_s->wpa, aa,
+							       bss->tsf);
+		if (known_sta_ie) {
+			wpa_printf(MSG_DEBUG,
+				   "EPPKE: Adding Known STA Identification element to Auth frame 1");
+			pasn_set_extra_ies(pasn, wpabuf_head(known_sta_ie),
+					   wpabuf_len(known_sta_ie));
+			wpabuf_free(known_sta_ie);
+		}
+	}
+
 	return 0;
 
 fail:
