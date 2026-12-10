@@ -36,12 +36,11 @@ static u8 * hostapd_eid_timeout_interval(u8 *pos, u8 *end, u8 type, u32 value)
 }
 
 
-u8 * hostapd_eid_assoc_comeback_time(struct hostapd_data *hapd,
-				     struct sta_info *sta, u8 *eid, u8 *end)
+static u32 hostapd_comeback_time(struct hostapd_data *hapd,
+				 struct sta_info *sta)
 {
 	u32 timeout, tu;
 	struct os_reltime now, passed;
-	u8 type = WLAN_TIMEOUT_ASSOC_COMEBACK;
 
 	os_get_reltime(&now);
 	os_reltime_sub(&now, &sta->sa_query_start, &passed);
@@ -53,12 +52,82 @@ u8 * hostapd_eid_assoc_comeback_time(struct hostapd_data *hapd,
 	if (timeout < hapd->conf->assoc_sa_query_max_timeout)
 		timeout++; /* add some extra time for local timers */
 
+	return timeout;
+}
+
+
+u8 * hostapd_eid_assoc_comeback_time(struct hostapd_data *hapd,
+				     struct sta_info *sta, u8 *eid, u8 *end)
+{
+	u32 timeout;
+	u8 type = WLAN_TIMEOUT_ASSOC_COMEBACK;
+
+	timeout = hostapd_comeback_time(hapd, sta);
+
 #ifdef CONFIG_TESTING_OPTIONS
 	if (hapd->conf->test_assoc_comeback_type != -1)
 		type = hapd->conf->test_assoc_comeback_type;
 #endif /* CONFIG_TESTING_OPTIONS */
 	return hostapd_eid_timeout_interval(eid, end, type, timeout);
 }
+
+
+#if defined(CONFIG_ENC_ASSOC) || defined(CONFIG_IEEE8021X_AUTH)
+
+static u8 * hostapd_eid_pasn_comeback(u8 *pos, size_t max_len, u32 timeout)
+{
+	struct wpabuf *elem;
+
+	/* Temporary buffer large enough to hold the PASN Parameters element
+	 * containing only a Comeback Info field with a Comeback After subfield
+	 * and no actual cookie data.
+	 */
+	elem = wpabuf_alloc(WLAN_PASN_COMEBACK_INFO_BUF_LEN);
+	if (!elem)
+		return NULL;
+
+	wpa_pasn_add_parameter_ie(elem, 0, WPA_PASN_WRAPPED_DATA_NO, NULL,
+				  false, NULL, timeout);
+
+	if (wpabuf_len(elem) > max_len) {
+		wpa_printf(MSG_INFO,
+			   "PASN: No room left to insert Comeback Info");
+		wpabuf_free(elem);
+		return NULL;
+	}
+	os_memcpy(pos, wpabuf_head(elem), wpabuf_len(elem));
+	pos += wpabuf_len(elem);
+	wpabuf_free(elem);
+
+	return pos;
+}
+
+
+u8 * hostapd_add_auth_comeback(struct hostapd_data *hapd, struct sta_info *sta,
+			       u8 *pos, size_t max_len, u16 auth_alg)
+{
+	u32 timeout;
+
+	timeout = hostapd_comeback_time(hapd, sta);
+
+	switch (auth_alg) {
+	case WLAN_AUTH_EPPKE:
+		return hostapd_eid_pasn_comeback(pos, max_len, timeout);
+	case WLAN_AUTH_802_1X:
+		if (max_len < 7)
+			return NULL;
+		return hostapd_eid_timeout_interval(pos, pos + max_len,
+						    WLAN_TIMEOUT_AUTH_COMEBACK,
+						    timeout);
+	default:
+		wpa_printf(MSG_INFO,
+			   "Unexpected auth_alg=%u for authentication comeback procedure",
+			   auth_alg);
+		return NULL;
+	}
+}
+
+#endif /* CONFIG_ENC_ASSOC || CONFIG_IEEE8021X_AUTH */
 
 
 /* MLME-SAQuery.request */

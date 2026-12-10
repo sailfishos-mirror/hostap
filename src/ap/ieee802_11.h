@@ -359,5 +359,7 @@ bool hostapd_find_auth_comeback_sta(struct hostapd_data *hapd, const u8 *addr,
 				    struct hostapd_data **o_hapd,
 				    struct sta_info **o_sta);
 void hostapd_remove_existing_sta(struct hostapd_data *hapd, const u8 *addr);
+u8 * hostapd_add_auth_comeback(struct hostapd_data *hapd, struct sta_info *sta,
+			       u8 *pos, size_t max_len, u16 auth_alg);
 
 #endif /* IEEE802_11_H */

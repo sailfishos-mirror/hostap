@@ -5627,7 +5627,8 @@ static void handle_auth(struct hostapd_data *hapd,
 	int res, reply_res;
 	u16 fc;
 	const u8 *challenge = NULL;
-	u8 resp_ies[2 + WLAN_AUTH_CHALLENGE_LEN];
+	u8 resp_ies[2 + WLAN_AUTH_CHALLENGE_LEN +
+		    WLAN_PASN_COMEBACK_INFO_BUF_LEN];
 	size_t resp_ies_len = 0;
 	u16 seq_ctrl;
 	struct radius_sta rad_info;
@@ -5890,6 +5891,73 @@ static void handle_auth(struct hostapd_data *hapd,
 		return;
 	}
 #endif /* CONFIG_SAE */
+
+#if defined(CONFIG_ENC_ASSOC) || defined(CONFIG_IEEE8021X_AUTH)
+	if (auth_transaction == 1 &&
+	    (auth_alg == WLAN_AUTH_EPPKE || auth_alg == WLAN_AUTH_802_1X)) {
+		struct hostapd_data *ohapd;
+		struct sta_info *osta;
+		u8 *pos;
+		const u8 *comeback_elems = mgmt->u.auth.variable;
+		size_t comeback_elems_len = len - IEEE80211_HDRLEN -
+			sizeof(mgmt->u.auth);
+
+		/*
+		 * The variable portion of an IEEE 802.1X Authentication frame 1
+		 * contains the Encapsulation Length field and EAPOL PDU before
+		 * the elements.
+		 */
+		if (auth_alg == WLAN_AUTH_802_1X && comeback_elems_len >= 2) {
+			u16 encap_len = WPA_GET_LE16(comeback_elems);
+
+			if (2U + encap_len <= comeback_elems_len) {
+				comeback_elems += 2 + encap_len;
+				comeback_elems_len -= 2 + encap_len;
+			}
+		}
+
+		/*
+		 * On an AP, determine if there exists a non-AP STA identified
+		 * by the source STA MAC address that requires an authentication
+		 * comeback.
+		 *
+		 * On an AP MLD, determine if there exists a non-AP STA or
+		 * non-AP link STA identified by the source STA MAC address or
+		 * STA MLD address in the Authentication frame that requires an
+		 * authentication comeback.
+		 */
+		if (hostapd_find_auth_comeback_sta(hapd, mgmt->sa,
+						   comeback_elems,
+						   comeback_elems_len,
+						   &ohapd, &osta) ||
+		    (mld_sta && !ether_addr_equal(mgmt->sa, sa) &&
+		     hostapd_find_auth_comeback_sta(hapd, sa,
+						    comeback_elems,
+						    comeback_elems_len,
+						    &ohapd, &osta))) {
+			resp = WLAN_STATUS_AUTH_REFUSED_TEMPORARILY;
+
+			pos = hostapd_add_auth_comeback(ohapd, osta, resp_ies,
+							sizeof(resp_ies),
+							auth_alg);
+			if (!pos) {
+				wpa_printf(MSG_INFO,
+					   "Failed to add authentication comeback info (auth_alg=%u)",
+					   auth_alg);
+				return;
+			}
+
+			resp_ies_len = pos - resp_ies;
+			goto fail;
+		}
+
+		/* No comeback needed, remove any existing STA entries and
+		 * continue with the authentication exchange. */
+		hostapd_remove_existing_sta(hapd, mgmt->sa);
+		if (mld_sta && !ether_addr_equal(mgmt->sa, sa))
+			hostapd_remove_existing_sta(hapd, sa);
+	}
+#endif /* CONFIG_ENC_ASSOC || CONFIG_IEEE8021X_AUTH */
 
 	sta = ap_get_sta(hapd, sa);
 	if (sta) {
