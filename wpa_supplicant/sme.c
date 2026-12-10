@@ -857,11 +857,16 @@ static int sme_802_1x_auth_start_sec_prof(struct wpa_supplicant *wpa_s,
 
 	bitmap = sp_ap + 5;
 
-	profile = security_profile_select(key_mgmt,
-					  wpa_s->sme.ext_pairwise_cipher, true,
-					  false,
-					  ssid ? ssid->security_profiles : NULL,
-					  bitmap, bitmap_len);
+	profile = wpa_s->sme.ext_auth_sec_profile;
+	if (!profile) {
+		wpa_printf(MSG_DEBUG,
+			   "EAP-AUTH: Determine security profile from RSN parameters");
+		profile = security_profile_select(
+			key_mgmt, wpa_s->sme.ext_pairwise_cipher, true, false,
+			ssid ? ssid->security_profiles : NULL,
+			bitmap, bitmap_len);
+	}
+
 	if (!profile)
 		return 0;
 
@@ -3368,6 +3373,8 @@ fail:
 static int sme_external_auth_start_802_1x(struct wpa_supplicant *wpa_s,
 					  struct external_auth *ext_auth)
 {
+	const struct security_profile_entry *sp =
+		wpa_s->sme.ext_auth_sec_profile;
 	struct wpa_ssid *ssid;
 	const u8 *ssid_str = ext_auth->ssid;
 	size_t ssid_str_len = ext_auth->ssid_len;
@@ -3387,7 +3394,16 @@ static int sme_external_auth_start_802_1x(struct wpa_supplicant *wpa_s,
 		return -1;
 
 	wpa_s->sme.ext_auth_alg = ext_auth->auth_alg;
-	wpa_s->sme.ext_pairwise_cipher = ext_auth->pairwise_cipher;
+	/*
+	 * When the driver selects a security profile, use the AKM and pairwise
+	 * cipher defined by that profile.
+	 */
+	if (sp) {
+		wpa_s->sme.ext_auth_key_mgmt = sec_prof_akm(sp);
+		wpa_s->sme.ext_pairwise_cipher = sp->pairwise_cipher;
+	} else {
+		wpa_s->sme.ext_pairwise_cipher = ext_auth->pairwise_cipher;
+	}
 	wpa_s->sme.ext_group_cipher = ext_auth->group_cipher;
 	wpa_s->sme.ext_mgmt_group_cipher = ext_auth->group_mgmt_cipher;
 	wpa_s->sme.ext_rsn_capab = ext_auth->rsn_capab;
