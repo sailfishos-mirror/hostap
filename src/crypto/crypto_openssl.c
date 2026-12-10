@@ -3092,6 +3092,15 @@ struct wpabuf * crypto_ecdh_set_peerkey(struct crypto_ecdh *ecdh, int inc_y,
 	size_t secret_len;
 	EC_POINT *pub;
 	EC_KEY *eckey = NULL;
+	size_t prime_len;
+
+	prime_len = crypto_ec_prime_len(ecdh->ec);
+	if (len != (inc_y ? 2 * prime_len : prime_len)) {
+		wpa_printf(MSG_INFO,
+			   "OpenSSL: Unexpected ECDH peer public key length %zu (expected %zu)",
+			   len, inc_y ? 2 * prime_len : prime_len);
+		return NULL;
+	}
 
 	x = BN_bin2bn(key, inc_y ? len / 2 : len, NULL);
 	pub = EC_POINT_new(ecdh->ec->group);
