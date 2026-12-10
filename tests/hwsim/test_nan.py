@@ -460,7 +460,7 @@ def nan_sync_verify_event(ev, addr, pid, sid, ssi, data_path=None,
         raise Exception(f"Unexpected data_path: got {data.get('data_path')}, expected {int(data_path)} in event: " + ev)
 
 def nan_ndp_verify_event(ev, peer_nmi, publish_inst_id=None, init_ndi=None,
-                         ssi=None, csid=None):
+                         ssi=None, csid=None, interface_id=None):
     """Verify NAN-NDP-REQUEST event format and content"""
     data = split_nan_event(ev)
 
@@ -492,6 +492,9 @@ def nan_ndp_verify_event(ev, peer_nmi, publish_inst_id=None, init_ndi=None,
     if csid is not None and 'csid' in data:
         if data['csid'] != str(csid):
             raise Exception(f"Unexpected csid: got {data['csid']}, expected {str(csid)} in event: {ev}")
+
+    if interface_id is not None and data.get('interface_id') != interface_id:
+        raise Exception(f"Unexpected interface_id: got {data.get('interface_id')}, expected {interface_id} in event: {ev}")
 
 def nan_check_same_cluster(*nan_devs, timeout=1):
     """Verify that the NAN devices converged into a single cluster"""
@@ -1821,7 +1824,8 @@ def _nan_ndp_request_and_accept(pub, sub, pid, sid, paddr, saddr, req_ssi,
         raise Exception("NAN-NDP-REQUEST event not seen")
 
     ndi_sub = sub.dev.get_iface_addr(sub.ndi_name)
-    nan_ndp_verify_event(ev, saddr, pid, ndi_sub, req_ssi)
+    nan_ndp_verify_event(ev, saddr, pid, ndi_sub, req_ssi,
+                         interface_id=sub_interface_id)
 
     data = split_nan_event(ev)
     ndp_id = data['ndp_id']
