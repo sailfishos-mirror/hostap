@@ -43,6 +43,7 @@
 
 #define SME_AUTH_TIMEOUT 5
 #define SME_ASSOC_TIMEOUT 5
+#define MAX_COMEBACK_TIME_TU 60000
 #ifdef CONFIG_ENC_ASSOC
 static const int dot11RSNAConfigPMKLifetime = 43200;
 #endif /* CONFIG_ENC_ASSOC */
@@ -61,6 +62,10 @@ static void sme_process_802_1x_auth_response(struct wpa_supplicant *wpa_s,
 #endif /* CONFIG_IEEE8021X_AUTH */
 
 #if defined(CONFIG_IEEE8021X_AUTH) || defined(CONFIG_ENC_ASSOC)
+
+static void sme_auth_comeback_timer(void *eloop_ctx, void *timeout_ctx);
+static bool sme_try_auth_comeback(struct wpa_supplicant *wpa_s,
+				  const u8 *ies, size_t ies_len);
 
 static const u8 * sme_get_peer_addr(struct wpa_supplicant *wpa_s, bool external)
 {
@@ -5201,6 +5206,27 @@ void sme_event_auth(struct wpa_supplicant *wpa_s, union wpa_event_data *data)
 			return;
 		}
 
+		if (data->auth.status_code ==
+		    WLAN_STATUS_AUTH_REFUSED_TEMPORARILY) {
+			wpa_msg(wpa_s, MSG_DEBUG,
+				"EPPKE: Temporary auth reject from BSS "
+				MACSTR, MAC2STR(data->auth.peer));
+			eloop_cancel_timeout(sme_auth_comeback_timer,
+					     wpa_s, NULL);
+			if (sme_try_auth_comeback(wpa_s, data->auth.ies,
+						  data->auth.ies_len)) {
+				wpa_msg(wpa_s, MSG_INFO,
+					WPA_EVENT_AUTH_REJECT MACSTR
+					" auth_type=%u auth_transaction=%u"
+					" status_code=%u",
+					MAC2STR(data->auth.peer),
+					data->auth.auth_type,
+					data->auth.auth_transaction,
+					data->auth.status_code);
+				return;
+			}
+		}
+
 		res = wpas_parse_pasn_frame(pasn, data->auth.auth_type,
 					    data->auth.auth_transaction,
 					    data->auth.status_code,
@@ -5251,6 +5277,9 @@ void sme_event_auth(struct wpa_supplicant *wpa_s, union wpa_event_data *data)
 				dot11RSNAConfigPMKLifetime,
 				pasn_get_ptk(pasn), NULL, NULL,
 				pasn_get_akmp(pasn), pasn->auth_alg);
+
+		eloop_cancel_timeout(sme_auth_comeback_timer, wpa_s, NULL);
+		wpa_s->sme.auth_comeback_pending = false;
 
 		if (pasn->pmksa_entry)
 			wpa_sm_set_cur_pmksa(wpa_s->wpa, pasn->pmksa_entry);
@@ -6272,7 +6301,7 @@ static bool sme_try_assoc_comeback(struct wpa_supplicant *wpa_s,
 	}
 
 	timeout_interval = WPA_GET_LE32(&elems.timeout_int[1]);
-	if (timeout_interval > 60000) {
+	if (timeout_interval > MAX_COMEBACK_TIME_TU) {
 		/* This is unprotected information and there is no point in
 		 * getting stuck waiting for very long duration based on it */
 		wpa_msg(wpa_s, MSG_DEBUG,
@@ -6517,6 +6546,10 @@ void sme_clear_on_disassoc(struct wpa_supplicant *wpa_s)
 	sme_802_1x_auth_data_free(wpa_s);
 #endif /* CONFIG_IEEE8021X_AUTH */
 	sme_stop_sa_query(wpa_s);
+#if defined(CONFIG_ENC_ASSOC) || defined(CONFIG_IEEE8021X_AUTH)
+	eloop_cancel_timeout(sme_auth_comeback_timer, wpa_s, NULL);
+	wpa_s->sme.auth_comeback_pending = false;
+#endif /* CONFIG_ENC_ASSOC || CONFIG_IEEE8021X_AUTH */
 }
 
 
@@ -6532,6 +6565,9 @@ void sme_deinit(struct wpa_supplicant *wpa_s)
 	eloop_cancel_timeout(sme_auth_timer, wpa_s, NULL);
 	eloop_cancel_timeout(sme_obss_scan_timeout, wpa_s, NULL);
 	eloop_cancel_timeout(sme_assoc_comeback_timer, wpa_s, NULL);
+#if defined(CONFIG_ENC_ASSOC) || defined(CONFIG_IEEE8021X_AUTH)
+	eloop_cancel_timeout(sme_auth_comeback_timer, wpa_s, NULL);
+#endif /* CONFIG_ENC_ASSOC || CONFIG_IEEE8021X_AUTH */
 }
 
 
@@ -7143,3 +7179,141 @@ void sme_sa_query_rx(struct wpa_supplicant *wpa_s, const u8 *da, const u8 *sa,
 	else if (data[0] == WLAN_SA_QUERY_RESPONSE)
 		sme_process_sa_query_response(wpa_s, sa, data, len);
 }
+
+
+#if defined(CONFIG_ENC_ASSOC) || defined(CONFIG_IEEE8021X_AUTH)
+
+static void sme_auth_comeback_timer(void *eloop_ctx, void *timeout_ctx)
+{
+	struct wpa_supplicant *wpa_s = eloop_ctx;
+
+	wpa_s->sme.auth_comeback_pending = false;
+
+	if (!(wpa_s->drv_flags & WPA_DRIVER_FLAGS_SME) &&
+	    wpa_s->sme.ext_auth_wpa_ssid) {
+		if (wpa_s->sme.ext_auth_alg == WLAN_AUTH_EPPKE) {
+			const u8 *peer_addr = wpa_s->sme.ext_ml_auth ?
+				wpa_s->sme.ext_auth_ap_mld_addr :
+				wpa_s->sme.ext_auth_bssid;
+
+			wpa_msg(wpa_s, MSG_DEBUG,
+				"EPPKE: Authentication comeback timer expired, retry external authentication with "
+				MACSTR, MAC2STR(peer_addr));
+			wpas_pasn_auth_stop(wpa_s);
+			wpas_pasn_auth_start(wpa_s, wpa_s->own_addr, peer_addr,
+					     wpa_s->sme.ext_auth_key_mgmt,
+					     wpa_s->sme.ext_pairwise_cipher,
+					     wpa_s->sme.sae.group,
+					     wpa_s->sme.ext_auth_wpa_ssid->id,
+					     NULL, 0,
+					     WLAN_AUTH_EPPKE,
+					     wpa_s->sme.ext_group_cipher,
+					     wpa_s->sme.ext_mgmt_group_cipher,
+					     wpa_s->sme.ext_rsn_capab,
+					     wpa_s->sme.ext_rsnxe_len ?
+					     wpa_s->sme.ext_rsnxe : NULL,
+					     wpa_s->sme.ext_ml_auth, false,
+					     wpa_s->sme.ext_auth_sec_profile);
+		} else if (wpa_s->sme.ext_auth_alg == WLAN_AUTH_802_1X) {
+			wpa_msg(wpa_s, MSG_DEBUG,
+				"EAP-AUTH: Authentication comeback timer expired, retry external authentication with "
+				MACSTR, MAC2STR(wpa_s->sme.ext_auth_bssid));
+			sme_external_auth_send_802_1x(
+				wpa_s, wpa_s->sme.ext_auth_wpa_ssid, 1);
+		}
+
+		return;
+	}
+
+	if (!wpa_s->current_bss || !wpa_s->current_ssid) {
+		wpa_msg(wpa_s, MSG_DEBUG,
+			"Auth comeback: no current BSS or SSID");
+		return;
+	}
+
+	wpa_msg(wpa_s, MSG_DEBUG,
+		"Auth comeback timer expired, retrying authentication with "
+		MACSTR, MAC2STR(wpa_s->current_bss->bssid));
+
+	sme_send_authentication(wpa_s, wpa_s->current_bss,
+				wpa_s->current_ssid, 1);
+}
+
+
+/**
+ * sme_try_auth_comeback - Handle temporary authentication rejection
+ * @wpa_s: Pointer to wpa_supplicant data
+ * @ies: Authentication response elements
+ * @ies_len: Length of @ies
+ * Returns: Whether a valid comeback interval was found and the retry was
+ * scheduled
+ *
+ * Parse the comeback interval from the Timeout Interval element for IEEE 802.1X
+ * or the Comeback Info field of the PASN Parameters element for EPPKE and
+ * schedule an authentication retry.
+ */
+static bool sme_try_auth_comeback(struct wpa_supplicant *wpa_s,
+				  const u8 *ies, size_t ies_len)
+{
+	struct ieee802_11_elems elems;
+	u32 timeout_interval = 0;
+	unsigned long comeback_usec;
+
+	if (!ies || !ies_len)
+		return false;
+
+	if (ieee802_11_parse_elems(ies, ies_len, &elems, 0) == ParseFailed) {
+		wpa_msg(wpa_s, MSG_INFO,
+			"Auth comeback: failed to parse Authentication frame elements");
+		return false;
+	}
+
+	if (elems.timeout_int &&
+	    elems.timeout_int[0] == WLAN_TIMEOUT_AUTH_COMEBACK) {
+		/* IEEE 802.1X path: Timeout Interval element with
+		 * authentication comeback time */
+		timeout_interval = WPA_GET_LE32(&elems.timeout_int[1]);
+		wpa_msg(wpa_s, MSG_DEBUG,
+			"Auth comeback via Timeout element: %u TUs",
+			timeout_interval);
+	} else if (elems.pasn_params && elems.pasn_params_len) {
+		/* EPPKE path: PASN Parameters element with Comeback Info */
+		struct wpa_pasn_params_data pasn_params;
+
+		if (wpa_pasn_parse_parameter_ie(elems.pasn_params - 3,
+						elems.pasn_params_len + 3,
+						true, &pasn_params) == 0 &&
+		    pasn_params.after > 0) {
+			timeout_interval = pasn_params.after;
+			wpa_msg(wpa_s, MSG_DEBUG,
+				"Auth comeback via PASN Parameters element: %u TUs",
+				timeout_interval);
+		}
+	}
+
+	if (!timeout_interval) {
+		wpa_msg(wpa_s, MSG_INFO,
+			"Auth comeback: missing timeout duration");
+		return false;
+	}
+
+	if (timeout_interval > MAX_COMEBACK_TIME_TU) {
+		wpa_msg(wpa_s, MSG_DEBUG,
+			"SME: Authentication comeback interval too long: %u TUs",
+			timeout_interval);
+		return false;
+	}
+
+	wpa_msg(wpa_s, MSG_DEBUG,
+		"SME: Authentication comeback interval: %u TUs",
+		timeout_interval);
+
+	wpa_s->sme.auth_comeback_pending = true;
+	comeback_usec = timeout_interval * 1024;
+	eloop_register_timeout(comeback_usec / 1000000,
+			       comeback_usec % 1000000,
+			       sme_auth_comeback_timer, wpa_s, NULL);
+	return true;
+}
+
+#endif /* CONFIG_ENC_ASSOC || CONFIG_IEEE8021X_AUTH */

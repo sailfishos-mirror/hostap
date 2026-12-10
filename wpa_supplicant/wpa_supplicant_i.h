@@ -1182,6 +1182,7 @@ struct wpa_supplicant {
 		u8 ext_rsnxe[257];
 		size_t ext_rsnxe_len;
 		const struct security_profile_entry *ext_auth_sec_profile;
+		bool auth_comeback_pending;
 	} sme;
 #endif /* CONFIG_SME */
 
