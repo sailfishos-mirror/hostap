@@ -1279,6 +1279,24 @@ static void wpas_pasn_auth_start_cb(struct wpa_radio_work *work, int deinit)
 		wpa_printf(MSG_DEBUG, "EPPKE: Failed to configure RSNE");
 		goto fail;
 	}
+
+	if (awork->auth_alg == WLAN_AUTH_EPPKE &&
+	    wpa_bss_ext_capab(bss, WLAN_EXT_CAPAB_KNOWN_STA_IDENTIFICATION)) {
+		struct wpabuf *known_sta_elem;
+		const u8 *aa = awork->is_ml_peer ? awork->peer_addr :
+			bss->bssid;
+
+		known_sta_elem = wpa_sm_known_sta_identification(wpa_s->wpa, aa,
+								 bss->tsf);
+		if (known_sta_elem) {
+			wpa_printf(MSG_DEBUG,
+				   "EPPKE: Add Known STA Identification element"
+				   " to Authentication frame 1");
+			pasn_set_extra_ies(pasn, wpabuf_head(known_sta_elem),
+					   wpabuf_len(known_sta_elem));
+			wpabuf_free(known_sta_elem);
+		}
+	}
 #endif /* CONFIG_ENC_ASSOC */
 
 	/* PASN has not been defined to be modified for RSN overriding, so use
