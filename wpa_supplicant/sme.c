@@ -3439,6 +3439,49 @@ static bool is_ieee8021x_key_mgmt_suite(struct wpa_supplicant *wpa_s, u32 suite)
 #endif /* CONFIG_IEEE8021X_AUTH */
 
 
+/*
+ * Validate the driver-selected security profile and return the
+ * corresponding entry if valid.
+ */
+static const struct security_profile_entry *
+sme_validate_ext_auth_sec_profile(struct wpa_supplicant *wpa_s,
+				  struct external_auth *ext_auth)
+{
+	const struct security_profile_entry *sp;
+	struct wpa_bss *bss;
+
+	if (!wpas_security_profile_active(wpa_s)) {
+		wpa_printf(MSG_DEBUG,
+			   "SME: Driver selected security profile %d, but security profile negotiation is not active in wpa_supplicant",
+			   ext_auth->sec_profile);
+		return NULL;
+	}
+
+	sp = sec_prof_get(ext_auth->sec_profile);
+	if (!sp) {
+		wpa_printf(MSG_DEBUG,
+			   "SME: Driver-selected security profile %d is unknown",
+			   ext_auth->sec_profile);
+		return NULL;
+	}
+
+	/*
+	 * Accept the driver-selected security profile only if it is
+	 * advertised by the AP in the security profile bitmap.
+	 */
+	bss = wpa_bss_get_bssid_latest(wpa_s, ext_auth->bssid);
+	if (!bss || !wpa_bss_security_profile_enabled(bss,
+						      ext_auth->sec_profile)) {
+		wpa_printf(MSG_DEBUG,
+			   "SME: Driver-selected security profile %d not advertised by the AP",
+			   ext_auth->sec_profile);
+		return NULL;
+	}
+
+	return sp;
+}
+
+
 void sme_external_auth_trigger(struct wpa_supplicant *wpa_s,
 			       struct external_auth *ext_auth)
 {
@@ -3482,6 +3525,25 @@ void sme_external_auth_trigger(struct wpa_supplicant *wpa_s,
 				  ext_auth->mld_addr, ETH_ALEN);
 		} else {
 			wpa_s->sme.ext_ml_auth = false;
+		}
+
+		wpa_s->sme.ext_auth_sec_profile = NULL;
+		if (ext_auth->sec_profile != SEC_PROF_NONE) {
+			const struct security_profile_entry *sp;
+
+			sp = sme_validate_ext_auth_sec_profile(wpa_s,
+							       ext_auth);
+			if (!sp) {
+				sme_send_external_auth_status(
+					wpa_s,
+					WLAN_STATUS_UNSPECIFIED_FAILURE);
+				return;
+			}
+
+			wpa_printf(MSG_DEBUG,
+				   "SME: Using driver-selected security profile %d",
+				   ext_auth->sec_profile);
+			wpa_s->sme.ext_auth_sec_profile = sp;
 		}
 #ifdef CONFIG_ENC_ASSOC
 		if (ext_auth->auth_alg == WLAN_AUTH_EPPKE) {
