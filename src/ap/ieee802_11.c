@@ -6904,6 +6904,118 @@ static bool check_sa_query(struct hostapd_data *hapd, struct sta_info *sta,
 }
 
 
+#if defined(CONFIG_ENC_ASSOC) || defined(CONFIG_IEEE8021X_AUTH)
+
+static struct sta_info * hostapd_find_sta(struct hostapd_data *hapd,
+					  const u8 *addr)
+{
+	struct sta_info *sta;
+
+	sta = ap_get_sta(hapd, addr);
+	if (sta)
+		return sta;
+
+#ifdef CONFIG_IEEE80211BE
+	/* Check for an existing link STA with ‘addr’ */
+	for (sta = hapd->sta_list; sta; sta = sta->next) {
+		struct mld_info *mld_info = &sta->mld_info;
+		int k;
+
+		for (k = 0; k < MAX_NUM_MLD_LINKS; k++) {
+			if (!mld_info->links[k].valid ||
+			    !ether_addr_equal(mld_info->links[k].peer_addr,
+					      addr))
+				continue;
+
+			return sta;
+		}
+	}
+#endif /* CONFIG_IEEE80211BE */
+
+	return NULL;
+}
+
+
+static struct sta_info * hostapd_find_sta_any_bss(struct hostapd_data *hapd,
+						  const u8 *addr,
+						  struct hostapd_data **o_hapd)
+{
+	unsigned int i;
+	struct hapd_interfaces *ifaces;
+
+	if (!hapd || !hapd->iface || !hapd->iface->interfaces || !addr ||
+	    is_zero_ether_addr(addr))
+		return NULL;
+
+	ifaces = hapd->iface->interfaces;
+
+	for (i = 0; i < ifaces->count; i++) {
+		struct hostapd_iface *iface = ifaces->iface[i];
+		unsigned int j;
+
+		for (j = 0; j < iface->num_bss; j++) {
+			struct hostapd_data *t_hapd = iface->bss[j];
+			struct sta_info *sta;
+
+			if (!t_hapd || !t_hapd->started)
+				continue;
+
+			sta = hostapd_find_sta(t_hapd, addr);
+			if (sta) {
+				*o_hapd = t_hapd;
+				return sta;
+			}
+		}
+	}
+
+	return NULL;
+}
+
+
+/* Return true if authentication comeback is needed */
+bool hostapd_find_auth_comeback_sta(struct hostapd_data *hapd, const u8 *addr,
+				    const u8 *elems, size_t elems_len,
+				    struct hostapd_data **o_hapd,
+				    struct sta_info **o_sta)
+{
+	struct hostapd_data *t_hapd;
+	struct sta_info *sta;
+
+	sta = hostapd_find_sta_any_bss(hapd, addr, &t_hapd);
+	if (!sta)
+		return false;
+
+	wpa_printf(MSG_DEBUG, "Found an existing STA " MACSTR, MAC2STR(addr));
+
+	if (!check_sa_query(t_hapd, sta, 0, elems, elems_len, false))
+		return false;
+
+	*o_hapd = t_hapd;
+	*o_sta = sta;
+	return true;
+}
+
+
+void hostapd_remove_existing_sta(struct hostapd_data *hapd, const u8 *addr)
+{
+	struct hostapd_data *t_hapd;
+	struct sta_info *sta;
+
+	sta = hostapd_find_sta_any_bss(hapd, addr, &t_hapd);
+	if (!sta)
+		return;
+
+#ifdef CONFIG_IEEE80211BE
+	/* Remove older association on all affiliated AP MLD links */
+	if (t_hapd->conf->mld_ap)
+		ap_sta_remove_link_sta(t_hapd, sta);
+#endif /* CONFIG_IEEE80211BE */
+	ap_free_sta(t_hapd, sta);
+}
+
+#endif /* CONFIG_ENC_ASSOC || CONFIG_IEEE8021X_AUTH */
+
+
 static int __check_assoc_ies(struct hostapd_data *hapd, struct sta_info *sta,
 			     const u8 *ies, size_t ies_len,
 			     struct ieee802_11_elems *elems,

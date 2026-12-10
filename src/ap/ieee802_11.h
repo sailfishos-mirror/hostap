@@ -354,4 +354,10 @@ void hostapd_get_uhr_capab(struct hostapd_data *hapd,
 			   struct ieee80211_uhr_capabilities *dest,
 			   size_t len);
 
+bool hostapd_find_auth_comeback_sta(struct hostapd_data *hapd, const u8 *addr,
+				    const u8 *ies, size_t ies_len,
+				    struct hostapd_data **o_hapd,
+				    struct sta_info **o_sta);
+void hostapd_remove_existing_sta(struct hostapd_data *hapd, const u8 *addr);
+
 #endif /* IEEE802_11_H */

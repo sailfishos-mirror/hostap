@@ -506,6 +506,8 @@ void clear_wpa_sm_for_each_partner_link(struct hostapd_data *hapd,
 void clear_wpa_sm_for_all_sta(struct hostapd_data *hapd,
 			      struct wpa_state_machine *wpa_sm);
 
+void ap_sta_remove_link_sta(struct hostapd_data *hapd, struct sta_info *sta);
+
 static inline bool ap_sta_is_epp(const struct sta_info *sta)
 {
 #ifdef CONFIG_ENC_ASSOC
