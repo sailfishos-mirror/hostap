@@ -1667,6 +1667,8 @@ void hostapd_link_reconf_resp_tx_status(struct hostapd_data *hapd,
 		if (!hostapd_sta_is_link_sta(lhapd, lsta) &&
 		    lsta == assoc_sta) {
 			struct mld_info *mld_info = &assoc_sta->mld_info;
+			struct hostapd_data *new_hapd = NULL;
+			struct sta_info *new_sta = NULL;
 			int i;
 
 			for (i = 0; i < MAX_NUM_MLD_LINKS; i++) {
@@ -1675,6 +1677,16 @@ void hostapd_link_reconf_resp_tx_status(struct hostapd_data *hapd,
 				    req_list->links_del_ok & BIT(i)) {
 					continue;
 				}
+
+				/* The link is usable only if it has a link STA
+				 * entry for this non-AP MLD. */
+				new_hapd = hostapd_mld_get_link_bss(hapd, i);
+				if (!new_hapd)
+					continue;
+				new_sta = ap_get_sta(new_hapd, mgmt->da);
+				if (!new_sta ||
+				    !hostapd_sta_is_link_sta(new_hapd, new_sta))
+					continue;
 				break;
 			}
 
@@ -1700,23 +1712,22 @@ void hostapd_link_reconf_resp_tx_status(struct hostapd_data *hapd,
 			assoc_sta->reconf_req = NULL;
 
 			/* assoc_sta switched */
-			assoc_sta = hostapd_ml_get_assoc_sta(lhapd, lsta,
-							     &assoc_hapd);
-
-			/* assoc_sta cannot be NULL since both AP and STA are
-			 * MLD and new valid assoc_sta is already found */
-			if (!assoc_sta)
-				goto exit;
-
-			if (assoc_hapd == lhapd) {
-				wpa_printf(MSG_ERROR,
-					   "MLD: assoc_hapd is not updated; please check");
-				goto exit;
-			}
-
+			assoc_sta = new_sta;
+			assoc_hapd = new_hapd;
 			assoc_sta->reconf_req = req_list;
 			wpa_reset_assoc_sm_info(assoc_sta->wpa_sm,
 						assoc_hapd->wpa_auth, i);
+		}
+
+		if (lsta == assoc_sta) {
+			/* No STA entry was found for the association link, so
+			 * this entry cannot be removed as a link STA. */
+			wpa_printf(MSG_INFO,
+				   "MLD: No assoc STA for " MACSTR
+				   "; disconnect STA", MAC2STR(mgmt->da));
+			hostapd_notif_disassoc_mld(assoc_hapd, assoc_sta,
+						   assoc_sta->addr);
+			return;
 		}
 
 		/* Free as a link STA */
