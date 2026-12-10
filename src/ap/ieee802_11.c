@@ -6940,10 +6940,21 @@ static bool check_sa_query(struct hostapd_data *hapd, struct sta_info *sta,
 
 #ifdef CONFIG_ENC_ASSOC
 	if (enc_assoc && sta->epp_sta) {
-		/* Skip SA Query since either the STA knows the PTK that is in
-		 * use in the existing association or a new EPPKE authentication
-		 * has already authenticated the STA and has replaced the TK and
-		 * there is not really any point in starting SA Query procedure.
+		/*
+		 * Skip SA Query and association comeback since either:
+		 * - For a protected (re)association without a new EPPKE
+		 *   authentication, the STA has already demonstrated
+		 *   possession of the PTK that is in use by the existing
+		 *   association; or
+		 * - For a (re)association following a new EPPKE authentication,
+		 *   the authentication exchange has already authenticated the
+		 *   STA, with the authentication comeback procedures providing
+		 *   protection for the existing association covering the MAC
+		 *   addresses indicated in the Authentication frame. Any
+		 *   additional addresses indicated in the (Re)Association
+		 *   Request frame are covered by the AP MLD rejection rules for
+		 *   ML (re)setup procedures in IEEE P802.11-REVmf/D4.0,
+		 *   35.3.5.1.
 		 */
 		return false;
 	}
