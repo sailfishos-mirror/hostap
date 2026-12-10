@@ -2804,6 +2804,13 @@ struct wpa_driver_capa {
 #ifdef CONFIG_NAN
 	struct nan_capa nan_capa;
 #endif /* CONFIG_NAN */
+
+	/*
+	 * Security profile bitmap reported by the driver. Bit N indicates
+	 * support for security profile N. Valid only when
+	 * WPA_DRIVER_FLAGS2_SECURITY_PROFILE is set.
+	 */
+	u8 supported_sec_profiles[SEC_PROF_MAX / 8 + 1];
 };
 
 

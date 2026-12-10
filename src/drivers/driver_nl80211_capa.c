@@ -1843,6 +1843,39 @@ static int features_info_handler(struct nl_msg *msg, void *arg)
 			QCA_WLAN_VENDOR_ATTR_MAX_CONCURRENT_CHANNELS_5_0_BAND];
 		if (attr)
 			info->capa->max_conc_chan_5_0 = nla_get_u32(attr);
+
+		attr = tb_vendor[QCA_WLAN_VENDOR_ATTR_SUPPORTED_SEC_PROFILES];
+		if (attr) {
+			const u8 *profiles = nla_data(attr);
+			size_t max_len, len, i;
+
+			max_len = sizeof(info->capa->supported_sec_profiles);
+			len = nla_len(attr);
+			if (len > max_len) {
+				wpa_printf(MSG_DEBUG,
+					   "nl80211: Truncate security profile bitmap from the driver (len %zu > %zu)",
+					   len, max_len);
+				len = max_len;
+			}
+			wpa_hexdump(MSG_DEBUG,
+				    "nl80211: Driver supported security profile bitmap",
+				    profiles, len);
+			os_memcpy(info->capa->supported_sec_profiles, profiles,
+				  len);
+
+			/*
+			 * Indicate generic support for security profiles only
+			 * if at least one security profile is marked as
+			 * supported.
+			 */
+			for (i = 0; i < len; i++) {
+				if (profiles[i]) {
+					info->capa->flags2 |=
+						WPA_DRIVER_FLAGS2_SECURITY_PROFILE;
+					break;
+				}
+			}
+		}
 	}
 
 	return NL_SKIP;
