@@ -8001,6 +8001,16 @@ static int nl80211_connect_ext(struct i802_bss *bss,
 		    sizeof(features), features))
 		goto fail;
 
+	if (params->sec_profiles) {
+		wpa_hexdump(MSG_DEBUG,
+			    "- Security profile negotiation support, enabled profiles",
+			    params->sec_profiles, params->sec_profiles_len);
+		if (nla_put(msg,
+			    QCA_WLAN_VENDOR_ATTR_CONNECT_EXT_SECURITY_PROFILES,
+			    params->sec_profiles_len, params->sec_profiles))
+			goto fail;
+	}
+
 	if (params->bssid_filter && params->bssid_filter_count) {
 		struct nlattr *bssid_list;
 		unsigned int i;

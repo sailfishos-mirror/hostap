@@ -1480,6 +1480,22 @@ struct wpa_driver_associate_params {
 	 * in case the target AP supports security profiles.
 	 */
 	bool security_profile_active;
+
+	/**
+	 * sec_profiles - Enabled security profile bitmap
+	 *
+	 * Bit N indicates that security profile number N (IEEE P802.11bn/D2.1,
+	 * 9.4.2.369) is enabled for the network configuration. An all-zero
+	 * bitmap indicates that no security profile is explicitly configured
+	 * and the driver derives the applicable profiles from the RSN
+	 * parameters. NULL when security_profile_active is false.
+	 */
+	const u8 *sec_profiles;
+
+	/**
+	 * sec_profiles_len - Length of sec_profiles in octets
+	 */
+	size_t sec_profiles_len;
 };
 
 enum hide_ssid {

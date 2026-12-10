@@ -5636,6 +5636,7 @@ static void wpas_start_assoc_cb(struct wpa_radio_work *work, int deinit)
 	int assoc_failed = 0;
 	struct wpa_ssid *old_ssid;
 	u8 prev_bssid[ETH_ALEN];
+	u8 sec_profiles_buf[SEC_PROF_MAX / 8 + 1];
 #ifdef CONFIG_HT_OVERRIDES
 	struct ieee80211_ht_capabilities htcaps;
 	struct ieee80211_ht_capabilities htcaps_mask;
@@ -6092,6 +6093,25 @@ static void wpas_start_assoc_cb(struct wpa_radio_work *work, int deinit)
 #endif /* CONFIG_SAE */
 
 	params.security_profile_active = wpas_security_profile_active(wpa_s);
+
+	if (params.security_profile_active) {
+		size_t sp_len = 1;
+		int j;
+
+		os_memset(sec_profiles_buf, 0, sizeof(sec_profiles_buf));
+		for (j = 0; ssid->security_profiles &&
+			     ssid->security_profiles[j] >= 0; j++) {
+			int p = ssid->security_profiles[j];
+
+			if (p > SEC_PROF_MAX)
+				continue;
+			sec_profiles_buf[p / 8] |= BIT(p % 8);
+			sp_len = MAX(sp_len, (size_t) p / 8 + 1);
+		}
+
+		params.sec_profiles = sec_profiles_buf;
+		params.sec_profiles_len = sp_len;
+	}
 
 	ret = wpa_drv_associate(wpa_s, &params);
 	forced_memzero(psk, sizeof(psk));
