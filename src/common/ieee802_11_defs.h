@@ -715,6 +715,26 @@
 #define SEC_PROF_8021X_FT_PQC_3		23 /* 802.1X+FT PQC (32) */
 #define SEC_PROF_MAX			119
 
+/**
+ * sec_prof_bitmap_has_profile - Check whether a profile is set in a bitmap
+ * @bitmap: Security profile bitmap, or %NULL if selection is not constrained
+ * @bitmap_len: Length of @bitmap in octets
+ * @profile: Security profile number to check
+ * Returns: true if @bitmap is %NULL or if @profile is set in @bitmap
+ */
+static inline bool sec_prof_bitmap_has_profile(const u8 *bitmap,
+					       size_t bitmap_len,
+					       unsigned int profile)
+{
+	if (!bitmap)
+		return true;
+
+	if (profile >= bitmap_len * 8)
+		return false;
+
+	return !!(bitmap[profile / 8] & BIT(profile % 8));
+}
+
 static inline bool sec_prof_is_sae(int p)
 {
 	return p == SEC_PROF_EPPKE_SAE ||

@@ -872,6 +872,8 @@ static int wpas_pasn_sec_prof_eppke(struct wpa_supplicant *wpa_s,
 {
 	const u8 *sp, *bitmap;
 	const struct security_profile_entry *profile = NULL;
+	const u8 *drv_bitmap;
+	size_t drv_bitmap_len;
 	u8 bitmap_len;
 	u8 sp_buf[256];
 	int sp_len;
@@ -938,10 +940,13 @@ static int wpas_pasn_sec_prof_eppke(struct wpa_supplicant *wpa_s,
 		 */
 		wpa_printf(MSG_DEBUG,
 			   "EPPKE: Deriving security profile from RSN parameters");
+
+		drv_bitmap = wpas_get_drv_sec_prof_bitmap(wpa_s,
+							  &drv_bitmap_len);
 		profile = security_profile_select(
 			awork->akmp, awork->cipher, false, true,
 			ssid ? ssid->security_profiles : NULL,
-			bitmap, bitmap_len);
+			bitmap, bitmap_len, drv_bitmap, drv_bitmap_len);
 	}
 
 	if (!profile)

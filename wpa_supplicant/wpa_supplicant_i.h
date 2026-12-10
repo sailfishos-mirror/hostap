@@ -1044,6 +1044,10 @@ struct wpa_supplicant {
 	size_t drv_max_probe_req_ie_len;
 	size_t drv_max_mmpdu_len_rx;
 
+	/* Security Profile bitmap reported by the driver.
+	 * Valid only when WPA_DRIVER_FLAGS2_SECURITY_PROFILE is set.*/
+	u8 drv_supported_sec_profiles[SEC_PROF_MAX / 8 + 1];
+
 	/*
 	 * A bitmap of supported protocols for probe response offload. See
 	 * struct wpa_driver_capa in driver.h
@@ -2319,7 +2323,10 @@ bool wpas_security_profile_active(struct wpa_supplicant *wpa_s);
  * (wpa_supplicant_ssid_bss_match() in events.c).
  */
 const struct security_profile_entry *
-security_profile_select_best(const u8 *sp, const int *numbers);
+security_profile_select_best(const u8 *sp, const int *numbers,
+			     const u8 *drv_bitmap, size_t drv_bitmap_len);
+const u8 * wpas_get_drv_sec_prof_bitmap(struct wpa_supplicant *wpa_s,
+					size_t *len);
 int security_profile_get_key_mgmt(const u8 *sp, int ssid_key_mgmt,
 				  const int *enabled_profiles);
 const u8 * security_profile_get_rsnx(const u8 *sp, size_t *rsnx_len);

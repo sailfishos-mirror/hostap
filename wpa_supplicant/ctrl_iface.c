@@ -5115,6 +5115,8 @@ static int wpa_supplicant_ctrl_iface_get_capability(
 	if (os_strcmp(field, "security_profiles") == 0 &&
 	    wpas_security_profile_active(wpa_s)) {
 		u32 sec_profs = 0;
+		const u8 *drv_profs;
+		size_t drv_profs_len;
 		int i;
 		bool first = true;
 
@@ -5152,9 +5154,14 @@ static int wpa_supplicant_ctrl_iface_get_capability(
 		if (key_mgmt & WPA_DRIVER_CAPA_KEY_MGMT_OWE)
 			sec_profs |= BIT(SEC_PROF_OWE);
 
+		drv_profs = wpas_get_drv_sec_prof_bitmap(wpa_s, &drv_profs_len);
+
 		len = 0;
 		for (i = 0; i < 32; i++) {
 			if (!(sec_profs & BIT(i)))
+				continue;
+			if (!sec_prof_bitmap_has_profile(drv_profs,
+							 drv_profs_len, i))
 				continue;
 			res = os_snprintf(buf + len, buflen - len, "%s%d",
 					  first ? "" : " ", i);

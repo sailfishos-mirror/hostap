@@ -830,7 +830,8 @@ static int wpa_supplicant_ssid_bss_match(struct wpa_supplicant *wpa_s,
 		sp = wpa_bss_get_ie_ext(bss, WLAN_EID_EXT_SECURITY_PROFILE);
 
 	if (sp && ssid->security_profiles &&
-	    security_profile_select_best(sp, ssid->security_profiles)) {
+	    security_profile_select_best(sp, ssid->security_profiles,
+					 NULL, 0)) {
 		if (debug_print)
 			wpa_dbg(wpa_s, MSG_DEBUG,
 				"   selected based on Security Profile element");

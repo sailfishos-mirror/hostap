@@ -1681,7 +1681,8 @@ static bool sec_prof_stronger(const struct security_profile_entry *a,
 
 
 const struct security_profile_entry *
-security_profile_select_best(const u8 *sp, const int *numbers)
+security_profile_select_best(const u8 *sp, const int *numbers,
+			     const u8 *drv_bitmap, size_t drv_bitmap_len)
 {
 	u8 bitmap_len, num_vendor;
 	const u8 *bitmap;
@@ -1710,6 +1711,11 @@ security_profile_select_best(const u8 *sp, const int *numbers)
 		    (bitmap[profile / 8] & BIT(profile % 8))) {
 			const struct security_profile_entry *e;
 
+			if (!sec_prof_bitmap_has_profile(drv_bitmap,
+							 drv_bitmap_len,
+							 profile))
+				continue;
+
 			e = sec_prof_get(profile);
 			if (!e)
 				continue;
@@ -1719,6 +1725,27 @@ security_profile_select_best(const u8 *sp, const int *numbers)
 	}
 
 	return best;
+}
+
+
+/**
+ * wpas_get_drv_sec_prof_bitmap - Get driver-supported security profiles
+ * @wpa_s: Pointer to wpa_supplicant data
+ * @len: Length of the returned bitmap in octets
+ * Returns: Driver-supported security profile bitmap, or NULL when profile
+ *	selection is not constrained by the driver
+ */
+const u8 * wpas_get_drv_sec_prof_bitmap(struct wpa_supplicant *wpa_s,
+					size_t *len)
+{
+	if ((wpa_s->drv_flags & WPA_DRIVER_FLAGS_SME) ||
+	    !(wpa_s->drv_flags2 & WPA_DRIVER_FLAGS2_SECURITY_PROFILE)) {
+		*len = 0;
+		return NULL;
+	}
+
+	*len = sizeof(wpa_s->drv_supported_sec_profiles);
+	return wpa_s->drv_supported_sec_profiles;
 }
 
 
@@ -2206,6 +2233,8 @@ int wpa_supplicant_set_suites(struct wpa_supplicant *wpa_s,
 	bool wmm;
 	struct rsn_pmksa_cache_entry *pmksa;
 	const struct security_profile_entry *sel_sp = NULL;
+	const u8 *drv_bitmap;
+	size_t drv_bitmap_len;
 	int sp_key_mgmt = 0;
 #ifndef CONFIG_NO_WPA
 	int cipher;
@@ -2238,9 +2267,14 @@ int wpa_supplicant_set_suites(struct wpa_supplicant *wpa_s,
 		sp_key_mgmt = security_profile_get_key_mgmt(
 			bss_sp, ssid->key_mgmt, ssid->security_profiles);
 
-	if (bss_sp && ssid->security_profiles && rsne_parsed &&
-	    (sel_sp = security_profile_select_best(bss_sp,
-						   ssid->security_profiles))) {
+	drv_bitmap = wpas_get_drv_sec_prof_bitmap(wpa_s, &drv_bitmap_len);
+
+	if (bss_sp && ssid->security_profiles && rsne_parsed)
+		sel_sp = security_profile_select_best(bss_sp,
+						      ssid->security_profiles,
+						      drv_bitmap,
+						      drv_bitmap_len);
+	if (sel_sp) {
 		wpa_dbg(wpa_s, MSG_DEBUG,
 			"RSN: using Security Profile element");
 		proto = WPA_PROTO_RSN;
@@ -3004,7 +3038,8 @@ int wpa_supplicant_set_suites(struct wpa_supplicant *wpa_s,
 			security_profile_select(
 				wpa_s->key_mgmt, wpa_s->pairwise_cipher,
 				eap_over_auth, eppke, ssid->security_profiles,
-				bitmap, bitmap_len);
+				bitmap, bitmap_len,
+				drv_bitmap, drv_bitmap_len);
 
 		if (wpa_s->sel_security_profile) {
 			wpa_dbg(wpa_s, MSG_DEBUG,
@@ -4750,9 +4785,16 @@ static bool wpas_set_eppke_auth_alg(struct wpa_supplicant *wpa_s,
 
 		bss_sp = wpa_bss_get_ie_ext(bss, WLAN_EID_EXT_SECURITY_PROFILE);
 
-		if (bss_sp)
+		if (bss_sp) {
+			const u8 *drv_bitmap;
+			size_t drv_bitmap_len;
+
+			drv_bitmap = wpas_get_drv_sec_prof_bitmap(
+				wpa_s, &drv_bitmap_len);
 			sel_sp = security_profile_select_best(
-				bss_sp, ssid->security_profiles);
+				bss_sp, ssid->security_profiles,
+				drv_bitmap, drv_bitmap_len);
+		}
 		if (sel_sp && (sel_sp->key_mgmt & WPA_KEY_MGMT_EPPKE)) {
 			params->eppke_supported = true;
 			return true;
@@ -9138,6 +9180,10 @@ static int wpa_supplicant_init_iface(struct wpa_supplicant *wpa_s,
 				(MAC_ADDR_RAND_SCHED_SCAN | MAC_ADDR_RAND_PNO);
 		wpa_s->drv_max_probe_req_ie_len = capa.max_probe_req_ie_len;
 		wpa_s->drv_max_mmpdu_len_rx = capa.max_mmpdu_len_rx;
+
+		os_memcpy(wpa_s->drv_supported_sec_profiles,
+			  capa.supported_sec_profiles,
+			  sizeof(wpa_s->drv_supported_sec_profiles));
 
 		wpa_drv_get_ext_capa(wpa_s, WPA_IF_STATION);
 		if (wpa_s->extended_capa &&

@@ -1761,7 +1761,8 @@ wpa_bss_validate_rsne_ml(struct wpa_supplicant *wpa_s, struct wpa_ssid *ssid,
 		/* A security profile match is sufficient to allow the link to
 		 * be used. */
 		sp = wpa_bss_get_ie_ext(bss, WLAN_EID_EXT_SECURITY_PROFILE);
-		if (security_profile_select_best(sp, ssid->security_profiles))
+		if (security_profile_select_best(sp, ssid->security_profiles,
+						 NULL, 0))
 			return true;
 	}
 

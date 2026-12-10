@@ -560,6 +560,9 @@ bool security_profile_has_eppke(const u8 *sp, int ssid_key_mgmt)
  *     or NULL.
  * @bitmap: AP's Security Profile Bitmap (from the Security Profile element)
  * @bitmap_len: Length of @bitmap in bytes
+ * @drv_bitmap: Driver-supported security profile bitmap, or %NULL if profile
+ *     selection is not constrained by the driver
+ * @drv_bitmap_len: Length of @drv_bitmap in octets
  * Returns: Selected profile number (0-119) on success, -1 if no match found.
  *
  * This is the authoritative function for profile selection. It resolves all
@@ -585,7 +588,8 @@ const struct security_profile_entry *
 security_profile_select(int akmp, int pairwise_cipher,
 			bool eap_over_auth, bool eppke,
 			const int *enabled_profiles,
-			const u8 *bitmap, size_t bitmap_len)
+			const u8 *bitmap, size_t bitmap_len,
+			const u8 *drv_bitmap, size_t drv_bitmap_len)
 {
 	unsigned int profile;
 	const struct security_profile_entry *sp;
@@ -604,6 +608,10 @@ security_profile_select(int akmp, int pairwise_cipher,
 
 		/* Skip profiles not advertised by the AP */
 		if (!(byte & BIT(profile % 8)))
+			continue;
+
+		if (!sec_prof_bitmap_has_profile(drv_bitmap, drv_bitmap_len,
+						 profile))
 			continue;
 
 		sp = sec_prof_get(profile);

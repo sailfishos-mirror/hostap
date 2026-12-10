@@ -29,7 +29,8 @@ const struct security_profile_entry *
 security_profile_select(int akmp, int pairwise_cipher,
 			bool eap_over_auth, bool eppke,
 			const int *enabled_profiles,
-			const u8 *bitmap, size_t bitmap_len);
+			const u8 *bitmap, size_t bitmap_len,
+			const u8 *drv_bitmap, size_t drv_bitmap_len);
 int security_profile_build(u16 rsn_capab, const u8 *rsnxe,
 			   size_t rsnxe_len, int selected_profile_num,
 			   u8 *buf, size_t buf_len);
