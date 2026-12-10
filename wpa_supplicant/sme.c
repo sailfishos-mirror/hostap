@@ -3056,6 +3056,12 @@ void sme_send_external_auth_status(struct wpa_supplicant *wpa_s, u16 status)
 	struct external_auth params;
 
 	wpa_s->sme.ext_auth_wpa_ssid = NULL;
+#if defined(CONFIG_ENC_ASSOC) || defined(CONFIG_IEEE8021X_AUTH)
+	if (wpa_s->sme.auth_comeback_pending) {
+		eloop_cancel_timeout(sme_auth_comeback_timer, wpa_s, NULL);
+		wpa_s->sme.auth_comeback_pending = false;
+	}
+#endif /* CONFIG_ENC_ASSOC || CONFIG_IEEE8021X_AUTH */
 	os_memset(&params, 0, sizeof(params));
 	params.status = status;
 	params.ssid = wpa_s->sme.ext_auth_ssid;
@@ -4178,6 +4184,29 @@ void sme_external_auth_mgmt_rx(struct wpa_supplicant *wpa_s,
 		if (status_code == WLAN_STATUS_UNKNOWN_PASSWORD_IDENTIFIER) {
 			sme_handle_eppke_unknown_password_id(wpa_s, true);
 			return;
+		}
+
+		if (status_code == WLAN_STATUS_AUTH_REFUSED_TEMPORARILY) {
+			const u8 *elems = header->u.auth.variable;
+			size_t elems_len = len - auth_length;
+
+			wpa_msg(wpa_s, MSG_DEBUG,
+				"EPPKE: Authentication temporarily rejected by "
+				MACSTR, MAC2STR(header->sa));
+			eloop_cancel_timeout(sme_auth_comeback_timer,
+					     wpa_s, NULL);
+			if (sme_try_auth_comeback(wpa_s, elems, elems_len)) {
+				wpa_msg(wpa_s, MSG_INFO,
+					WPA_EVENT_AUTH_REJECT MACSTR
+					" auth_type=%u auth_transaction=%u"
+					" status_code=%u",
+					MAC2STR(header->sa),
+					WLAN_AUTH_EPPKE,
+					le_to_host16(
+					    header->u.auth.auth_transaction),
+					status_code);
+				return;
+			}
 		}
 
 		res = wpas_pasn_auth_rx(wpa_s, header, len);
