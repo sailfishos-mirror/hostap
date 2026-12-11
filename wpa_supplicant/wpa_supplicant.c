@@ -311,7 +311,7 @@ void wpa_supplicant_cancel_auth_timeout(struct wpa_supplicant *wpa_s)
 static void check_eap_fast_pac_file(struct wpa_supplicant *wpa_s,
 				    struct wpa_ssid *ssid)
 {
-#ifdef CONFIG_EAP_FAST
+#if defined(EAP_FAST) || defined(EAP_FAST_DYNAMIC)
 	const char *prefix;
 	char *fname;
 
@@ -350,7 +350,7 @@ remove:
 	os_free(ssid->eap.pac_file);
 	ssid->eap.pac_file = NULL;
 	goto out;
-#endif /* CONFIG_EAP_FAST */
+#endif /* EAP_FAST || EAP_FAST_DYNAMIC */
 }
 #endif /* IEEE8021X_EAPOL */
 
