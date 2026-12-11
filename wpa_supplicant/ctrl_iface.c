@@ -4674,9 +4674,8 @@ static int ctrl_iface_get_capability_auth_alg(struct wpa_supplicant *wpa_s,
 
 #endif /* CONFIG_PASN */
 
-#if defined(CONFIG_ENC_ASSOC) && defined(CONFIG_PASN) && defined(CONFIG_SAE)
-	if ((wpa_s->drv_flags & WPA_DRIVER_FLAGS_SAE) &&
-	    (wpa_s->drv_flags2 & WPA_DRIVER_FLAGS2_EPPKE) &&
+#ifdef CONFIG_ENC_ASSOC
+	if ((wpa_s->drv_flags2 & WPA_DRIVER_FLAGS2_EPPKE) &&
 	    (wpa_s->drv_flags2 &
 	     WPA_DRIVER_FLAGS2_ASSOCIATION_FRAME_ENCRYPTION)) {
 		ret = os_snprintf(pos, end - pos, "%sEPPKE",
@@ -4685,7 +4684,7 @@ static int ctrl_iface_get_capability_auth_alg(struct wpa_supplicant *wpa_s,
 			return pos - buf;
 		pos += ret;
 	}
-#endif /* CONFIG_ENC_ASSOC && CONFIG_PASN && CONFIG_SAE */
+#endif /* CONFIG_ENC_ASSOC */
 
 	return pos - buf;
 }
@@ -5124,15 +5123,14 @@ static int wpa_supplicant_ctrl_iface_get_capability(
 		if (wpa_s->drv_flags & WPA_DRIVER_FLAGS_SAE)
 			sec_profs |= BIT(SEC_PROF_SAE);
 #endif /* CONFIG_SAE */
-#if defined(CONFIG_ENC_ASSOC) && defined(CONFIG_PASN) && defined(CONFIG_SAE)
-		if ((wpa_s->drv_flags & WPA_DRIVER_FLAGS_SAE) &&
-		    (wpa_s->drv_flags2 & WPA_DRIVER_FLAGS2_EPPKE) &&
+#ifdef CONFIG_ENC_ASSOC
+		if ((wpa_s->drv_flags2 & WPA_DRIVER_FLAGS2_EPPKE) &&
 		    (wpa_s->drv_flags2 &
 		     WPA_DRIVER_FLAGS2_ASSOCIATION_FRAME_ENCRYPTION))
 			sec_profs |= BIT(SEC_PROF_EPPKE_NO_AUTH) |
 				BIT(SEC_PROF_EPPKE_SAE) |
 				BIT(SEC_PROF_EPPKE_FT_SAE);
-#endif /* CONFIG_ENC_ASSOC && CONFIG_PASN && CONFIG_SAE */
+#endif /* CONFIG_ENC_ASSOC */
 #if defined(CONFIG_ENC_ASSOC)
 		if ((wpa_s->drv_flags2 & WPA_DRIVER_FLAGS2_802_1X_AUTH) &&
 		    (wpa_s->drv_flags2 &
