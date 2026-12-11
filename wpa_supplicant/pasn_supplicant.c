@@ -1824,9 +1824,7 @@ int wpas_pasn_auth_tx_status(struct wpa_supplicant *wpa_s,
 		status = wpas_eppke_external_auth_set_keys(wpa_s, pasn, acked);
 		if (status != WLAN_STATUS_SUCCESS)
 			auth_status = PASN_STATUS_FAILURE;
-#ifdef CONFIG_SAE
 		sme_send_external_auth_status(wpa_s, status);
-#endif /* CONFIG_SAE */
 #endif /* CONFIG_ENC_ASSOC */
 #endif /* CONFIG_SME */
 		goto auth_done;
