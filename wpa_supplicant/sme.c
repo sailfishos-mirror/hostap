@@ -3328,8 +3328,6 @@ static int sme_handle_eppke_external_auth_start(struct wpa_supplicant *wpa_s,
 	if (sp) {
 		wpa_s->sme.ext_auth_key_mgmt = sec_prof_akm(sp);
 		wpa_s->sme.ext_pairwise_cipher = sp->pairwise_cipher;
-	} else {
-		wpa_s->sme.ext_pairwise_cipher = ext_auth->pairwise_cipher;
 	}
 
 	return wpas_pasn_auth_start(wpa_s, wpa_s->own_addr, peer_addr,
