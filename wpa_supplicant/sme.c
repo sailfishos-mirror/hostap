@@ -7318,26 +7318,37 @@ static void sme_auth_comeback_timer(void *eloop_ctx, void *timeout_ctx)
 				"EPPKE: Authentication comeback timer expired, retry external authentication with "
 				MACSTR, MAC2STR(peer_addr));
 			wpas_pasn_auth_stop(wpa_s);
-			wpas_pasn_auth_start(wpa_s, wpa_s->own_addr, peer_addr,
-					     wpa_s->sme.ext_auth_key_mgmt,
-					     wpa_s->sme.ext_pairwise_cipher,
-					     wpa_s->sme.sae.group,
-					     wpa_s->sme.ext_auth_wpa_ssid->id,
-					     NULL, 0,
-					     WLAN_AUTH_EPPKE,
-					     wpa_s->sme.ext_group_cipher,
-					     wpa_s->sme.ext_mgmt_group_cipher,
-					     wpa_s->sme.ext_rsn_capab,
-					     wpa_s->sme.ext_rsnxe_len ?
-					     wpa_s->sme.ext_rsnxe : NULL,
-					     wpa_s->sme.ext_ml_auth, false,
-					     wpa_s->sme.ext_auth_sec_profile);
+			if (wpas_pasn_auth_start(
+				    wpa_s, wpa_s->own_addr, peer_addr,
+				    wpa_s->sme.ext_auth_key_mgmt,
+				    wpa_s->sme.ext_pairwise_cipher,
+				    wpa_s->sme.sae.group,
+				    wpa_s->sme.ext_auth_wpa_ssid->id,
+				    NULL, 0,
+				    WLAN_AUTH_EPPKE,
+				    wpa_s->sme.ext_group_cipher,
+				    wpa_s->sme.ext_mgmt_group_cipher,
+				    wpa_s->sme.ext_rsn_capab,
+				    wpa_s->sme.ext_rsnxe_len ?
+				    wpa_s->sme.ext_rsnxe : NULL,
+				    wpa_s->sme.ext_ml_auth, false,
+				    wpa_s->sme.ext_auth_sec_profile) < 0) {
+				wpa_msg(wpa_s, MSG_INFO,
+					"EPPKE: Failed to retry external authentication after auth comeback");
+				sme_send_external_auth_status(
+					wpa_s, WLAN_STATUS_UNSPECIFIED_FAILURE);
+			}
 		} else if (wpa_s->sme.ext_auth_alg == WLAN_AUTH_802_1X) {
 			wpa_msg(wpa_s, MSG_DEBUG,
 				"EAP-AUTH: Authentication comeback timer expired, retry external authentication with "
 				MACSTR, MAC2STR(wpa_s->sme.ext_auth_bssid));
-			sme_external_auth_send_802_1x(
-				wpa_s, wpa_s->sme.ext_auth_wpa_ssid, 1);
+			if (sme_external_auth_send_802_1x(
+				wpa_s, wpa_s->sme.ext_auth_wpa_ssid, 1) < 0) {
+				wpa_msg(wpa_s, MSG_INFO,
+					"EAP-AUTH: Failed to retry external authentication after auth comeback");
+				sme_send_external_auth_status(
+					wpa_s, WLAN_STATUS_UNSPECIFIED_FAILURE);
+			}
 		}
 
 		return;
