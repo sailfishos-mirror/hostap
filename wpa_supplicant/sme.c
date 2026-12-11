@@ -4142,8 +4142,9 @@ void sme_external_auth_mgmt_rx(struct wpa_supplicant *wpa_s,
 		return;
 	}
 
+	if (0) {
 #ifdef CONFIG_SAE
-	if (le_to_host16(header->u.auth.auth_alg) == WLAN_AUTH_SAE) {
+	} else if (le_to_host16(header->u.auth.auth_alg) == WLAN_AUTH_SAE) {
 		int res;
 		int ie_offset = 0;
 
@@ -4169,6 +4170,7 @@ void sme_external_auth_mgmt_rx(struct wpa_supplicant *wpa_s,
 				    wpa_s->sme.ext_auth_ap_mld_addr :
 				    wpa_s->sme.ext_auth_bssid) < 0)
 			return;
+#endif /* CONFIG_SAE */
 #ifdef CONFIG_ENC_ASSOC
 	} else if (le_to_host16(header->u.auth.auth_alg) == WLAN_AUTH_EPPKE) {
 		int res;
@@ -4248,7 +4250,6 @@ void sme_external_auth_mgmt_rx(struct wpa_supplicant *wpa_s,
 		return;
 #endif /* CONFIG_IEEE8021X_AUTH */
 	}
-#endif /* CONFIG_SAE */
 }
 
 
