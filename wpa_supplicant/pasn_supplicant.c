@@ -734,7 +734,7 @@ static struct wpa_bss * wpas_pasn_allowed(struct wpa_supplicant *wpa_s,
 	}
 
 	if (auth_alg == WLAN_AUTH_EPPKE) {
-#if defined(CONFIG_SME) && defined(CONFIG_SAE)
+#ifdef CONFIG_SME
 		/* EPPKE processing can reach here only when external
 		 * authentication is used.
 		 *
@@ -745,11 +745,11 @@ static struct wpa_bss * wpas_pasn_allowed(struct wpa_supplicant *wpa_s,
 		 */
 		bss = wpa_bss_get_bssid_latest(wpa_s,
 					       wpa_s->sme.ext_auth_bssid);
-#else /* CONFIG_SME && CONFIG_SAE */
+#else /* CONFIG_SME */
 		wpa_printf(MSG_ERROR,
-			   "EPPKE ext-auth requires CONFIG_SME and CONFIG_SAE");
+			   "EPPKE ext-auth requires CONFIG_SME");
 		return NULL;
-#endif /* CONFIG_SME && CONFIG_SAE */
+#endif /* CONFIG_SME */
 	} else {
 		bss = wpa_bss_get_bssid_latest(wpa_s, peer_addr);
 	}
