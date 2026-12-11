@@ -2825,9 +2825,16 @@ u8 * wpa_sm_write_assoc_resp_ies(struct wpa_state_machine *sm, u8 *pos,
 			   rsnxe_used);
 	}
 #endif /* CONFIG_TESTING_OPTIONS */
-	key_len = sm->xxkey_len;
-	if (!key_len)
+	if (auth_alg == WLAN_AUTH_FT) {
+		/* FT protocol: The FTE has to match the PMK-R1 that was
+		 * selected for this STA. sm->xxkey_len could be from a previous
+		 * association of the STA. */
 		key_len = sm->pmk_r1_len;
+	} else {
+		key_len = sm->xxkey_len;
+		if (!key_len)
+			key_len = sm->pmk_r1_len;
+	}
 	if (!key_len && sm->wpa_key_mgmt == WPA_KEY_MGMT_FT_SAE_EXT_KEY &&
 	    sm->wpa_auth->cb->get_psk) {
 		size_t psk_len;
