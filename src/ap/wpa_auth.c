@@ -2631,6 +2631,7 @@ int wpa_auth_sm_event(struct wpa_state_machine *sm, enum wpa_event event)
 	if (remove_ptk) {
 		sm->PTK_valid = false;
 		os_memset(&sm->PTK, 0, sizeof(sm->PTK));
+		sm->hash_alg = RSN_HASH_NOT_SPECIFIED;
 
 		if (event != WPA_REAUTH_EAPOL)
 			wpa_remove_ptk(sm);
