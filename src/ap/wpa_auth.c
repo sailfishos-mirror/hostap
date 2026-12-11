@@ -2436,7 +2436,8 @@ static int wpa_verify_key_mic(int akmp, size_t pmk_len, struct wpa_ptk *PTK,
 	u8 mic[WPA_EAPOL_KEY_MIC_MAX_LEN], *mic_pos;
 	size_t mic_len = wpa_mic_len(akmp, pmk_len, PTK->hash_alg, pasn_group);
 
-	if (data_len < sizeof(*hdr) + sizeof(*key))
+	if (mic_len > sizeof(mic) ||
+	    data_len < sizeof(*hdr) + sizeof(*key) + mic_len)
 		return -1;
 
 	hdr = (struct ieee802_1x_hdr *) data;
