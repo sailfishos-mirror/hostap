@@ -859,7 +859,7 @@ struct wpabuf * eap_peer_build_erp_reauth_start(struct eap_sm *sm, u8 eap_id)
 	if (msg == NULL)
 		return NULL;
 
-	wpabuf_put_u8(msg, 0x20); /* Flags: R=0 B=0 L=1 */
+	wpabuf_put_u8(msg, EAP_ERP_FLAGS_LIFETIME); /* Flags: R=0 B=0 L=1 */
 	wpabuf_put_be16(msg, erp->next_seq);
 
 	wpabuf_put_u8(msg, EAP_ERP_TLV_KEYNAME_NAI);
@@ -1971,13 +1971,13 @@ void eap_peer_finish(struct eap_sm *sm, const struct eap_hdr *hdr, size_t len)
 	if (max_len < 1 + (int) hash_len) {
 		wpa_printf(MSG_DEBUG,
 			   "EAP: Not enough room for Authentication Tag");
-		if (flags & 0x80)
+		if (flags & EAP_ERP_FLAGS_RESULT)
 			goto no_auth_tag;
 		return;
 	}
 	if (end[-17] != EAP_ERP_CS_HMAC_SHA256_128) {
 		wpa_printf(MSG_DEBUG, "EAP: Different Cryptosuite used");
-		if (flags & 0x80)
+		if (flags & EAP_ERP_FLAGS_RESULT)
 			goto no_auth_tag;
 		return;
 	}
@@ -2003,7 +2003,7 @@ no_auth_tag:
 	if (erp_parse_tlvs(pos, end, &parse, 0) < 0)
 		return;
 
-	if (flags & 0x80 || !auth_tag_ok) {
+	if ((flags & EAP_ERP_FLAGS_RESULT) || !auth_tag_ok) {
 		wpa_printf(MSG_DEBUG,
 			   "EAP: EAP-Finish/Re-auth indicated failure");
 		eapol_set_bool(sm, EAPOL_eapFail, true);

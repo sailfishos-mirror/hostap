@@ -750,7 +750,7 @@ static void erp_send_finish_reauth(struct eap_sm *sm,
 	}
 
 	wpa_printf(MSG_DEBUG, "EAP: Send EAP-Finish/Re-auth (%s)",
-		   flags & 0x80 ? "failure" : "success");
+		   flags & EAP_ERP_FLAGS_RESULT ? "failure" : "success");
 
 	sm->lastId = sm->currentId;
 	sm->currentId = id;
@@ -759,7 +759,7 @@ static void erp_send_finish_reauth(struct eap_sm *sm,
 	wpabuf_free(sm->lastReqData);
 	sm->lastReqData = NULL;
 
-	if ((flags & 0x80) || !erp) {
+	if ((flags & EAP_ERP_FLAGS_RESULT) || !erp) {
 		sm->eap_if.eapFail = true;
 		wpa_msg(sm->cfg->msg_ctx, MSG_INFO, WPA_EVENT_EAP_FAILURE
 			MACSTR, MAC2STR(sm->peer_addr));
@@ -807,7 +807,8 @@ SM_STATE(EAP, INITIATE_RECEIVED)
 	u8 hash[SHA256_MAC_LEN];
 	size_t hash_len;
 	struct erp_tlvs parse;
-	u8 resp_flags = 0x80; /* default to failure; cleared on success */
+	/* default to failure; cleared on success */
+	u8 resp_flags = EAP_ERP_FLAGS_RESULT;
 
 	SM_ENTRY(EAP, INITIATE_RECEIVED);
 
@@ -981,7 +982,7 @@ SM_STATE(EAP, INITIATE_RECEIVED)
 	wpa_printf(MSG_DEBUG, "EAP: ERP key %s SEQ updated to %u",
 		   erp->keyname_nai, seq);
 	erp->recv_seq = seq;
-	resp_flags &= ~0x80; /* R=0 - success */
+	resp_flags &= ~EAP_ERP_FLAGS_RESULT; /* R=0 - success */
 
 report_error:
 	erp_send_finish_reauth(sm, erp, ehdr->identifier, resp_flags, seq, nai);

@@ -38,6 +38,11 @@ enum eap_erp_type {
 	EAP_ERP_TYPE_REAUTH = 2,
 };
 
+/* EAP ERP flags (RFC 6696, 5.3.2 and 5.3.3) */
+#define EAP_ERP_FLAGS_RESULT			0x80 /* only used in Finish */
+#define EAP_ERP_FLAGS_BOOTSTRAPPING		0x40
+#define EAP_ERP_FLAGS_LIFETIME			0x20
+
 /* ERP TV/TLV types */
 enum eap_erp_tlv_type {
 	EAP_ERP_TLV_KEYNAME_NAI = 1,
