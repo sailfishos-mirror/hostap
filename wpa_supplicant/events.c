@@ -7963,7 +7963,7 @@ void wpa_supplicant_event(void *ctx, enum wpa_event_type event,
 				break;
 #endif /* CONFIG_PASN */
 
-#ifdef CONFIG_SAE
+#ifdef CONFIG_SME
 			if (stype == WLAN_FC_STYPE_AUTH &&
 			    !(wpa_s->drv_flags & WPA_DRIVER_FLAGS_SME) &&
 			    ((wpa_s->drv_flags & WPA_DRIVER_FLAGS_SAE) ||
@@ -7973,7 +7973,7 @@ void wpa_supplicant_event(void *ctx, enum wpa_event_type event,
 					data->rx_mgmt.frame_len);
 				break;
 			}
-#endif /* CONFIG_SAE */
+#endif /* CONFIG_SME */
 			wpa_dbg(wpa_s, MSG_DEBUG, "AP: ignore received "
 				"management frame in non-AP mode");
 			break;
