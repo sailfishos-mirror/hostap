@@ -2796,6 +2796,17 @@ int wpa_pmk_r1_to_ptk(const u8 *pmk_r1, size_t pmk_r1_len,
 		return -1;
 	wpa_hexdump_key(MSG_DEBUG, "FT: PTK", tmp, ptk_len);
 
+	/* The EAPOL-Key MIC algorithm and length for FT-SAE-EXT-KEY depend on
+	 * the hash algorithm that was used to derive the key hierarchy. */
+	if (akmp == WPA_KEY_MGMT_FT_SAE_EXT_KEY) {
+		if (key_len == SHA512_MAC_LEN)
+			ptk->hash_alg = RSN_HASH_SHA512;
+		else if (key_len == SHA384_MAC_LEN)
+			ptk->hash_alg = RSN_HASH_SHA384;
+		else
+			ptk->hash_alg = RSN_HASH_SHA256;
+	}
+
 	/*
 	 * PTKName = Truncate-128(SHA-256(PMKR1Name || "FT-PTKN" || SNonce ||
 	 *                                ANonce || BSSID || STA-ADDR))
