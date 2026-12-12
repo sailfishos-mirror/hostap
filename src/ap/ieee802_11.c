@@ -5653,8 +5653,9 @@ static int __check_assoc_ies(struct hostapd_data *hapd, struct sta_info *sta,
 		size_t data_len = 0;
 		int ret;
 
-		if (!elems->mic) {
-			wpa_printf(MSG_DEBUG, "802.1X: Missing MIC element");
+		if (!elems->rsn_ie || !elems->rsnxe || !elems->mic) {
+			wpa_printf(MSG_DEBUG,
+				   "802.1X: Missing RSNE/RSNXE/MIC element");
 			resp = WLAN_STATUS_UNSPECIFIED_FAILURE;
 			goto out;
 		}
