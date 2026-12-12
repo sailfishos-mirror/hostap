@@ -368,6 +368,14 @@ struct p2p_data {
 	 */
 	struct p2p_device *last_p2p_find_oper;
 
+	/**
+	 * in_process_peer - Pointer to a peer entry that is being used
+	 *
+	 * This pointer is used to prevent a currently used peer entry from
+	 * being freed while it is being processed.
+	 */
+	struct p2p_device *in_process_peer;
+
 	const u8 *invite_go_dev_addr;
 	u8 invite_go_dev_addr_buf[ETH_ALEN];
 	int invite_dev_pw_id;

@@ -442,8 +442,9 @@ static struct p2p_device * p2p_create_device(struct p2p_data *p2p,
 
 	dl_list_for_each(dev, &p2p->devices, struct p2p_device, list) {
 		count++;
-		if (oldest == NULL ||
-		    os_reltime_before(&dev->last_seen, &oldest->last_seen))
+		if (dev != p2p->in_process_peer &&
+		    (!oldest ||
+		     os_reltime_before(&dev->last_seen, &oldest->last_seen)))
 			oldest = dev;
 	}
 	if (count + 1 > p2p->cfg->max_peers && oldest) {
@@ -6763,6 +6764,7 @@ static int p2p_pasn_handle_action_wrapper(struct p2p_data *p2p,
 	const u8 *data = NULL;
 	struct p2p_message msg;
 	struct ieee802_11_elems elems;
+	int ret = -1;
 
 	ies = mgmt->u.auth.variable;
 	ies_len = len - offsetof(struct ieee80211_mgmt, u.auth.variable);
@@ -6771,8 +6773,7 @@ static int p2p_pasn_handle_action_wrapper(struct p2p_data *p2p,
 	if (p2p_parse_ies(ies, ies_len, &msg)) {
 		p2p_dbg(p2p,
 			"Failed to parse P2P IE from PASN Authentication frame");
-		p2p_parse_free(&msg);
-		return -1;
+		goto fail;
 	}
 
 	if (msg.action_frame_wrapper && msg.action_frame_wrapper_len) {
@@ -6784,21 +6785,19 @@ static int p2p_pasn_handle_action_wrapper(struct p2p_data *p2p,
 			data += 2;
 			data_len -= 2;
 			if (data_len < 4 ||
-			    WPA_GET_BE32(data) != P2P_IE_VENDOR_TYPE) {
-				p2p_parse_free(&msg);
-				return -1;
-			}
+			    WPA_GET_BE32(data) != P2P_IE_VENDOR_TYPE)
+				goto fail;
 			data += 4;
 			data_len -= 4;
 		} else {
 			p2p_dbg(p2p,
 				"Invalid category in Action frame wrapper in Authentication frame seq %d",
 				trans_seq);
-			p2p_parse_free(&msg);
-			return -1;
+			goto fail;
 		}
 	}
 
+	p2p->in_process_peer = dev;
 	if (trans_seq == WLAN_AUTH_TR_SEQ_PASN_AUTH1) {
 		if (ieee802_11_parse_elems(mgmt->u.auth.variable,
 					   len - offsetof(struct ieee80211_mgmt,
@@ -6806,7 +6805,7 @@ static int p2p_pasn_handle_action_wrapper(struct p2p_data *p2p,
 					   &elems, 0) == ParseFailed) {
 			wpa_printf(MSG_DEBUG,
 				   "PASN: Failed parsing Authentication frame");
-			return -1;
+			goto fail;
 		}
 		derive_kek = ieee802_11_rsnx_capab_len(
 			elems.rsnxe, elems.rsnxe_len,
@@ -6849,7 +6848,7 @@ static int p2p_pasn_handle_action_wrapper(struct p2p_data *p2p,
 
 			if (!derive_kek) {
 				p2p_dbg(p2p, "KEK-in-PASN not set in RSNXE");
-				return -1;
+				goto fail;
 			}
 			resp = p2p_process_go_neg_req(p2p, mgmt->sa, data + 1,
 						      data_len - 1, freq, true);
@@ -6889,8 +6888,11 @@ static int p2p_pasn_handle_action_wrapper(struct p2p_data *p2p,
 			p2p_invitation_resp_cb(p2p, mgmt->sa,
 					       P2P_SEND_ACTION_SUCCESS);
 	}
+	ret = 0;
+fail:
 	p2p_parse_free(&msg);
-	return 0;
+	p2p->in_process_peer = NULL;
+	return ret;
 }
 
 
