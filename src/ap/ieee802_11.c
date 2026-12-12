@@ -8704,16 +8704,12 @@ update_pmksa_entry:
 		if (entry) {
 			wpa_printf(MSG_DEBUG,
 				   "EPP: PMKSA caching privacy on - update PMKSA cache entry");
-			next = os_memdup(entry, sizeof(*entry));
+			next = pmksa_cache_auth_clone_entry(entry,
+							    sta->eapol_sm);
 			if (!next)
 				goto skip_update;
 			os_memcpy(next->pmkid, pmkid_next, PMKID_LEN);
 			os_memcpy(next->spa, sta->addr, ETH_ALEN);
-			next->vlan_desc = NULL;
-			next->identity = NULL;
-			next->dpp_pkhash = NULL;
-			next->cui = NULL;
-			pmksa_cache_from_eapol_data(next, sta->eapol_sm);
 			pmksa_cache_free_entry(t_pmksa, entry);
 			pmksa_cache_auth_add_entry(pmksa, next);
 		}
