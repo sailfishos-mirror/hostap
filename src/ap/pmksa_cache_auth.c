@@ -806,3 +806,63 @@ int pmksa_cache_auth_list_mesh(struct rsn_pmksa_cache *pmksa, const u8 *addr,
 
 #endif /* CONFIG_MESH */
 #endif /* CONFIG_PMKSA_CACHE_EXTERNAL */
+
+
+struct rsn_pmksa_cache_entry *
+pmksa_cache_auth_clone_entry(const struct rsn_pmksa_cache_entry *entry,
+			     struct eapol_state_machine *eapol)
+{
+	struct rsn_pmksa_cache_entry *n;
+
+	n = os_memdup(entry, sizeof(*entry));
+	if (!n)
+		return NULL;
+
+	n->next = NULL;
+	n->hnext = NULL;
+	n->dpp_pkhash = NULL;
+	n->identity = NULL;
+	n->identity_len = 0;
+	n->cui = NULL;
+	os_memset(&n->radius_class, 0, sizeof(n->radius_class));
+	n->vlan_desc = NULL;
+	if (eapol) {
+		pmksa_cache_from_eapol_data(n, eapol);
+	} else {
+		if (entry->dpp_pkhash) {
+			n->dpp_pkhash = os_memdup(entry->dpp_pkhash,
+						  sizeof(*entry->dpp_pkhash));
+			if (!n->dpp_pkhash)
+				goto fail;
+		}
+		if (entry->identity) {
+			n->identity = os_memdup(entry->identity,
+						entry->identity_len);
+			if (!n->identity)
+				goto fail;
+			n->identity_len = entry->identity_len;
+		}
+
+		if (entry->cui) {
+			n->cui = wpabuf_dup(entry->cui);
+			if (!n->cui)
+				goto fail;
+		}
+
+#ifndef CONFIG_NO_RADIUS
+		radius_copy_class(&n->radius_class, &entry->radius_class);
+#endif /* CONFIG_NO_RADIUS */
+
+		if (entry->vlan_desc) {
+			n->vlan_desc = os_memdup(entry->vlan_desc,
+						 sizeof(*entry->vlan_desc));
+			if (!n->vlan_desc)
+				goto fail;
+		}
+	}
+
+	return n;
+fail:
+	_pmksa_cache_free_entry(n);
+	return NULL;
+}
