@@ -2828,6 +2828,7 @@ static void handle_auth_802_1x(struct hostapd_data *hapd, struct sta_info *sta,
 		     wpa_parse_wpa_ie_rsn(elems.rsn_ie - 2,
 					  elems.rsn_ie_len + 2, &data) < 0)) {
 			wpa_printf(MSG_INFO, "No valid RSNE");
+			resp = WLAN_STATUS_UNSPECIFIED_FAILURE;
 			goto fail;
 		}
 
