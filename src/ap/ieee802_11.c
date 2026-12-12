@@ -4354,6 +4354,13 @@ void handle_auth_fils(struct hostapd_data *hapd, struct sta_info *sta,
 	if (resp != WLAN_STATUS_SUCCESS)
 		goto fail;
 
+	if (hapd->conf->security_profiles) {
+		resp = validate_security_profile(hapd, sta, false, &elems,
+						 "FILS", NULL);
+		if (!resp)
+			goto fail;
+	}
+
 	if (!elems.nonce) {
 		wpa_printf(MSG_DEBUG, "FILS: No FILS Nonce field");
 		resp = WLAN_STATUS_UNSPECIFIED_FAILURE;
@@ -4440,13 +4447,6 @@ void handle_auth_fils(struct hostapd_data *hapd, struct sta_info *sta,
 			goto fail;
 #endif /* CONFIG_NO_RADIUS */
 		}
-	}
-
-	if (hapd->conf->security_profiles) {
-		resp = validate_security_profile(hapd, sta, false, &elems,
-						 "FILS", NULL);
-		if (!resp)
-			goto fail;
 	}
 
 fail:
