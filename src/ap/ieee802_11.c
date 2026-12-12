@@ -6162,10 +6162,12 @@ static void handle_auth(struct hostapd_data *hapd,
 				wpa_printf(MSG_DEBUG,
 					   "Failed to parse elements in %s",
 					   __func__);
+				resp = WLAN_STATUS_UNSPECIFIED_FAILURE;
 				goto fail;
 			}
-			if (validate_security_profile(hapd, sta, false, &elems,
-						      "FT", NULL))
+			resp = validate_security_profile(hapd, sta, false,
+							 &elems, "FT", NULL);
+			if (resp != WLAN_STATUS_SUCCESS)
 				goto fail;
 		}
 		wpa_ft_process_auth(sta->wpa_sm,
@@ -6231,10 +6233,12 @@ static void handle_auth(struct hostapd_data *hapd,
 					   &elems, 1) == ParseFailed) {
 			wpa_printf(MSG_DEBUG, "Failed to parse elements in %s",
 				   __func__);
+			resp = WLAN_STATUS_UNSPECIFIED_FAILURE;
 			goto fail;
 		}
-		if (validate_security_profile(hapd, sta, false, &elems,
-					      "Other auth_alg", NULL))
+		resp = validate_security_profile(hapd, sta, false, &elems,
+						 "Other auth_alg", NULL);
+		if (resp != WLAN_STATUS_SUCCESS)
 			goto fail;
 	}
 
