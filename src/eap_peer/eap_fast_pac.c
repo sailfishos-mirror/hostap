@@ -569,7 +569,7 @@ static int eap_fast_write_pac(struct eap_sm *sm, const char *pac_file,
 #endif /* WPAS_CONFIG_USE_OPEN */
 
 #ifdef WPAS_CONFIG_USE_OPEN
-		fd = open(pac_file, O_WRONLY | O_CREAT | O_NOFOLLOW,
+		fd = open(pac_file, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW,
 			  S_IRUSR | S_IWUSR);
 		if (fd < 0) {
 			wpa_printf(MSG_INFO,
