@@ -1578,11 +1578,12 @@ int crypto_hash_finish(struct crypto_hash *ctx, u8 *mac, size_t *len)
 		unsigned int hlen;
 
 		res = EVP_DigestFinal(ctx->md_ctx, mac, &hlen);
+		EVP_MD_CTX_free(ctx->md_ctx);
 		if (res != 1) {
-			EVP_MD_CTX_free(ctx->md_ctx);
 			bin_clear_free(ctx, sizeof(*ctx));
 			return -1;
 		}
+
 		mdlen = hlen;
 		goto done;
 	}
