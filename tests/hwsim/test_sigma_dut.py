@@ -30,6 +30,7 @@ from test_ap_eap import check_eap_capa, int_eap_server_params, check_domain_matc
 from test_ap_hs20 import hs20_ap_params
 from test_ap_pmf import check_mac80211_bigtk
 from test_ocv import check_ocv_failure
+from test_eppke import check_eppke_capab, eppke_get_pmksa
 
 def check_sigma_dut():
     if not os.path.exists("./sigma_dut"):
@@ -435,6 +436,79 @@ def test_sigma_dut_sae_password(dev, apdev):
         dut.cmd_check("sta_get_ip_config,interface," + ifname)
         dut.cmd_check("sta_disconnect,interface," + ifname)
         dut.cmd_check("sta_reset_default,interface," + ifname)
+
+def run_sigma_dut_eppke_pmksa_privacy(dev, apdev, privacy):
+    check_eppke_capab(dev[0])
+
+    ifname = dev[0].ifname
+    ssid = "test-eppke-pmksa-privacy"
+    passphrase = "12345678"
+
+    params = hostapd.wpa3_params(ssid=ssid, password=passphrase)
+    params['wpa_key_mgmt'] += ' SAE-EXT-KEY EPPKE'
+    params['assoc_frame_encryption'] = '1'
+    params['pmksa_caching_privacy'] = '1'
+    params['sae_pwe'] = '2'
+
+    with SigmaDut(dev=dev[0]) as dut:
+        hapd = hostapd.add_ap(apdev[0], params)
+
+        dut.cmd_check("sta_reset_default,interface,%s" % ifname)
+        dut.cmd_check("sta_set_ip_config,interface,%s,dhcp,0,ip,127.0.0.11,mask,255.255.255.0" % ifname)
+        dut.cmd_check("sta_set_security,interface,%s,ssid,%s,passphrase,%s,type,SAE,encpType,aes-ccmp,AKMSuiteType,24;29,sae_pwe,h2e,PMKSACachingPrivacy,%s" % (ifname, ssid, passphrase, "Enabled" if privacy else "Disabled"))
+        dut.cmd_check("sta_associate,interface,%s,ssid,%s,channel,1" % (ifname, ssid),
+                      timeout=10)
+        dut.wait_connected()
+        hapd.wait_sta()
+
+        sta = hapd.get_sta(dev[0].own_addr())
+        if sta.get("auth_alg") != "9":
+            raise Exception("Unexpected auth_alg: " + str(sta.get("auth_alg")))
+        if sta.get("AKMSuiteSelector") != "00-0f-ac-24":
+            raise Exception("Unexpected AKMSuiteSelector: " +
+                            str(sta.get("AKMSuiteSelector")))
+        hwsim_utils.test_connectivity(dev[0], hapd)
+
+        id = dev[0].get_status_field("id")
+        pmkid1, pmk1 = eppke_get_pmksa(dev[0], hapd, id)
+
+        dut.cmd_check("sta_disconnect,interface,%s,maintain_profile,1" % ifname)
+        dev[0].wait_disconnected()
+        hapd.wait_sta_disconnect()
+        dev[0].dump_monitor()
+
+        dut.cmd_check("sta_associate,interface,%s,ssid,%s,channel,1" % (ifname, ssid),
+                      timeout=10)
+        dut.wait_connected()
+        hapd.wait_sta()
+
+        sta = hapd.get_sta(dev[0].own_addr())
+        if sta.get("auth_alg") != "9":
+            raise Exception("Unexpected auth_alg after PMKSA caching: " +
+                            str(sta.get("auth_alg")))
+        if sta.get("AKMSuiteSelector") != "00-0f-ac-24":
+            raise Exception("Unexpected AKMSuiteSelector after PMKSA caching: " +
+                            str(sta.get("AKMSuiteSelector")))
+        hwsim_utils.test_connectivity(dev[0], hapd)
+
+        pmkid2, pmk2 = eppke_get_pmksa(dev[0], hapd, id)
+        if pmk1 != pmk2:
+            raise Exception("PMKSA caching was not used")
+        if privacy and pmkid1 == pmkid2:
+            raise Exception("PMKID did not rotate")
+        if not privacy and pmkid1 != pmkid2:
+            raise Exception("PMKID changed unexpectedly")
+
+        dut.cmd_check("sta_disconnect,interface," + ifname)
+        dut.cmd_check("sta_reset_default,interface," + ifname)
+
+def test_sigma_dut_eppke_pmksa_privacy(dev, apdev):
+    """sigma_dut controlled EPPKE with PMKSA caching privacy"""
+    run_sigma_dut_eppke_pmksa_privacy(dev, apdev, True)
+
+def test_sigma_dut_eppke_pmksa_privacy_disabled(dev, apdev):
+    """sigma_dut controlled EPPKE with PMKSA caching privacy disabled"""
+    run_sigma_dut_eppke_pmksa_privacy(dev, apdev, False)
 
 def test_sigma_dut_sae_pw_id(dev, apdev):
     """sigma_dut controlled SAE association with Password Identifier"""
