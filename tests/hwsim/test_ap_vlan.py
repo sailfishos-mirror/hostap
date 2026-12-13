@@ -159,9 +159,98 @@ def test_ap_vlan_wpa2_radius(dev, apdev):
                    identity="pax.user@example.com",
                    password_hex="0123456789abcdef0123456789abcdef",
                    scan_freq="2412")
-    hapd.wait_sta()
-    hapd.wait_sta()
-    hapd.wait_sta()
+    exp_vlan = [1, 2, None]
+
+    for i in range(3):
+        hapd.wait_sta()
+        sta = hapd.get_sta(dev[i].own_addr())
+        if 'vlan_id' in sta:
+            vlan = int(sta['vlan_id'])
+        else:
+            vlan = None
+        if vlan != exp_vlan[i]:
+            raise Exception("Mismatch in VLAN assignment for dev[%d]" % i)
+
+    hwsim_utils.test_connectivity_iface(dev[0], hapd, "brvlan1")
+    hwsim_utils.test_connectivity_iface(dev[1], hapd, "brvlan2")
+    hwsim_utils.test_connectivity(dev[2], hapd)
+
+    for i in range(3):
+        dev[i].request("DISCONNECT")
+        hapd.wait_sta_disconnect()
+        dev[i].request("RECONNECT")
+        dev[i].wait_connected()
+        hapd.wait_sta()
+        sta = hapd.get_sta(dev[i].own_addr())
+        if 'vlan_id' in sta:
+            vlan = int(sta['vlan_id'])
+        else:
+            vlan = None
+        if vlan != exp_vlan[i]:
+            raise Exception("Mismatch in VLAN assignment for dev[%d] on reconnect" % i)
+
+    hwsim_utils.test_connectivity_iface(dev[0], hapd, "brvlan1")
+    hwsim_utils.test_connectivity_iface(dev[1], hapd, "brvlan2")
+    hwsim_utils.test_connectivity(dev[2], hapd)
+
+def test_ap_vlan_wpa3_radius_eap_in_auth(dev, apdev):
+    """WPA3-Enterprise and EAP-in-Authentication-frames with RADIUS VLAN assignment"""
+    params = hostapd.wpa2_eap_params(ssid="test-vlan")
+    params['dynamic_vlan'] = "1"
+    params['ieee80211w'] = '2'
+    params["wpa_key_mgmt"] = "WPA-EAP-SHA256"
+    params["eap_using_authentication_frames"] = "1"
+    params["assoc_frame_encryption"] = "1"
+    hapd = hostapd.add_ap(apdev[0], params)
+
+    dev[0].connect("test-vlan", key_mgmt="WPA-EAP-SHA256", eap="PAX",
+                   identity="vlan1",
+                   password_hex="0123456789abcdef0123456789abcdef",
+                   ieee80211w="2", eap_over_auth_frame="1",
+                   scan_freq="2412")
+    dev[1].connect("test-vlan", key_mgmt="WPA-EAP-SHA256", eap="PAX",
+                   identity="vlan2",
+                   password_hex="0123456789abcdef0123456789abcdef",
+                   ieee80211w="2", eap_over_auth_frame="1",
+                   scan_freq="2412")
+    dev[2].connect("test-vlan", key_mgmt="WPA-EAP-SHA256", eap="PAX",
+                   identity="pax.user@example.com",
+                   password_hex="0123456789abcdef0123456789abcdef",
+                   ieee80211w="2", eap_over_auth_frame="1",
+                   scan_freq="2412")
+    exp_vlan = [1, 2, None]
+
+    for i in range(3):
+        hapd.wait_sta()
+        sta = hapd.get_sta(dev[i].own_addr())
+        if 'vlan_id' in sta:
+            vlan = int(sta['vlan_id'])
+        else:
+            vlan = None
+        if vlan != exp_vlan[i]:
+            raise Exception("Mismatch in VLAN assignment for dev[%d]" % i)
+
+    hwsim_utils.test_connectivity_iface(dev[0], hapd, "brvlan1")
+    hwsim_utils.test_connectivity_iface(dev[1], hapd, "brvlan2")
+    hwsim_utils.test_connectivity(dev[2], hapd)
+
+    for i in range(3):
+        dev[i].request("DISCONNECT")
+        hapd.wait_sta_disconnect()
+    time.sleep(5)
+
+    for i in range(3):
+        dev[i].request("RECONNECT")
+        dev[i].wait_connected()
+        hapd.wait_sta()
+        sta = hapd.get_sta(dev[i].own_addr())
+        if 'vlan_id' in sta:
+            vlan = int(sta['vlan_id'])
+        else:
+            vlan = None
+        if vlan != exp_vlan[i]:
+            raise Exception("Mismatch in VLAN assignment for dev[%d] on reconnect" % i)
+
     hwsim_utils.test_connectivity_iface(dev[0], hapd, "brvlan1")
     hwsim_utils.test_connectivity_iface(dev[1], hapd, "brvlan2")
     hwsim_utils.test_connectivity(dev[2], hapd)
