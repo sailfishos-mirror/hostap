@@ -6348,8 +6348,10 @@ int ieee80211_ml_process_link(struct hostapd_data *hapd,
 	if (type != LINK_PARSE_RECONF) {
 		mlbuf = ieee802_11_defrag(elems.basic_mle, elems.basic_mle_len,
 					  true);
-		if (!mlbuf)
+		if (!mlbuf) {
+			status = WLAN_STATUS_UNSPECIFIED_FAILURE;
 			goto out;
+		}
 
 		if (ieee802_11_parse_link_assoc_req(&elems, mlbuf,
 						    hapd->mld_link_id, true) ==
