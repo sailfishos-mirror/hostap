@@ -1621,6 +1621,68 @@ def test_ieee8021x_auth_alg_eap_tls_pmksa_privacy(dev, apdev):
         raise Exception("Expected IEEE 802.1X auth (8) after PMKSA caching, got: " + str(auth_alg))
     hwsim_utils.test_connectivity(dev[0], hapd)
 
+def test_ieee8021x_auth_alg_eap_tls_pmksa_not_retained_without_ap_pmksa_privacy(dev, apdev, params):
+    """IEEE 802.1X authentication PMKSA not retained over MAC address change without AP PMKSA caching privacy"""
+    ssid = "test-ieee8021x-auth-tls-pmksa"
+
+    ap_params = hostapd.wpa2_eap_params(ssid=ssid)
+    ap_params["wpa_key_mgmt"] = "WPA-EAP-SHA256"
+    ap_params["eap_using_authentication_frames"] = "1"
+    ap_params["assoc_frame_encryption"] = "1"
+    ap_params["pmksa_caching_privacy"] = "0"
+    hapd = hostapd.add_ap(apdev[0], ap_params)
+
+    try:
+        dev[0].set("preassoc_mac_addr", "1")
+        dev[0].set("rand_addr_lifetime", "0")
+        dev[0].connect(ssid, key_mgmt="WPA-EAP-SHA256", eap="TLS",
+                       identity="tls user", ca_cert="auth_serv/ca.pem",
+                       client_cert="auth_serv/user.pem",
+                       private_key="auth_serv/user.key", pmksa_privacy="1",
+                       scan_freq="2412", eap_over_auth_frame="1",
+                       mac_addr="1")
+        prev_addr = dev[0].own_addr()
+        hapd.wait_sta(prev_addr)
+        sta = hapd.get_sta(prev_addr)
+        if sta["AKMSuiteSelector"] != '00-0f-ac-5' or sta["auth_alg"] != '8':
+            raise Exception("Incorrect Auth Algo/AKMSuiteSelector value")
+        hwsim_utils.test_connectivity(dev[0], hapd)
+
+        prev_pmk = ieee8021x_auth_get_ap_pmk(hapd, prev_addr)
+        if dev[0].get_pmksa(hapd.own_addr()) is None:
+            raise Exception("No PMKSA cache entry on STA")
+        dev[0].request("DISCONNECT")
+        dev[0].wait_disconnected()
+        hapd.wait_sta_disconnect()
+        # Let driver fully process disconnect before MAC address change
+        time.sleep(0.5)
+        dev[0].request("RECONNECT")
+        dev[0].wait_connected(timeout=15, error="Reconnect timed out")
+        new_addr = dev[0].own_addr()
+        if new_addr == prev_addr:
+            raise Exception("MAC address did not change")
+        hapd.wait_sta(new_addr)
+        sta = hapd.get_sta(new_addr)
+        if sta["AKMSuiteSelector"] != '00-0f-ac-5' or sta["auth_alg"] != '8':
+            raise Exception("Incorrect Auth Algo/AKMSuiteSelector value after reconnection")
+        if ieee8021x_auth_get_ap_pmk(hapd, new_addr) == prev_pmk:
+            raise Exception("PMKSA was retained over MAC address change without PMKSA caching privacy")
+        hwsim_utils.test_connectivity(dev[0], hapd)
+
+        # The PMKID is not anonymized without PMKSA caching privacy, so the STA
+        # must not send it from the new MAC address. hostapd would not find a
+        # PMKSA for the new SPA and fall back to full EAP authentication anyway,
+        # so this can only be detected from the transmitted frames.
+        out = run_tshark(os.path.join(params['logdir'], "hwsim0.pcapng"),
+                         "wlan.fc.type_subtype == 0x000b && wlan.sa == " +
+                         new_addr + " && wlan.rsn.pmkid.count > 0",
+                         ["wlan.pmkid.akms"])
+        if out.strip():
+            raise Exception("PMKID used after MAC address change: " + out)
+    finally:
+        dev[0].set("preassoc_mac_addr", "0")
+        dev[0].set("rand_addr_lifetime", "60")
+
 def test_ieee8021x_auth_alg_eap_tls_ptk_rekey(dev, apdev):
     """IEEE 802.1X authentication with EAP-TLS and PTK rekey"""
     ssid = "test-ieee8021x-tls-ptk-rekey"
