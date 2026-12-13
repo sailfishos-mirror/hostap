@@ -7646,7 +7646,10 @@ skip_pmkid_update:
 			}
 			wpa_printf(MSG_DEBUG, "SAE: " MACSTR
 				   " using PMKSA caching", MAC2STR(sta->addr));
-			sae_assign_vlan(hapd, sta, sa->sae_vlan_id);
+			if (sae_assign_vlan(hapd, sta, sa->sae_vlan_id) < 0) {
+				resp = WLAN_STATUS_UNSPECIFIED_FAILURE;
+				goto out;
+			}
 			if (wpa_key_mgmt_sae_ext_key(sa->akmp))
 				wpa_auth_set_hash_alg_sae_ext_key(
 					sta->wpa_sm, sa->pmk_len);
