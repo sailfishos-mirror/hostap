@@ -3027,6 +3027,10 @@ static void handle_auth_802_1x(struct hostapd_data *hapd, struct sta_info *sta,
 				return;
 			}
 
+			sta->eap_auth_data.pmk_len = cached_pmk->pmk_len;
+			os_memcpy(sta->eap_auth_data.pmk, cached_pmk->pmk,
+				  cached_pmk->pmk_len);
+
 			if (force_kdk ||
 			    (wpa_auth_ap_support_secure_ltf(hapd->wpa_auth) &&
 			     ieee802_11_rsnx_capab(sta->eap_auth_data.rsnxe,
