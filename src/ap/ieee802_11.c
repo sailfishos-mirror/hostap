@@ -4044,6 +4044,8 @@ static void handle_auth_802_1x(struct hostapd_data *hapd, struct sta_info *sta,
 			}
 
 			sta->eap_auth_data.pmk_len = cached_pmk->pmk_len;
+			os_memcpy(sta->eap_auth_data.pmk, cached_pmk->pmk,
+				  cached_pmk->pmk_len);
 
 			/*
 			 * Build the last Authentication frame from the AP and
