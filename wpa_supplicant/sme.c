@@ -4126,11 +4126,122 @@ static void sme_handle_eppke_unknown_password_id(struct wpa_supplicant *wpa_s,
 #endif /* CONFIG_ENC_ASSOC */
 
 
+static void ext_auth_mgmt_rx_sae(struct wpa_supplicant *wpa_s,
+				 const struct ieee80211_mgmt *header,
+				 size_t elems_len)
+{
+#ifdef CONFIG_SAE
+	u16 trans = le_to_host16(header->u.auth.auth_transaction);
+	u16 status = le_to_host16(header->u.auth.status_code);
+	int res;
+	int ie_offset = 0;
+
+	res = sme_sae_auth(wpa_s, trans, status, header->u.auth.variable,
+			   elems_len, 1, header->sa, &ie_offset);
+	if (res < 0) {
+		/* Notify failure to the driver */
+		sme_send_external_auth_status(wpa_s, res == -2 ?
+					      status :
+					      WLAN_STATUS_UNSPECIFIED_FAILURE);
+		return;
+	}
+	if (res != 1)
+		return;
+
+	if (sme_sae_set_pmk(wpa_s, wpa_s->sme.ext_ml_auth ?
+			    wpa_s->sme.ext_auth_ap_mld_addr :
+			    wpa_s->sme.ext_auth_bssid) < 0)
+		return;
+#endif /* CONFIG_SAE */
+}
+
+
+static void ext_auth_mgmt_rx_eppke(struct wpa_supplicant *wpa_s,
+				   const struct ieee80211_mgmt *header,
+				   size_t elems_len, size_t len)
+{
+#ifdef CONFIG_ENC_ASSOC
+	int res;
+	u16 status_code = le_to_host16(header->u.auth.status_code);
+
+	/*
+	 * Handle unknown password identifier rejection for EPPKE:
+	 * remove the rejected alternative password identifier and
+	 * report the event.
+	 */
+	if (status_code == WLAN_STATUS_UNKNOWN_PASSWORD_IDENTIFIER) {
+		sme_handle_eppke_unknown_password_id(wpa_s, true);
+		return;
+	}
+
+	if (status_code == WLAN_STATUS_AUTH_REFUSED_TEMPORARILY) {
+		const u8 *elems = header->u.auth.variable;
+
+		wpa_msg(wpa_s, MSG_DEBUG,
+			"EPPKE: Authentication temporarily rejected by "
+			MACSTR, MAC2STR(header->sa));
+		eloop_cancel_timeout(sme_auth_comeback_timer, wpa_s, NULL);
+		if (sme_try_auth_comeback(wpa_s, elems, elems_len)) {
+			wpa_msg(wpa_s, MSG_INFO, WPA_EVENT_AUTH_REJECT MACSTR
+				" auth_type=%u auth_transaction=%u status_code=%u",
+				MAC2STR(header->sa),
+				WLAN_AUTH_EPPKE,
+				le_to_host16(header->u.auth.auth_transaction),
+				status_code);
+			return;
+		}
+	}
+
+	res = wpas_pasn_auth_rx(wpa_s, header, len);
+	if (res < 0) {
+		/*
+		 * Notify failure to the driver using the status code
+		 * from the AP if it rejected the authentication. The
+		 * AP indicating an unsupported group or a temporary
+		 * rejection with an anti-clogging token triggers a
+		 * reattempt (with another group or with the comeback
+		 * token), so a failure with these status codes is a
+		 * local failure or a failure of the reattempt.
+		 */
+		if (status_code == WLAN_STATUS_SUCCESS ||
+		    status_code ==
+		    WLAN_STATUS_FINITE_CYCLIC_GROUP_NOT_SUPPORTED ||
+		    status_code == WLAN_STATUS_ASSOC_REJECTED_TEMPORARILY)
+			status_code = WLAN_STATUS_UNSPECIFIED_FAILURE;
+		sme_send_external_auth_status(wpa_s, status_code);
+		return;
+	}
+#endif /* CONFIG_ENC_ASSOC */
+}
+
+
+static void ext_auth_mgmt_rx_802_1x(struct wpa_supplicant *wpa_s,
+				    const struct ieee80211_mgmt *header,
+				    size_t elems_len, size_t len)
+{
+#ifdef CONFIG_IEEE8021X_AUTH
+	struct auth_info auth;
+
+	os_memset(&auth, 0, sizeof(auth));
+	os_memcpy(auth.peer, header->sa, ETH_ALEN);
+	auth.auth_type = le_to_host16(header->u.auth.auth_alg);
+	auth.auth_transaction = le_to_host16(header->u.auth.auth_transaction);
+	auth.status_code = le_to_host16(header->u.auth.status_code);
+	auth.ies = header->u.auth.variable;
+	auth.ies_len = elems_len;
+	auth.frame_body = (const u8 *) &header->u.auth;
+	auth.frame_body_len = len - IEEE80211_HDRLEN;
+
+	sme_process_802_1x_auth_response(wpa_s, &auth, true);
+#endif /* CONFIG_IEEE8021X_AUTH */
+}
+
+
 void sme_external_auth_mgmt_rx(struct wpa_supplicant *wpa_s,
 			       const u8 *auth_frame, size_t len)
 {
 	const struct ieee80211_mgmt *header;
-	size_t auth_length;
+	size_t auth_length, elems_len;
 
 	header = (const struct ieee80211_mgmt *) auth_frame;
 	auth_length = IEEE80211_HDRLEN + sizeof(header->u.auth);
@@ -4142,113 +4253,18 @@ void sme_external_auth_mgmt_rx(struct wpa_supplicant *wpa_s,
 		return;
 	}
 
-	if (0) {
-#ifdef CONFIG_SAE
-	} else if (le_to_host16(header->u.auth.auth_alg) == WLAN_AUTH_SAE) {
-		int res;
-		int ie_offset = 0;
+	elems_len = len - auth_length;
 
-		res = sme_sae_auth(
-			wpa_s, le_to_host16(header->u.auth.auth_transaction),
-			le_to_host16(header->u.auth.status_code),
-			header->u.auth.variable,
-			len - auth_length, 1, header->sa, &ie_offset);
-		if (res < 0) {
-			/* Notify failure to the driver */
-			sme_send_external_auth_status(
-				wpa_s,
-				res == -2 ?
-				le_to_host16(header->u.auth.status_code) :
-				WLAN_STATUS_UNSPECIFIED_FAILURE);
-			return;
-		}
-		if (res != 1)
-			return;
-
-		if (sme_sae_set_pmk(wpa_s,
-				    wpa_s->sme.ext_ml_auth ?
-				    wpa_s->sme.ext_auth_ap_mld_addr :
-				    wpa_s->sme.ext_auth_bssid) < 0)
-			return;
-#endif /* CONFIG_SAE */
-#ifdef CONFIG_ENC_ASSOC
-	} else if (le_to_host16(header->u.auth.auth_alg) == WLAN_AUTH_EPPKE) {
-		int res;
-		u16 status_code = le_to_host16(header->u.auth.status_code);
-
-		/*
-		 * Handle unknown password identifier rejection for EPPKE:
-		 * remove the rejected alternative password identifier and
-		 * report the event.
-		 */
-		if (status_code == WLAN_STATUS_UNKNOWN_PASSWORD_IDENTIFIER) {
-			sme_handle_eppke_unknown_password_id(wpa_s, true);
-			return;
-		}
-
-		if (status_code == WLAN_STATUS_AUTH_REFUSED_TEMPORARILY) {
-			const u8 *elems = header->u.auth.variable;
-			size_t elems_len = len - auth_length;
-
-			wpa_msg(wpa_s, MSG_DEBUG,
-				"EPPKE: Authentication temporarily rejected by "
-				MACSTR, MAC2STR(header->sa));
-			eloop_cancel_timeout(sme_auth_comeback_timer,
-					     wpa_s, NULL);
-			if (sme_try_auth_comeback(wpa_s, elems, elems_len)) {
-				wpa_msg(wpa_s, MSG_INFO,
-					WPA_EVENT_AUTH_REJECT MACSTR
-					" auth_type=%u auth_transaction=%u"
-					" status_code=%u",
-					MAC2STR(header->sa),
-					WLAN_AUTH_EPPKE,
-					le_to_host16(
-					    header->u.auth.auth_transaction),
-					status_code);
-				return;
-			}
-		}
-
-		res = wpas_pasn_auth_rx(wpa_s, header, len);
-		if (res < 0) {
-			/*
-			 * Notify failure to the driver using the status code
-			 * from the AP if it rejected the authentication. The
-			 * AP indicating an unsupported group or a temporary
-			 * rejection with an anti-clogging token triggers a
-			 * reattempt (with another group or with the comeback
-			 * token), so a failure with these status codes is a
-			 * local failure or a failure of the reattempt.
-			 */
-			if (status_code == WLAN_STATUS_SUCCESS ||
-			    status_code ==
-			    WLAN_STATUS_FINITE_CYCLIC_GROUP_NOT_SUPPORTED ||
-			    status_code ==
-			    WLAN_STATUS_ASSOC_REJECTED_TEMPORARILY)
-				status_code = WLAN_STATUS_UNSPECIFIED_FAILURE;
-			sme_send_external_auth_status(wpa_s, status_code);
-			return;
-		}
-#endif /* CONFIG_ENC_ASSOC */
-#ifdef CONFIG_IEEE8021X_AUTH
-	} else if (le_to_host16(header->u.auth.auth_alg) ==
-		   WLAN_AUTH_802_1X) {
-		struct auth_info auth;
-
-		os_memset(&auth, 0, sizeof(auth));
-		os_memcpy(auth.peer, header->sa, ETH_ALEN);
-		auth.auth_type = le_to_host16(header->u.auth.auth_alg);
-		auth.auth_transaction =
-			le_to_host16(header->u.auth.auth_transaction);
-		auth.status_code = le_to_host16(header->u.auth.status_code);
-		auth.ies = header->u.auth.variable;
-		auth.ies_len = len - auth_length;
-		auth.frame_body = (const u8 *) &header->u.auth;
-		auth.frame_body_len = len - IEEE80211_HDRLEN;
-
-		sme_process_802_1x_auth_response(wpa_s, &auth, true);
-		return;
-#endif /* CONFIG_IEEE8021X_AUTH */
+	switch (le_to_host16(header->u.auth.auth_alg)) {
+	case WLAN_AUTH_SAE:
+		ext_auth_mgmt_rx_sae(wpa_s, header, elems_len);
+		break;
+	case WLAN_AUTH_EPPKE:
+		ext_auth_mgmt_rx_eppke(wpa_s, header, elems_len, len);
+		break;
+	case WLAN_AUTH_802_1X:
+		ext_auth_mgmt_rx_802_1x(wpa_s, header, elems_len, len);
+		break;
 	}
 }
 
