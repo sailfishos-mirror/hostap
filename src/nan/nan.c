@@ -2200,6 +2200,10 @@ int nan_setup_transient_peer(struct nan_data *nan, const u8 *nmi_addr)
 	if (!nan || !nmi_addr)
 		return -1;
 
+	/* Registered only when the driver supports NDP */
+	if (!nan->cfg->set_peer_schedule)
+		return -1;
+
 	peer = nan_get_peer(nan, nmi_addr);
 	if (!peer) {
 		wpa_printf(MSG_DEBUG,
