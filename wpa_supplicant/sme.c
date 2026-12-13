@@ -7317,6 +7317,52 @@ void sme_sa_query_rx(struct wpa_supplicant *wpa_s, const u8 *da, const u8 *sa,
 
 #if defined(CONFIG_ENC_ASSOC) || defined(CONFIG_IEEE8021X_AUTH)
 
+static void sme_auth_comeback_exp_eppke(struct wpa_supplicant *wpa_s)
+{
+	const u8 *peer_addr = wpa_s->sme.ext_ml_auth ?
+		wpa_s->sme.ext_auth_ap_mld_addr :
+		wpa_s->sme.ext_auth_bssid;
+
+	wpa_msg(wpa_s, MSG_DEBUG,
+		"EPPKE: Authentication comeback timer expired, retry external authentication with "
+		MACSTR, MAC2STR(peer_addr));
+	wpas_pasn_auth_stop(wpa_s);
+	if (wpas_pasn_auth_start(wpa_s, wpa_s->own_addr, peer_addr,
+				 wpa_s->sme.ext_auth_key_mgmt,
+				 wpa_s->sme.ext_pairwise_cipher,
+				 wpa_s->sme.sae.group,
+				 wpa_s->sme.ext_auth_wpa_ssid->id,
+				 NULL, 0, WLAN_AUTH_EPPKE,
+				 wpa_s->sme.ext_group_cipher,
+				 wpa_s->sme.ext_mgmt_group_cipher,
+				 wpa_s->sme.ext_rsn_capab,
+				 wpa_s->sme.ext_rsnxe_len ?
+				 wpa_s->sme.ext_rsnxe : NULL,
+				 wpa_s->sme.ext_ml_auth, false,
+				 wpa_s->sme.ext_auth_sec_profile) < 0) {
+		wpa_msg(wpa_s, MSG_INFO,
+			"EPPKE: Failed to retry external authentication after auth comeback");
+		sme_send_external_auth_status(wpa_s,
+					      WLAN_STATUS_UNSPECIFIED_FAILURE);
+	}
+}
+
+
+static void sme_auth_comeback_exp_802_1x(struct wpa_supplicant *wpa_s)
+{
+	wpa_msg(wpa_s, MSG_DEBUG,
+		"EAP-AUTH: Authentication comeback timer expired, retry external authentication with "
+		MACSTR, MAC2STR(wpa_s->sme.ext_auth_bssid));
+	if (sme_external_auth_send_802_1x(wpa_s, wpa_s->sme.ext_auth_wpa_ssid,
+					  1) < 0) {
+		wpa_msg(wpa_s, MSG_INFO,
+			"EAP-AUTH: Failed to retry external authentication after auth comeback");
+		sme_send_external_auth_status(wpa_s,
+					      WLAN_STATUS_UNSPECIFIED_FAILURE);
+	}
+}
+
+
 static void sme_auth_comeback_timer(void *eloop_ctx, void *timeout_ctx)
 {
 	struct wpa_supplicant *wpa_s = eloop_ctx;
@@ -7325,47 +7371,10 @@ static void sme_auth_comeback_timer(void *eloop_ctx, void *timeout_ctx)
 
 	if (!(wpa_s->drv_flags & WPA_DRIVER_FLAGS_SME) &&
 	    wpa_s->sme.ext_auth_wpa_ssid) {
-		if (wpa_s->sme.ext_auth_alg == WLAN_AUTH_EPPKE) {
-			const u8 *peer_addr = wpa_s->sme.ext_ml_auth ?
-				wpa_s->sme.ext_auth_ap_mld_addr :
-				wpa_s->sme.ext_auth_bssid;
-
-			wpa_msg(wpa_s, MSG_DEBUG,
-				"EPPKE: Authentication comeback timer expired, retry external authentication with "
-				MACSTR, MAC2STR(peer_addr));
-			wpas_pasn_auth_stop(wpa_s);
-			if (wpas_pasn_auth_start(
-				    wpa_s, wpa_s->own_addr, peer_addr,
-				    wpa_s->sme.ext_auth_key_mgmt,
-				    wpa_s->sme.ext_pairwise_cipher,
-				    wpa_s->sme.sae.group,
-				    wpa_s->sme.ext_auth_wpa_ssid->id,
-				    NULL, 0,
-				    WLAN_AUTH_EPPKE,
-				    wpa_s->sme.ext_group_cipher,
-				    wpa_s->sme.ext_mgmt_group_cipher,
-				    wpa_s->sme.ext_rsn_capab,
-				    wpa_s->sme.ext_rsnxe_len ?
-				    wpa_s->sme.ext_rsnxe : NULL,
-				    wpa_s->sme.ext_ml_auth, false,
-				    wpa_s->sme.ext_auth_sec_profile) < 0) {
-				wpa_msg(wpa_s, MSG_INFO,
-					"EPPKE: Failed to retry external authentication after auth comeback");
-				sme_send_external_auth_status(
-					wpa_s, WLAN_STATUS_UNSPECIFIED_FAILURE);
-			}
-		} else if (wpa_s->sme.ext_auth_alg == WLAN_AUTH_802_1X) {
-			wpa_msg(wpa_s, MSG_DEBUG,
-				"EAP-AUTH: Authentication comeback timer expired, retry external authentication with "
-				MACSTR, MAC2STR(wpa_s->sme.ext_auth_bssid));
-			if (sme_external_auth_send_802_1x(
-				wpa_s, wpa_s->sme.ext_auth_wpa_ssid, 1) < 0) {
-				wpa_msg(wpa_s, MSG_INFO,
-					"EAP-AUTH: Failed to retry external authentication after auth comeback");
-				sme_send_external_auth_status(
-					wpa_s, WLAN_STATUS_UNSPECIFIED_FAILURE);
-			}
-		}
+		if (wpa_s->sme.ext_auth_alg == WLAN_AUTH_EPPKE)
+			sme_auth_comeback_exp_eppke(wpa_s);
+		else if (wpa_s->sme.ext_auth_alg == WLAN_AUTH_802_1X)
+			sme_auth_comeback_exp_802_1x(wpa_s);
 
 		return;
 	}
