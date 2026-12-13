@@ -1829,6 +1829,11 @@ static int wpas_eppke_initialize(struct wpa_supplicant *wpa_s,
 
 	pasn_set_rsnxe_caps(pasn, capab);
 	pasn_set_initiator_pmksa(pasn, wpa_sm_get_pmksa_cache(wpa_s->wpa));
+	/*
+	 * Set network_ctx so the PMKSA entry is stored with the correct
+	 * network context for lookup on reconnection.
+	 */
+	pasn->network_ctx = ssid;
 
 	if (pasn->ecdh)
 		crypto_ecdh_deinit(pasn->ecdh);
