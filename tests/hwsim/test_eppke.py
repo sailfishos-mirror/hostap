@@ -20,6 +20,16 @@ def check_eppke_capab(dev):
     if "EPPKE" not in dev.get_capability("auth_alg"):
         raise HwsimSkip("EPPKE not supported")
 
+def eppke_get_ap_pmk(hapd, addr):
+    pmk = hapd.request("GET_PMK " + addr)
+    if "FAIL" in pmk:
+        raise Exception("No PMK found from hostapd for " + addr)
+    return pmk
+
+def eppke_check_pmksa_cached(hapd, addr, prev_pmk, i):
+    if eppke_get_ap_pmk(hapd, addr) != prev_pmk:
+        raise Exception("PMKSA caching was not used on iteration %d" % i)
+
 def test_eppke_akm_suite_and_rsnxe_feature_flags(dev, apdev):
     """AP EPPKE AKM Advertisement with SAE base AKM and EPPKE related feature flags"""
     check_eppke_capab(dev[0])
@@ -249,6 +259,7 @@ def test_eppke_ap_with_base_akm_sae_ext_non_mld_client_pmksa_cached(dev, apdev):
 
         for i in range(3):
             prev_addr = dev[0].own_addr()
+            prev_pmk = eppke_get_ap_pmk(hapd, prev_addr)
             dev[0].request("DISCONNECT")
             dev[0].wait_disconnected()
             # Let driver fully process disconnect before MAC address change
@@ -264,6 +275,7 @@ def test_eppke_ap_with_base_akm_sae_ext_non_mld_client_pmksa_cached(dev, apdev):
             sta = hapd.get_sta(new_addr)
             if sta['auth_alg'] != '9' or sta['AKMSuiteSelector'] != '00-0f-ac-24':
                 raise Exception("Incorrect Auth Algo/AKMSuiteSelector value after PMKSA caching")
+            eppke_check_pmksa_cached(hapd, new_addr, prev_pmk, i)
             hwsim_utils.test_connectivity(dev[0], hapd)
 
     finally:
@@ -316,6 +328,10 @@ def test_eppke_mld_ap_with_base_akm_sae_ext_non_mld_client_pmksa_cached(dev, apd
 
             for i in range(3):
                 prev_addr = dev[0].own_addr()
+                if hapd0.own_addr() == bssid:
+                    prev_pmk = eppke_get_ap_pmk(hapd0, prev_addr)
+                else:
+                    prev_pmk = eppke_get_ap_pmk(hapd1, prev_addr)
                 dev[0].request("DISCONNECT")
                 dev[0].wait_disconnected()
                 # Let driver fully process disconnect before MAC address change
@@ -333,9 +349,11 @@ def test_eppke_mld_ap_with_base_akm_sae_ext_non_mld_client_pmksa_cached(dev, apd
                 if hapd0.own_addr() == bssid:
                     hapd0.wait_sta();
                     sta = hapd0.get_sta(new_addr)
+                    eppke_check_pmksa_cached(hapd0, new_addr, prev_pmk, i)
                 elif hapd1.own_addr() == bssid:
                     hapd1.wait_sta();
                     sta = hapd1.get_sta(new_addr)
+                    eppke_check_pmksa_cached(hapd1, new_addr, prev_pmk, i)
                 else:
                     raise Exception("Unknown BSSID: " + bssid)
 
@@ -389,6 +407,7 @@ def run_eppke_mld_one_link_pmksa_cached(dev, apdev, key_mgmt):
 
             for i in range(3):
                 prev_addr = wpas.own_addr()
+                prev_pmk = eppke_get_ap_pmk(hapd0, prev_addr)
                 wpas.request("DISCONNECT")
                 wpas.wait_disconnected()
                 # Let driver fully process disconnect before MAC address change
@@ -401,6 +420,8 @@ def run_eppke_mld_one_link_pmksa_cached(dev, apdev, key_mgmt):
                 val = wpas.get_status_field('sae_group')
                 if val is not None:
                     raise Exception("SAE group claimed to have been used: " + val)
+                hapd0.wait_sta()
+                eppke_check_pmksa_cached(hapd0, new_addr, prev_pmk, i)
                 eht_verify_status(wpas, hapd0, 2412, 20, is_ht=True, mld=True,
                                   valid_links=1, active_links=1)
                 hwsim_utils.test_connectivity(wpas, hapd0)
@@ -455,6 +476,7 @@ def run_eppke_mld_two_links_pmksa_cached(dev, apdev, key_mgmt):
 
             for i in range(3):
                 prev_addr = wpas.own_addr()
+                prev_pmk = eppke_get_ap_pmk(hapd0, prev_addr)
                 wpas.request("DISCONNECT")
                 wpas.wait_disconnected()
                 # Let driver fully process disconnect before MAC change
@@ -467,6 +489,8 @@ def run_eppke_mld_two_links_pmksa_cached(dev, apdev, key_mgmt):
                 val = wpas.get_status_field('sae_group')
                 if val is not None:
                     raise Exception("SAE group claimed to have been used: " + val)
+                hapd0.wait_sta()
+                eppke_check_pmksa_cached(hapd0, new_addr, prev_pmk, i)
                 eht_verify_status(wpas, hapd0, 2412, 20, is_ht=True, mld=True,
                                   valid_links=3, active_links=3)
                 hwsim_utils.test_connectivity(wpas, hapd0)
@@ -1649,6 +1673,7 @@ def run_eppke_sae_ptk_rekey(dev, apdev, group):
 
         for i in range(3):
             prev_addr = dev[0].own_addr()
+            prev_pmk = eppke_get_ap_pmk(hapd, prev_addr)
             dev[0].request("DISCONNECT")
             dev[0].wait_disconnected()
             # Let driver fully process disconnect before MAC address change
@@ -1664,6 +1689,7 @@ def run_eppke_sae_ptk_rekey(dev, apdev, group):
             sta = hapd.get_sta(new_addr)
             if sta['auth_alg'] != '9' or sta['AKMSuiteSelector'] != '00-0f-ac-24':
                 raise Exception("Incorrect Auth Algo/AKMSuiteSelector value after PMKSA caching")
+            eppke_check_pmksa_cached(hapd, new_addr, prev_pmk, i)
             hwsim_utils.test_connectivity(dev[0], hapd)
 
     finally:
