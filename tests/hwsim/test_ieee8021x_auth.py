@@ -1683,8 +1683,8 @@ def test_ieee8021x_auth_alg_eap_tls_pmksa_not_retained_without_ap_pmksa_privacy(
         dev[0].set("preassoc_mac_addr", "0")
         dev[0].set("rand_addr_lifetime", "60")
 
-def test_ieee8021x_auth_alg_eap_tls_ptk_rekey(dev, apdev):
-    """IEEE 802.1X authentication with EAP-TLS and PTK rekey"""
+def test_ieee8021x_auth_alg_eap_tls_ptk_rekey_periodic(dev, apdev):
+    """IEEE 802.1X authentication with EAP-TLS and periodic PTK rekey"""
     ssid = "test-ieee8021x-tls-ptk-rekey"
 
     params = hostapd.wpa2_eap_params(ssid=ssid)
