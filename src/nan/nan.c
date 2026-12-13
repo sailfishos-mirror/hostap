@@ -3303,6 +3303,12 @@ int nan_handle_ndp_setup(struct nan_data *nan, struct nan_ndp_params *params)
 			NAN_NDP_SETUP_TIMEOUT_SHORT;
 		break;
 	case NAN_NDP_ACTION_CONF:
+		if (!peer->ndp_setup.ndp) {
+			wpa_printf(MSG_DEBUG,
+				   "NAN: No NDP setup in progress for confirm");
+			return -1;
+		}
+
 		ret = nan_ndl_setup(nan, peer, params,
 				    peer->ndp_setup.dialog_token);
 		if (!ret && peer->ndl->status != NAN_NDL_STATUS_CONTINUED) {
