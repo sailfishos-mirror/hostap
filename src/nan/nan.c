@@ -2540,6 +2540,14 @@ static int nan_ndp_connected(struct nan_data *nan, struct nan_peer *peer)
 	wpa_printf(MSG_DEBUG, "NAN: NDP connected notification peer=" MACSTR,
 		   MAC2STR(peer->nmi_addr));
 
+	if (!peer->ndp_setup.ndp) {
+		/* This should not happen, but if it does, report failure
+		 * without dereferencing the NULL pointer. */
+		wpa_printf(MSG_DEBUG, "NAN: peer->ndp_setup.ndp == NULL in %s",
+			   __func__);
+		return -1;
+	}
+
 	os_memcpy(params.ndp_id.peer_nmi, peer->nmi_addr, ETH_ALEN);
 	os_memcpy(params.ndp_id.init_ndi, peer->ndp_setup.ndp->init_ndi,
 		  ETH_ALEN);
@@ -2623,6 +2631,14 @@ static void nan_ndp_disconnected(struct nan_data *nan, struct nan_peer *peer,
 	wpa_printf(MSG_DEBUG,
 		   "NAN: NDP disconnected notification peer=" MACSTR,
 		   MAC2STR(peer->nmi_addr));
+
+	if (!peer->ndp_setup.ndp) {
+		/* This should not happen, but if it does, report failure
+		 * without dereferencing the NULL pointer. */
+		wpa_printf(MSG_DEBUG, "NAN: peer->ndp_setup.ndp == NULL in %s",
+			   __func__);
+		return;
+	}
 
 	/*
 	 * A failed ND-TK rekey leaves the established NDP and its keys in
