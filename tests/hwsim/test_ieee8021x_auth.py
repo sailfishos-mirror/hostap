@@ -1700,8 +1700,28 @@ def test_ieee8021x_auth_alg_eap_tls_gtk_rekey(dev, apdev):
 
     hwsim_utils.test_connectivity(dev[0], hapd)
 
+def ieee8021x_auth_get_ap_pmk(hapd, addr):
+    pmk = hapd.request("GET_PMK " + addr)
+    if "FAIL" in pmk:
+        raise Exception("No PMK found from hostapd for " + addr)
+    return pmk
+
+def ieee8021x_auth_get_pmksa(dev, hapd, id):
+    res = dev.request("PMKSA_GET %s" % id)
+    if "FAIL" in res:
+        raise HwsimSkip("PMKSA_GET not supported in the build")
+    if not res.startswith(hapd.own_addr()):
+        raise Exception("No PMKSA entry for the network: " + res)
+    vals = res.split(' ')
+    pmk_h = ieee8021x_auth_get_ap_pmk(hapd, dev.own_addr())
+    if pmk_h != vals[2]:
+        raise Exception("PMK mismatch: hostapd %s, wpa_supplicant %s" %
+                        (pmk_h, vals[2]))
+    return vals[1], vals[2]
+
 def run_ieee8021x_auth_alg_eap_tls_ptk_rekey(dev, apdev, privacy=False,
-                                             eap_reauth=False):
+                                             eap_reauth=False,
+                                             pmksa_caching=False):
     ssid = "test-ieee8021x-tls-ptk-rekey"
 
     params = hostapd.wpa2_eap_params(ssid=ssid)
@@ -1712,18 +1732,39 @@ def run_ieee8021x_auth_alg_eap_tls_ptk_rekey(dev, apdev, privacy=False,
 
     hapd = hostapd.add_ap(apdev[0], params)
 
-    dev[0].connect(ssid,
-                   key_mgmt="WPA-EAP-SHA256",
-                   eap="TLS",
-                   identity="tls user",
-                   ca_cert="auth_serv/ca.pem",
-                   client_cert="auth_serv/user.pem",
-                   private_key="auth_serv/user.key",
-                   scan_freq="2412",
-                   pmksa_privacy="1" if privacy else "0",
-                   eap_over_auth_frame="1")
+    id = dev[0].connect(ssid,
+                        key_mgmt="WPA-EAP-SHA256",
+                        eap="TLS",
+                        identity="tls user",
+                        ca_cert="auth_serv/ca.pem",
+                        client_cert="auth_serv/user.pem",
+                        private_key="auth_serv/user.key",
+                        scan_freq="2412",
+                        pmksa_privacy="1" if privacy else "0",
+                        eap_over_auth_frame="1")
 
     hapd.wait_sta()
+
+    if pmksa_caching:
+        pmkid1, pmk1 = ieee8021x_auth_get_pmksa(dev[0], hapd, id)
+        dev[0].request("DISCONNECT")
+        dev[0].wait_disconnected()
+        hapd.wait_sta_disconnect()
+        dev[0].dump_monitor()
+        hapd.dump_monitor()
+        dev[0].request("RECONNECT")
+        ev = dev[0].wait_event(["CTRL-EVENT-EAP-STARTED",
+                                "CTRL-EVENT-CONNECTED"], timeout=15)
+        if ev is None:
+            raise Exception("Reconnect timed out")
+        if "CTRL-EVENT-EAP-STARTED" in ev:
+            raise Exception("Unexpected EAP exchange instead of PMKSA caching")
+        hapd.wait_sta()
+        pmkid2, pmk2 = ieee8021x_auth_get_pmksa(dev[0], hapd, id)
+        if pmk2 != pmk1:
+            raise Exception("PMKSA caching was not used")
+        hwsim_utils.test_connectivity(dev[0], hapd)
+
     time.sleep(1)
     if eap_reauth:
         if "OK" not in hapd.request("EAPOL_REAUTH " + dev[0].own_addr()):
@@ -1737,9 +1778,12 @@ def run_ieee8021x_auth_alg_eap_tls_ptk_rekey(dev, apdev, privacy=False,
     else:
         if "OK" not in hapd.request("REKEY_PTK " + dev[0].own_addr()):
             raise Exception("REKEY_PTK failed")
-        ev = dev[0].wait_event(["WPA: Key negotiation completed"], timeout=5)
+        ev = dev[0].wait_event(["WPA: Key negotiation completed",
+                                "CTRL-EVENT-DISCONNECTED"], timeout=5)
         if ev is None:
             raise Exception("PTK rekey timed out")
+        if "CTRL-EVENT-DISCONNECTED" in ev:
+            raise Exception("Disconnected during PTK rekey")
 
     hwsim_utils.test_connectivity(dev[0], hapd)
 
@@ -1759,6 +1803,15 @@ def test_ieee8021x_auth_alg_eap_tls_eap_reauth_privacy(dev, apdev):
     """IEEE 802.1X authentication with EAP-TLS and EAP reauth with PMKID privacy"""
     run_ieee8021x_auth_alg_eap_tls_ptk_rekey(dev, apdev, privacy=True,
                                              eap_reauth=True)
+
+def test_ieee8021x_auth_alg_eap_tls_pmksa_caching_ptk_rekey(dev, apdev):
+    """IEEE 802.1X authentication with EAP-TLS and PTK rekey after PMKSA caching"""
+    run_ieee8021x_auth_alg_eap_tls_ptk_rekey(dev, apdev, pmksa_caching=True)
+
+def test_ieee8021x_auth_alg_eap_tls_pmksa_caching_ptk_rekey_privacy(dev, apdev):
+    """IEEE 802.1X authentication with EAP-TLS and PTK rekey after PMKSA caching with PMKID privacy"""
+    run_ieee8021x_auth_alg_eap_tls_ptk_rekey(dev, apdev, privacy=True,
+                                             pmksa_caching=True)
 
 def test_ieee8021x_auth_protocol_eap_tls_pmksa_not_found_by_ap(dev, apdev):
     """IEEE 802.1X authentication with PMKSA caching fallback when AP does not recognize PMKID"""
@@ -2937,6 +2990,42 @@ def test_ieee8021x_auth_pqc_roam_back(dev, apdev):
                             "CTRL-EVENT-SSID-TEMP-DISABLED"], timeout=5)
     if ev is not None:
         raise Exception("Unexpected event after roaming back: " + ev)
+
+def test_ieee8021x_auth_pqc_pmksa_caching_pmk(dev, apdev):
+    """IEEE 802.1X over Authentication frames with PQC and PMK after PMKSA caching"""
+    check_pqc_capab(dev[0])
+
+    ssid = "test-8021x-pqc-pmksa-pmk"
+    profile = SECURITY_PROFILE_8021X_PQC_0
+    params = pqc_ap_params(ssid, profiles=str(profile))
+    hapd = hostapd.add_ap(apdev[0], params)
+    bssid = apdev[0]['bssid']
+
+    pqc_connect(dev[0], ssid, profiles=str(profile))
+    _verify_pqc_roam(dev[0], hapd, bssid, profile, "initial association")
+    id = dev[0].get_status_field("id")
+    pmkid1, pmk1 = ieee8021x_auth_get_pmksa(dev[0], hapd, id)
+
+    dev[0].request("DISCONNECT")
+    dev[0].wait_disconnected()
+    hapd.wait_sta_disconnect()
+    dev[0].dump_monitor()
+    hapd.dump_monitor()
+    dev[0].request("RECONNECT")
+    ev = dev[0].wait_event(["CTRL-EVENT-EAP-STARTED",
+                            "CTRL-EVENT-CONNECTED"], timeout=15)
+    if ev is None:
+        raise Exception("Reconnect timed out")
+    if "CTRL-EVENT-EAP-STARTED" in ev:
+        raise Exception("Unexpected EAP exchange instead of PMKSA caching")
+    _verify_pqc_roam(dev[0], hapd, bssid, profile, "PMKSA caching")
+
+    # The AP has to configure the PMK from the cached PMKSA to the WPA
+    # authenticator state machine since that PMK is needed for operations
+    # after the association, e.g., PTK rekeying.
+    pmkid2, pmk2 = ieee8021x_auth_get_pmksa(dev[0], hapd, id)
+    if pmk2 != pmk1:
+        raise Exception("PMKSA caching was not used")
 
 def test_ieee8021x_auth_pqc_roam_back_no_pmksa(dev, apdev):
     """IEEE 802.1X over Authentication frames with PQC and roaming back without a PMKSA on the AP"""
