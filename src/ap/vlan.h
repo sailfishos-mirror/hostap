@@ -18,10 +18,11 @@ struct vlan_description {
 };
 
 #ifndef CONFIG_NO_VLAN
-int vlan_compare(struct vlan_description *a, struct vlan_description *b);
+int vlan_compare(const struct vlan_description *a,
+		 const struct vlan_description *b);
 #else /* CONFIG_NO_VLAN */
 static inline int
-vlan_compare(struct vlan_description *a, struct vlan_description *b)
+vlan_compare(const struct vlan_description *a, const struct vlan_description *b)
 {
 	return 0;
 }

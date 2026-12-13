@@ -189,7 +189,7 @@ void vlan_deinit(struct hostapd_data *hapd)
 struct hostapd_vlan * vlan_add_dynamic(struct hostapd_data *hapd,
 				       struct hostapd_vlan *vlan,
 				       int vlan_id,
-				       struct vlan_description *vlan_desc)
+				       const struct vlan_description *vlan_desc)
 {
 	struct hostapd_vlan *n;
 	char ifname[IFNAMSIZ + 1], *pos;

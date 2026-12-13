@@ -14,7 +14,8 @@
 /* compare the two arguments, NULL is treated as empty
  * return zero iff they are equal
  */
-int vlan_compare(struct vlan_description *a, struct vlan_description *b)
+int vlan_compare(const struct vlan_description *a,
+		 const struct vlan_description *b)
 {
 	int i;
 	const int a_empty = !a || !a->notempty;

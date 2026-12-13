@@ -1391,7 +1391,7 @@ retry:
 
 static int ap_sta_set_vlan_helper(struct hostapd_data *hapd,
 				  struct sta_info *sta,
-				  struct vlan_description *vlan_desc)
+				  const struct vlan_description *vlan_desc)
 {
 	struct hostapd_vlan *vlan = NULL, *wildcard_vlan = NULL;
 	struct hostapd_data *vlan_bss = hapd;
@@ -1503,7 +1503,7 @@ done:
 
 
 int ap_sta_set_vlan(struct hostapd_data *hapd, struct sta_info *sta,
-		    struct vlan_description *vlan_desc)
+		    const struct vlan_description *vlan_desc)
 {
 	int ret;
 #ifdef CONFIG_IEEE80211BE
