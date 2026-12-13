@@ -1947,3 +1947,74 @@ def test_eppke_roam_11bi_to_non_11bi(dev, apdev, params):
     """Roam from 11bi to non-11bi connection"""
     run_eppke_slo_roam_across_different_ap_mlds(dev, apdev, params,
                                                 eppke_on_reassociate=False)
+
+def eppke_get_pmksa(dev, hapd, id):
+    res = dev.request("PMKSA_GET %s" % id)
+    if "FAIL" in res:
+        raise HwsimSkip("PMKSA_GET not supported in the build")
+    if not res.startswith(hapd.own_addr()):
+        raise Exception("No PMKSA entry for the network: " + res)
+    vals = res.split(' ')
+    pmk_h = hapd.request("GET_PMK " + dev.own_addr())
+    if pmk_h != vals[2]:
+        raise Exception("PMK mismatch: hostapd %s, wpa_supplicant %s" %
+                        (pmk_h, vals[2]))
+    return vals[1], vals[2]
+
+def run_eppke_pmksa_privacy(dev, apdev, privacy):
+    check_eppke_capab(dev[0])
+    ssid = "test-eppke-pmksa-privacy"
+    passphrase = "12345678"
+    params = hostapd.wpa3_params(ssid=ssid, password=passphrase)
+    params['wpa_key_mgmt'] += ' SAE-EXT-KEY EPPKE'
+    params['assoc_frame_encryption'] = '1'
+    params['pmksa_caching_privacy'] = '1'
+    params['sae_pwe'] = '2'
+    hapd = hostapd.add_ap(apdev[0], params)
+
+    try:
+        dev[0].set("sae_pwe", "1")
+        id = dev[0].connect(ssid, sae_password=passphrase, scan_freq="2412",
+                            key_mgmt="SAE-EXT-KEY EPPKE", ieee80211w="2",
+                            pairwise="CCMP",
+                            pmksa_privacy="1" if privacy else "0")
+        hapd.wait_sta()
+        sta = hapd.get_sta(dev[0].own_addr())
+        if sta["AKMSuiteSelector"] != '00-0f-ac-24' or sta["auth_alg"] != '9':
+            raise Exception("Incorrect Auth Algo/AKMSuiteSelector value")
+        hwsim_utils.test_connectivity(dev[0], hapd)
+        addr = dev[0].own_addr()
+        pmkid1, pmk1 = eppke_get_pmksa(dev[0], hapd, id)
+
+        dev[0].request("DISCONNECT")
+        dev[0].wait_disconnected()
+        hapd.wait_sta_disconnect()
+        dev[0].dump_monitor()
+        dev[0].request("RECONNECT")
+        dev[0].wait_connected()
+        hapd.wait_sta()
+
+        if dev[0].own_addr() != addr:
+            raise Exception("Unexpected MAC address change")
+        sta = hapd.get_sta(addr)
+        if sta["AKMSuiteSelector"] != '00-0f-ac-24' or sta["auth_alg"] != '9':
+            raise Exception("Incorrect Auth Algo/AKMSuiteSelector value after PMKSA caching")
+        hwsim_utils.test_connectivity(dev[0], hapd)
+
+        pmkid2, pmk2 = eppke_get_pmksa(dev[0], hapd, id)
+        if pmk1 != pmk2:
+            raise Exception("PMKSA caching was not used")
+        if privacy and pmkid1 == pmkid2:
+            raise Exception("PMKID did not rotate")
+        if not privacy and pmkid1 != pmkid2:
+            raise Exception("PMKID changed unexpectedly")
+    finally:
+        dev[0].set("sae_pwe", "0")
+
+def test_eppke_pmksa_privacy(dev, apdev):
+    """EPPKE with PMKSA caching privacy"""
+    run_eppke_pmksa_privacy(dev, apdev, True)
+
+def test_eppke_pmksa_privacy_disabled(dev, apdev):
+    """EPPKE with PMKSA caching privacy disabled on the STA"""
+    run_eppke_pmksa_privacy(dev, apdev, False)
