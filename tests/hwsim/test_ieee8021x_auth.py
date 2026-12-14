@@ -1875,6 +1875,113 @@ def test_ieee8021x_auth_alg_eap_tls_pmksa_caching_ptk_rekey_privacy(dev, apdev):
     run_ieee8021x_auth_alg_eap_tls_ptk_rekey(dev, apdev, privacy=True,
                                              pmksa_caching=True)
 
+def ieee8021x_auth_tls_pmksa_ap(apdev):
+    params = hostapd.wpa2_eap_params(ssid="test-ieee8021x-auth-tls-pmksa")
+    params["wpa_key_mgmt"] = "WPA-EAP-SHA256"
+    params["eap_using_authentication_frames"] = "1"
+    params["assoc_frame_encryption"] = "1"
+    params["pmksa_caching_privacy"] = "1"
+    return hostapd.add_ap(apdev, params)
+
+def ieee8021x_auth_tls_pmksa_connect(dev, sta_privacy, **kwargs):
+    return dev.connect("test-ieee8021x-auth-tls-pmksa",
+                       key_mgmt="WPA-EAP-SHA256", eap="TLS",
+                       identity="tls user", ca_cert="auth_serv/ca.pem",
+                       client_cert="auth_serv/user.pem",
+                       private_key="auth_serv/user.key",
+                       pmksa_privacy="1" if sta_privacy else "0",
+                       scan_freq="2412", eap_over_auth_frame="1", **kwargs)
+
+def ieee8021x_auth_check_sta(hapd, addr):
+    hapd.wait_sta(addr)
+    sta = hapd.get_sta(addr)
+    if sta["AKMSuiteSelector"] != '00-0f-ac-5' or sta["auth_alg"] != '8':
+        raise Exception("Incorrect Auth Algo/AKMSuiteSelector value")
+
+def test_ieee8021x_auth_alg_eap_tls_pmksa_privacy_mac_change(dev, apdev):
+    """IEEE 802.1X authentication PMKSA caching privacy with MAC address change"""
+    hapd = ieee8021x_auth_tls_pmksa_ap(apdev[0])
+
+    try:
+        dev[0].set("preassoc_mac_addr", "1")
+        dev[0].set("rand_addr_lifetime", "0")
+        id = ieee8021x_auth_tls_pmksa_connect(dev[0], True, mac_addr="1")
+        addr1 = dev[0].own_addr()
+        ieee8021x_auth_check_sta(hapd, addr1)
+        hwsim_utils.test_connectivity(dev[0], hapd)
+        pmkid1, pmk1 = ieee8021x_auth_get_pmksa(dev[0], hapd, id)
+
+        dev[0].request("DISCONNECT")
+        dev[0].wait_disconnected()
+        hapd.wait_sta_disconnect()
+        dev[0].dump_monitor()
+        # Let driver fully process disconnect before MAC address change
+        time.sleep(0.5)
+        dev[0].request("RECONNECT")
+        dev[0].wait_connected(timeout=15, error="Reconnect timed out")
+        addr2 = dev[0].own_addr()
+        if addr1 == addr2:
+            raise Exception("MAC address did not change")
+        ieee8021x_auth_check_sta(hapd, addr2)
+        hwsim_utils.test_connectivity(dev[0], hapd)
+
+        pmkid2, pmk2 = ieee8021x_auth_get_pmksa(dev[0], hapd, id)
+        if pmk1 != pmk2:
+            raise Exception("PMKSA caching was not used")
+        if pmkid1 == pmkid2:
+            raise Exception("PMKID did not change")
+    finally:
+        dev[0].set("preassoc_mac_addr", "0")
+        dev[0].set("rand_addr_lifetime", "60")
+
+def run_ieee8021x_auth_pmksa_other_addr(dev, apdev, sta_privacy):
+    hapd = ieee8021x_auth_tls_pmksa_ap(apdev[0])
+
+    id0 = ieee8021x_auth_tls_pmksa_connect(dev[0], sta_privacy)
+    ieee8021x_auth_check_sta(hapd, dev[0].own_addr())
+    pmkid1, pmk1 = ieee8021x_auth_get_pmksa(dev[0], hapd, id0)
+    dev[0].request("DISCONNECT")
+    dev[0].wait_disconnected()
+    hapd.wait_sta_disconnect()
+
+    # Use the PMKSA from another MAC address
+    id1 = ieee8021x_auth_tls_pmksa_connect(dev[1], sta_privacy,
+                                           only_add_network=True)
+    copy_pmksa(dev[0], id0, dev[1], id1)
+    dev[1].select_network(id1, freq="2412")
+    ev = dev[1].wait_event(["CTRL-EVENT-EAP-STARTED",
+                            "CTRL-EVENT-CONNECTED"], timeout=15)
+    if ev is None:
+        raise Exception("Connection timed out")
+    if sta_privacy and "CTRL-EVENT-EAP-STARTED" in ev:
+        raise Exception("Unexpected EAP exchange instead of PMKSA caching")
+    if not sta_privacy and "CTRL-EVENT-CONNECTED" in ev:
+        raise Exception("PMKSA caching was used unexpectedly")
+    if "CTRL-EVENT-CONNECTED" not in ev:
+        dev[1].wait_connected()
+    ieee8021x_auth_check_sta(hapd, dev[1].own_addr())
+    hwsim_utils.test_connectivity(dev[1], hapd)
+
+    pmkid2, pmk2 = ieee8021x_auth_get_pmksa(dev[1], hapd, id1)
+    if not sta_privacy:
+        # Without PMKSA caching privacy negotiated, the AP looks up the PMKSA
+        # based on the MAC address, does not find it, and falls back to full
+        # EAP authentication.
+        if pmk1 == pmk2:
+            raise Exception("PMKSA caching was used unexpectedly")
+        if pmkid1 == pmkid2:
+            raise Exception("PMKID did not change")
+    elif pmk1 != pmk2:
+        raise Exception("PMKSA caching was not used")
+
+def test_ieee8021x_auth_alg_eap_tls_pmksa_privacy_other_addr(dev, apdev):
+    """IEEE 802.1X authentication PMKSA caching privacy with PMKSA used from another MAC address"""
+    run_ieee8021x_auth_pmksa_other_addr(dev, apdev, True)
+
+def test_ieee8021x_auth_alg_eap_tls_pmksa_other_addr_sta_no_privacy(dev, apdev):
+    """IEEE 802.1X authentication PMKSA used from another MAC address without STA PMKSA caching privacy"""
+    run_ieee8021x_auth_pmksa_other_addr(dev, apdev, False)
+
 def test_ieee8021x_auth_protocol_eap_tls_pmksa_not_found_by_ap(dev, apdev):
     """IEEE 802.1X authentication with PMKSA caching fallback when AP does not recognize PMKID"""
     ssid = "test-ieee8021x-pmksa-fallback"

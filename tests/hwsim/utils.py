@@ -154,6 +154,20 @@ def check_pqc_capab(dev):
     if "EAP-PQC" not in dev.get_capability("key_mgmt"):
         raise HwsimSkip("EAP-PQC not supported")
 
+def copy_pmksa(src, src_id, dst, dst_id):
+    """Copy the PMKSA cache entries of a network to another station
+
+    The entries are added with the own MAC address of the destination station
+    as the SPA."""
+    res = src.request("PMKSA_GET %d" % int(src_id))
+    if "FAIL" in res:
+        raise HwsimSkip("PMKSA_GET not supported in the build")
+    if not res.strip():
+        raise Exception("No PMKSA cache entry to copy")
+    for entry in res.splitlines():
+        if "OK" not in dst.request("PMKSA_ADD %d %s" % (int(dst_id), entry)):
+            raise Exception("PMKSA_ADD failed")
+
 def check_erp_capa(dev):
     capab = dev.get_capability("erp")
     if not capab or 'ERP' not in capab:

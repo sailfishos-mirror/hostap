@@ -2110,3 +2110,136 @@ def test_eppke_pmksa_privacy(dev, apdev):
 def test_eppke_pmksa_privacy_disabled(dev, apdev):
     """EPPKE with PMKSA caching privacy disabled on the STA"""
     run_eppke_pmksa_privacy(dev, apdev, False)
+
+def run_eppke_pmksa_other_addr(dev, apdev, sta_privacy):
+    check_eppke_capab(dev[0])
+    check_eppke_capab(dev[1])
+    ssid = "test-eppke-pmksa-privacy"
+    passphrase = "12345678"
+    params = hostapd.wpa3_params(ssid=ssid, password=passphrase)
+    params['wpa_key_mgmt'] += ' SAE-EXT-KEY EPPKE'
+    params['assoc_frame_encryption'] = '1'
+    params['pmksa_caching_privacy'] = '1'
+    params['sae_pwe'] = '2'
+    hapd = hostapd.add_ap(apdev[0], params)
+    privacy = "1" if sta_privacy else "0"
+
+    try:
+        for i in range(2):
+            dev[i].set("sae_pwe", "1")
+        id0 = dev[0].connect(ssid, sae_password=passphrase, scan_freq="2412",
+                             key_mgmt="SAE-EXT-KEY EPPKE", ieee80211w="2",
+                             pairwise="CCMP", pmksa_privacy=privacy)
+        hapd.wait_sta(dev[0].own_addr())
+        pmkid1, pmk1 = eppke_get_pmksa(dev[0], hapd, id0)
+        dev[0].request("DISCONNECT")
+        dev[0].wait_disconnected()
+        hapd.wait_sta_disconnect()
+
+        # Use the PMKSA from another MAC address
+        id1 = dev[1].connect(ssid, sae_password=passphrase, scan_freq="2412",
+                             key_mgmt="SAE-EXT-KEY EPPKE", ieee80211w="2",
+                             pairwise="CCMP", pmksa_privacy=privacy,
+                             only_add_network=True)
+        copy_pmksa(dev[0], id0, dev[1], id1)
+        dev[1].select_network(id1, freq="2412")
+        dev[1].wait_connected()
+        addr1 = dev[1].own_addr()
+        hapd.wait_sta(addr1)
+        sta = hapd.get_sta(addr1)
+        if sta["AKMSuiteSelector"] != '00-0f-ac-24' or sta["auth_alg"] != '9':
+            raise Exception("Incorrect Auth Algo/AKMSuiteSelector value")
+        hwsim_utils.test_connectivity(dev[1], hapd)
+
+        pmkid2, pmk2 = eppke_get_pmksa(dev[1], hapd, id1)
+        if not sta_privacy:
+            # Without PMKSA caching privacy negotiated, the AP looks up the
+            # PMKSA based on the MAC address, does not find it, and falls back
+            # to full EPPKE authentication.
+            if pmk1 == pmk2:
+                raise Exception("PMKSA caching was used unexpectedly")
+            if pmkid1 == pmkid2:
+                raise Exception("PMKID did not change")
+        elif pmk1 != pmk2:
+            raise Exception("PMKSA caching was not used")
+    finally:
+        for i in range(2):
+            dev[i].set("sae_pwe", "0")
+
+def test_eppke_pmksa_privacy_other_addr(dev, apdev):
+    """EPPKE PMKSA caching privacy with PMKSA used from another MAC address"""
+    run_eppke_pmksa_other_addr(dev, apdev, True)
+
+def test_eppke_pmksa_other_addr_sta_no_privacy(dev, apdev):
+    """EPPKE PMKSA used from another MAC address without STA PMKSA caching privacy"""
+    run_eppke_pmksa_other_addr(dev, apdev, False)
+
+def test_eppke_ap_sae_pmksa_other_addr(dev, apdev):
+    """EPPKE AP and SAE PMKSA used from another MAC address"""
+    check_eppke_capab(dev[0])
+    check_sae_capab(dev[0])
+    check_sae_capab(dev[1])
+    ssid = "test-eppke-pmksa-privacy"
+    passphrase = "12345678"
+    params = hostapd.wpa3_params(ssid=ssid, password=passphrase)
+    params['wpa_key_mgmt'] += ' SAE-EXT-KEY EPPKE'
+    params['assoc_frame_encryption'] = '1'
+    params['pmksa_caching_privacy'] = '1'
+    params['sae_pwe'] = '2'
+    hapd = hostapd.add_ap(apdev[0], params)
+    bssid = hapd.own_addr()
+
+    try:
+        for i in range(2):
+            dev[i].set("sae_groups", "")
+            dev[i].set("sae_pwe", "1")
+        # The STAs use SAE authentication instead of EPPKE.
+        id0 = dev[0].connect(ssid, sae_password=passphrase, scan_freq="2412",
+                             key_mgmt="SAE-EXT-KEY", ieee80211w="2",
+                             pairwise="CCMP", pmksa_privacy="1")
+        addr0 = dev[0].own_addr()
+        hapd.wait_sta(addr0)
+        sta = hapd.get_sta(addr0)
+        if sta["AKMSuiteSelector"] != '00-0f-ac-24' or sta["auth_alg"] != '3':
+            raise Exception("Incorrect Auth Algo/AKMSuiteSelector value")
+        pmksa1 = dev[0].get_pmksa(bssid)
+        if pmksa1 is None:
+            raise Exception("No PMKSA cache entry created")
+        dev[0].request("DISCONNECT")
+        dev[0].wait_disconnected()
+        hapd.wait_sta_disconnect()
+
+        # Use the PMKSA from another MAC address
+        id1 = dev[1].connect(ssid, sae_password=passphrase, scan_freq="2412",
+                             key_mgmt="SAE-EXT-KEY", ieee80211w="2",
+                             pairwise="CCMP", pmksa_privacy="1",
+                             only_add_network=True)
+        copy_pmksa(dev[0], id0, dev[1], id1)
+        dev[1].select_network(id1, freq="2412")
+        # PMKSA caching privacy is not used with SAE authentication even
+        # though the AP supports it with EPPKE, so the AP does not find the
+        # PMKSA for the other MAC address and rejects the PMKSA caching
+        # attempt.
+        ev = dev[1].wait_event(["CTRL-EVENT-CONNECTED",
+                                "CTRL-EVENT-ASSOC-REJECT"], timeout=15)
+        if ev is None:
+            raise Exception("Connection result not reported")
+        if "CTRL-EVENT-ASSOC-REJECT" not in ev or "status_code=53" not in ev:
+            raise Exception("PMKSA caching not attempted: " + ev)
+        # The STA falls back to full SAE authentication.
+        dev[1].wait_connected()
+        addr1 = dev[1].own_addr()
+        hapd.wait_sta(addr1)
+        sta = hapd.get_sta(addr1)
+        if sta["AKMSuiteSelector"] != '00-0f-ac-24' or sta["auth_alg"] != '3':
+            raise Exception("Incorrect Auth Algo/AKMSuiteSelector value after reconnection")
+        hwsim_utils.test_connectivity(dev[1], hapd)
+
+        pmksa2 = dev[1].get_pmksa(bssid)
+        if pmksa2 is None:
+            raise Exception("No PMKSA cache entry after reconnection")
+        if pmksa1['pmkid'] == pmksa2['pmkid']:
+            raise Exception("PMKSA caching was used unexpectedly")
+    finally:
+        for i in range(2):
+            dev[i].set("sae_pwe", "0")

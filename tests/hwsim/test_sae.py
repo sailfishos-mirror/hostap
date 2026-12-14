@@ -188,6 +188,96 @@ def test_sae_pmksa_caching_disabled(dev, apdev):
     if dev[0].get_status_field('sae_group') != '19':
             raise Exception("Expected default SAE group not used")
 
+def test_sae_pmksa_mac_change(dev, apdev):
+    """SAE PMKSA flushed on MAC address change"""
+    check_sae_capab(dev[0])
+    params = hostapd.wpa3_params(ssid="test-sae", password="12345678")
+    hapd = hostapd.add_ap(apdev[0], params)
+    bssid = hapd.own_addr()
+
+    try:
+        dev[0].set("preassoc_mac_addr", "1")
+        dev[0].set("rand_addr_lifetime", "0")
+        dev[0].connect("test-sae", psk="12345678", key_mgmt="SAE",
+                       ieee80211w="2", scan_freq="2412", mac_addr="1")
+        addr1 = dev[0].own_addr()
+        hapd.wait_sta(addr1)
+        pmksa1 = dev[0].get_pmksa(bssid)
+        if pmksa1 is None:
+            raise Exception("No PMKSA cache entry created")
+
+        dev[0].request("DISCONNECT")
+        dev[0].wait_disconnected()
+        hapd.wait_sta_disconnect()
+        dev[0].dump_monitor()
+        # Let driver fully process disconnect before MAC address change
+        time.sleep(0.5)
+        dev[0].request("RECONNECT")
+        ev = dev[0].wait_event(["CTRL-EVENT-CONNECTED",
+                                "CTRL-EVENT-ASSOC-REJECT"], timeout=15)
+        if ev is None:
+            raise Exception("Connection result not reported")
+        if "CTRL-EVENT-CONNECTED" not in ev:
+            raise Exception("Unexpected connection result: " + ev)
+
+        addr2 = dev[0].own_addr()
+        if addr1 == addr2:
+            raise Exception("MAC address did not change")
+        hapd.wait_sta(addr2)
+        hwsim_utils.test_connectivity(dev[0], hapd)
+
+        pmksa2 = dev[0].get_pmksa(bssid)
+        if pmksa2 is None:
+            raise Exception("No PMKSA cache entry after reconnection")
+        if pmksa1['pmkid'] == pmksa2['pmkid']:
+            raise Exception("PMKSA caching was used unexpectedly")
+    finally:
+        dev[0].set("preassoc_mac_addr", "0")
+        dev[0].set("rand_addr_lifetime", "60")
+
+def test_sae_pmksa_other_addr(dev, apdev):
+    """SAE PMKSA used from another MAC address"""
+    check_sae_capab(dev[0])
+    check_sae_capab(dev[1])
+    params = hostapd.wpa3_params(ssid="test-sae", password="12345678")
+    hapd = hostapd.add_ap(apdev[0], params)
+    bssid = hapd.own_addr()
+
+    id0 = dev[0].connect("test-sae", psk="12345678", key_mgmt="SAE",
+                         ieee80211w="2", scan_freq="2412")
+    hapd.wait_sta(dev[0].own_addr())
+    pmksa1 = dev[0].get_pmksa(bssid)
+    if pmksa1 is None:
+        raise Exception("No PMKSA cache entry created")
+    dev[0].request("DISCONNECT")
+    dev[0].wait_disconnected()
+    hapd.wait_sta_disconnect()
+
+    # Use the PMKSA from another MAC address
+    id1 = dev[1].connect("test-sae", psk="12345678", key_mgmt="SAE",
+                         ieee80211w="2", scan_freq="2412",
+                         only_add_network=True)
+    copy_pmksa(dev[0], id0, dev[1], id1)
+    dev[1].select_network(id1, freq="2412")
+    # The AP does not support PMKSA caching privacy, so it does not find the
+    # PMKSA for the other MAC address and rejects the PMKSA caching attempt.
+    ev = dev[1].wait_event(["CTRL-EVENT-CONNECTED",
+                            "CTRL-EVENT-ASSOC-REJECT"], timeout=15)
+    if ev is None:
+        raise Exception("Connection result not reported")
+    if "CTRL-EVENT-ASSOC-REJECT" not in ev or "status_code=53" not in ev:
+        raise Exception("PMKSA caching not attempted: " + ev)
+    # The STA falls back to full SAE authentication.
+    dev[1].wait_connected()
+    hapd.wait_sta(dev[1].own_addr())
+    hwsim_utils.test_connectivity(dev[1], hapd)
+
+    pmksa2 = dev[1].get_pmksa(bssid)
+    if pmksa2 is None:
+        raise Exception("No PMKSA cache entry after reconnection")
+    if pmksa1['pmkid'] == pmksa2['pmkid']:
+        raise Exception("PMKSA caching was used unexpectedly")
+
 @remote_compatible
 def test_sae_pmksa_caching_disabled_sta(dev, apdev):
     """SAE and PMKSA caching disabled on STA"""
