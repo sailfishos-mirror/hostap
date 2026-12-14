@@ -708,9 +708,10 @@ int nan_get_chan_bm(const struct nan_sched_chan *chan,
 		break;
 	}
 
-	if (freq_offsset > 0)
+	/* A primary channel below the center has the secondary channel above */
+	if (freq_offsset < 0)
 		sec_channel_offset = 1;
-	else if (freq_offsset < 0)
+	else if (freq_offsset > 0)
 		sec_channel_offset = -1;
 	else
 		sec_channel_offset = 0;
@@ -718,7 +719,7 @@ int nan_get_chan_bm(const struct nan_sched_chan *chan,
 	wpa_printf(MSG_DEBUG,
 		   "NAN: Get chan bm: freq=%d, center_freq1=%d, bandwidth=%u, sec_channel_offset=%d",
 		   chan->freq, chan->center_freq1, chan->bandwidth,
-		   freq_offsset);
+		   sec_channel_offset);
 
 	/* For bandwidths >= 80 need to use the center frequency */
 	mode = ieee80211_freq_to_channel_ext(bandwidth ==
