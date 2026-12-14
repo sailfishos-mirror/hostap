@@ -1274,6 +1274,14 @@ static int radius_server_request(struct radius_server_data *data,
 	} else if (eap_sm_method_pending(sess->eap)) {
 		radius_msg_free(sess->last_msg);
 		sess->last_msg = msg;
+		if (force_sess == sess) {
+			/* This is the case where radius_server_eap_pending_cb()
+			 * request a message to be processed again. The from*
+			 * arguments are already from the sess, so do not try to
+			 * make a new copy of them since they point to the same
+			 * values. */
+			return -2;
+		}
 		sess->last_from_port = from_port;
 		os_free(sess->last_from_addr);
 		sess->last_from_addr = os_strdup(from_addr);
