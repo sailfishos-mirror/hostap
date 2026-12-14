@@ -255,6 +255,61 @@ def test_ap_vlan_wpa3_radius_eap_in_auth(dev, apdev):
     hwsim_utils.test_connectivity_iface(dev[1], hapd, "brvlan2")
     hwsim_utils.test_connectivity(dev[2], hapd)
 
+def test_ap_vlan_pqc_radius_eap_in_auth(dev, apdev):
+    """WPA3-Enterprise PQC and EAP-in-Authentication-frames with RADIUS VLAN assignment"""
+    check_pqc_capab(dev[0])
+
+    params = hostapd.wpa2_eap_params(ssid="test-vlan")
+    params['dynamic_vlan'] = "1"
+    params['ieee80211w'] = '2'
+    params["wpa_key_mgmt"] = ""
+    params["rsn_pairwise"] = "GCMP-256"
+    params["group_cipher"] = "GCMP-256"
+    params["ieee80211w"] = "2"
+    params["security_profiles"] = "16"
+    params["eap_using_authentication_frames"] = "1"
+    params["assoc_frame_encryption"] = "1"
+    params["pmksa_caching_privacy"] = "1"
+    hapd = hostapd.add_ap(apdev[0], params)
+
+    try:
+        dev[0].set("security_profiles", "1")
+    except:
+        raise HwsimSkip("Security profiles not supported")
+
+    dev[0].connect("test-vlan", eap="PAX", identity="vlan1",
+                   password_hex="0123456789abcdef0123456789abcdef",
+                   security_profiles="16",
+                   scan_freq="2412")
+
+    hapd.wait_sta()
+    sta = hapd.get_sta(dev[0].own_addr())
+    if 'vlan_id' in sta:
+        vlan = int(sta['vlan_id'])
+    else:
+        vlan = None
+    if vlan != 1:
+        raise Exception("Mismatch in VLAN assignment for dev[%d]" % 0)
+
+    hwsim_utils.test_connectivity_iface(dev[0], hapd, "brvlan1")
+
+    dev[0].request("DISCONNECT")
+    hapd.wait_sta_disconnect()
+    time.sleep(5)
+
+    dev[0].request("RECONNECT")
+    dev[0].wait_connected()
+    hapd.wait_sta()
+    sta = hapd.get_sta(dev[0].own_addr())
+    if 'vlan_id' in sta:
+        vlan = int(sta['vlan_id'])
+    else:
+        vlan = None
+    if vlan != 1:
+        raise Exception("Mismatch in VLAN assignment for dev[%d]" % 0)
+
+    hwsim_utils.test_connectivity_iface(dev[0], hapd, "brvlan1")
+
 def test_ap_vlan_wpa2_radius_2(dev, apdev):
     """AP VLAN with WPA2-Enterprise and RADIUS EGRESS_VLANID attributes"""
     params = hostapd.wpa2_eap_params(ssid="test-vlan")
