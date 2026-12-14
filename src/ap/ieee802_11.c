@@ -4190,6 +4190,18 @@ static void handle_auth_802_1x(struct hostapd_data *hapd, struct sta_info *sta,
 			goto fail;
 		}
 
+		if (cached_pmk->vlan_desc &&
+		    cached_pmk->vlan_desc->notempty &&
+		    assign_vlan(hapd, sta,
+				cached_pmk->vlan_desc->untagged)) {
+			wpa_printf(MSG_INFO,
+				   "Failed to assign STA to a VLAN based on cached PMKSA entry");
+			wpabuf_free(reply);
+			reply = NULL;
+			resp = WLAN_STATUS_UNSPECIFIED_FAILURE;
+			goto fail;
+		}
+
 		sta->flags |= WLAN_STA_AUTH;
 		sta->auth_alg = WLAN_AUTH_802_1X;
 
