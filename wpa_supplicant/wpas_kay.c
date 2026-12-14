@@ -406,7 +406,7 @@ dealloc:
 	/* Failed to create MKA */
 	ieee802_1x_dealloc_kay_sm(wpa_s);
 free_cak:
-	os_free(cak);
+	bin_clear_free(cak, sizeof(*cak));
 free_ckn:
 	os_free(ckn);
 end:
