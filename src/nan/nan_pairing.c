@@ -520,7 +520,10 @@ int nan_pairing_abort(struct nan_data *nan_data, const u8 *peer_addr)
 			   wpabuf_len(extra_ies));
 	wpabuf_free(extra_ies);
 
-	nan_configure_peer_schedule(nan_data, peer, &nan_data->sched, false);
+	/* Registered only when the driver supports NDP */
+	if (nan_data->cfg->set_peer_schedule)
+		nan_configure_peer_schedule(nan_data, peer, &nan_data->sched,
+					    false);
 
 	ret = handle_auth_pasn_resp(peer->pairing.pasn, nan_data->cfg->nmi_addr,
 				    peer_addr, NULL,
