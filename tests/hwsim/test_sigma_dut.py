@@ -510,6 +510,94 @@ def test_sigma_dut_eppke_pmksa_privacy_disabled(dev, apdev):
     """sigma_dut controlled EPPKE with PMKSA caching privacy disabled"""
     run_sigma_dut_eppke_pmksa_privacy(dev, apdev, False)
 
+def run_sigma_dut_eppke_pmksa_privacy_client_privacy(dev, apdev, privacy):
+    check_eppke_capab(dev[0])
+
+    ifname = dev[0].ifname
+    ssid = "test-eppke-pmksa-privacy"
+    passphrase = "12345678"
+
+    params = hostapd.wpa3_params(ssid=ssid, password=passphrase)
+    params['wpa_key_mgmt'] += ' SAE-EXT-KEY EPPKE'
+    params['assoc_frame_encryption'] = '1'
+    params['pmksa_caching_privacy'] = '1'
+    params['sae_pwe'] = '2'
+
+    try:
+        with SigmaDut(dev=dev[0]) as dut:
+            hapd = hostapd.add_ap(apdev[0], params)
+
+            dut.cmd_check("sta_reset_default,interface,%s,prog,WPA3,type,Testbed" % ifname)
+            dut.cmd_check("sta_set_wireless,interface,%s,program,WPA3,ClientPrivacy,1" % ifname)
+            dut.cmd_check("sta_set_ip_config,interface,%s,dhcp,0,ip,127.0.0.11,mask,255.255.255.0" % ifname)
+            dut.cmd_check("sta_set_security,interface,%s,ssid,%s,passphrase,%s,type,SAE,encpType,aes-ccmp,AKMSuiteType,24;29,sae_pwe,h2e,PMKSACachingPrivacy,%s" % (ifname, ssid, passphrase, "Enabled" if privacy else "Disabled"))
+            dut.cmd_check("sta_associate,interface,%s,ssid,%s,channel,1" % (ifname, ssid),
+                          timeout=10)
+            dut.wait_connected()
+            addr1 = dev[0].get_status_field("address")
+            hapd.wait_sta(addr1)
+
+            sta = hapd.get_sta(addr1)
+            if sta.get("auth_alg") != "9":
+                raise Exception("Unexpected auth_alg: " +
+                                str(sta.get("auth_alg")))
+            hwsim_utils.test_connectivity(dev[0], hapd)
+
+            id = dev[0].get_status_field("id")
+            pmkid1, pmk1 = eppke_get_pmksa(dev[0], hapd, id)
+
+            dut.cmd_check("sta_disconnect,interface,%s,maintain_profile,1" % ifname)
+            dev[0].wait_disconnected()
+            hapd.wait_sta_disconnect()
+            dev[0].dump_monitor()
+            # Allow the random MAC address lifetime to expire
+            time.sleep(1.1)
+
+            dut.cmd_check("sta_associate,interface,%s,ssid,%s,channel,1" % (ifname, ssid),
+                          timeout=10)
+            dut.wait_connected()
+            addr2 = dev[0].get_status_field("address")
+            hapd.wait_sta(addr2)
+            if addr1 == addr2:
+                raise Exception("MAC address did not change")
+
+            sta = hapd.get_sta(addr2)
+            if sta.get("auth_alg") != "9":
+                raise Exception("Unexpected auth_alg after reconnection: " +
+                                str(sta.get("auth_alg")))
+            hwsim_utils.test_connectivity(dev[0], hapd)
+
+            pmkid2, pmk2 = eppke_get_pmksa(dev[0], hapd, id)
+            if privacy:
+                # The PMKSA established with PMKSA caching privacy is retained
+                # over the MAC address change and used with the new address.
+                if pmk1 != pmk2:
+                    raise Exception("PMKSA caching was not used")
+            elif pmk1 == pmk2:
+                # Without PMKSA caching privacy, the PMKSA is flushed on the
+                # MAC address change and full EPPKE authentication is used.
+                raise Exception("PMKSA caching was used unexpectedly")
+            if pmkid1 == pmkid2:
+                raise Exception("PMKID did not change")
+
+            dut.cmd_check("sta_disconnect,interface," + ifname)
+            dut.cmd_check("sta_reset_default,interface," + ifname)
+    finally:
+        dev[0].set("mac_addr", "0", allow_fail=True)
+        dev[0].set("rand_addr_lifetime", "60", allow_fail=True)
+        dev[0].request("MAC_RAND_SCAN enable=0 all")
+        dev[0].set("preassoc_mac_addr", "0", allow_fail=True)
+        dev[0].set("gas_rand_mac_addr", "0", allow_fail=True)
+        dev[0].set("gas_rand_addr_lifetime", "60", allow_fail=True)
+
+def test_sigma_dut_eppke_pmksa_privacy_client_privacy(dev, apdev):
+    """sigma_dut controlled EPPKE PMKSA caching privacy with ClientPrivacy"""
+    run_sigma_dut_eppke_pmksa_privacy_client_privacy(dev, apdev, True)
+
+def test_sigma_dut_eppke_pmksa_privacy_disabled_client_privacy(dev, apdev):
+    """sigma_dut controlled EPPKE without PMKSA caching privacy with ClientPrivacy"""
+    run_sigma_dut_eppke_pmksa_privacy_client_privacy(dev, apdev, False)
+
 def test_sigma_dut_sae_pw_id(dev, apdev):
     """sigma_dut controlled SAE association with Password Identifier"""
     check_sae_capab(dev[0])
