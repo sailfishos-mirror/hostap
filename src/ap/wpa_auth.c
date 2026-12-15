@@ -2433,6 +2433,12 @@ static int wpa_verify_key_mic(int akmp, size_t pmk_len, struct wpa_ptk *PTK,
 	u8 mic[WPA_EAPOL_KEY_MIC_MAX_LEN], *mic_pos;
 	size_t mic_len = wpa_mic_len(akmp, pmk_len, PTK->hash_alg);
 
+	if (!mic_len) {
+		wpa_printf(MSG_DEBUG,
+			   "WPA: No Key MIC length for EAPOL-Key verification - reject");
+		return -1;
+	}
+
 	if (mic_len > sizeof(mic) ||
 	    data_len < sizeof(*hdr) + sizeof(*key) + mic_len)
 		return -1;
