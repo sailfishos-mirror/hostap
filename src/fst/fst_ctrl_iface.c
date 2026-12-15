@@ -668,29 +668,57 @@ static int print_band(unsigned num, struct fst_iface *iface, const u8 *addr,
 	const struct wpabuf *wpabuf;
 	enum hostapd_hw_mode hw_mode;
 	u8 channel;
-	int ret = 0;
+	int ret = 0, res;
 
 	fst_iface_get_channel_info(iface, &hw_mode, &channel);
 
-	ret += os_snprintf(buf + ret, buflen - ret, "band%u_frequency=%s\n",
-			   num, band_freq(fst_hw_mode_to_band(hw_mode)));
-	ret += os_snprintf(buf + ret, buflen - ret, "band%u_iface=%s\n",
-			   num, fst_iface_get_name(iface));
+	res = os_snprintf(buf + ret, buflen - ret, "band%u_frequency=%s\n",
+			  num, band_freq(fst_hw_mode_to_band(hw_mode)));
+	if (os_snprintf_error(buflen - ret, res))
+		return ret;
+	ret += res;
+
+	res = os_snprintf(buf + ret, buflen - ret, "band%u_iface=%s\n",
+			  num, fst_iface_get_name(iface));
+	if (os_snprintf_error(buflen - ret, res))
+		return ret;
+	ret += res;
+
 	wpabuf = fst_iface_get_peer_mb_ie(iface, addr);
 	if (wpabuf) {
-		ret += os_snprintf(buf + ret, buflen - ret, "band%u_mb_ies=",
-				   num);
+		res = os_snprintf(buf + ret, buflen - ret, "band%u_mb_ies=",
+				  num);
+		if (os_snprintf_error(buflen - ret, res))
+			return ret;
+		ret += res;
+
 		ret += wpa_snprintf_hex(buf + ret, buflen - ret,
 					wpabuf_head(wpabuf),
 					wpabuf_len(wpabuf));
-		ret += os_snprintf(buf + ret, buflen - ret, "\n");
+
+		res = os_snprintf(buf + ret, buflen - ret, "\n");
+		if (os_snprintf_error(buflen - ret, res))
+			return ret;
+		ret += res;
 	}
-	ret += os_snprintf(buf + ret, buflen - ret, "band%u_fst_group_id=%s\n",
-			   num, fst_iface_get_group_id(iface));
-	ret += os_snprintf(buf + ret, buflen - ret, "band%u_fst_priority=%u\n",
-			   num, fst_iface_get_priority(iface));
-	ret += os_snprintf(buf + ret, buflen - ret, "band%u_fst_llt=%u\n",
-			   num, fst_iface_get_llt(iface));
+
+	res = os_snprintf(buf + ret, buflen - ret, "band%u_fst_group_id=%s\n",
+			  num, fst_iface_get_group_id(iface));
+	if (os_snprintf_error(buflen - ret, res))
+		return ret;
+	ret += res;
+
+	res = os_snprintf(buf + ret, buflen - ret, "band%u_fst_priority=%u\n",
+			  num, fst_iface_get_priority(iface));
+	if (os_snprintf_error(buflen - ret, res))
+		return ret;
+	ret += res;
+
+	res = os_snprintf(buf + ret, buflen - ret, "band%u_fst_llt=%u\n",
+			  num, fst_iface_get_llt(iface));
+	if (os_snprintf_error(buflen - ret, res))
+		return ret;
+	ret += res;
 
 	return ret;
 }
