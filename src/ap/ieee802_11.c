@@ -7567,6 +7567,26 @@ static int __check_assoc_ies(struct hostapd_data *hapd, struct sta_info *sta,
 		else
 			sta->flags &= ~WLAN_STA_MFP;
 
+#ifdef CONFIG_IEEE80211BE
+		if (hapd->conf->eht_require_pmf && ap_sta_is_eht(sta) &&
+		    !ap_sta_is_mfp(sta)) {
+			wpa_printf(MSG_DEBUG, "SAE: EHT STA " MACSTR
+				   " tried to associate using RSN without PMF",
+				   MAC2STR(sta->addr));
+			resp = WLAN_STATUS_ROBUST_MGMT_FRAME_POLICY_VIOLATION;
+			goto out;
+		}
+
+		if (hapd->conf->mlo_require_pmf && ap_sta_is_eht(sta) &&
+		    elems->basic_mle && !ap_sta_is_mfp(sta)) {
+			wpa_printf(MSG_DEBUG, "SAE: ML STA " MACSTR
+				   " tried to associate using RSN without PMF",
+				   MAC2STR(sta->addr));
+			resp = WLAN_STATUS_ROBUST_MGMT_FRAME_POLICY_VIOLATION;
+			goto out;
+		}
+#endif /* CONFIG_IEEE80211BE */
+
 		if (wpa_auth_uses_spp_amsdu(sta->wpa_sm))
 			sta->flags |= WLAN_STA_SPP_AMSDU;
 		else

@@ -535,4 +535,9 @@ static inline bool ap_sta_is_eht(const struct sta_info *sta)
 	return sta && (sta->flags & (WLAN_STA_EHT | WLAN_STA_UHR));
 }
 
+static inline bool ap_sta_is_mfp(const struct sta_info *sta)
+{
+	return sta && (sta->flags & WLAN_STA_MFP);
+}
+
 #endif /* STA_INFO_H */
