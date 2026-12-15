@@ -4023,20 +4023,20 @@ int ieee802_1x_kay_get_status(struct ieee802_1x_kay *kay, char *buf,
 			  kay->dist_kn - 1,
 			  kay->rcvd_keys,
 			  kay->mka_hello_time);
-	if (os_snprintf_error(buflen, res))
+	if (os_snprintf_error(end - pos, res))
 		return 0;
 	pos += res;
 
 	res = os_snprintf(pos, end - pos,
 			  "actor_sci=%s\n", sci_txt(&kay->actor_sci));
-	if (os_snprintf_error(buflen, res))
-		return end - pos;
+	if (os_snprintf_error(end - pos, res))
+		return pos - buf;
 	pos += res;
 
 	res = os_snprintf(pos, end - pos,
 			  "key_server_sci=%s\n", sci_txt(&kay->key_server_sci));
-	if (os_snprintf_error(buflen, res))
-		return end - pos;
+	if (os_snprintf_error(end - pos, res))
+		return pos - buf;
 	pos += res;
 
 	count = 0;
@@ -4046,8 +4046,8 @@ int ieee802_1x_kay_get_status(struct ieee802_1x_kay *kay, char *buf,
 
 		res = os_snprintf(pos2, end - pos2, "participant_idx=%d\nckn=",
 			count);
-		if (os_snprintf_error(buflen, res))
-			return end - pos;
+		if (os_snprintf_error(end - pos2, res))
+			return pos - buf;
 		pos2 += res;
 		count++;
 
@@ -4072,8 +4072,8 @@ int ieee802_1x_kay_get_status(struct ieee802_1x_kay *kay, char *buf,
 				  dl_list_len(&p->potential_peers),
 				  yes_no(p->is_key_server),
 				  yes_no(p->is_elected));
-		if (os_snprintf_error(buflen, res))
-			return end - pos;
+		if (os_snprintf_error(end - pos2, res))
+			return pos - buf;
 		pos2 += res;
 		pos = pos2;
 	}
@@ -4149,8 +4149,8 @@ int ieee802_1x_kay_get_mib(struct ieee802_1x_kay *kay, char *buf,
 		char *pos2 = pos;
 
 		res = os_snprintf(pos2, end - pos2, "ieee8021XKayMkaPartCKN=");
-		if (os_snprintf_error(buflen, res))
-			return end - pos;
+		if (os_snprintf_error(end - pos2, res))
+			return pos - buf;
 		pos2 += res;
 
 		pos2 += wpa_snprintf_hex(pos2, end - pos2, p->ckn.name,
@@ -4167,8 +4167,8 @@ int ieee802_1x_kay_get_mib(struct ieee802_1x_kay *kay, char *buf,
 				  true_false(p->retain),
 				  activate_control_txt(p->activate),
 				  true_false(p->principal));
-		if (os_snprintf_error(buflen, res))
-			return end - pos;
+		if (os_snprintf_error(end - pos2, res))
+			return pos - buf;
 		pos2 += res;
 		pos = pos2;
 
