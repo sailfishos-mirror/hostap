@@ -2320,6 +2320,7 @@ void dpp_controller_new_qr_code(struct dpp_global *dpp,
 		wpa_printf(MSG_DEBUG,
 			   "DPP: Sending out pending authentication response");
 		dpp_tcp_send_msg(conn, conn->auth->resp_msg, NULL);
+		break;
 	}
 }
 
