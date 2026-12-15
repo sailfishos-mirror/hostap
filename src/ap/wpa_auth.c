@@ -4513,7 +4513,7 @@ size_t wpa_auth_ml_group_kdes_len(struct wpa_state_machine *sm, u16 req_links)
 	size_t kde_len = 0;
 	int link_id;
 
-	if (sm->mld_assoc_link_id < 0)
+	if (!sm || sm->mld_assoc_link_id < 0)
 		return 0;
 
 	for (link_id = 0; link_id < MAX_NUM_MLD_LINKS; link_id++) {
@@ -4564,7 +4564,12 @@ u8 * wpa_auth_ml_group_kdes(struct wpa_state_machine *sm, u8 *pos,
 	struct wpa_auth_ml_key_info ml_key_info;
 	unsigned int i, link_id;
 	u8 *start = pos;
-	bool rekey = sm->wpa_ptk_group_state == WPA_PTK_GROUP_REKEYNEGOTIATING;
+	bool rekey;
+
+	if (!sm)
+		return NULL;
+
+	rekey = sm->wpa_ptk_group_state == WPA_PTK_GROUP_REKEYNEGOTIATING;
 
 	/* First fetch the key information from all the authenticators */
 	os_memset(&ml_key_info, 0, sizeof(ml_key_info));
@@ -7973,7 +7978,7 @@ void wpa_auth_set_ml_info(struct wpa_state_machine *sm,
 #ifdef CONFIG_IEEE80211BE
 	unsigned int link_id;
 
-	if (!info)
+	if (!sm || !info)
 		return;
 
 	os_memset(sm->mld_links, 0, sizeof(sm->mld_links));
