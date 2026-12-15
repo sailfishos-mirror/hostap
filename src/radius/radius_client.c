@@ -1981,6 +1981,7 @@ static int radius_client_dump_auth_server(char *buf, size_t buflen,
 	int pending = 0;
 	struct radius_msg_list *msg;
 	char abuf[50];
+	int resu;
 
 	if (cli) {
 		for (msg = cli->msgs; msg; msg = msg->next) {
@@ -1989,7 +1990,7 @@ static int radius_client_dump_auth_server(char *buf, size_t buflen,
 		}
 	}
 
-	return os_snprintf(buf, buflen,
+	resu = os_snprintf(buf, buflen,
 			   "radiusAuthServerIndex=%d\n"
 			   "radiusAuthServerAddress=%s\n"
 			   "radiusAuthClientServerPortNumber=%d\n"
@@ -2020,6 +2021,9 @@ static int radius_client_dump_auth_server(char *buf, size_t buflen,
 			   serv->timeouts,
 			   serv->unknown_types,
 			   serv->packets_dropped);
+	if (os_snprintf_error(buflen, resu))
+		return 0;
+	return resu;
 }
 
 
@@ -2030,6 +2034,7 @@ static int radius_client_dump_acct_server(char *buf, size_t buflen,
 	int pending = 0;
 	struct radius_msg_list *msg;
 	char abuf[50];
+	int resu;
 
 	if (cli) {
 		for (msg = cli->msgs; msg; msg = msg->next) {
@@ -2039,7 +2044,7 @@ static int radius_client_dump_acct_server(char *buf, size_t buflen,
 		}
 	}
 
-	return os_snprintf(buf, buflen,
+	resu = os_snprintf(buf, buflen,
 			   "radiusAccServerIndex=%d\n"
 			   "radiusAccServerAddress=%s\n"
 			   "radiusAccClientServerPortNumber=%d\n"
@@ -2066,6 +2071,9 @@ static int radius_client_dump_acct_server(char *buf, size_t buflen,
 			   serv->timeouts,
 			   serv->unknown_types,
 			   serv->packets_dropped);
+	if (os_snprintf_error(buflen, resu))
+		return 0;
+	return resu;
 }
 
 
