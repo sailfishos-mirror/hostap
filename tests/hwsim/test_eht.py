@@ -163,7 +163,7 @@ def test_prefer_eht_20(dev, apdev):
 
 def start_eht_sae_ap(apdev, ml=False, transition_mode=False,
                      anti_clogging_token=False, require_eht=False,
-                     bss_require_eht=False):
+                     bss_require_eht=False, eht_require_sae_ext_key=False):
     params = hostapd.wpa2_params(ssid="eht", passphrase="12345678")
     params["ieee80211ax"] = "1"
     params["ieee80211be"] = "1"
@@ -184,6 +184,8 @@ def start_eht_sae_ap(apdev, ml=False, transition_mode=False,
         params['require_eht'] = '1'
     if bss_require_eht:
         params['bss_require_eht'] = '1'
+    if eht_require_sae_ext_key:
+        params['eht_require_sae_ext_key'] = '1'
     try:
         hapd = hostapd.add_ap(apdev, params)
     except Exception as e:
@@ -206,6 +208,41 @@ def test_eht_sae(dev, apdev):
                        group_mgmt="BIP-GMAC-256", scan_freq="2412")
     finally:
         dev[0].set("sae_pwe", "0")
+
+def test_eht_old_sae(dev, apdev):
+    """EHT AP with SAE AKM 00-0F-AC:8"""
+    check_sae_capab(dev[0])
+
+    hapd = start_eht_sae_ap(apdev[0], transition_mode=True)
+    dev[0].connect("eht", key_mgmt="SAE", psk="12345678",
+                   ieee80211w="2", beacon_prot="1",
+                   pairwise="GCMP-256", group="GCMP-256 CCMP",
+                   group_mgmt="BIP-GMAC-256 AES-128-CMAC", scan_freq="2412")
+
+def test_eht_old_sae_rejected(dev, apdev):
+    """EHT AP rejecting SAE AKM 00-0F-AC:8"""
+    check_sae_capab(dev[0])
+
+    hapd = start_eht_sae_ap(apdev[0], transition_mode=True,
+                            eht_require_sae_ext_key=True)
+
+    dev[0].connect("eht", key_mgmt="SAE-EXT-KEY", psk="12345678",
+                   ieee80211w="2", beacon_prot="1",
+                   pairwise="GCMP-256", group="GCMP-256 CCMP",
+                   group_mgmt="BIP-GMAC-256 AES-128-CMAC", scan_freq="2412")
+    dev[0].request("REMOVE_NETWORK *")
+    dev[0].wait_disconnected()
+
+    dev[0].connect("eht", key_mgmt="SAE", psk="12345678",
+                   ieee80211w="2", beacon_prot="1",
+                   pairwise="GCMP-256", group="GCMP-256 CCMP",
+                   group_mgmt="BIP-GMAC-256 AES-128-CMAC", scan_freq="2412",
+                   wait_connect=False)
+    ev = dev[0].wait_event(['CTRL-EVENT-CONNECTED', 'CTRL-EVENT-ASSOC-REJECT'],
+                           timeout=10)
+    dev[0].request("DISCONNECT")
+    if not ev or 'CTRL-EVENT-ASSOC-REJECT' not in ev:
+        raise Exception('Association with old SAE AKM was not rejected')
 
 def run_eht_sae_require_eht(dev, hapd):
     check_sae_capab(dev[0])

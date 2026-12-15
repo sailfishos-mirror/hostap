@@ -5224,6 +5224,8 @@ static int hostapd_config_fill(struct hostapd_config *conf,
 		conf->require_eht = atoi(pos);
 	} else if (os_strcmp(buf, "bss_require_eht") == 0) {
 		bss->bss_require_eht = atoi(pos);
+	} else if (os_strcmp(buf, "eht_require_sae_ext_key") == 0) {
+		bss->eht_require_sae_ext_key = atoi(pos);
 	} else if (os_strcmp(buf, "eht_oper_chwidth") == 0) {
 		conf->eht_oper_chwidth = atoi(pos);
 	} else if (os_strcmp(buf, "eht_oper_centr_freq_seg0_idx") == 0) {

@@ -529,4 +529,10 @@ static inline bool ap_sta_support_enc_assoc(struct hostapd_data *hapd,
 	return false;
 #endif /* CONFIG_ENC_ASSOC */
 }
+
+static inline bool ap_sta_is_eht(const struct sta_info *sta)
+{
+	return sta && (sta->flags & (WLAN_STA_EHT | WLAN_STA_UHR));
+}
+
 #endif /* STA_INFO_H */

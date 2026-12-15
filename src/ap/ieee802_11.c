@@ -7667,6 +7667,18 @@ skip_pmkid_update:
 		if (assoc_wpa_sm)
 			goto skip_sae_owe;
 #ifdef CONFIG_SAE
+#ifdef CONFIG_IEEE80211BE
+		if (hapd->conf->eht_require_sae_ext_key && ap_sta_is_eht(sta) &&
+		    wpa_auth_uses_sae(sta->wpa_sm) &&
+		    !wpa_key_mgmt_sae_ext_key(wpa_auth_sta_key_mgmt(
+						      sta->wpa_sm))) {
+			wpa_printf(MSG_DEBUG, "SAE: EHT STA " MACSTR
+				   " tried to use non-EXT-KEY AKM",
+				   MAC2STR(sta->addr));
+			resp = WLAN_STATUS_UNSPECIFIED_FAILURE;
+			goto out;
+		}
+#endif /* CONFIG_IEEE80211BE */
 		if (wpa_auth_uses_sae(sta->wpa_sm) && sta->sae &&
 		    sta->sae->state == SAE_ACCEPTED) {
 			if (!sta->sae->h2e &&

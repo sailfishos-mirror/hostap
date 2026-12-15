@@ -585,6 +585,7 @@ struct hostapd_bss_config {
 
 #ifdef CONFIG_IEEE80211BE
 	bool bss_require_eht;
+	bool eht_require_sae_ext_key;
 #endif /* CONFIG_IEEE80211BE */
 
 	/* IEEE 802.11v */
