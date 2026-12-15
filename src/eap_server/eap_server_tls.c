@@ -189,7 +189,8 @@ check_established:
 
 			user_len = os_snprintf(user, sizeof(user), "cert-%s",
 					       sm->serial_num);
-			if (eap_user_get(sm, (const u8 *) user, user_len,
+			if (os_snprintf_error(sizeof(user), user_len) ||
+			    eap_user_get(sm, (const u8 *) user, user_len,
 					 data->phase2) < 0)
 				wpa_printf(MSG_DEBUG,
 					   "EAP-TLS: No user entry found based on the serial number of the client certificate ");
