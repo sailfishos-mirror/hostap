@@ -6935,8 +6935,7 @@ static bool hapd_is_known_sta(struct hostapd_data *hapd, struct sta_info *sta,
 
 
 static bool check_sa_query(struct hostapd_data *hapd, struct sta_info *sta,
-			   int reassoc, const u8 *ies, size_t ies_len,
-			   bool enc_assoc)
+			   const u8 *ies, size_t ies_len, bool enc_assoc)
 {
 	if ((sta->flags &
 	     (WLAN_STA_ASSOC | WLAN_STA_MFP | WLAN_STA_AUTHORIZED)) !=
@@ -7070,7 +7069,7 @@ bool hostapd_find_auth_comeback_sta(struct hostapd_data *hapd, const u8 *addr,
 
 	wpa_printf(MSG_DEBUG, "Found an existing STA " MACSTR, MAC2STR(addr));
 
-	if (!check_sa_query(t_hapd, sta, 0, elems, elems_len, false))
+	if (!check_sa_query(t_hapd, sta, elems, elems_len, false))
 		return false;
 
 	*o_hapd = t_hapd;
@@ -9370,8 +9369,7 @@ static void handle_assoc(struct hostapd_data *hapd,
 	 * is part of FT protocol and the MIC in it has already shown that it
 	 * was sent by the STA that has the existing association. */
 	if (hapd->conf->wpa && !ft_validated &&
-	    check_sa_query(hapd, sta, reassoc, pos, left,
-			   fc & WLAN_FC_PROTECTED)) {
+	    check_sa_query(hapd, sta, pos, left, fc & WLAN_FC_PROTECTED)) {
 		resp = WLAN_STATUS_ASSOC_REJECTED_TEMPORARILY;
 		goto fail;
 	}
