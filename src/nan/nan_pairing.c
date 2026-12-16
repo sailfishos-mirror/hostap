@@ -2565,6 +2565,7 @@ bool nan_pairing_followup_rx(struct nan_data *nan_data, const u8 *peer_addr,
 	u16 key_data_len, key_info;
 	bool ret = false;
 	u16 lifetime_bitmap;
+	u32 lifetime_sec;
 
 	wpa_printf(MSG_DEBUG, "NAN: Pairing: Follow-up frame received");
 	peer = nan_get_peer(nan_data, peer_addr);
@@ -2649,26 +2650,30 @@ bool nan_pairing_followup_rx(struct nan_data *nan_data, const u8 *peer_addr,
 		goto fail;
 	}
 
-	if (!ie.nan_key_lifetime) {
+	if (ie.nan_key_lifetime) {
+		lifetime_kde = (const struct nan_key_lifetime_kde *)
+			ie.nan_key_lifetime;
+		lifetime_bitmap = le_to_host16(lifetime_kde->key_bitmap);
+		if (!(lifetime_bitmap & NAN_KEY_LIFETIME_NIK)) {
+			wpa_printf(MSG_DEBUG,
+				   "NAN: Pairing: Unexpected key bitmap in Key "
+				   "Lifetime KDE: 0x%02x",
+				   lifetime_bitmap);
+			goto fail;
+		}
+		lifetime_sec = be_to_host32(lifetime_kde->lifetime_sec);
+	} else {
 		wpa_printf(MSG_DEBUG,
-			   "NAN: Pairing: Key Lifetime KDE missing in decrypted key data");
-		goto fail;
-	}
-
-	lifetime_kde = (const struct nan_key_lifetime_kde *)
-		ie.nan_key_lifetime;
-	lifetime_bitmap = le_to_host16(lifetime_kde->key_bitmap);
-	if (!(lifetime_bitmap & NAN_KEY_LIFETIME_NIK)) {
-		wpa_printf(MSG_DEBUG,
-			   "NAN: Pairing: Unexpected key bitmap in Key "
-			   "Lifetime KDE: 0x%02x",
-			   lifetime_bitmap);
-		goto fail;
+			   "NAN: Pairing: Key Lifetime KDE missing in "
+			   "decrypted key data, applying local default %u "
+			   "to peer NIK",
+			   nan_data->cfg->nik_lifetime);
+		lifetime_sec = nan_data->cfg->nik_lifetime;
 	}
 
 	nan_data->cfg->update_pairing_credentials(
 		nan_data->cfg->cb_ctx, nik_kde->nik, NAN_NIK_LEN,
-		nik_kde->cipher_ver, be_to_host32(lifetime_kde->lifetime_sec),
+		nik_kde->cipher_ver, lifetime_sec,
 		pasn_get_akmp(pasn),
 		pasn_get_pmk(pasn), pasn_get_pmk_len(pasn));
 	os_memcpy(peer->pairing.peer_nik, nik_kde->nik, NAN_NIK_LEN);
