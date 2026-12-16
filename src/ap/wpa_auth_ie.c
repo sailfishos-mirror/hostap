@@ -116,6 +116,8 @@ static u16 wpa_own_rsn_capab(struct wpa_auth_config *conf,
 	if (conf->extended_key_id)
 		capab |= WPA_CAPABILITY_EXT_KEY_ID_FOR_UNICAST;
 
+	capab &= conf->rsn_capab_mask;
+
 	return capab;
 }
 

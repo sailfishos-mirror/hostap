@@ -4600,6 +4600,13 @@ static int hostapd_config_fill(struct hostapd_config *conf,
 		 * Internally stored as the allow-mask (~value).
 		 */
 		bss->rsnxe_capab_mask = (~strtoull(pos, NULL, 16)) | 0x0f ;
+	} else if (os_strcmp(buf, "rsn_capab_mask") == 0) {
+		/* Value is the bits to suppress (complement form):
+		 * rsn_capab_mask=c0 suppresses MFPC (bit 7 = 0x80) and
+		 * MFPR (bit 6 = 0x40).
+		 * Internally stored as the allow-mask (~value).
+		 */
+		bss->rsn_capab_mask = ~strtoul(pos, NULL, 16);
 	} else if (os_strcmp(buf, "skip_prune_assoc") == 0) {
 		bss->skip_prune_assoc = atoi(pos);
 	} else if (os_strcmp(buf, "ft_rsnxe_used") == 0) {

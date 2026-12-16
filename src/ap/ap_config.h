@@ -1050,6 +1050,7 @@ struct hostapd_bss_config {
 	int *security_profiles; /* -1 terminated array of enabled security
 				 * profiles */
 	u64 rsnxe_capab_mask;
+	u16 rsn_capab_mask;
 };
 
 /**

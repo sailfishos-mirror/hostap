@@ -313,6 +313,7 @@ static void hostapd_wpa_auth_conf(struct hostapd_iface *iface,
 	wconf->eapol_key_reserved_random = conf->eapol_key_reserved_random;
 #endif /* CONFIG_TESTING_OPTIONS */
 	wconf->rsnxe_capab_mask = conf->rsnxe_capab_mask;
+	wconf->rsn_capab_mask = conf->rsn_capab_mask;
 #ifdef CONFIG_P2P
 	os_memcpy(wconf->ip_addr_go, conf->ip_addr_go, 4);
 	os_memcpy(wconf->ip_addr_mask, conf->ip_addr_mask, 4);

@@ -201,6 +201,7 @@ void hostapd_config_defaults_bss(struct hostapd_bss_config *bss)
 
 	bss->gas_max_peers = 10;
 	bss->rsnxe_capab_mask = ~0ULL;
+	bss->rsn_capab_mask = ~0;
 
 	bss->wmm_ac_params[0] = ac_be;
 	bss->wmm_ac_params[1] = ac_bk;
