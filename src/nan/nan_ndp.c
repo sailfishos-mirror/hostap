@@ -444,6 +444,7 @@ static int nan_ndp_attr_handle_req(struct nan_data *nan, struct nan_peer *peer,
 		if (!ndp_setup->ndp)
 			return -1;
 		nan_ndp_set_state(nan, ndp_setup, NAN_NDP_STATE_REQ_RECV);
+		ndp_setup->ndpe_used = ndpe;
 		ndp_setup->dialog_token = ndp_attr->dialog_token;
 		ndp_setup->status = NAN_NDP_STATUS_REJECTED;
 		ndp_setup->reason = NAN_REASON_NDP_REJECTED;
@@ -472,6 +473,7 @@ static int nan_ndp_attr_handle_req(struct nan_data *nan, struct nan_peer *peer,
 	nan_ndp_set_state(nan, ndp_setup, NAN_NDP_STATE_REQ_RECV);
 
 	ndp_setup->status = NAN_NDP_STATUS_CONTINUED;
+	ndp_setup->ndpe_used = ndpe;
 	ndp_setup->conf_req =
 		!!(ndp_attr->ndp_ctrl & NAN_NDP_CTRL_CONFIRM_REQUIRED);
 	ndp_setup->dialog_token = ndp_attr->dialog_token;
@@ -1090,7 +1092,8 @@ int nan_ndp_add_ndp_attr(struct nan_data *nan, struct nan_peer *peer,
 
 	ndp_setup = &peer->ndp_setup;
 	ndpe_supported = !ndp_setup->force_legacy_ndp &&
-		nan_is_ndpe_supported(nan, peer);
+		(ndp_setup->state == NAN_NDP_STATE_REQ_RECV ?
+		 ndp_setup->ndpe_used : nan_is_ndpe_supported(nan, peer));
 
 	switch (ndp_setup->state) {
 	case NAN_NDP_STATE_START:

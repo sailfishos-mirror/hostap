@@ -248,6 +248,7 @@ struct nan_ndp_setup {
 	u16 ssi_len;
 	bool force_legacy_ndp;
 	bool ndpe_requested;
+	bool ndpe_used;
 
 	u8 service_id[NAN_SERVICE_ID_LEN];
 	struct nan_ndp_sec sec;
