@@ -2896,3 +2896,53 @@ def test_security_profile_9_akm_inference_psk_base(dev, apdev):
         _verify_sp9_akminf(dev[0], hapd)
     finally:
         sta_cleanup(dev[0])
+
+def test_security_profile_9_mlo_rsne_without_mfpc(dev, apdev):
+    """Security Profile 9 on MLO when the per-link RSNE has MFPC=0"""
+    with HWSimRadio(use_mlo=True) as (hapd_radio, hapd_iface), \
+         HWSimRadio(use_mlo=True) as (wpas_radio, wpas_iface):
+        wpas = WpaSupplicant(global_iface='/tmp/wpas-wlan5')
+        wpas.interface_add(wpas_iface)
+
+        ssid = "test-sp9-mlo-no-mfpc"
+        passphrase = '1234567890'
+        params = eht_mld_ap_wpa2_params(ssid, passphrase,
+                                        key_mgmt="SAE-EXT-KEY", mfp="2",
+                                        pwe='1', beacon_prot=1)
+        params['rsn_pairwise'] = 'GCMP-256'
+        params['group_cipher'] = 'GCMP-256'
+        params['group_mgmt_cipher'] = 'BIP-GMAC-256'
+        params['security_profiles'] = '9'
+        params['rsn_capab_mask'] = 'c0'
+        hapd0 = eht_mld_enable_ap(hapd_iface, 0, params)
+
+        params['channel'] = '6'
+        hapd1 = eht_mld_enable_ap(hapd_iface, 1, params)
+
+        try:
+            enable_sta_security_profiles(wpas, 9)
+            wpas.set("pasn_groups", "")
+            wpas.set("sae_pwe", "1")
+
+            wpas.connect(ssid, sae_password=passphrase,
+                         scan_freq="2412 2437", key_mgmt="SAE-EXT-KEY",
+                         ieee80211w="2", beacon_prot="1",
+                         pairwise="GCMP-256", group="GCMP-256",
+                         group_mgmt="BIP-GMAC-256")
+
+            status = wpas.get_status()
+            if status['pairwise_cipher'] != 'GCMP-256':
+                raise Exception("Unexpected pairwise cipher: " +
+                                status['pairwise_cipher'])
+
+            if 'ap_mld_addr' not in status:
+                raise Exception("Not associated as an MLD STA - ML link validation rejected the links with MFPC not set in the RSNE")
+
+            eht_verify_status(wpas, hapd0, 2412, 20, is_ht=True, mld=True,
+                              valid_links=3, active_links=3)
+
+            hapd0.wait_sta()
+            check_security_profile(hapd0, wpas, 9, akm='00-0f-ac-24')
+            hwsim_utils.test_connectivity(wpas, hapd0)
+        finally:
+            sta_cleanup(wpas)
