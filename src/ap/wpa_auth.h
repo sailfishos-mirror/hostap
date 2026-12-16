@@ -585,6 +585,7 @@ void wpa_ft_process_auth(struct wpa_state_machine *sm,
 				    u16 auth_transaction, u16 resp,
 				    const u8 *ies, size_t ies_len),
 			 void *ctx);
+bool wpa_ft_auth_completed(struct wpa_state_machine *sm);
 int wpa_ft_validate_reassoc(struct wpa_state_machine *sm, const u8 *ies,
 			    size_t ies_len);
 int wpa_ft_action_rx(struct wpa_state_machine *sm, const u8 *data, size_t len);

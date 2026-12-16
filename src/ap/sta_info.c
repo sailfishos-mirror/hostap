@@ -417,6 +417,9 @@ void ap_free_sta(struct hostapd_data *hapd, struct sta_info *sta)
 #else /* CONFIG_IEEE80211BE */
 	wpa_auth_sta_deinit(sta->wpa_sm);
 #endif /* CONFIG_IEEE80211BE */
+#ifdef CONFIG_IEEE80211R_AP
+	wpa_auth_sta_deinit(sta->ft_wpa_sm);
+#endif /* CONFIG_IEEE80211R_AP */
 
 	rsn_preauth_free_station(hapd, sta);
 #ifndef CONFIG_NO_RADIUS
@@ -1051,6 +1054,9 @@ static void ap_sta_disconnect_common(struct hostapd_data *hapd,
 #endif /* CONFIG_IEEE80211BE */
 
 	sta->wpa_sm = NULL;
+#ifdef CONFIG_IEEE80211R_AP
+	ap_sta_free_ft_auth_sm(sta);
+#endif /* CONFIG_IEEE80211R_AP */
 }
 
 
@@ -2142,3 +2148,59 @@ void ap_sta_free_sta_profile(struct mld_info *info)
 	}
 }
 #endif /* CONFIG_IEEE80211BE */
+
+
+#ifdef CONFIG_IEEE80211R_AP
+
+/**
+ * ap_sta_free_ft_auth_sm - Drop a pending FT authentication exchange
+ * @sta: STA entry
+ *
+ * This drops the state of an FT authentication exchange that was started while
+ * the STA had an association with PMF and that has not been used for a
+ * reassociation.
+ */
+void ap_sta_free_ft_auth_sm(struct sta_info *sta)
+{
+	wpa_auth_sta_deinit(sta->ft_wpa_sm);
+	sta->ft_wpa_sm = NULL;
+}
+
+
+/**
+ * ap_sta_ft_auth_sm - Get the RSN state machine for an FT authentication
+ * @hapd: BSS data
+ * @sta: STA entry
+ * Returns: State machine to use for the FT authentication exchange or %NULL on
+ * failure
+ */
+struct wpa_state_machine * ap_sta_ft_auth_sm(struct hostapd_data *hapd,
+					     struct sta_info *sta)
+{
+	ap_sta_free_ft_auth_sm(sta);
+
+	if ((hapd->iface->drv_flags2 & WPA_DRIVER_FLAGS2_AP_SME) &&
+	    (sta->flags & WLAN_STA_MFP) && ap_sta_is_authorized(sta)) {
+		/*
+		 * PMF was negotiated for the existing association. Neither the
+		 * FT Authentication frame nor an FT Request relayed over the
+		 * DS proves that the request came from this STA, so the
+		 * existing association (driver STA entry, keys, RSN state
+		 * machine) must not be modified based on it. Process the
+		 * exchange with a separate state machine and replace the
+		 * existing association only after the FTE MIC in the
+		 * Reassociation Request frame has been verified in
+		 * handle_assoc().
+		 */
+		sta->ft_wpa_sm = wpa_auth_sta_init(hapd->wpa_auth, sta->addr,
+						   NULL);
+		return sta->ft_wpa_sm;
+	}
+
+	if (!sta->wpa_sm)
+		sta->wpa_sm = wpa_auth_sta_init(hapd->wpa_auth, sta->addr,
+						NULL);
+	return sta->wpa_sm;
+}
+
+#endif /* CONFIG_IEEE80211R_AP */

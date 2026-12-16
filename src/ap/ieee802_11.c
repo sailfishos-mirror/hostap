@@ -4301,6 +4301,9 @@ static void handle_auth(struct hostapd_data *hapd,
 	struct radius_sta rad_info;
 	const u8 *dst, *sa;
 	bool mld_sta = false;
+#ifdef CONFIG_IEEE80211R_AP
+	struct wpa_state_machine *ft_sm;
+#endif /* CONFIG_IEEE80211R_AP */
 
 	if (len < IEEE80211_HDRLEN + sizeof(mgmt->u.auth)) {
 		wpa_printf(MSG_INFO, "handle_auth - too short payload (len=%lu)",
@@ -4611,6 +4614,13 @@ static void handle_auth(struct hostapd_data *hapd,
 		}
 	}
 
+#ifdef CONFIG_IEEE80211R_AP
+	/* A new authentication exchange with another algorithm replaces a
+	 * pending FT authentication exchange. */
+	if (auth_alg != WLAN_AUTH_FT && auth_transaction == 1)
+		ap_sta_free_ft_auth_sm(sta);
+#endif /* CONFIG_IEEE80211R_AP */
+
 #if defined(CONFIG_ENC_ASSOC) || defined(CONFIG_IEEE8021X_AUTH)
 	if (auth_alg == WLAN_AUTH_EPPKE || auth_alg == WLAN_AUTH_802_1X) {
 		wpa_printf(MSG_DEBUG, "Mark the station as an EPP peer");
@@ -4739,16 +4749,14 @@ static void handle_auth(struct hostapd_data *hapd,
 #ifdef CONFIG_IEEE80211R_AP
 	case WLAN_AUTH_FT:
 		sta->auth_alg = WLAN_AUTH_FT;
-		if (sta->wpa_sm == NULL)
-			sta->wpa_sm = wpa_auth_sta_init(hapd->wpa_auth,
-							sta->addr, NULL);
-		if (sta->wpa_sm == NULL) {
+		ft_sm = ap_sta_ft_auth_sm(hapd, sta);
+		if (!ft_sm) {
 			wpa_printf(MSG_DEBUG, "FT: Failed to initialize WPA "
 				   "state machine");
 			resp = WLAN_STATUS_UNSPECIFIED_FAILURE;
 			goto fail;
 		}
-		wpa_ft_process_auth(sta->wpa_sm,
+		wpa_ft_process_auth(ft_sm,
 				    auth_transaction, mgmt->u.auth.variable,
 				    len - IEEE80211_HDRLEN -
 				    sizeof(mgmt->u.auth),
@@ -7280,6 +7288,57 @@ static struct sta_info * handle_mlo_translate(struct hostapd_data *hapd,
 #endif /* CONFIG_IEEE80211BE */
 
 
+#ifdef CONFIG_IEEE80211R_AP
+/*
+ * The FTE MIC in a Reassociation Request frame was verified with the PTK from
+ * an FT authentication exchange that was started while the STA had an
+ * association with PMF. Replace that association with the new one.
+ */
+static int ft_replace_pmf_assoc(struct hostapd_data *hapd,
+				struct sta_info *sta)
+{
+	struct wpa_state_machine *sm = sta->wpa_sm;
+
+	wpa_printf(MSG_DEBUG,
+		   "FT: Replace existing association of " MACSTR
+		   " after validation of the Reassociation Request frame",
+		   MAC2STR(sta->addr));
+#ifdef CONFIG_IEEE80211BE
+	clear_wpa_sm_for_each_partner_link(hapd, sta);
+	clear_wpa_sm_for_all_sta(hapd, sm);
+#endif /* CONFIG_IEEE80211BE */
+	wpa_auth_sta_deinit(sm);
+	sta->wpa_sm = sta->ft_wpa_sm;
+	sta->ft_wpa_sm = NULL;
+	sta->auth_alg = WLAN_AUTH_FT;
+	/* A pending SA Query procedure was for the replaced association and
+	 * its timeout must not be applied to the new one. */
+	ap_sta_stop_sa_query(hapd, sta);
+
+	if (FULL_AP_CLIENT_STATE_SUPP(hapd->iface->drv_flags) &&
+	    !(hapd->conf->mesh & MESH_ENABLED) && !sta->added_unassoc) {
+		/* Clean up the driver STA entry to avoid issues with any
+		 * maintained state from the previous association. */
+		if (ap_sta_re_add(hapd, sta) < 0)
+			return -1;
+		sta->flags |= WLAN_STA_AUTH;
+	} else {
+		/* The driver STA entry is replaced in add_associated_sta().
+		 * Mark the STA as not associated to get the new state machine
+		 * started when the association is completed. */
+		ap_sta_set_authorized(hapd, sta, 0);
+		sta->flags &= ~WLAN_STA_ASSOC;
+	}
+
+	/* The VLAN was set for the STA during the FT authentication exchange
+	 * when the new state machine was not yet in use. */
+	ap_sta_bind_vlan(hapd, sta);
+
+	return 0;
+}
+#endif /* CONFIG_IEEE80211R_AP */
+
+
 static void handle_assoc(struct hostapd_data *hapd,
 			 const struct ieee80211_mgmt *mgmt, size_t len,
 			 int reassoc, int rssi)
@@ -7506,6 +7565,16 @@ static void handle_assoc(struct hostapd_data *hapd,
 	}
 #endif /* CONFIG_MBO */
 
+#ifdef CONFIG_IEEE80211R_AP
+	if (reassoc && wpa_ft_auth_completed(sta->ft_wpa_sm) &&
+	    wpa_ft_validate_reassoc(sta->ft_wpa_sm, pos, left) ==
+	    WLAN_STATUS_SUCCESS &&
+	    ft_replace_pmf_assoc(hapd, sta) < 0) {
+		resp = WLAN_STATUS_AP_UNABLE_TO_HANDLE_NEW_STA;
+		goto fail;
+	}
+#endif /* CONFIG_IEEE80211R_AP */
+
 	if (hapd->conf->wpa &&
 	    check_sa_query(hapd, sta, reassoc, pos, left,
 			   fc & WLAN_FC_PROTECTED)) {
@@ -7618,6 +7687,12 @@ static void handle_assoc(struct hostapd_data *hapd,
 	/* Station will be marked associated, after it acknowledges AssocResp
 	 */
 	sta->flags |= WLAN_STA_ASSOC_REQ_OK;
+
+#ifdef CONFIG_IEEE80211R_AP
+	/* A pending FT authentication exchange that was not used for this
+	 * association cannot be used for a later one. */
+	ap_sta_free_ft_auth_sm(sta);
+#endif /* CONFIG_IEEE80211R_AP */
 
 	if ((sta->flags & WLAN_STA_MFP) && sta->sa_query_timed_out) {
 		wpa_printf(MSG_DEBUG, "Allowing %sassociation after timed out "

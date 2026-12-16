@@ -205,6 +205,12 @@ struct sta_info {
 	u8 *challenge; /* IEEE 802.11 Shared Key Authentication Challenge */
 
 	struct wpa_state_machine *wpa_sm;
+#ifdef CONFIG_IEEE80211R_AP
+	/* RSN state machine of an FT authentication exchange that was started
+	 * while the STA had an association with PMF. This replaces wpa_sm once
+	 * the Reassociation Request frame has been validated. */
+	struct wpa_state_machine *ft_wpa_sm;
+#endif /* CONFIG_IEEE80211R_AP */
 	struct rsn_preauth_interface *preauth_iface;
 
 	int vlan_id; /* 0: none, >0: VID */
@@ -441,6 +447,9 @@ void ap_sta_delayed_1x_auth_fail_disconnect(struct hostapd_data *hapd,
 int ap_sta_pending_delayed_1x_auth_fail_disconnect(struct hostapd_data *hapd,
 						   struct sta_info *sta);
 int ap_sta_re_add(struct hostapd_data *hapd, struct sta_info *sta);
+struct wpa_state_machine * ap_sta_ft_auth_sm(struct hostapd_data *hapd,
+					     struct sta_info *sta);
+void ap_sta_free_ft_auth_sm(struct sta_info *sta);
 
 void ap_free_sta_pasn(struct hostapd_data *hapd, struct sta_info *sta);
 
