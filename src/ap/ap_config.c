@@ -182,6 +182,7 @@ void hostapd_config_defaults_bss(struct hostapd_bss_config *bss)
 	bss->sae_commit_status = -1;
 	bss->test_assoc_comeback_type = -1;
 	bss->association_response_status_code = -1;
+	bss->discard_unencrypted_eapol = true;
 #endif /* CONFIG_TESTING_OPTIONS */
 
 #ifdef CONFIG_PASN
