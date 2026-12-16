@@ -5434,9 +5434,14 @@ void sme_event_auth(struct wpa_supplicant *wpa_s, union wpa_event_data *data)
 			return;
 		}
 
-		wpa_drv_set_key(wpa_s, -1, alg, pasn->peer_addr, 0, 1,
-				NULL, 0, entry->ptk.tk, entry->ptk.tk_len,
-				KEY_FLAG_PAIRWISE_RX_TX);
+		if (wpa_drv_set_key(wpa_s, -1, alg, pasn->peer_addr, 0, 1,
+				    NULL, 0, entry->ptk.tk, entry->ptk.tk_len,
+				    KEY_FLAG_PAIRWISE_RX_TX) < 0) {
+			wpa_msg(wpa_s, MSG_INFO,
+				"EPPKE: TK configuration failed");
+			return;
+		}
+		wpa_sm_set_ptk_installed(wpa_s->wpa);
 	}
 #endif /* CONFIG_ENC_ASSOC */
 
