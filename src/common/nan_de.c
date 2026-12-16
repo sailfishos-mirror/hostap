@@ -2560,7 +2560,15 @@ static bool nan_de_filter_match(struct nan_de_service *srv,
 		return false;
 	}
 
-	if (!subscribe_filter)
+	/*
+	 * A zero-length matching filter is the same as no matching filter, so
+	 * that, e.g., a Publish with an empty matching_filter_rx still matches
+	 * an all-wildcard Subscribe filter (Wi-Fi Aware spec Appendix H).
+	 */
+	if (publish_filter && !publish_filter_len)
+		publish_filter = NULL;
+
+	if (!subscribe_filter || !subscribe_filter_len)
 		return true;
 
 	spos = subscribe_filter;
