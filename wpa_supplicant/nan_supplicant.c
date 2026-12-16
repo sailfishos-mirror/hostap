@@ -1088,7 +1088,7 @@ static int wpas_nan_ndp_connected_cb(void *ctx,
 	}
 
 	/* Report the peer transport parameters from Generic Service Info */
-	if (params->ssi && params->ssi_len > 0)
+	if (params->ssi_wfa_generic && params->ssi && params->ssi_len > 0)
 		wpas_nan_parse_gsp_ssi(params->ssi, params->ssi_len,
 				       &peer_trans_proto, &peer_trans_port,
 				       NULL, 0);

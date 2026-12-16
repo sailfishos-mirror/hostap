@@ -78,6 +78,7 @@ static int nan_ndp_ssi(struct nan_data *nan, struct nan_ndp_setup *ndp_setup,
 	os_free(ndp_setup->ssi);
 	ndp_setup->ssi = NULL;
 	ndp_setup->ssi_len = 0;
+	ndp_setup->ssi_wfa_generic = false;
 
 	if (!ssi || !ssi_len)
 		return 0;
@@ -344,12 +345,15 @@ static int nan_ndp_attr_handle_tlvs(struct nan_data *nan,
 				   "NAN: NDP: Handle NDP service specific information");
 
 			if (tlv_len >= 4 && WPA_GET_BE24(tlv_data) == OUI_WFA &&
-			    tlv_data[3] == NAN_SRV_PROTO_GENERIC)
+			    tlv_data[3] == NAN_SRV_PROTO_GENERIC) {
 				ret = nan_ndp_ssi(nan, &peer->ndp_setup,
 						  tlv_data + 4, tlv_len - 4);
-			else
+				if (!ret)
+					peer->ndp_setup.ssi_wfa_generic = true;
+			} else {
 				ret = nan_ndp_ssi(nan, &peer->ndp_setup,
 						  tlv_data, tlv_len);
+			}
 			if (ret)
 				wpa_printf(MSG_DEBUG,
 					   "NAN: NDP: Failed to save ssi - continue");

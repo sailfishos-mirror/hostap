@@ -347,6 +347,8 @@ struct nan_channels {
  * @local_ndi: Local NDI MAC address
  * @ssi: Service specific information
  * @ssi_len: Service specific information length
+ * @ssi_wfa_generic: Whether @ssi was extracted from an NDPE Service Info TLV
+ *	carrying the WFA OUI and Generic Service Protocol Type
  * @install_keys: Whether the new keys should be installed
  * @first_ndp: Whether this is the first NDP with the peer
  * @new_ndi_sta: Whether a new NDI station needs to be added (peer_ndi not
@@ -366,6 +368,7 @@ struct nan_ndp_connection_params {
 	const u8 *local_ndi;
 	const u8 *ssi;
 	size_t ssi_len;
+	bool ssi_wfa_generic;
 	bool install_keys;
 	bool first_ndp;
 	bool new_ndi_sta;
@@ -387,6 +390,8 @@ struct nan_ndp_connection_params {
  * @publish_inst_id: Identifier for the publish instance function
  * @ssi: Service specific information
  * @ssi_len: Service specific information length
+ * @ssi_wfa_generic: Whether @ssi was extracted from an NDPE Service Info TLV
+ *    carrying the WFA OUI and Generic Service Protocol Type
  * @csid: NAN cipher suite identifier
  * @pmkid: NAN PMK identifier; can be NULL if security is not negotiated
  * @interface_id: Peer IPv6 interface identifier from the NDPE attribute of the
@@ -404,6 +409,7 @@ struct nan_ndp_action_notif_params {
 	u8 publish_inst_id;
 	const u8 *ssi;
 	size_t ssi_len;
+	bool ssi_wfa_generic;
 	enum nan_cipher_suite_id csid;
 	const u8 *pmkid;
 	const u8 *interface_id;

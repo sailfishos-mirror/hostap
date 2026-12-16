@@ -2369,6 +2369,7 @@ static void nan_ndp_action_notif(struct nan_data *nan, struct nan_peer *peer)
 
 	notify.ssi = peer->ndp_setup.ssi;
 	notify.ssi_len = peer->ndp_setup.ssi_len;
+	notify.ssi_wfa_generic = peer->ndp_setup.ssi_wfa_generic;
 	if (notify.is_request && peer->ndp_setup.peer_interface_id_valid)
 		notify.interface_id = peer->ndp_setup.peer_interface_id;
 
@@ -2557,6 +2558,7 @@ static int nan_ndp_connected(struct nan_data *nan, struct nan_peer *peer)
 	params.ndp_id.id = peer->ndp_setup.ndp->ndp_id;
 	params.ssi = peer->ndp_setup.ssi;
 	params.ssi_len = peer->ndp_setup.ssi_len;
+	params.ssi_wfa_generic = peer->ndp_setup.ssi_wfa_generic;
 
 	if (peer->ndp_setup.peer_interface_id_valid) {
 		wpa_printf(MSG_DEBUG,

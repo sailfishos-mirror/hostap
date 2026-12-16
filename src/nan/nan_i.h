@@ -246,6 +246,7 @@ struct nan_ndp_setup {
 	enum nan_reason reason;
 	u8 *ssi;
 	u16 ssi_len;
+	bool ssi_wfa_generic;
 	bool force_legacy_ndp;
 	bool ndpe_requested;
 	bool ndpe_used;
