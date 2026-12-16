@@ -96,6 +96,10 @@ struct nan_de_service {
 	bool data_path;
 	bool security_required;
 
+	/* For synchronized Publish - Service Update Indicator in the SDEA,
+	 * incremented on every UpdatePublish */
+	u8 srv_upd_indic;
+
 	/* Bootstrapping methods */
 	u16 pbm;
 
@@ -855,6 +859,7 @@ static size_t nan_de_sdf_attrs_put(struct wpabuf *buf, struct nan_de *de,
 	bool zero_rsid = false;
 	bool sda_ssi = false;
 	bool sdea_ssi = false;
+	bool srv_upd_indic;
 
 	if (!srv->sync) {
 		sdea_ssi = ssi != NULL;
@@ -864,6 +869,9 @@ static size_t nan_de_sdf_attrs_put(struct wpabuf *buf, struct nan_de *de,
 		else
 			sda_ssi = true;
 	}
+
+	srv_upd_indic = srv->type == NAN_DE_PUBLISH && srv->sync &&
+		type == NAN_SRV_CTRL_PUBLISH && ssi && wpabuf_len(ssi);
 
 	/* Proxy attribute, proxy attribute length, and NMI address */
 	if (srv->publish.orig_id)
@@ -938,6 +946,8 @@ static size_t nan_de_sdf_attrs_put(struct wpabuf *buf, struct nan_de *de,
 		    (srv->data_path && srv->cipher_suites_list &&
 		     srv->security_required))
 			sdea_ctrl |= NAN_SDEA_CTRL_SECURITY_REQ;
+		if (srv_upd_indic)
+			sdea_ctrl |= NAN_SDEA_CTRL_SRV_UPD_INDIC;
 	}
 
 	if (srv->type == NAN_DE_SUBSCRIBE) {
@@ -950,6 +960,8 @@ static size_t nan_de_sdf_attrs_put(struct wpabuf *buf, struct nan_de *de,
 		    srv->subscribe.extended_pbm)
 			sdea_ctrl |= NAN_SDEA_CTRL_SECURITY_REQ;
 	}
+	if (sdea_ctrl & NAN_SDEA_CTRL_SRV_UPD_INDIC)
+		sdea_len += 1;
 	if (sdea_ssi || sdea_ctrl)
 		len += NAN_ATTR_HDR_LEN + sdea_len;
 
@@ -1044,6 +1056,8 @@ static size_t nan_de_sdf_attrs_put(struct wpabuf *buf, struct nan_de *de,
 		wpabuf_put_u8(buf, srv->publish.orig_id ?
 			      srv->publish.orig_id : srv->id);
 		wpabuf_put_le16(buf, sdea_ctrl);
+		if (sdea_ctrl & NAN_SDEA_CTRL_SRV_UPD_INDIC)
+			wpabuf_put_u8(buf, srv->srv_upd_indic);
 		if (sdea_ssi) {
 			wpabuf_put_le16(buf, 4 + wpabuf_len(ssi));
 			wpabuf_put_be24(buf, OUI_WFA);
@@ -4055,11 +4069,19 @@ int nan_de_update_publish(struct nan_de *de, int publish_id,
 
 	wpabuf_free(srv->ssi);
 	srv->ssi = NULL;
-	if (!ssi)
-		return 0;
-	srv->ssi = wpabuf_dup(ssi);
-	if (!srv->ssi)
-		return -1;
+	if (ssi) {
+		srv->ssi = wpabuf_dup(ssi);
+		if (!srv->ssi)
+			return -1;
+	}
+
+	/*
+	 * Wi-Fi Aware spec Section 4.1.3.2: a Publish function that uses the
+	 * Service Update Indicator shall increment it for every UpdatePublish
+	 * call so peers can report the updated service information.
+	 */
+	srv->srv_upd_indic++;
+
 	return 0;
 }
 
