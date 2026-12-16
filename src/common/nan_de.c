@@ -1544,6 +1544,9 @@ static bool nan_de_srv_expired(struct nan_de_service *srv,
 	if (os_reltime_initialized(&srv->end_time))
 		return os_reltime_before(&srv->end_time, now);
 
+	if (srv->sync)
+		return false;
+
 	if (srv->type == NAN_DE_PUBLISH) {
 		/* Time out after one transmission (and wait for FSD) */
 		if (!os_reltime_initialized(&srv->last_multicast))
