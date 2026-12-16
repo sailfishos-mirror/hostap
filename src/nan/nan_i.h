@@ -728,7 +728,9 @@ struct nan_cm_peer {
  * struct nan_peer - Represents a known NAN peer
  * @list: List node for linking peers
  * @nmi_addr: NMI of the peer
- * @configured: Indicates if the peer has been configured to the device
+ * @configured: Indicates if the peer NMI station has been added to the device
+ *     (a schedule may not be configured yet if device capabilities are not
+ *     yet known)
  * @last_seen: Timestamp of the last time this peer was seen
  * @info: Information about the peer
  * @ndps: List of NDPs associated with this peer

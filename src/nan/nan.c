@@ -2097,15 +2097,14 @@ static int nan_prepare_peer_station(struct nan_data *nan, struct nan_peer *peer)
 	}
 	if (!capa) {
 		wpa_printf(MSG_DEBUG,
-			   "NAN: Cannot prepare peer NMI STA - no device capabilities");
-		return -1;
+			   "NAN: No peer device capabilities - prepare NMI STA without schedule");
 	}
 
 	ret = nan->cfg->set_peer_schedule(nan->cfg->cb_ctx, peer->nmi_addr,
-					  true, capa->cdw_info,
-					  peer->info.seq_id,
-					  capa->channel_switch_time, NULL,
-					  NULL);
+					  true, capa ? capa->cdw_info : 0,
+					  capa ? peer->info.seq_id : 0,
+					  capa ? capa->channel_switch_time : 0,
+					  NULL, NULL);
 	if (ret) {
 		wpa_printf(MSG_DEBUG, "NAN: Failed to prepare peer NMI STA");
 		return ret;

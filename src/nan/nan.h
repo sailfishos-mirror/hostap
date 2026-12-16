@@ -700,7 +700,10 @@ struct nan_config {
 	 * @cdw: Committed DW information (from device capabilities)
 	 * @sequence_id: Schedule sequence ID
 	 * @max_channel_switch_time: Maximum channel switch time
-	 * @sched: Peer schedule information; can be NULL
+	 * @sched: Peer schedule information; can be NULL. When @new_sta is
+	 *     true and @sched is NULL, add the peer NMI station without
+	 *     configuring a schedule. When @new_sta is false and @sched is
+	 *     NULL, clear the schedule and remove the station.
 	 * @ulw_elems: ULW elements buffer; can be NULL
 	 * Returns: 0 on success, -1 on failure
 	 */
