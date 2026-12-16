@@ -1711,13 +1711,22 @@ void wpa_receive(struct wpa_authenticator *wpa_auth,
 	u8 *mic;
 	u8 *key_data_buf = NULL;
 	size_t key_data_buf_len = 0;
+	size_t pmk_len;
 
 	if (!wpa_auth || !wpa_auth->conf.wpa || !sm)
 		return;
 
 	wpa_hexdump(MSG_MSGDUMP, "WPA: RX EAPOL data", data, data_len);
 
-	mic_len = wpa_mic_len(sm->wpa_key_mgmt, sm->pmk_len, sm->hash_alg,
+	pmk_len = sm->pmk_len;
+#ifdef CONFIG_IEEE80211R_AP
+	/* R1KH would not know PMK-R0, so use the length of the PMK-R1 instead
+	 * for determining the length of the Key MIC */
+	if (pmk_len == 0 && wpa_key_mgmt_ft(sm->wpa_key_mgmt) &&
+	    sm->pmk_r1_len)
+		pmk_len = sm->pmk_r1_len;
+#endif /* CONFIG_IEEE80211R_AP */
+	mic_len = wpa_mic_len(sm->wpa_key_mgmt, pmk_len, sm->hash_alg,
 			      sm->pasn_group);
 	keyhdrlen = sizeof(*key) + mic_len + 2;
 
@@ -1936,7 +1945,7 @@ void wpa_receive(struct wpa_authenticator *wpa_auth,
 	sm->MICVerified = false;
 	if (sm->PTK_valid && !sm->update_snonce) {
 		if (mic_len &&
-		    wpa_verify_key_mic(sm->wpa_key_mgmt, sm->pmk_len, &sm->PTK,
+		    wpa_verify_key_mic(sm->wpa_key_mgmt, pmk_len, &sm->PTK,
 				       data, data_len, sm->pasn_group) &&
 		    (msg != PAIRWISE_4 || !sm->alt_snonce_valid ||
 		     wpa_try_alt_snonce(sm, data, data_len))) {
@@ -2147,8 +2156,17 @@ void __wpa_send_eapol(struct wpa_authenticator *wpa_auth,
 	int version, pairwise;
 	int i;
 	u8 *key_mic, *key_data;
+	size_t pmk_len;
 
-	mic_len = wpa_mic_len(sm->wpa_key_mgmt, sm->pmk_len, sm->hash_alg,
+	pmk_len = sm->pmk_len;
+#ifdef CONFIG_IEEE80211R_AP
+	/* R1KH would not know PMK-R0, so use the length of the PMK-R1 instead
+	 * for determining the length of the Key MIC */
+	if (pmk_len == 0 && wpa_key_mgmt_ft(sm->wpa_key_mgmt) &&
+	    sm->pmk_r1_len)
+		pmk_len = sm->pmk_r1_len;
+#endif /* CONFIG_IEEE80211R_AP */
+	mic_len = wpa_mic_len(sm->wpa_key_mgmt, pmk_len, sm->hash_alg,
 			      sm->pasn_group);
 	keyhdrlen = sizeof(*key) + mic_len + 2;
 
