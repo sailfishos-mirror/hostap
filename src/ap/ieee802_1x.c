@@ -1175,6 +1175,14 @@ void ieee802_1x_receive(struct hostapd_data *hapd, const u8 *sa, const u8 *buf,
 			   (unsigned long) len - sizeof(*hdr) - datalen);
 	}
 
+	if (hapd->conf->discard_unencrypted_eapol &&
+	    encrypted == FRAME_NOT_ENCRYPTED &&
+	    wpa_auth_pairwise_set(sta->wpa_sm)) {
+		wpa_printf(MSG_DEBUG,
+			   "IEEE 802.1X: Discard unencrypted EAPOL message - encryption was expected");
+		return;
+	}
+
 	if (sta->eapol_sm) {
 		sta->eapol_sm->dot1xAuthLastEapolFrameVersion = hdr->version;
 		sta->eapol_sm->dot1xAuthEapolFramesRx++;

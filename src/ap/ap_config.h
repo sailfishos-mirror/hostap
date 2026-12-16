@@ -1012,6 +1012,7 @@ struct hostapd_bss_config {
 
 	bool ssid_protection;
 	bool known_sta_identification;
+	bool discard_unencrypted_eapol;
 
 #ifdef CONFIG_IEEE80211BE
 	/* The AP is part of an AP MLD */
