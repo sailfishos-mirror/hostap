@@ -3830,6 +3830,7 @@ static void sme_process_802_1x_auth_response(struct wpa_supplicant *wpa_s,
 				forced_memzero(&ptk, sizeof(ptk));
 				goto fail;
 			}
+			wpa_sm_set_ptk_installed(wpa_s->wpa);
 
 			ptksa_cache_add(wpa_s->ptksa, wpa_s->own_addr,
 					peer_addr, pairwise_cipher,
