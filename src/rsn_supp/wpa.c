@@ -6230,6 +6230,15 @@ int wpa_sm_has_ptk_installed(struct wpa_sm *sm)
 }
 
 
+void wpa_sm_set_ptk_installed(struct wpa_sm *sm)
+{
+	if (!sm)
+		return;
+	sm->tk_set = true;
+	sm->ptk.installed = 1;
+}
+
+
 void wpa_sm_update_replay_ctr(struct wpa_sm *sm, const u8 *replay_ctr)
 {
 	os_memcpy(sm->rx_replay_counter, replay_ctr, WPA_REPLAY_COUNTER_LEN);

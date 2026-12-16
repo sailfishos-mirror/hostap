@@ -4958,6 +4958,7 @@ ptk_derived:
 		forced_memzero(&ptk, sizeof(ptk));
 		return -1;
 	}
+	wpa_sm_set_ptk_installed(wpa_s->wpa);
 
 	if (external && secure_ltf &&
 	    wpa_drv_set_secure_ranging_ctx(wpa_s, wpa_s->own_addr, peer_addr,
