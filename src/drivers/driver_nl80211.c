@@ -2591,6 +2591,8 @@ static void * wpa_driver_nl80211_drv_init(void *ctx, const char *ifname,
 	drv->ctx = ctx;
 	drv->hostapd = !!hostapd;
 	drv->eapol_sock = -1;
+	drv->send_frame_cookie = (u64) -1;
+	drv->send_frame_link_id = NL80211_DRV_LINK_ID_NA;
 	drv->unique_drv_id = next_unique_drv_id++;
 
 	/*
@@ -4934,7 +4936,6 @@ static int wpa_driver_nl80211_send_mlme(struct i802_bss *bss, const u8 *data,
 	struct ieee80211_mgmt *mgmt;
 	u16 fc;
 	int use_cookie = 1;
-	int res;
 	struct i802_link *link = nl80211_get_link(bss, link_id);
 
 	if (data_len < 24)
@@ -5058,13 +5059,9 @@ send_frame_cmd:
 #endif /* CONFIG_TESTING_OPTIONS */
 
 	wpa_printf(MSG_DEBUG, "nl80211: send_mlme -> send_frame_cmd");
-	res = nl80211_send_frame_cmd(bss, freq, wait_time, data, data_len,
-				     use_cookie, no_cck, noack, offchanok,
-				     csa_offs, csa_offs_len, link_id);
-	if (!res)
-		drv->send_frame_link_id = link_id;
-
-	return res;
+	return nl80211_send_frame_cmd(bss, freq, wait_time, data, data_len,
+				      use_cookie, no_cck, noack, offchanok,
+				      csa_offs, csa_offs_len, link_id);
 }
 
 
@@ -10007,10 +10004,13 @@ static int nl80211_send_frame_cmd(struct i802_bss *bss,
 			   "cookie 0x%llx", no_ack ? " (no ACK)" : "",
 			   (long long unsigned int) cookie);
 
-		if (drv->nlmode == NL80211_IFTYPE_NAN_DATA || no_ack)
+		if (drv->nlmode == NL80211_IFTYPE_NAN_DATA) {
 			drv->send_frame_cookie = (u64) -1;
-		else if (save_cookie)
+			drv->send_frame_link_id = NL80211_DRV_LINK_ID_NA;
+		} else if (save_cookie && !no_ack) {
 			drv->send_frame_cookie = cookie;
+			drv->send_frame_link_id = link_id;
+		}
 
 		/*
 		 * Store the cookie only in case there is a wait that needs to
