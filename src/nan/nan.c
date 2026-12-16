@@ -2277,7 +2277,8 @@ bool nan_process_followup(struct nan_data *nan, const u8 *addr, const u8 *buf,
 		ret = nan_pairing_followup_rx(nan, addr,
 					      (const struct nan_shared_key *)
 					      attrs.shared_key_desc,
-					      attrs.shared_key_desc_len);
+					      attrs.shared_key_desc_len,
+					      req_instance_id);
 	}
 #endif /* CONFIG_PASN */
 

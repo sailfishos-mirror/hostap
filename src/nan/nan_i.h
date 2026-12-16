@@ -1101,7 +1101,7 @@ void nan_pairing_deinit_peer(struct nan_data *nan_data, struct nan_peer *peer,
 			     bool remove_nm_tk);
 bool nan_pairing_followup_rx(struct nan_data *nan_data, const u8 *peer_addr,
 			     const struct nan_shared_key *shared_key_descr,
-			     size_t attr_len);
+			     size_t attr_len, u8 req_instance_id);
 #else /* CONFIG_PASN */
 static inline
 int nan_nira_get_tag_nonce(const struct nan_config *nan, u8 *nonce, u8 *tag)

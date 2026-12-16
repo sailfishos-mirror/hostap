@@ -1730,6 +1730,7 @@ static struct wpabuf * nan_nik_build_key_data(struct nan_data *nan_data)
  * nan_send_nik - Send NAN Identity Key (NIK) to a peer
  * @nan_data: Pointer to NAN data structure containing configuration and state
  * @peer: Pointer to the NAN peer structure to send the NIK to
+ * @req_instance_id: Requestor Instance ID for the follow-up SDA
  * Returns: 0 on success, -1 in case of an error
  *
  * This function sends the NAN Identity Key (NIK) and the NIK lifetime to a peer
@@ -1737,7 +1738,8 @@ static struct wpabuf * nan_nik_build_key_data(struct nan_data *nan_data)
  * (Key Encryption Key) derived from PASN and sent in a Shared Key Descriptor
  * Attribute (SKDA) within a follow-up message.
  */
-static int nan_send_nik(struct nan_data *nan_data, struct nan_peer *peer)
+static int nan_send_nik(struct nan_data *nan_data, struct nan_peer *peer,
+			u8 req_instance_id)
 {
 	struct wpabuf *skda, *key_data;
 	struct wpa_eapol_key *key_desc;
@@ -1830,12 +1832,14 @@ static int nan_send_nik(struct nan_data *nan_data, struct nan_peer *peer)
 	wpabuf_put_data(skda, mic, sizeof(mic));
 	wpabuf_put_be16(skda, wpabuf_len(encrypted_key_data));
 	wpabuf_put_buf(skda, encrypted_key_data);
-	wpa_printf(MSG_DEBUG, "NAN: Pairing: Sending NIK");
+	wpa_printf(MSG_DEBUG,
+		   "NAN: Pairing: Sending NIK (handle=%d req_instance_id=%u)",
+		   peer->pairing.handle, req_instance_id);
 
 	ret = nan_data->cfg->transmit_followup(nan_data->cfg->cb_ctx,
 					       peer->nmi_addr, skda,
 					       peer->pairing.handle,
-					       peer->pairing.peer_instance_id,
+					       req_instance_id,
 					       peer->freq);
 
 	wpabuf_free(encrypted_key_data);
@@ -1866,7 +1870,7 @@ int nan_send_nik_for_peer(struct nan_data *nan_data, const u8 *peer_addr)
 		return -1;
 	}
 
-	return nan_send_nik(nan_data, peer);
+	return nan_send_nik(nan_data, peer, peer->pairing.peer_instance_id);
 }
 
 
@@ -2010,7 +2014,8 @@ int nan_pairing_pasn_auth_tx_status(struct nan_data *nan, const u8 *data,
 		 * controls the NIK exchange.
 		 */
 		if (peer->pairing.auto_nik_exchange) {
-			if (nan_send_nik(nan, peer) < 0) {
+			if (nan_send_nik(nan, peer,
+					 peer->pairing.peer_instance_id) < 0) {
 				wpa_printf(MSG_DEBUG,
 					   "NAN: Pairing: Failed to send NIK");
 				nan_pairing_deinit_peer(nan, peer, true);
@@ -2541,6 +2546,7 @@ int nan_pairing_auth_rx(struct nan_data *nan_data,
  * @peer_addr: MAC address of the peer device
  * @shared_key_descr: Pointer to the shared key descriptor attribute
  * @attr_len: Length of the shared key descriptor attribute
+ * @req_instance_id: Peer instance ID from the received follow-up SDA
  * Returns: true if the follow-up frame was processed, false otherwise.
  *
  * This function processes a received NAN pairing follow-up frame. It extracts
@@ -2552,7 +2558,7 @@ int nan_pairing_auth_rx(struct nan_data *nan_data,
  */
 bool nan_pairing_followup_rx(struct nan_data *nan_data, const u8 *peer_addr,
 			     const struct nan_shared_key *shared_key_descr,
-			     size_t attr_len)
+			     size_t attr_len, u8 req_instance_id)
 {
 	struct nan_peer *peer;
 	struct pasn_data *pasn;
@@ -2680,7 +2686,7 @@ bool nan_pairing_followup_rx(struct nan_data *nan_data, const u8 *peer_addr,
 	peer->pairing.peer_nik_valid = true;
 
 	if (peer->pairing.self_pairing_role == NAN_PAIRING_ROLE_RESPONDER)
-		nan_send_nik(nan_data, peer);
+		nan_send_nik(nan_data, peer, req_instance_id);
 
 	ret = true;
 fail:
