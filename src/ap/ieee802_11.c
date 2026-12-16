@@ -6145,8 +6145,9 @@ static void handle_auth(struct hostapd_data *hapd,
 #endif /* CONFIG_WEP */
 #ifdef CONFIG_IEEE80211R_AP
 	case WLAN_AUTH_FT:
-		sta->auth_alg = WLAN_AUTH_FT;
 		ft_sm = ap_sta_ft_auth_sm(hapd, sta);
+		if (ft_sm != sta->ft_wpa_sm)
+			sta->auth_alg = WLAN_AUTH_FT;
 		if (!ft_sm) {
 			wpa_printf(MSG_DEBUG, "FT: Failed to initialize WPA "
 				   "state machine");
@@ -6967,8 +6968,7 @@ static bool check_sa_query(struct hostapd_data *hapd, struct sta_info *sta,
 	if (!sta->sa_query_timed_out && sta->sa_query_count > 0)
 		ap_check_sa_query_timeout(hapd, sta);
 
-	if (!sta->sa_query_timed_out &&
-	    (!reassoc || sta->auth_alg != WLAN_AUTH_FT)) {
+	if (!sta->sa_query_timed_out) {
 		if (hapd_is_known_sta(hapd, sta, ies, ies_len))
 			return false;
 
@@ -9136,6 +9136,7 @@ static void handle_assoc(struct hostapd_data *hapd,
 	bool set_beacon = false;
 	bool mld_addrs_not_translated = false;
 	bool epp_sta = false;
+	bool ft_validated = false;
 
 	if (len < IEEE80211_HDRLEN + (reassoc ? sizeof(mgmt->u.reassoc_req) :
 				      sizeof(mgmt->u.assoc_req))) {
@@ -9356,14 +9357,19 @@ static void handle_assoc(struct hostapd_data *hapd,
 #ifdef CONFIG_IEEE80211R_AP
 	if (reassoc && wpa_ft_auth_completed(sta->ft_wpa_sm) &&
 	    wpa_ft_validate_reassoc(sta->ft_wpa_sm, pos, left) ==
-	    WLAN_STATUS_SUCCESS &&
-	    ft_replace_pmf_assoc(hapd, sta) < 0) {
-		resp = WLAN_STATUS_AP_UNABLE_TO_HANDLE_NEW_STA;
-		goto fail;
+	    WLAN_STATUS_SUCCESS) {
+		if (ft_replace_pmf_assoc(hapd, sta) < 0) {
+			resp = WLAN_STATUS_AP_UNABLE_TO_HANDLE_NEW_STA;
+			goto fail;
+		}
+		ft_validated = true;
 	}
 #endif /* CONFIG_IEEE80211R_AP */
 
-	if (hapd->conf->wpa &&
+	/* SA Query procedure is not used if the Reassociation Request frame
+	 * is part of FT protocol and the MIC in it has already shown that it
+	 * was sent by the STA that has the existing association. */
+	if (hapd->conf->wpa && !ft_validated &&
 	    check_sa_query(hapd, sta, reassoc, pos, left,
 			   fc & WLAN_FC_PROTECTED)) {
 		resp = WLAN_STATUS_ASSOC_REJECTED_TEMPORARILY;
