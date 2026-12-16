@@ -1126,6 +1126,7 @@ int nan_add_nira(struct wpabuf *buf, const u8 *tag, const u8 *nonce);
 int nan_peer_del_all_ndps(struct nan_data *nan, const u8 *addr);
 int nan_get_chan_entry(const struct nan_sched_chan *chan,
 		       struct nan_chan_entry *chan_entry);
+int nan_tbm_to_512tu(const struct nan_time_bitmap *tbm, u8 out[4]);
 int nan_get_peer_elems(struct nan_data *nan, const u8 *addr, u8 **elems);
 int nan_set_bootstrap_configuration(struct nan_data *nan,
 				    u16 supported_bootstrap_methods,

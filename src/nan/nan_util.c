@@ -1294,6 +1294,49 @@ done:
 
 
 /**
+ * nan_tbm_to_512tu - Convert a NAN time bitmap to a 4-byte 512 TU bitmap
+ * @tbm: Input time bitmap (any duration, period, offset, length)
+ * @out: Output 4-byte bitmap (32 slots of 16 TU each)
+ * Returns: 0 on success, -1 on failure
+ */
+int nan_tbm_to_512tu(const struct nan_time_bitmap *tbm, u8 out[4])
+{
+	struct bitfield *bf;
+	size_t n_slots, s, off;
+
+	os_memset(out, 0, 4);
+	if (!tbm || !tbm->len)
+		return 0;
+
+	bf = nan_tbm_to_bf(tbm);
+	if (!bf)
+		return -1;
+
+	n_slots = bitfield_size(bf);
+	if (n_slots < 32) {
+		bitfield_free(bf);
+		return 0;
+	}
+
+	for (s = 0; s < 32; s++) {
+		bool all_set = true;
+
+		for (off = s; off < n_slots; off += 32) {
+			if (!bitfield_is_set(bf, off)) {
+				all_set = false;
+				break;
+			}
+		}
+		if (all_set)
+			out[s / 8] |= BIT(s % 8);
+	}
+
+	bitfield_free(bf);
+	return 0;
+}
+
+
+/**
  * nan_sched_to_bf - Convert schedule to bitfield
  * @sched: List of availability entries representing the schedule entries
  * @map_id: On return holds the map_id covered by the schedule entries

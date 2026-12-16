@@ -295,7 +295,8 @@ static int wpas_nan_set_peer_sched_chan(struct wpa_supplicant *wpa_s,
 					struct nan_schedule_config *sched_cfg)
 {
 	const struct nan_map_chan *src_chan = &sched->maps[i].chans[j];
-	struct nan_chan_entry *chan_entry;
+	struct nan_chan_entry chan_entry;
+	struct wpabuf *tbm_buf = NULL;
 	int ch_idx;
 
 	if (!src_chan->committed)
@@ -306,27 +307,45 @@ static int wpas_nan_set_peer_sched_chan(struct wpa_supplicant *wpa_s,
 	wpa_hexdump(MSG_DEBUG, "      committed_bitmap",
 		    src_chan->tbm.bitmap, src_chan->tbm.len);
 
-	ch_idx = sched_cfg->num_channels;
-	sched_cfg->channels[ch_idx].freq = src_chan->chan.freq;
-	sched_cfg->channels[ch_idx].center_freq1 = src_chan->chan.center_freq1;
-	sched_cfg->channels[ch_idx].center_freq2 = src_chan->chan.center_freq2;
-	sched_cfg->channels[ch_idx].bandwidth = src_chan->chan.bandwidth;
-	sched_cfg->channels[ch_idx].rx_nss = src_chan->rx_nss;
-	chan_entry = (struct nan_chan_entry *)
-		sched_cfg->channels[ch_idx].chan_entry;
-
-	if (nan_get_chan_entry(&src_chan->chan, chan_entry)) {
+	os_memset(&chan_entry, 0, sizeof(chan_entry));
+	if (nan_get_chan_entry(&src_chan->chan, &chan_entry)) {
 		wpa_printf(MSG_INFO,
 			   "NAN: Failed to get chan entry for freq %d",
 			   src_chan->chan.freq);
 		return -1;
 	}
 
-	/* Copy time bitmap */
-	if (src_chan->tbm.len > 0)
-		sched_cfg->channels[ch_idx].time_bitmap =
-			wpabuf_alloc_copy(src_chan->tbm.bitmap,
-					  src_chan->tbm.len);
+	/* Convert time bitmap to 512 TU period (32 x 16 TU slots = 4 bytes) */
+	if (src_chan->tbm.len > 0) {
+		u8 bm[4];
+
+		if (nan_tbm_to_512tu(&src_chan->tbm, bm) < 0) {
+			wpa_printf(MSG_INFO,
+				   "NAN: Failed to convert peer time bitmap");
+			return -1;
+		}
+		if (!bm[0] && !bm[1] && !bm[2] && !bm[3]) {
+			wpa_printf(MSG_INFO,
+				   "NAN: Projected 512 TU bitmap is empty for freq %u, skipping channel",
+				   src_chan->chan.freq);
+			return 0;
+		}
+		wpa_hexdump(MSG_DEBUG, "      normalized_512tu_bitmap",
+			    bm, sizeof(bm));
+		tbm_buf = wpabuf_alloc_copy(bm, sizeof(bm));
+		if (!tbm_buf)
+			return -1;
+	}
+
+	ch_idx = sched_cfg->num_channels;
+	sched_cfg->channels[ch_idx].freq = src_chan->chan.freq;
+	sched_cfg->channels[ch_idx].center_freq1 = src_chan->chan.center_freq1;
+	sched_cfg->channels[ch_idx].center_freq2 = src_chan->chan.center_freq2;
+	sched_cfg->channels[ch_idx].bandwidth = src_chan->chan.bandwidth;
+	sched_cfg->channels[ch_idx].rx_nss = src_chan->rx_nss;
+	os_memcpy(sched_cfg->channels[ch_idx].chan_entry, &chan_entry,
+		  sizeof(chan_entry));
+	sched_cfg->channels[ch_idx].time_bitmap = tbm_buf;
 
 	sched_cfg->num_channels++;
 
