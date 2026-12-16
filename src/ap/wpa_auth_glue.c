@@ -748,6 +748,10 @@ static int hostapd_wpa_auth_for_each_sta(
 	for (sta = hapd->sta_list; sta; sta = sta->next) {
 		if (sta->wpa_sm && cb(sta->wpa_sm, cb_ctx))
 			return 1;
+#ifdef CONFIG_IEEE80211R_AP
+		if (sta->ft_wpa_sm && cb(sta->ft_wpa_sm, cb_ctx))
+			return 1;
+#endif /* CONFIG_IEEE80211R_AP */
 	}
 	return 0;
 }
@@ -1267,6 +1271,7 @@ hostapd_wpa_auth_add_sta(void *ctx, const u8 *sta_addr)
 {
 	struct hostapd_data *hapd = ctx;
 	struct sta_info *sta;
+	struct wpa_state_machine *sm;
 	int ret;
 
 	wpa_printf(MSG_DEBUG, "Add station entry for " MACSTR
@@ -1289,20 +1294,21 @@ hostapd_wpa_auth_add_sta(void *ctx, const u8 *sta_addr)
 	if (ret == 0)
 		sta->added_unassoc = 1;
 
-	sta->ft_over_ds = 1;
-	if (sta->wpa_sm) {
-		sta->auth_alg = WLAN_AUTH_FT;
-		return sta->wpa_sm;
-	}
-
-	sta->wpa_sm = wpa_auth_sta_init(hapd->wpa_auth, sta->addr, NULL);
-	if (sta->wpa_sm == NULL) {
-		ap_free_sta(hapd, sta);
+	sm = ap_sta_ft_auth_sm(hapd, sta);
+	if (!sm) {
+		/* Do not remove the STA entry of an existing association if
+		 * only the separate state machine could not be allocated. */
+		if (!sta->wpa_sm)
+			ap_free_sta(hapd, sta);
 		return NULL;
 	}
+	if (sm == sta->ft_wpa_sm)
+		return sm;
+
+	sta->ft_over_ds = 1;
 	sta->auth_alg = WLAN_AUTH_FT;
 
-	return sta->wpa_sm;
+	return sm;
 }
 
 
@@ -1314,6 +1320,15 @@ static int hostapd_wpa_auth_add_sta_ft(void *ctx, const u8 *sta_addr)
 	sta = ap_get_sta(hapd, sta_addr);
 	if (!sta)
 		return -1;
+
+	if (sta->ft_wpa_sm) {
+		/* There is a PMF-enabled association for the STA and the FT
+		 * authentication exchange has not proven that the request came
+		 * from that STA. The driver STA entry and the TK of the
+		 * existing association need to be left in place until the
+		 * Reassociation Request frame has been validated. */
+		return 1;
+	}
 
 	if (FULL_AP_CLIENT_STATE_SUPP(hapd->iface->drv_flags) &&
 	    (sta->flags & WLAN_STA_MFP) && ap_sta_is_authorized(sta) &&

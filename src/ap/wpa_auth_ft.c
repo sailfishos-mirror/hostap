@@ -3065,8 +3065,11 @@ void wpa_ft_install_ptk(struct wpa_state_machine *sm, int retry)
 		return;
 	}
 
-	if (!retry)
-		wpa_auth_add_sta_ft(sm->wpa_auth, sm->addr);
+	if (!retry && wpa_auth_add_sta_ft(sm->wpa_auth, sm->addr) > 0) {
+		wpa_printf(MSG_DEBUG,
+			   "FT: Postpone PTK configuration until the Reassociation Request frame has been validated");
+		return;
+	}
 
 	/* FIX: add STA entry to kernel/driver here? The set_key will fail
 	 * most likely without this.. At the moment, STA entry is added only
@@ -3662,6 +3665,13 @@ void wpa_ft_process_auth(struct wpa_state_machine *sm,
 	wpa_hexdump(MSG_DEBUG, "FT: Response IEs", resp_ies, resp_ies_len);
 	cb(ctx, sm->addr, auth_transaction + 1, status, resp_ies, resp_ies_len);
 	os_free(resp_ies);
+}
+
+
+bool wpa_ft_auth_completed(struct wpa_state_machine *sm)
+{
+	/* PMKR1Name and PTK are from wpa_ft_process_auth_req() */
+	return sm && sm->pmk_r1_name_valid && sm->PTK_valid;
 }
 
 
