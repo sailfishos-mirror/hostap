@@ -2169,9 +2169,64 @@ static void wpas_nan_update_conf_timeout(void *eloop_ctx, void *timeout_ctx)
 }
 
 
+/* Check if a frequency is allowed for NAN social channel operation */
+static bool wpas_nan_is_freq_allowed(struct wpa_supplicant *wpa_s, int freq)
+{
+	int i, j;
+
+	if (!wpa_s->hw.modes)
+		return false;
+
+	for (i = 0; i < wpa_s->hw.num_modes; i++) {
+		struct hostapd_hw_modes *mode = &wpa_s->hw.modes[i];
+
+		for (j = 0; j < mode->num_channels; j++) {
+			struct hostapd_channel_data *chan = &mode->channels[j];
+
+			if (chan->freq == freq &&
+			    !(chan->flag & (HOSTAPD_CHAN_DISABLED |
+					    HOSTAPD_CHAN_NO_IR |
+					    HOSTAPD_CHAN_RADAR |
+					    HOSTAPD_CHAN_INDOOR_ONLY)))
+				return true;
+		}
+	}
+
+	return false;
+}
+
+
+static void wpas_nan_adjust_high_band_cfg(struct wpa_supplicant *wpa_s,
+					  struct nan_cluster_config *config)
+{
+	int freq;
+
+	if (!config->dual_band)
+		return;
+
+	freq = config->high_band_cfg.frequency;
+	if (wpas_nan_is_freq_allowed(wpa_s, freq))
+		return;
+
+	wpa_printf(MSG_DEBUG, "NAN: 5 GHz social freq %d is not allowed", freq);
+	if (freq != 5745 && wpas_nan_is_freq_allowed(wpa_s, 5745)) {
+		wpa_printf(MSG_DEBUG, "NAN: Fallback to 5 GHz freq 5745");
+		config->high_band_cfg.frequency = 5745;
+	} else if (freq != 5220 && wpas_nan_is_freq_allowed(wpa_s, 5220)) {
+		wpa_printf(MSG_DEBUG, "NAN: Fallback to 5 GHz freq 5220");
+		config->high_band_cfg.frequency = 5220;
+	} else {
+		wpa_printf(MSG_DEBUG,
+			   "NAN: No allowed 5 GHz social channel found, disabling dual band");
+		config->dual_band = 0;
+	}
+}
+
+
 /* Join a cluster using current configuration */
 int wpas_nan_start(struct wpa_supplicant *wpa_s)
 {
+	struct nan_cluster_config local_config;
 	int ret;
 	struct wpabuf *attrs;
 
@@ -2182,7 +2237,9 @@ int wpas_nan_start(struct wpa_supplicant *wpa_s)
 	eloop_cancel_timeout(wpas_nan_update_conf_timeout, wpa_s, NULL);
 
 	attrs = wpas_nan_set_extra_attrs(wpa_s);
-	ret = nan_start(wpa_s->nan, &wpa_s->nan_cluster_config);
+	local_config = wpa_s->nan_cluster_config;
+	wpas_nan_adjust_high_band_cfg(wpa_s, &local_config);
+	ret = nan_start(wpa_s->nan, &local_config);
 	wpas_nan_clear_extra_attrs(wpa_s, attrs);
 
 	return ret;
@@ -3062,6 +3119,7 @@ static void wpas_nan_services_changed(struct wpa_supplicant *wpa_s)
 
 int wpas_nan_update_conf(struct wpa_supplicant *wpa_s)
 {
+	struct nan_cluster_config local_config;
 	int ret;
 	struct wpabuf *attrs;
 
@@ -3074,7 +3132,9 @@ int wpas_nan_update_conf(struct wpa_supplicant *wpa_s)
 	eloop_cancel_timeout(wpas_nan_update_conf_timeout, wpa_s, NULL);
 
 	attrs = wpas_nan_set_extra_attrs(wpa_s);
-	ret = nan_update_config(wpa_s->nan, &wpa_s->nan_cluster_config);
+	local_config = wpa_s->nan_cluster_config;
+	wpas_nan_adjust_high_band_cfg(wpa_s, &local_config);
+	ret = nan_update_config(wpa_s->nan, &local_config);
 	wpas_nan_clear_extra_attrs(wpa_s, attrs);
 
 	return ret;
