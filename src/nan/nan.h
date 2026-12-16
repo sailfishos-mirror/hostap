@@ -821,7 +821,7 @@ struct nan_config {
 				 const char *psi_pairing_name);
 
 	/**
-	 * install_nm_tk - Install the NM-TK in the driver before M2 TX
+	 * install_nm_tk - Install the NM-TK in the driver before M2/M3 TX
 	 * @ctx: Callback context from cb_ctx
 	 * @peer_addr: Peer NMI address
 	 * @cipher: Cipher suite (WPA_CIPHER_CCMP or WPA_CIPHER_GCMP_256)
@@ -829,12 +829,12 @@ struct nan_config {
 	 * @tk_len: Length of tk in octets
 	 * Returns: 0 on success or when installation is skipped, -1 on failure
 	 *
-	 * Called by the pairing responder inside prepare_data_element(), which
-	 * fires after pasn_derive_keys() but before M2 is transmitted. This
-	 * gives the driver the pairwise key entry before the peer sends M3,
-	 * which some firmware require to accept the subsequent NAN management
-	 * frames. The responder's early-install path may continue after a
-	 * failure; the pairing status callback handles the final result.
+	 * Called inside prepare_data_element(), which fires after
+	 * pasn_derive_keys() and before M2 (responder) or M3 (initiator) is
+	 * transmitted. This ensures the driver has the pairwise key entry
+	 * before the peer can transmit protected NAN management frames (such
+	 * as encrypted NIK follow-up). Early-install failure is non-fatal;
+	 * the pairing status callback handles the final result.
 	 */
 	int (*install_nm_tk)(void *ctx, const u8 *peer_addr, int cipher,
 			     const u8 *tk, size_t tk_len);

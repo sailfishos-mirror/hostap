@@ -701,7 +701,7 @@ struct nan_pairing_peer_data {
 	/* ND-PMK derived from the most recent successful pairing */
 	u8 nd_pmk[PMK_LEN];
 	bool nd_pmk_valid;
-	/* True when the NM-TK was installed before M2 transmission. */
+	/* True when the NM-TK was installed before M2/M3 transmission. */
 	bool nm_tk_installed;
 	bool auto_nik_exchange;
 };

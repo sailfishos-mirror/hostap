@@ -1547,6 +1547,7 @@ int nan_pairing_initiate_pasn_auth(struct nan_data *nan_data, const u8 *addr,
 	peer->pairing.handle = handle;
 	peer->pairing.peer_instance_id = peer_instance_id;
 	peer->pairing.flags = 0;
+	peer->pairing.nm_tk_installed = false;
 	peer->pairing.auto_nik_exchange = auto_nik_exchange;
 
 	/* TODO: Add support for NAN element fragmentation if it's larger than
@@ -3306,9 +3307,9 @@ out:
 /*
  * nan_pairing_prepare_data_element - PASN callback for pairing data
  *
- * For clustered responder pairing, install the NM-TK after PTK derivation and
- * before M2 transmission. For non-cluster pairing, prepare the encrypted NIKA
- * data element for M2 or M3.
+ * For clustered pairing, install the NM-TK after PTK derivation and before
+ * M2 (responder) or M3 (initiator) transmission. For non-cluster pairing,
+ * prepare the encrypted NIKA data element for M2 or M3.
  */
 static int nan_pairing_prepare_data_element(void *ctx, const u8 *peer_addr)
 {
@@ -3341,7 +3342,6 @@ static int nan_pairing_prepare_data_element(void *ctx, const u8 *peer_addr)
 
 	/* The NM-TK is not needed for non-cluster pairing. */
 	if (!is_non_cluster &&
-	    peer->pairing.self_pairing_role == NAN_PAIRING_ROLE_RESPONDER &&
 	    !peer->pairing.nm_tk_installed && pasn->ptk.tk_len &&
 	    nan_data->cfg->install_nm_tk) {
 		if (nan_data->cfg->install_nm_tk(nan_data->cfg->cb_ctx,

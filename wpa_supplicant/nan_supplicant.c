@@ -1415,11 +1415,12 @@ static int wpas_nan_pasn_send_cb(void *ctx, const u8 *data, size_t data_len,
 /*
  * wpas_nan_install_nm_tk_cb - Install the NM-TK in the driver
  *
- * Called by the NAN pairing layer before PASN M2 is transmitted (responder
- * path). The PTK is already derived at this point (pasn_derive_keys() has run),
- * so the driver can set up the pairwise key entry before the peer sends M3.
- * Some firmware require the key to be present before they will accept
- * subsequent NAN management frames from the peer.
+ * Called by the NAN pairing layer before PASN M2 (responder) or M3 (initiator)
+ * is transmitted. The PTK is already derived at this point (pasn_derive_keys()
+ * has run), so the driver can set up the pairwise key entry before the peer
+ * sends protected NAN management frames (e.g., encrypted NIK follow-up). Some
+ * firmware require the key to be present before they will accept subsequent
+ * NAN management frames from the peer.
  *
  * Non-cluster pairing does not require a driver key entry. The caller decides
  * whether a driver failure is fatal for the current handshake.
@@ -1460,7 +1461,7 @@ static int wpas_nan_install_nm_tk_cb(void *ctx, const u8 *peer_addr,
 	}
 
 	wpa_printf(MSG_DEBUG,
-		   "NAN: NM-TK installed before PASN M2 TX for peer " MACSTR,
+		   "NAN: NM-TK installed before PASN TX for peer " MACSTR,
 		   MAC2STR(peer_addr));
 	return 0;
 }
