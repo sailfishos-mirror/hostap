@@ -3306,6 +3306,8 @@ static bool nan_de_rx_sda(struct nan_de *de, const u8 *peer_addr, const u8 *a3,
 	bool ret = false;
 	bool rsid_resolved = false;
 	const u8 *resolved_service_id = NULL;
+	const u8 *match_service_id;
+	bool filter_followup_req_id = false;
 
 	/* Reset matched context for new SDA processing */
 	de->matched_nik_set = false;
@@ -3419,21 +3421,29 @@ static bool nan_de_rx_sda(struct nan_de *de, const u8 *peer_addr, const u8 *a3,
 		sda += flen;
 	}
 
+	match_service_id = rsid_resolved ? resolved_service_id : service_id;
+	if (type == NAN_SRV_CTRL_FOLLOW_UP && req_instance_id) {
+		struct nan_de_service *req_srv =
+			nan_de_get_service(de, req_instance_id);
+
+		if (req_srv &&
+		    os_memcmp(req_srv->service_id, match_service_id,
+			      NAN_SERVICE_ID_LEN) == 0 &&
+		    (!req_srv->sync ||
+		     (de->cluster_id_set && a3 &&
+		      ether_addr_equal(a3, de->cluster_id))))
+			filter_followup_req_id = true;
+	}
+
 	for (i = 0; i < NAN_DE_MAX_SERVICE; i++) {
 		struct nan_de_service *srv = de->service[i];
 
 		if (!srv)
 			continue;
 
-		if (rsid_resolved) {
-			if (os_memcmp(srv->service_id, resolved_service_id,
-				      NAN_SERVICE_ID_LEN) != 0)
-				continue;
-		} else {
-			if (os_memcmp(srv->service_id, service_id,
-				      NAN_SERVICE_ID_LEN) != 0)
-				continue;
-		}
+		if (os_memcmp(srv->service_id, match_service_id,
+			      NAN_SERVICE_ID_LEN) != 0)
+			continue;
 
 		/*
 		 * Synchronized services are bound to a single NAN cluster and
@@ -3459,6 +3469,17 @@ static bool nan_de_rx_sda(struct nan_de *de, const u8 *peer_addr, const u8 *a3,
 		if (type == NAN_SRV_CTRL_SUBSCRIBE &&
 		    srv->type == NAN_DE_SUBSCRIBE)
 			continue;
+		/* A Follow-up message is addressed to one local instance */
+		if (type == NAN_SRV_CTRL_FOLLOW_UP && req_instance_id) {
+			if (filter_followup_req_id) {
+				if (srv->id != req_instance_id)
+					continue;
+			} else {
+				wpa_printf(MSG_DEBUG,
+					   "NAN: Follow-up Requestor Instance ID %u has no matching local service; delivering to service ID %u",
+					   req_instance_id, srv->id);
+			}
+		}
 		wpa_printf(MSG_DEBUG, "NAN: Received SDF matches service ID %u",
 			   i + 1);
 
