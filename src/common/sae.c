@@ -1769,6 +1769,11 @@ no_room:
 
 u16 sae_group_allowed(struct sae_data *sae, int *allowed_groups, u16 group)
 {
+	if (!group) {
+		wpa_printf(MSG_DEBUG, "SAE: Unsupported Finite Cyclic Group 0");
+		return WLAN_STATUS_FINITE_CYCLIC_GROUP_NOT_SUPPORTED;
+	}
+
 	if (allowed_groups) {
 		int i;
 		for (i = 0; allowed_groups[i] > 0; i++) {
