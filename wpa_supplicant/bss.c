@@ -1798,23 +1798,17 @@ wpa_bss_validate_rsne_ml(struct wpa_supplicant *wpa_s, struct wpa_ssid *ssid,
 		return false;
 	}
 
-	if (!(wpa_ie.capabilities & WPA_CAPABILITY_MFPC) ||
-	    wpas_get_ssid_pmf(wpa_s, ssid) == NO_MGMT_FRAME_PROTECTION) {
-		wpa_dbg(wpa_s, MSG_DEBUG,
-			"MLD: No management frame protection");
-		return false;
-	}
-
 	/*
 	 * Security Profile element preference (IEEE P802.11bn/D2.0, 37.33):
 	 * If this link's AP advertises a Security Profile element whose
 	 * profile number implies an AKM/cipher that matches the STA's
-	 * config, augment wpa_ie.key_mgmt/pairwise_cipher so the checks below
-	 * pass even when the RSNE/RSNOE/RSNO2E does not explicitly list those
-	 * values. Without this, an AP MLD that only advertises CCMP/legacy AKMs
-	 * in its RSNE but supports GCMP-256 via a Security Profile would have
-	 * this link (and potentially all links, since they share the same
-	 * requirement) wrongly excluded from the usable-links bitmap.
+	 * config, augment wpa_ie.key_mgmt/pairwise_cipher and the RSN
+	 * capabilities so the checks below pass even when the
+	 * RSNE/RSNOE/RSNO2E does not explicitly list those values. Without
+	 * this, an AP MLD that only advertises CCMP/legacy AKMs in its RSNE
+	 * but supports GCMP-256 via a Security Profile would have this link
+	 * (and potentially all links, since they share the same requirement)
+	 * wrongly excluded from the usable-links bitmap.
 	 */
 	if (wpas_security_profile_active(wpa_s)) {
 		const u8 *sp;
@@ -1840,8 +1834,19 @@ wpa_bss_validate_rsne_ml(struct wpa_supplicant *wpa_s, struct wpa_ssid *ssid,
 				sp_key_mgmt);
 			wpa_ie.key_mgmt |= sp_key_mgmt;
 		}
+
+		/* All defined profiles mandate MFPC=1/MFPR=1 */
+		wpa_ie.capabilities |= WPA_CAPABILITY_MFPC |
+			WPA_CAPABILITY_MFPR;
 	}
 no_sp_match:
+
+	if (!(wpa_ie.capabilities & WPA_CAPABILITY_MFPC) ||
+	    wpas_get_ssid_pmf(wpa_s, ssid) == NO_MGMT_FRAME_PROTECTION) {
+		wpa_dbg(wpa_s, MSG_DEBUG,
+			"MLD: No management frame protection");
+		return false;
+	}
 
 	wpa_ie.key_mgmt &= ~(WPA_KEY_MGMT_PSK | WPA_KEY_MGMT_FT_PSK |
 			     WPA_KEY_MGMT_PSK_SHA256);
