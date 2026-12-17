@@ -5044,23 +5044,6 @@ struct wpa_driver_ops {
 			       const u8 *replay_ctr, int key_mgmt);
 
 	/**
-	 * sta_assoc - Station association indication
-	 * @priv: Private driver interface data
-	 * @own_addr: Source address and BSSID for association frame
-	 * @addr: MAC address of the station to associate
-	 * @reassoc: flag to indicate re-association
-	 * @status: association response status code
-	 * @ie: assoc response ie buffer
-	 * @len: ie buffer length
-	 * Returns: 0 on success, -1 on failure
-	 *
-	 * This function indicates the driver to send (Re)Association
-	 * Response frame to the station.
-	 */
-	 int (*sta_assoc)(void *priv, const u8 *own_addr, const u8 *addr,
-			  int reassoc, u16 status, const u8 *ie, size_t len);
-
-	/**
 	 * sta_auth - Station authentication indication
 	 * @priv: private driver interface data
 	 * @params: Station authentication parameters

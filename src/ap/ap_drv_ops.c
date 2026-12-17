@@ -459,16 +459,6 @@ int hostapd_sta_auth(struct hostapd_data *hapd, const u8 *addr,
 }
 
 
-int hostapd_sta_assoc(struct hostapd_data *hapd, const u8 *addr,
-		      int reassoc, u16 status, const u8 *ie, size_t len)
-{
-	if (hapd->driver == NULL || hapd->driver->sta_assoc == NULL)
-		return 0;
-	return hapd->driver->sta_assoc(hapd->drv_priv, hapd->own_addr, addr,
-				       reassoc, status, ie, len);
-}
-
-
 int hostapd_sta_add(struct hostapd_data *hapd,
 		    const u8 *addr, u16 aid, u16 capability,
 		    const u8 *supp_rates, size_t supp_rates_len,
