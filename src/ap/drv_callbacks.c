@@ -258,9 +258,6 @@ int hostapd_notif_assoc(struct hostapd_data *hapd, const u8 *addr,
 	size_t ielen;
 	u16 reason = WLAN_REASON_UNSPECIFIED;
 	const u8 *p2p_dev_addr = NULL;
-#ifdef CONFIG_OWE
-	struct hostapd_iface *iface = hapd->iface;
-#endif /* CONFIG_OWE */
 	bool updated = false;
 	bool driver_acl;
 
@@ -701,25 +698,6 @@ skip_wpa_check:
 	}
 #endif /* CONFIG_MBO */
 
-#ifdef CONFIG_OWE
-	if ((hapd->conf->wpa_key_mgmt & WPA_KEY_MGMT_OWE) &&
-	    !(iface->drv_flags2 & WPA_DRIVER_FLAGS2_OWE_OFFLOAD_AP) &&
-	    wpa_auth_sta_key_mgmt(sta->wpa_sm) == WPA_KEY_MGMT_OWE &&
-	    elems.owe_dh) {
-		u8 buf[300];
-		u8 *npos;
-		u16 ret_status;
-
-		npos = owe_assoc_req_process(hapd, sta,
-					     elems.owe_dh, elems.owe_dh_len,
-					     buf, sizeof(buf), &ret_status);
-		if (!npos)
-			goto fail;
-		if (ret_status != WLAN_STATUS_SUCCESS)
-			goto fail;
-	}
-#endif /* CONFIG_OWE */
-
 #ifdef CONFIG_DPP2
 		dpp_pfs_free(sta->dpp_pfs);
 		sta->dpp_pfs = NULL;
@@ -757,7 +735,7 @@ skip_wpa_check:
 	    os_memcpy(sta->rrm_enabled_capa, elems.rrm_enabled,
 		      sizeof(sta->rrm_enabled_capa));
 
-#if defined(CONFIG_IEEE80211R_AP) || defined(CONFIG_OWE)
+#if defined(CONFIG_IEEE80211R_AP)
 	if (sta->auth_alg == WLAN_AUTH_FT)
 		updated = ap_sta_set_authorized_flag(hapd, sta, 1);
 #endif /* CONFIG_IEEE80211R_AP || CONFIG_FILS */
