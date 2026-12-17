@@ -1565,6 +1565,9 @@ int ap_sta_bind_vlan(struct hostapd_data *hapd, struct sta_info *sta)
 	if (ret)
 		return ret;
 #ifdef CONFIG_IEEE80211BE
+	if (!ap_sta_is_mld(hapd, sta))
+		return 0;
+
 	for (i = 0; interfaces && i < interfaces->count; i++) {
 		struct sta_info *tmp_sta;
 		struct hostapd_data *tmp_hapd = interfaces->iface[i]->bss[0];
