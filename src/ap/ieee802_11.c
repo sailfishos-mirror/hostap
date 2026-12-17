@@ -6857,7 +6857,6 @@ u16 owe_process_rsn_ie(struct hostapd_data *hapd,
 		os_memcpy(owe_buf, wpabuf_head(pub), wpabuf_len(pub));
 		owe_buf += wpabuf_len(pub);
 		wpabuf_free(pub);
-		sta->external_dh_updated = 1;
 	}
 	ie_len = owe_buf - ie;
 
