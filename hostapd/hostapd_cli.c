@@ -2200,6 +2200,7 @@ static void hostapd_cli_ping(void *eloop_ctx, void *timeout_ctx)
 
 static void hostapd_cli_eloop_terminate(int sig, void *signal_ctx)
 {
+	hostapd_cli_quit = 1;
 	eloop_terminate();
 }
 
@@ -2506,10 +2507,14 @@ int main(int argc, char *argv[])
 	if (daemonize && os_daemonize(pid_file) && eloop_sock_requeue())
 		return -1;
 	if (reconnect && action_file && ctrl_ifname) {
-		while (!hostapd_cli_quit) {
+		while (!hostapd_cli_quit && !eloop_terminated()) {
 			if (ctrl_conn)
 				hostapd_cli_action(ctrl_conn);
+			if (hostapd_cli_quit || eloop_terminated())
+				break;
 			os_sleep(1, 0);
+			if (eloop_terminated())
+				break;
 			hostapd_cli_reconnect(ctrl_ifname);
 		}
 	} else if (interactive)
