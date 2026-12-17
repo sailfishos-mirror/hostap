@@ -148,6 +148,8 @@ void wpa_release_link_auth_ref(struct wpa_state_machine *sm, u8 link_id,
 			link->wpa_auth = NULL;
 			wpa_group_put_vlan(wpa_auth, sm->group->vlan_id);
 		}
+		if (!rejected)
+			sm->n_mld_affiliated_links--;
 	}
 }
 
@@ -8161,6 +8163,9 @@ void wpa_auth_set_ml_info(struct wpa_state_machine *sm,
 				   MAC2STR(sm->wpa_auth->mld_addr),
 				   link_id);
 	}
+
+	wpa_printf(MSG_DEBUG, "WPA_AUTH: MLD: n_mld_affiliated_links=%u",
+		   sm->n_mld_affiliated_links);
 #endif /* CONFIG_IEEE80211BE */
 }
 
