@@ -47,8 +47,6 @@ static void hostapd_wpa_auth_config_update(struct hostapd_data *hapd,
 		_conf->tx_bss_auth = tx_bss->wpa_auth;
 	if (hapd->iface->drv_flags & WPA_DRIVER_FLAGS_EAPOL_TX_STATUS)
 		_conf->tx_status = 1;
-	if (hapd->iface->drv_flags & WPA_DRIVER_FLAGS_AP_MLME)
-		_conf->ap_mlme = 1;
 
 	if (!(hapd->iface->drv_flags & WPA_DRIVER_FLAGS_WIRED) &&
 	    (hapd->conf->wpa_deny_ptk0_rekey == PTK0_REKEY_ALLOW_NEVER ||

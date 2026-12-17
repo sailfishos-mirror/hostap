@@ -256,10 +256,7 @@ int hostapd_notif_assoc(struct hostapd_data *hapd, const u8 *addr,
 	struct ieee802_11_elems elems;
 	const u8 *ie;
 	size_t ielen;
-	u8 buf[sizeof(struct ieee80211_mgmt) + 1024];
-	u8 *p = buf;
 	u16 reason = WLAN_REASON_UNSPECIFIED;
-	int status = WLAN_STATUS_SUCCESS;
 	const u8 *p2p_dev_addr = NULL;
 #ifdef CONFIG_OWE
 	struct hostapd_iface *iface = hapd->iface;
@@ -525,7 +522,6 @@ int hostapd_notif_assoc(struct hostapd_data *hapd, const u8 *addr,
 
 			wpa_printf(MSG_DEBUG, "No WPA/RSN IE from STA");
 			reason = WLAN_REASON_INVALID_IE;
-			status = WLAN_STATUS_INVALID_ELEMENT;
 			goto fail;
 		}
 #ifdef CONFIG_WPS
@@ -578,62 +574,48 @@ int hostapd_notif_assoc(struct hostapd_data *hapd, const u8 *addr,
 					  elems.owe_dh, elems.owe_dh_len, NULL,
 					  ap_sta_is_mld(hapd, sta), NULL);
 		reason = WLAN_REASON_INVALID_IE;
-		status = WLAN_STATUS_INVALID_ELEMENT;
 		switch (res) {
 		case WPA_IE_OK:
 			reason = WLAN_REASON_UNSPECIFIED;
-			status = WLAN_STATUS_SUCCESS;
 			break;
 		case WPA_INVALID_IE:
 			reason = WLAN_REASON_INVALID_IE;
-			status = WLAN_STATUS_INVALID_ELEMENT;
 			break;
 		case WPA_INVALID_GROUP:
 			reason = WLAN_REASON_GROUP_CIPHER_NOT_VALID;
-			status = WLAN_STATUS_INVALID_GROUP_CIPHER;
 			break;
 		case WPA_INVALID_PAIRWISE:
 			reason = WLAN_REASON_PAIRWISE_CIPHER_NOT_VALID;
-			status = WLAN_STATUS_INVALID_PAIRWISE_CIPHER;
 			break;
 		case WPA_INVALID_AKMP:
 			reason = WLAN_REASON_AKMP_NOT_VALID;
-			status = WLAN_STATUS_INVALID_AKMP;
 			break;
 		case WPA_NOT_ENABLED:
 			reason = WLAN_REASON_INVALID_IE;
-			status = WLAN_STATUS_INVALID_ELEMENT;
 			break;
 		case WPA_ALLOC_FAIL:
 			reason = WLAN_REASON_UNSPECIFIED;
-			status = WLAN_STATUS_UNSPECIFIED_FAILURE;
 			break;
 		case WPA_MGMT_FRAME_PROTECTION_VIOLATION:
 			reason = WLAN_REASON_INVALID_IE;
-			status = WLAN_STATUS_INVALID_ELEMENT;
 			break;
 		case WPA_INVALID_MGMT_GROUP_CIPHER:
 			reason = WLAN_REASON_CIPHER_SUITE_REJECTED;
-			status = WLAN_STATUS_CIPHER_OUT_OF_POLICY;
 			break;
 		case WPA_INVALID_MDIE:
 			reason = WLAN_REASON_INVALID_MDE;
-			status = WLAN_STATUS_INVALID_MDE;
 			break;
 		case WPA_INVALID_PROTO:
 			reason = WLAN_REASON_INVALID_IE;
-			status = WLAN_STATUS_INVALID_ELEMENT;
 			break;
 		case WPA_INVALID_PMKID:
 			reason = WLAN_REASON_INVALID_PMKID;
-			status = WLAN_STATUS_INVALID_PMKID;
 			break;
 		case WPA_DENIED_OTHER_REASON:
 			reason = WLAN_REASON_UNSPECIFIED;
-			status = WLAN_STATUS_ASSOC_DENIED_UNSPEC;
 			break;
 		}
-		if (status != WLAN_STATUS_SUCCESS) {
+		if (res != WPA_IE_OK) {
 			wpa_printf(MSG_DEBUG,
 				   "WPA/RSN information element rejected? (res %u)",
 				   res);
@@ -651,21 +633,6 @@ int hostapd_notif_assoc(struct hostapd_data *hapd, const u8 *addr,
 		else
 			sta->flags &= ~WLAN_STA_SPP_AMSDU;
 
-#ifdef CONFIG_IEEE80211R_AP
-		if (sta->auth_alg == WLAN_AUTH_FT) {
-			status = wpa_ft_validate_reassoc(sta->wpa_sm, req_ies,
-							 req_ies_len);
-			if (status != WLAN_STATUS_SUCCESS) {
-				if (status == WLAN_STATUS_INVALID_PMKID)
-					reason = WLAN_REASON_INVALID_IE;
-				if (status == WLAN_STATUS_INVALID_MDE)
-					reason = WLAN_REASON_INVALID_IE;
-				if (status == WLAN_STATUS_INVALID_FTE)
-					reason = WLAN_REASON_INVALID_IE;
-				goto fail;
-			}
-		}
-#endif /* CONFIG_IEEE80211R_AP */
 #ifdef CONFIG_SAE
 		if (hapd->conf->sae_pwe == SAE_PWE_BOTH &&
 		    sta->auth_alg == WLAN_AUTH_SAE &&
@@ -680,7 +647,6 @@ int hostapd_notif_assoc(struct hostapd_data *hapd, const u8 *addr,
 				wpa_printf(MSG_INFO, "SAE: " MACSTR
 					   " indicates support for SAE H2E, but did not use it",
 					   MAC2STR(sta->addr));
-				status = WLAN_STATUS_UNSPECIFIED_FAILURE;
 				reason = WLAN_REASON_UNSPECIFIED;
 				goto fail;
 			}
@@ -705,7 +671,6 @@ int hostapd_notif_assoc(struct hostapd_data *hapd, const u8 *addr,
 #ifdef CONFIG_WPS_STRICT
 		if (wps && wps_validate_assoc_req(wps) < 0) {
 			reason = WLAN_REASON_INVALID_IE;
-			status = WLAN_STATUS_INVALID_ELEMENT;
 			wpabuf_free(wps);
 			goto fail;
 		}
@@ -736,33 +701,21 @@ skip_wpa_check:
 	}
 #endif /* CONFIG_MBO */
 
-#ifdef CONFIG_IEEE80211R_AP
-	p = wpa_sm_write_assoc_resp_ies(sta->wpa_sm, buf, sizeof(buf),
-					sta->auth_alg, req_ies, req_ies_len,
-					!elems.rsnxe, reassoc, sta->vlan_id);
-	if (!p) {
-		wpa_printf(MSG_DEBUG, "FT: Failed to write AssocResp IEs");
-		return WLAN_STATUS_UNSPECIFIED_FAILURE;
-	}
-#endif /* CONFIG_IEEE80211R_AP */
-
 #ifdef CONFIG_OWE
 	if ((hapd->conf->wpa_key_mgmt & WPA_KEY_MGMT_OWE) &&
 	    !(iface->drv_flags2 & WPA_DRIVER_FLAGS2_OWE_OFFLOAD_AP) &&
 	    wpa_auth_sta_key_mgmt(sta->wpa_sm) == WPA_KEY_MGMT_OWE &&
 	    elems.owe_dh) {
+		u8 buf[300];
 		u8 *npos;
 		u16 ret_status;
 
 		npos = owe_assoc_req_process(hapd, sta,
 					     elems.owe_dh, elems.owe_dh_len,
-					     p, sizeof(buf) - (p - buf),
-					     &ret_status);
-		status = ret_status;
+					     buf, sizeof(buf), &ret_status);
 		if (!npos)
 			goto fail;
-		p = npos;
-		if (status != WLAN_STATUS_SUCCESS)
+		if (ret_status != WLAN_STATUS_SUCCESS)
 			goto fail;
 	}
 #endif /* CONFIG_OWE */
@@ -807,10 +760,6 @@ skip_wpa_check:
 #if defined(CONFIG_IEEE80211R_AP) || defined(CONFIG_OWE)
 	if (sta->auth_alg == WLAN_AUTH_FT)
 		updated = ap_sta_set_authorized_flag(hapd, sta, 1);
-#else /* CONFIG_IEEE80211R_AP */
-	/* Keep compiler silent about unused variables */
-	if (status) {
-	}
 #endif /* CONFIG_IEEE80211R_AP || CONFIG_FILS */
 
 	new_assoc = (sta->flags & WLAN_STA_ASSOC) == 0;
@@ -823,7 +772,6 @@ skip_wpa_check:
 	if (hostapd_process_assoc_ml_info(hapd, sta, req_ies, req_ies_len,
 					  !!reassoc, WLAN_STATUS_SUCCESS,
 					  true, NULL)) {
-		status = WLAN_STATUS_UNSPECIFIED_FAILURE;
 		reason = WLAN_REASON_UNSPECIFIED;
 		goto fail;
 	}
@@ -832,10 +780,7 @@ skip_wpa_check:
 	if (updated)
 		ap_sta_set_authorized_event(hapd, sta, 1);
 
-	if (reassoc && (sta->auth_alg == WLAN_AUTH_FT))
-		wpa_auth_sm_event(sta->wpa_sm, WPA_ASSOC_FT);
-	else
-		wpa_auth_sm_event(sta->wpa_sm, WPA_ASSOC);
+	wpa_auth_sm_event(sta->wpa_sm, WPA_ASSOC);
 
 	hostapd_new_assoc_sta(hapd, sta, !new_assoc);
 
@@ -1472,68 +1417,6 @@ int hostapd_probe_req_rx(struct hostapd_data *hapd, const u8 *sa, const u8 *da,
 
 #ifdef HOSTAPD
 
-#ifdef CONFIG_IEEE80211R_AP
-static void hostapd_notify_auth_ft_finish(void *ctx, const u8 *dst,
-					  u16 auth_transaction, u16 status,
-					  const u8 *ies, size_t ies_len)
-{
-	struct hostapd_data *hapd = ctx;
-	struct sta_info *sta;
-
-	sta = ap_get_sta(hapd, dst);
-	if (sta == NULL)
-		return;
-
-	hostapd_logger(hapd, dst, HOSTAPD_MODULE_IEEE80211,
-		       HOSTAPD_LEVEL_DEBUG, "authentication OK (FT)");
-	sta->flags |= WLAN_STA_AUTH;
-
-	hostapd_sta_auth(hapd, dst, auth_transaction, status, ies, ies_len);
-}
-#endif /* CONFIG_IEEE80211R_AP */
-
-
-static void hostapd_notif_auth(struct hostapd_data *hapd,
-			       struct auth_info *rx_auth)
-{
-	struct sta_info *sta;
-	u16 status = WLAN_STATUS_SUCCESS;
-
-	sta = ap_get_sta(hapd, rx_auth->peer);
-	if (!sta) {
-		sta = ap_sta_add(hapd, rx_auth->peer);
-		if (sta == NULL) {
-			status = WLAN_STATUS_AP_UNABLE_TO_HANDLE_NEW_STA;
-			goto fail;
-		}
-	}
-	sta->flags &= ~WLAN_STA_PREAUTH;
-	ieee802_1x_notify_pre_auth(sta->eapol_sm, 0);
-#ifdef CONFIG_IEEE80211R_AP
-	if (rx_auth->auth_type == WLAN_AUTH_FT && hapd->wpa_auth) {
-		sta->auth_alg = WLAN_AUTH_FT;
-		if (sta->wpa_sm == NULL)
-			sta->wpa_sm = wpa_auth_sta_init(hapd->wpa_auth,
-							sta->addr, NULL);
-		if (sta->wpa_sm == NULL) {
-			wpa_printf(MSG_DEBUG,
-				   "FT: Failed to initialize WPA state machine");
-			status = WLAN_STATUS_UNSPECIFIED_FAILURE;
-			goto fail;
-		}
-		wpa_ft_process_auth(sta->wpa_sm,
-				    rx_auth->auth_transaction, rx_auth->ies,
-				    rx_auth->ies_len,
-				    hostapd_notify_auth_ft_finish, hapd);
-		return;
-	}
-#endif /* CONFIG_IEEE80211R_AP */
-fail:
-	hostapd_sta_auth(hapd, rx_auth->peer, rx_auth->auth_transaction + 1,
-			 status, NULL, 0);
-}
-
-
 #ifndef NEED_AP_MLME
 static void hostapd_action_rx(struct hostapd_data *hapd,
 			      struct rx_mgmt *drv_mgmt)
@@ -1565,12 +1448,6 @@ static void hostapd_action_rx(struct hostapd_data *hapd,
 		wpa_printf(MSG_DEBUG, "%s: station not found", __func__);
 		return;
 	}
-#ifdef CONFIG_IEEE80211R_AP
-	if (mgmt->u.action.category == WLAN_ACTION_FT) {
-		wpa_ft_action_rx(sta->wpa_sm, (u8 *) &mgmt->u.action, plen);
-		return;
-	}
-#endif /* CONFIG_IEEE80211R_AP */
 	if (mgmt->u.action.category == WLAN_ACTION_SA_QUERY) {
 		ieee802_11_sa_query_action(hapd, mgmt, drv_mgmt->frame_len);
 		return;
@@ -2616,9 +2493,6 @@ void wpa_supplicant_event(void *ctx, enum wpa_event_type event,
 		if (!data)
 			break;
 		hostapd_event_sta_low_ack(hapd, data->low_ack.addr);
-		break;
-	case EVENT_AUTH:
-		hostapd_notif_auth(hapd, &data->auth);
 		break;
 	case EVENT_CH_SWITCH_STARTED:
 	case EVENT_CH_SWITCH:

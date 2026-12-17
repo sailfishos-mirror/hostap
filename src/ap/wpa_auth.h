@@ -225,7 +225,6 @@ struct wpa_auth_config {
 	int ft_psk_generate_local;
 #endif /* CONFIG_IEEE80211R_AP */
 	int disable_gtk;
-	int ap_mlme;
 #ifdef CONFIG_TESTING_OPTIONS
 	double corrupt_gtk_rekey_mic_probability;
 	u8 own_ie_override[MAX_OWN_IE_OVERRIDE];

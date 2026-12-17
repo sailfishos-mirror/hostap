@@ -2505,8 +2505,7 @@ static u8 * wpa_ft_bigtk_subelem(struct wpa_state_machine *sm, size_t *len)
 }
 
 
-static u8 * wpa_ft_process_rdie(struct wpa_state_machine *sm,
-				u8 *pos, u8 *end, u8 id, u8 descr_count,
+static u8 * wpa_ft_process_rdie(u8 *pos, u8 *end, u8 id, u8 descr_count,
 				const u8 *ies, size_t ies_len)
 {
 	struct ieee802_11_elems parse;
@@ -2564,7 +2563,7 @@ static u8 * wpa_ft_process_rdie(struct wpa_state_machine *sm,
 	}
 
 #ifdef NEED_AP_MLME
-	if (parse.wmm_tspec && sm->wpa_auth->conf.ap_mlme) {
+	if (parse.wmm_tspec) {
 		int res;
 
 		res = wmm_process_tspec((struct wmm_tspec_element *) pos);
@@ -2590,8 +2589,7 @@ static u8 * wpa_ft_process_rdie(struct wpa_state_machine *sm,
 }
 
 
-static u8 * wpa_ft_process_ric(struct wpa_state_machine *sm, u8 *pos, u8 *end,
-			       const u8 *ric, size_t ric_len)
+static u8 * wpa_ft_process_ric(u8 *pos, u8 *end, const u8 *ric, size_t ric_len)
 {
 	const u8 *rpos, *start;
 	const struct rsn_rdie *rdie;
@@ -2613,7 +2611,7 @@ static u8 * wpa_ft_process_ric(struct wpa_state_machine *sm, u8 *pos, u8 *end,
 				break;
 			rpos += 2 + rpos[1];
 		}
-		pos = wpa_ft_process_rdie(sm, pos, end, rdie->id,
+		pos = wpa_ft_process_rdie(pos, end, rdie->id,
 					  rdie->descr_count,
 					  start, rpos - start);
 	}
@@ -2886,8 +2884,7 @@ u8 * wpa_sm_write_assoc_resp_ies(struct wpa_state_machine *sm, u8 *pos,
 	if (wpa_ft_parse_ies(req_ies, req_ies_len, &parse,
 			     sm->wpa_key_mgmt, false) == 0 && parse.ric &&
 	    auth_alg == WLAN_AUTH_FT) {
-		pos = wpa_ft_process_ric(sm, pos, end, parse.ric,
-					 parse.ric_len);
+		pos = wpa_ft_process_ric(pos, end, parse.ric, parse.ric_len);
 		*elem_count += ieee802_11_ie_count(ric_start, pos - ric_start);
 	}
 	if (ric_start == pos)
