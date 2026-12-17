@@ -8109,6 +8109,11 @@ void wpa_supplicant_event(void *ctx, enum wpa_event_type event,
 				wpa_sm_pmksa_cache_reconfig(wpa_s->wpa);
 			wpa_supplicant_set_default_scan_ies(wpa_s);
 			if (wpa_s->p2p_mgmt || wpa_s->nan_mgmt) {
+#ifdef CONFIG_NAN
+				if (wpa_s->nan_mgmt && wpas_nan_init(wpa_s) < 0)
+					wpa_msg(wpa_s, MSG_WARNING,
+						"NAN: Failed to re-initialize after enable");
+#endif /* CONFIG_NAN */
 				wpa_supplicant_set_state(wpa_s,
 							 WPA_DISCONNECTED);
 				break;
