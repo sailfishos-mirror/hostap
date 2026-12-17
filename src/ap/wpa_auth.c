@@ -3780,7 +3780,7 @@ int fils_set_tk(struct wpa_state_machine *sm)
 
 
 u8 * hostapd_eid_assoc_fils_session(struct wpa_state_machine *sm, u8 *buf,
-				    const u8 *fils_session, struct wpabuf *hlp)
+				    const u8 *fils_session)
 {
 	struct wpabuf *plain;
 	u8 *pos = buf;
@@ -3792,7 +3792,7 @@ u8 * hostapd_eid_assoc_fils_session(struct wpa_state_machine *sm, u8 *buf,
 	os_memcpy(pos, fils_session, FILS_SESSION_LEN);
 	pos += FILS_SESSION_LEN;
 
-	plain = fils_prepare_plainbuf(sm, hlp);
+	plain = fils_prepare_plainbuf(sm, NULL);
 	if (!plain) {
 		wpa_printf(MSG_DEBUG, "FILS: Plain buffer prep failed");
 		return NULL;
