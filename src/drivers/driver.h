@@ -929,68 +929,6 @@ struct hostapd_freq_params {
 	int link_id;
 };
 
-/**
- * struct wpa_driver_sta_auth_params - Authentication parameters
- * Data for struct wpa_driver_ops::sta_auth().
- */
-struct wpa_driver_sta_auth_params {
-
-	/**
-	 * own_addr - Source address and BSSID for authentication frame
-	 */
-	const u8 *own_addr;
-
-	/**
-	 * addr - MAC address of the station to associate
-	 */
-	const u8 *addr;
-
-	/**
-	 * seq - authentication sequence number
-	 */
-	u16 seq;
-
-	/**
-	 * status - authentication response status code
-	 */
-	u16 status;
-
-	/**
-	 * ie - authentication frame ie buffer
-	 */
-	const u8 *ie;
-
-	/**
-	 * len - ie buffer length
-	 */
-	size_t len;
-
-	/**
-	 * fils_auth - Indicates whether FILS authentication is being performed
-	 */
-	int fils_auth;
-
-	/**
-	 * fils_anonce - ANonce (required for FILS)
-	 */
-	u8 fils_anonce[WPA_NONCE_LEN];
-
-	/**
-	 * fils_snonce - SNonce (required for FILS)
-	*/
-	u8 fils_snonce[WPA_NONCE_LEN];
-
-	/**
-	 * fils_kek - key for encryption (required for FILS)
-	 */
-	u8 fils_kek[WPA_KEK_MAX_LEN];
-
-	/**
-	 * fils_kek_len - Length of the fils_kek in octets (required for FILS)
-	 */
-	size_t fils_kek_len;
-};
-
 struct wpa_driver_mld_params {
 	/**
 	 * mld_addr - AP's MLD address
@@ -5042,16 +4980,6 @@ struct wpa_driver_ops {
 	void (*set_rekey_info)(void *priv, const u8 *kek, size_t kek_len,
 			       const u8 *kck, size_t kck_len,
 			       const u8 *replay_ctr, int key_mgmt);
-
-	/**
-	 * sta_auth - Station authentication indication
-	 * @priv: private driver interface data
-	 * @params: Station authentication parameters
-	 *
-	 * Returns: 0 on success, -1 on failure
-	 */
-	 int (*sta_auth)(void *priv,
-			 struct wpa_driver_sta_auth_params *params);
 
 	/**
 	 * add_sta_node - Add a station node in the driver
