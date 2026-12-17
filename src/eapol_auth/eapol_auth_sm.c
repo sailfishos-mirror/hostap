@@ -40,7 +40,7 @@ sm->eapol->cb.set_port_authorized(sm->eapol->conf.ctx, sm->sta, 0)
 #define processKey() do { } while (0)
 
 
-static void eapol_sm_step_run(struct eapol_state_machine *sm);
+static int eapol_sm_step_run(struct eapol_state_machine *sm);
 static void eapol_sm_step_cb(void *eloop_ctx, void *timeout_ctx);
 static void eapol_auth_initialize(struct eapol_state_machine *sm);
 static void eapol_auth_conf_free(struct eapol_auth_config *conf);
@@ -196,7 +196,8 @@ static void eapol_port_timers_tick(void *eloop_ctx, void *timeout_ctx)
 		}
 	}
 
-	eapol_sm_step_run(state);
+	if (eapol_sm_step_run(state))
+		return;
 
 	eloop_register_timeout(1, 0, eapol_port_timers_tick, eloop_ctx, state);
 }
@@ -323,6 +324,8 @@ SM_STATE(AUTH_PAE, AUTHENTICATED)
 
 	sm->authPortStatus = Authorized;
 	setPortAuthorized();
+	if (sm->pending_free)
+		return;
 	sm->reAuthCount = 0;
 	sm->reAuthenticate = false;
 	if (sm->flags & EAPOL_SM_PREAUTH)
@@ -380,6 +383,8 @@ SM_STATE(AUTH_PAE, FORCE_AUTH)
 
 	sm->authPortStatus = Authorized;
 	setPortAuthorized();
+	if (sm->pending_free)
+		return;
 	sm->portMode = ForceAuthorized;
 	sm->eapolStart = false;
 	txCannedSuccess();
@@ -893,6 +898,15 @@ void eapol_auth_free(struct eapol_state_machine *sm)
 
 	eloop_cancel_timeout(eapol_port_timers_tick, NULL, sm);
 	eloop_cancel_timeout(eapol_sm_step_cb, sm, NULL);
+	if (sm->in_step_loop) {
+		/* Must not free the state machine while eapol_sm_step_run() is
+		 * running. Freeing will be completed in the end of it. */
+		wpa_printf(MSG_DEBUG,
+			   "EAPOL: Registering pending state machine free for "
+			   MACSTR, MAC2STR(sm->addr));
+		sm->pending_free = true;
+		return;
+	}
 	if (sm->eap)
 		eap_server_sm_deinit(sm->eap);
 
@@ -909,7 +923,7 @@ static int eapol_sm_sta_entry_alive(struct eapol_authenticator *eapol,
 }
 
 
-static void eapol_sm_step_run(struct eapol_state_machine *sm)
+static void eapol_sm_step_loop(struct eapol_state_machine *sm)
 {
 	struct eapol_authenticator *eapol = sm->eapol;
 	u8 addr[ETH_ALEN];
@@ -926,6 +940,8 @@ static void eapol_sm_step_run(struct eapol_state_machine *sm)
 	 * eloop callback.
 	 */
 restart:
+	if (sm->pending_free)
+		return;
 	prev_auth_pae = sm->auth_pae_state;
 	prev_be_auth = sm->be_auth_state;
 	prev_reauth_timer = sm->reauth_timer_state;
@@ -934,18 +950,25 @@ restart:
 	prev_ctrl_dir = sm->ctrl_dir_state;
 
 	SM_STEP_RUN(AUTH_PAE);
-	if (sm->initializing || eapol_sm_sta_entry_alive(eapol, addr))
+	if (!sm->pending_free &&
+	    (sm->initializing || eapol_sm_sta_entry_alive(eapol, addr)))
 		SM_STEP_RUN(BE_AUTH);
-	if (sm->initializing || eapol_sm_sta_entry_alive(eapol, addr))
+	if (!sm->pending_free &&
+	    (sm->initializing || eapol_sm_sta_entry_alive(eapol, addr)))
 		SM_STEP_RUN(REAUTH_TIMER);
 #ifdef CONFIG_WEP
-	if (sm->initializing || eapol_sm_sta_entry_alive(eapol, addr))
+	if (!sm->pending_free &&
+	    (sm->initializing || eapol_sm_sta_entry_alive(eapol, addr)))
 		SM_STEP_RUN(AUTH_KEY_TX);
-	if (sm->initializing || eapol_sm_sta_entry_alive(eapol, addr))
+	if (!sm->pending_free &&
+	    (sm->initializing || eapol_sm_sta_entry_alive(eapol, addr)))
 		SM_STEP_RUN(KEY_RX);
 #endif /* CONFIG_WEP */
-	if (sm->initializing || eapol_sm_sta_entry_alive(eapol, addr))
+	if (!sm->pending_free &&
+	    (sm->initializing || eapol_sm_sta_entry_alive(eapol, addr)))
 		SM_STEP_RUN(CTRL_DIR);
+	if (sm->pending_free)
+		return;
 
 	if (prev_auth_pae != sm->auth_pae_state ||
 	    prev_be_auth != sm->be_auth_state ||
@@ -987,6 +1010,24 @@ restart:
 	if (eapol_sm_sta_entry_alive(eapol, addr))
 		sm->eapol->cb.eapol_event(sm->eapol->conf.ctx, sm->sta,
 					  EAPOL_AUTH_SM_CHANGE);
+}
+
+
+/* Returns 1 if the state machine was freed, 0 otherwise */
+static int eapol_sm_step_run(struct eapol_state_machine *sm)
+{
+	sm->in_step_loop = true;
+	eapol_sm_step_loop(sm);
+	sm->in_step_loop = false;
+
+	if (sm->pending_free) {
+		wpa_printf(MSG_DEBUG,
+			   "EAPOL: Completing pending state machine free for "
+			   MACSTR, MAC2STR(sm->addr));
+		eapol_auth_free(sm);
+		return 1;
+	}
+	return 0;
 }
 
 
