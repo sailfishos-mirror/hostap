@@ -55,7 +55,6 @@
  * Supported Rates IEs). */
 #define WLAN_SUPP_RATES_MAX 32
 
-struct hostapd_data;
 
 struct mbo_non_pref_chan_info {
 	struct mbo_non_pref_chan_info *next;
@@ -311,8 +310,6 @@ struct sta_info {
 	unsigned int fils_erp_pmkid_set:1;
 	struct wpabuf *fils_hlp_resp;
 	struct wpabuf *hlp_dhcp_discover;
-	void (*fils_pending_cb)(struct hostapd_data *hapd, struct sta_info *sta,
-				u16 resp, struct wpabuf *data, int pub);
 #ifdef CONFIG_FILS_SK_PFS
 	struct crypto_ecdh *fils_ecdh;
 #endif /* CONFIG_FILS_SK_PFS */

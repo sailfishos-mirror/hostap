@@ -4253,14 +4253,13 @@ fail:
 
 static void handle_auth_fils_finish(struct hostapd_data *hapd,
 				    struct sta_info *sta, u16 resp,
-				    struct wpabuf *data, int pub);
+				    struct rsn_pmksa_cache_entry *pmksa,
+				    struct wpabuf *erp_resp,
+				    const u8 *msk, size_t msk_len);
 
-void handle_auth_fils(struct hostapd_data *hapd, struct sta_info *sta,
-		      const u8 *pos, size_t len, u16 auth_alg,
-		      u16 auth_transaction, u16 status_code,
-		      void (*cb)(struct hostapd_data *hapd,
-				 struct sta_info *sta, u16 resp,
-				 struct wpabuf *data, int pub))
+static void handle_auth_fils(struct hostapd_data *hapd, struct sta_info *sta,
+			     const u8 *pos, size_t len, u16 auth_alg,
+			     u16 auth_transaction, u16 status_code)
 {
 	u16 resp = WLAN_STATUS_SUCCESS;
 	const u8 *end;
@@ -4469,7 +4468,6 @@ void handle_auth_fils(struct hostapd_data *hapd, struct sta_info *sta,
 			ieee802_1x_encapsulate_radius(
 				hapd, sta, elems.wrapped_data,
 				elems.wrapped_data_len);
-			sta->fils_pending_cb = cb;
 			wpa_printf(MSG_DEBUG,
 				   "FILS: Will send Authentication frame once the response from authentication server is available");
 			sta->flags |= WLAN_STA_PENDING_FILS_ERP;
@@ -4490,20 +4488,7 @@ void handle_auth_fils(struct hostapd_data *hapd, struct sta_info *sta,
 	}
 
 fail:
-	if (cb) {
-		struct wpabuf *data;
-		int pub = 0;
-
-		data = prepare_auth_resp_fils(hapd, sta, &resp, pmksa, NULL,
-					      NULL, 0, &pub);
-		if (!data) {
-			wpa_printf(MSG_DEBUG,
-				   "%s: prepare_auth_resp_fils() returned failure",
-				   __func__);
-		}
-
-		cb(hapd, sta, resp, data, pub);
-	}
+	handle_auth_fils_finish(hapd, sta, resp, pmksa, NULL, NULL, 0);
 }
 
 
@@ -4720,9 +4705,19 @@ fail:
 
 static void handle_auth_fils_finish(struct hostapd_data *hapd,
 				    struct sta_info *sta, u16 resp,
-				    struct wpabuf *data, int pub)
+				    struct rsn_pmksa_cache_entry *pmksa,
+				    struct wpabuf *erp_resp,
+				    const u8 *msk, size_t msk_len)
 {
+	struct wpabuf *data;
 	u16 auth_alg;
+	int pub = 0;
+
+	data = prepare_auth_resp_fils(hapd, sta, &resp, pmksa, erp_resp,
+				      msk, msk_len, &pub);
+	if (!data)
+		wpa_printf(MSG_DEBUG, "%s: prepare_auth_resp returned failure",
+			   __func__);
 
 	auth_alg = (pub ||
 		    resp == WLAN_STATUS_FINITE_CYCLIC_GROUP_NOT_SUPPORTED) ?
@@ -4749,31 +4744,21 @@ void ieee802_11_finish_fils_auth(struct hostapd_data *hapd,
 				 struct wpabuf *erp_resp,
 				 const u8 *msk, size_t msk_len)
 {
-	u16 resp;
 	u32 flags = sta->flags;
 
 	sta->flags &= ~(WLAN_STA_PENDING_FILS_ERP |
 			WLAN_STA_PENDING_PASN_FILS_ERP);
 
-	resp = success ? WLAN_STATUS_SUCCESS : WLAN_STATUS_UNSPECIFIED_FAILURE;
-
 	if (flags & WLAN_STA_PENDING_FILS_ERP) {
-		struct wpabuf *data;
-		int pub = 0;
-
-		if (!sta->fils_pending_cb)
-			return;
-
-		data = prepare_auth_resp_fils(hapd, sta, &resp, NULL, erp_resp,
-					      msk, msk_len, &pub);
-		if (!data) {
-			wpa_printf(MSG_DEBUG,
-				   "%s: prepare_auth_resp_fils() failure",
-				   __func__);
-		}
-		sta->fils_pending_cb(hapd, sta, resp, data, pub);
+		handle_auth_fils_finish(hapd, sta,
+					success ? WLAN_STATUS_SUCCESS :
+					WLAN_STATUS_UNSPECIFIED_FAILURE, NULL,
+					erp_resp, msk, msk_len);
 #ifdef CONFIG_PASN
 	} else if (flags & WLAN_STA_PENDING_PASN_FILS_ERP) {
+		u16 resp = success ? WLAN_STATUS_SUCCESS :
+			WLAN_STATUS_UNSPECIFIED_FAILURE;
+
 		pasn_fils_auth_resp(hapd, sta, resp, erp_resp,
 				    msk, msk_len);
 #endif /* CONFIG_PASN */
@@ -6245,8 +6230,7 @@ static void handle_auth(struct hostapd_data *hapd,
 	case WLAN_AUTH_FILS_SK_PFS:
 		handle_auth_fils(hapd, sta, mgmt->u.auth.variable,
 				 len - IEEE80211_HDRLEN - sizeof(mgmt->u.auth),
-				 auth_alg, auth_transaction, status_code,
-				 handle_auth_fils_finish);
+				 auth_alg, auth_transaction, status_code);
 		return;
 #endif /* CONFIG_FILS */
 #ifdef CONFIG_IEEE8021X_AUTH
