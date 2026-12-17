@@ -163,6 +163,8 @@ struct eapol_state_machine {
 
 	bool initializing; /* in process of initializing state machines */
 	bool changed;
+	bool in_step_loop; /* eapol_sm_step_run() is running */
+	bool pending_free; /* free when eapol_sm_step_run() returns */
 
 	struct eapol_authenticator *eapol;
 
