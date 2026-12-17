@@ -817,15 +817,12 @@ skip_wpa_check:
 	    os_memcpy(sta->rrm_enabled_capa, elems.rrm_enabled,
 		      sizeof(sta->rrm_enabled_capa));
 
-#if defined(CONFIG_IEEE80211R_AP) || defined(CONFIG_FILS) || defined(CONFIG_OWE)
+#if defined(CONFIG_IEEE80211R_AP) || defined(CONFIG_OWE)
 	hostapd_sta_assoc(hapd, addr, reassoc, status, buf, p - buf);
 
-	if (sta->auth_alg == WLAN_AUTH_FT ||
-	    sta->auth_alg == WLAN_AUTH_FILS_SK ||
-	    sta->auth_alg == WLAN_AUTH_FILS_SK_PFS ||
-	    sta->auth_alg == WLAN_AUTH_FILS_PK)
+	if (sta->auth_alg == WLAN_AUTH_FT)
 		updated = ap_sta_set_authorized_flag(hapd, sta, 1);
-#else /* CONFIG_IEEE80211R_AP || CONFIG_FILS */
+#else /* CONFIG_IEEE80211R_AP */
 	/* Keep compiler silent about unused variables */
 	if (status) {
 	}
