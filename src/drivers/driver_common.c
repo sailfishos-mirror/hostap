@@ -340,7 +340,6 @@ const char * driver_flag_to_string(u64 flag)
 	DF2S(PROBE_RESP_OFFLOAD);
 	DF2S(AP_UAPSD);
 	DF2S(INACTIVITY_TIMER);
-	DF2S(AP_MLME);
 	DF2S(SAE);
 	DF2S(OBSS_SCAN);
 	DF2S(IBSS);
