@@ -7658,17 +7658,6 @@ int wpa_auth_write_fte(struct wpa_authenticator *wpa_auth,
 #endif /* CONFIG_IEEE80211R_AP */
 
 
-void wpa_auth_get_fils_aead_params(struct wpa_state_machine *sm,
-				   u8 *fils_anonce, u8 *fils_snonce,
-				   u8 *fils_kek, size_t *fils_kek_len)
-{
-	os_memcpy(fils_anonce, sm->ANonce, WPA_NONCE_LEN);
-	os_memcpy(fils_snonce, sm->SNonce, WPA_NONCE_LEN);
-	os_memcpy(fils_kek, sm->PTK.kek, WPA_KEK_MAX_LEN);
-	*fils_kek_len = sm->PTK.kek_len;
-}
-
-
 void wpa_auth_add_fils_pmk_pmkid(struct wpa_state_machine *sm, const u8 *pmk,
 				 size_t pmk_len, const u8 *pmkid)
 {
