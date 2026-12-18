@@ -129,6 +129,7 @@ void hostapd_config_defaults_bss(struct hostapd_bss_config *bss)
 	bss->rkh_pull_timeout = 1000;
 	bss->rkh_pull_retries = 4;
 	bss->r0_key_lifetime = 1209600;
+	bss->rrb_filter_known = true;
 #endif /* CONFIG_IEEE80211R_AP */
 
 	bss->radius_das_time_window = 300;

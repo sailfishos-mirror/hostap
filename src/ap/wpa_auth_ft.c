@@ -1661,6 +1661,48 @@ static int wpa_ft_rrb_init_r0kh_seq(struct ft_remote_r0kh *r0kh)
 }
 
 
+static bool wpa_ft_rrb_known_r0kh(struct wpa_authenticator *wpa_auth,
+				  const u8 *addr)
+{
+	struct ft_remote_r0kh *r0kh;
+
+	if (wpa_auth->conf.r0kh_list)
+		r0kh = *wpa_auth->conf.r0kh_list;
+	else
+		r0kh = NULL;
+
+	for (; r0kh; r0kh = r0kh->next) {
+		if (is_broadcast_ether_addr(r0kh->addr) ||
+		    ether_addr_equal(r0kh->addr, addr))
+			return true;
+
+	}
+
+	return false;
+}
+
+
+static bool wpa_ft_rrb_known_r1kh(struct wpa_authenticator *wpa_auth,
+				  const u8 *addr)
+{
+	struct ft_remote_r1kh *r1kh;
+
+	if (wpa_auth->conf.r1kh_list)
+		r1kh = *wpa_auth->conf.r1kh_list;
+	else
+		r1kh = NULL;
+
+	for (; r1kh; r1kh = r1kh->next) {
+		if (is_zero_ether_addr(r1kh->addr) ||
+		    ether_addr_equal(r1kh->addr, addr))
+			return true;
+
+	}
+
+	return false;
+}
+
+
 static void wpa_ft_rrb_lookup_r0kh(struct wpa_authenticator *wpa_auth,
 				   const u8 *f_r0kh_id, size_t f_r0kh_id_len,
 				   struct ft_remote_r0kh **r0kh_out,
@@ -3975,13 +4017,20 @@ int wpa_ft_action_rx(struct wpa_state_machine *sm, const u8 *data, size_t len)
 
 	/*
 	 * Do some validity checking on the target AP address (not own and not
-	 * broadcast. This could be extended to filter based on a list of known
-	 * APs in the MD (if such a list were configured).
+	 * broadcast.
 	 */
 	if ((target_ap[0] & 0x01) ||
 	    ether_addr_equal(target_ap, sm->wpa_auth->addr)) {
 		wpa_printf(MSG_DEBUG, "FT: Invalid Target AP in FT Action "
 			   "frame");
+		return -1;
+	}
+
+	if (sm->wpa_auth->conf.rrb_filter_known &&
+	    !wpa_ft_rrb_known_r0kh(sm->wpa_auth, target_ap) &&
+	    !wpa_ft_rrb_known_r1kh(sm->wpa_auth, target_ap)) {
+		wpa_printf(MSG_DEBUG,
+			   "FT: Unknown Target AP in FT Action frame");
 		return -1;
 	}
 
@@ -4962,6 +5011,13 @@ int wpa_ft_rrb_rx(struct wpa_authenticator *wpa_auth, const u8 *src_addr,
 		/* Discard frame per IEEE Std 802.11r-2008, 11A.10.3 */
 		wpa_printf(MSG_DEBUG, "FT: RRB discarded frame with "
 			   "unrecognized type %d", frame->frame_type);
+		return -1;
+	}
+
+	if (wpa_auth->conf.rrb_filter_known &&
+	    !wpa_ft_rrb_known_r0kh(wpa_auth, src_addr) &&
+	    !wpa_ft_rrb_known_r1kh(wpa_auth, src_addr)) {
+		wpa_printf(MSG_DEBUG, "FT: RRB frame from unknown R0KH/R1KH");
 		return -1;
 	}
 

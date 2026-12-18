@@ -420,6 +420,7 @@ struct hostapd_bss_config {
 	struct ft_remote_r1kh *r1kh_list;
 	int pmk_r1_push;
 	int ft_over_ds;
+	bool rrb_filter_known;
 	int ft_psk_generate_local;
 	int r1_max_key_lifetime;
 	char *rxkh_file;
