@@ -4458,7 +4458,7 @@ def test_nan_dp_ndc_counter_outside_dw(dev, apdev, params):
         # DWs, i.e., slot 1. The initiator isn't available there, so the
         # responder has to counter.
         _nan_schedule_config(sub, (5240, "f0000000"))
-        _nan_schedule_config(pub, (5240, "ffffffff"))
+        _nan_schedule_config(pub, (5240, "0e000000"))
 
         ndp_id, init_ndi = _nan_dp_expect_counter(pub, sub, pid, sid,
                                                   paddr, saddr)
