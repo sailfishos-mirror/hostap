@@ -3012,7 +3012,11 @@ def _run_nan_prot_mcast_followup(dev, apdev, mgmt_group_cipher):
                                                        password="NAN",
                                                        req_ssi="aabbcc",
                                                        resp_ssi="ddeeff",
-                                                       csid=1)
+                                                       csid=1,
+                                                       gtk_csid={
+                                                           "BIP-CMAC-128": 5,
+                                                           "BIP-GMAC-256": 6,
+                                                       }[mgmt_group_cipher])
         _nan_test_connectivity(pub, sub)
 
         # Configure the NAN DE to send multicast followup frames as Protected
