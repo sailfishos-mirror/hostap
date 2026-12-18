@@ -2732,9 +2732,28 @@ def test_ap_ft_ap_oom4(dev, apdev):
     bssid1 = hapd1.own_addr()
     dev[0].scan_for_bss(bssid1, freq="2412")
     with alloc_fail(hapd1, 1, "wpa_ft_gtk_subelem"):
-        dev[0].roam(bssid1)
-        if dev[0].get_status_field('bssid') != bssid1:
-            raise Exception("Did not roam to AP1")
+        dev[0].roam(bssid1, fail_test=True, assoc_reject_ok=True)
+
+    dev[0].request("DISCONNECT")
+
+def test_ap_ft_ap_oom4b(dev, apdev):
+    """WPA2-PSK-FT and AP OOM 4b"""
+    ssid = "test-ft"
+    passphrase = "12345678"
+
+    params = ft_params1(ssid=ssid, passphrase=passphrase)
+    hapd0 = hostapd.add_ap(apdev[0], params)
+    bssid0 = hapd0.own_addr()
+
+    dev[0].flush_scan_cache()
+    dev[0].scan_for_bss(bssid0, freq="2412")
+    dev[0].connect(ssid, psk=passphrase, key_mgmt="FT-PSK", proto="WPA2",
+                   scan_freq="2412")
+
+    params = ft_params2(ssid=ssid, passphrase=passphrase)
+    hapd1 = hostapd.add_ap(apdev[1], params)
+    bssid1 = hapd1.own_addr()
+    dev[0].scan_for_bss(bssid1, freq="2412")
 
     with fail_test(hapd0, 1, "i802_get_seqnum;wpa_ft_gtk_subelem"):
         dev[0].roam(bssid0)
@@ -2742,9 +2761,9 @@ def test_ap_ft_ap_oom4(dev, apdev):
             raise Exception("Did not roam to AP0")
 
     with fail_test(hapd0, 1, "aes_wrap;wpa_ft_gtk_subelem"):
-        dev[0].roam(bssid1)
-        if dev[0].get_status_field('bssid') != bssid1:
-            raise Exception("Did not roam to AP1")
+        dev[0].roam(bssid1, fail_test=True, assoc_reject_ok=True)
+
+    dev[0].request("DISCONNECT")
 
 def test_ap_ft_ap_oom5(dev, apdev):
     """WPA2-PSK-FT and AP OOM 5"""
@@ -2830,7 +2849,7 @@ def test_ap_ft_ap_oom7a(dev, apdev):
     dev[0].scan_for_bss(bssid1, freq="2412")
     with alloc_fail(hapd1, 1, "wpa_ft_igtk_subelem"):
         # This will fail to roam
-        dev[0].roam(bssid1)
+        dev[0].roam(bssid1, fail_test=True)
 
 def test_ap_ft_ap_oom7b(dev, apdev):
     """WPA2-PSK-FT and AP OOM 7b"""
@@ -2854,7 +2873,7 @@ def test_ap_ft_ap_oom7b(dev, apdev):
     dev[0].scan_for_bss(bssid1, freq="2412")
     with fail_test(hapd1, 1, "aes_wrap;wpa_ft_igtk_subelem"):
         # This will fail to roam
-        dev[0].roam(bssid1)
+        dev[0].roam(bssid1, fail_test=True)
 
 def test_ap_ft_ap_oom7c(dev, apdev):
     """WPA2-PSK-FT and AP OOM 7c"""
@@ -2878,7 +2897,7 @@ def test_ap_ft_ap_oom7c(dev, apdev):
     dev[0].scan_for_bss(bssid1, freq="2412")
     with alloc_fail(hapd1, 1, "=wpa_sm_write_assoc_resp_ies"):
         # This will fail to roam
-        dev[0].roam(bssid1)
+        dev[0].roam(bssid1, fail_test=True)
 
 def test_ap_ft_ap_oom7d(dev, apdev):
     """WPA2-PSK-FT and AP OOM 7d"""
@@ -2902,7 +2921,7 @@ def test_ap_ft_ap_oom7d(dev, apdev):
     dev[0].scan_for_bss(bssid1, freq="2412")
     with fail_test(hapd1, 1, "wpa_ft_mic;wpa_sm_write_assoc_resp_ies"):
         # This will fail to roam
-        dev[0].roam(bssid1)
+        dev[0].roam(bssid1, fail_test=True)
 
 def test_ap_ft_ap_oom8(dev, apdev):
     """WPA2-PSK-FT and AP OOM 8"""

@@ -7636,7 +7636,7 @@ skip_pmkid_update:
 			}
 
 			resp = wpa_ft_validate_reassoc(sta->wpa_sm, ies,
-						       ies_len);
+						       ies_len, true);
 			if (resp != WLAN_STATUS_SUCCESS)
 				goto out;
 		}
@@ -9355,7 +9355,7 @@ static void handle_assoc(struct hostapd_data *hapd,
 
 #ifdef CONFIG_IEEE80211R_AP
 	if (reassoc && wpa_ft_auth_completed(sta->ft_wpa_sm) &&
-	    wpa_ft_validate_reassoc(sta->ft_wpa_sm, pos, left) ==
+	    wpa_ft_validate_reassoc(sta->ft_wpa_sm, pos, left, false) ==
 	    WLAN_STATUS_SUCCESS) {
 		if (ft_replace_pmf_assoc(hapd, sta) < 0) {
 			resp = WLAN_STATUS_AP_UNABLE_TO_HANDLE_NEW_STA;

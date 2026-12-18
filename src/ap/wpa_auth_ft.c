@@ -3655,6 +3655,9 @@ pmk_r1_derived:
 
 	*resp_ies_len = pos - *resp_ies;
 
+	wpa_printf(MSG_INFO, "JKM:%s:ft_pending_auth %d->1",
+		   __func__, sm->ft_pending_auth);
+	sm->ft_pending_auth = 1;
 	retval = WLAN_STATUS_SUCCESS;
 	goto out;
 fail:
@@ -3718,7 +3721,7 @@ bool wpa_ft_auth_completed(struct wpa_state_machine *sm)
 
 
 int wpa_ft_validate_reassoc(struct wpa_state_machine *sm, const u8 *ies,
-			    size_t ies_len)
+			    size_t ies_len, bool clear_pending_auth)
 {
 	struct wpa_ft_ies parse;
 	struct rsn_mdie *mdie;
@@ -3737,6 +3740,11 @@ int wpa_ft_validate_reassoc(struct wpa_state_machine *sm, const u8 *ies,
 	conf = &sm->wpa_auth->conf;
 
 	wpa_hexdump(MSG_DEBUG, "FT: Reassoc Req IEs", ies, ies_len);
+
+	if (!sm->ft_pending_auth) {
+		wpa_printf(MSG_DEBUG, "FT: No pending FT authentication waiting for FT reassocation");
+		return WLAN_STATUS_UNSPECIFIED_FAILURE;
+	}
 
 	if (wpa_ft_parse_ies(ies, ies_len, &parse, sm->wpa_key_mgmt,
 			     false) < 0) {
@@ -3968,6 +3976,11 @@ int wpa_ft_validate_reassoc(struct wpa_state_machine *sm, const u8 *ies,
 	}
 #endif /* CONFIG_OCV */
 
+	if (clear_pending_auth) {
+		wpa_printf(MSG_INFO, "JKM:%s:ft_pending_auth %d->0",
+			   __func__, sm->ft_pending_auth);
+		sm->ft_pending_auth = 0;
+	}
 	retval = WLAN_STATUS_SUCCESS;
 out:
 	wpa_ft_parse_ies_free(&parse);
