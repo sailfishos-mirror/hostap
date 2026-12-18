@@ -5014,6 +5014,11 @@ int wpa_ft_rrb_rx(struct wpa_authenticator *wpa_auth, const u8 *src_addr,
 		return -1;
 	}
 
+	if (!wpa_auth->conf.ft_over_ds) {
+		wpa_printf(MSG_DEBUG, "FT: Over-DS option disabled - discard");
+		return -1;
+	}
+
 	if (wpa_auth->conf.rrb_filter_known &&
 	    !wpa_ft_rrb_known_r0kh(wpa_auth, src_addr) &&
 	    !wpa_ft_rrb_known_r1kh(wpa_auth, src_addr)) {
