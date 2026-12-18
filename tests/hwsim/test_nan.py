@@ -5735,7 +5735,7 @@ def _nan_ndp_accept_with_ndc(pub, saddr, pid, ndc=None):
 
 @country_US
 def test_nan_dp_resp_ndc_not_common(dev, apdev, params):
-    """NAN DP initiator rejects an accepted NDC that is not common"""
+    """NAN DP responder counters an NDC the initiator is not available on"""
     with hwsim_nan_radios() as (wpas1, wpas2), \
          NanDevice(wpas1, "nan0", "ndi0") as pub, \
          NanDevice(wpas2, "nan1", "ndi1") as sub:
@@ -5746,20 +5746,23 @@ def test_nan_dp_resp_ndc_not_common(dev, apdev, params):
             raise Exception("NDP request failed")
         _nan_ndp_accept_with_ndc(pub, saddr, pid, "5180:02000000")
 
-        ev = sub.wpas.wait_event(["NAN-NDP-CONNECTED",
+        ev = sub.wpas.wait_event(["NAN-NDP-COUNTER-REQUEST",
+                                  "NAN-NDP-CONNECTED",
                                   "NAN-NDP-DISCONNECTED"], timeout=5)
-        if ev is None or "NAN-NDP-DISCONNECTED" not in ev or \
-           "failure=1" not in ev:
-            raise Exception(f"NDC that is not common was accepted: {ev}")
-        if _nan_get_ndc_id(sub) is not None:
-            raise Exception("NDC established on the subscriber")
+        if ev is None or "NAN-NDP-COUNTER-REQUEST" not in ev:
+            raise Exception(f"NDC that is not common was not countered: {ev}")
 
-        # The subscriber rejects the NDL in the Confirm
-        ev = pub.wpas.wait_event(["NAN-NDP-CONNECTED",
-                                  "NAN-NDP-DISCONNECTED"], timeout=5)
-        if ev is None or "NAN-NDP-DISCONNECTED" not in ev or \
-           "locally_generated=0" not in ev:
-            raise Exception(f"NDP not rejected by the subscriber: {ev}")
+        data = split_nan_event(ev)
+        if "OK" not in sub.ndp_response(
+                "reject", paddr, ndi=sub.ndi_name,
+                ndp_id=data["ndp_id"], init_ndi=data["init_ndi"],
+                handle=sid, reason_code=2):
+            raise Exception("NDP counter response (reject) failed")
+
+        for d in (sub, pub):
+            ev = d.wpas.wait_event(["NAN-NDP-DISCONNECTED"], timeout=5)
+            if ev is None:
+                raise Exception("NAN-NDP-DISCONNECTED event not seen")
 
 @country_US
 def test_nan_dp_counter_ndc_not_common(dev, apdev, params):
