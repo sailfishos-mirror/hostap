@@ -11422,6 +11422,26 @@ enum qca_wlan_he_om_ctrl_ch_bw {
 };
 
 /**
+ * enum qca_wlan_npca_ul_ppdu_bw - NPCA uplink PPDU BW configuration
+ *
+ * Indicates the bandwidth of the uplink PPDU transmitted on the
+ * non-primary channel in UHR Non-Primary Channel Access (NPCA) mode.
+ *
+ * @QCA_WLAN_NPCA_UL_PPDU_BW_NOT_SPECIFIED: Bandwidth not specified
+ * @QCA_WLAN_NPCA_UL_PPDU_BW_20M: 20 MHz
+ * @QCA_WLAN_NPCA_UL_PPDU_BW_40M: 40 MHz
+ * @QCA_WLAN_NPCA_UL_PPDU_BW_20M_40M: 20 MHz and 40 MHz
+ * @QCA_WLAN_NPCA_UL_PPDU_BW_40M_80M: 40 MHz and 80 MHz
+ */
+enum qca_wlan_npca_ul_ppdu_bw {
+	QCA_WLAN_NPCA_UL_PPDU_BW_NOT_SPECIFIED = 0,
+	QCA_WLAN_NPCA_UL_PPDU_BW_20M = 1,
+	QCA_WLAN_NPCA_UL_PPDU_BW_40M = 2,
+	QCA_WLAN_NPCA_UL_PPDU_BW_20M_40M = 3,
+	QCA_WLAN_NPCA_UL_PPDU_BW_40M_80M = 4,
+};
+
+/**
  * enum qca_wlan_keep_alive_data_type - Keep alive data type configuration
  *
  * Indicates the frame types to use for keep alive data.
@@ -12495,6 +12515,15 @@ enum qca_wlan_vendor_attr_wifi_test_config {
 	 * This attribute is used to configure the testbed device.
 	 */
 	QCA_WLAN_VENDOR_ATTR_WIFI_TEST_CONFIG_UHR_DPS_SUPPORT = 96,
+
+	/* 8-bit unsigned value to configure the bandwidth of the uplink
+	 * PPDU transmitted by the STA on the non-primary channel when
+	 * operating in UHR Non-Primary Channel Access (NPCA) mode.
+	 * Uses the enum qca_wlan_npca_ul_ppdu_bw values.
+	 *
+	 * This attribute is used to configure the testbed device.
+	 */
+	QCA_WLAN_VENDOR_ATTR_WIFI_TEST_CONFIG_NPCA_UL_PPDU_BW = 97,
 
 	/* keep last */
 	QCA_WLAN_VENDOR_ATTR_WIFI_TEST_CONFIG_AFTER_LAST,
@@ -20450,6 +20479,20 @@ enum qca_wlan_vendor_attr_emlsr_info {
  * The value is buffered in the driver and sent to the firmware after
  * association. Applicable only when
  * %QCA_WLAN_VENDOR_ATTR_UHR_OMP_REQUEST_DPS_MODE is set to 1.
+ *
+ * @QCA_WLAN_VENDOR_ATTR_UHR_OMP_REQUEST_NPCA_MODE: Optional attribute,
+ * u8. Indicates whether the non-AP UHR STA is requesting to enable or
+ * disable NPCA using the UHR OMP Request frame.
+ * 0 - Disable NPCA
+ * 1 - Enable NPCA
+ *
+ * @QCA_WLAN_VENDOR_ATTR_UHR_OMP_REQUEST_NPCA_BAND: Optional attribute,
+ * u8. Indicates the channel band on which the non-AP UHR STA is
+ * requesting to enable or disable NPCA using the UHR OMP Request frame.
+ * 0 - default behavior (current active link)
+ * 1 - 5 GHz band
+ * 2 - 6 GHz band
+ * 3 - Both 5 GHz and 6 GHz bands
  */
 enum qca_wlan_vendor_attr_uhr_omp_request {
 	QCA_WLAN_VENDOR_ATTR_UHR_OMP_REQUEST_INVALID = 0,
@@ -20459,6 +20502,8 @@ enum qca_wlan_vendor_attr_uhr_omp_request {
 	QCA_WLAN_VENDOR_ATTR_UHR_OMP_REQUEST_DPS_MODE = 4,
 	QCA_WLAN_VENDOR_ATTR_UHR_OMP_REQUEST_DPS_ICF_REQUIRED = 5,
 	QCA_WLAN_VENDOR_ATTR_UHR_OMP_REQUEST_DPS_PADDING_DELAY = 6,
+	QCA_WLAN_VENDOR_ATTR_UHR_OMP_REQUEST_NPCA_MODE = 7,
+	QCA_WLAN_VENDOR_ATTR_UHR_OMP_REQUEST_NPCA_BAND = 8,
 
 	/* keep last */
 	QCA_WLAN_VENDOR_ATTR_UHR_OMP_REQUEST_AFTER_LAST,
