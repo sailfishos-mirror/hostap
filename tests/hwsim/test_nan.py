@@ -3281,6 +3281,7 @@ def test_nan_stopped_on_iface_removal_with_ndp(dev, apdev, params):
     radio1 = HWSimRadio(n_channels=3, use_nan=True)
     radio1_id, ifname1 = radio1.__enter__()
     radio1_destroyed = False
+    pub = None
 
     try:
         with HWSimRadio(n_channels=3, use_nan=True) as (radio2_id, ifname2):
@@ -3310,6 +3311,7 @@ def test_nan_stopped_on_iface_removal_with_ndp(dev, apdev, params):
 
                 logger.info("Destroying publisher radio while NDP is active")
                 wpas1.dump_monitor()
+                pub.wpas.close_monitor()
                 sub.wpas.dump_monitor()
                 controller.destroy_radio(radio1_id)
                 radio1_destroyed = True
@@ -3355,7 +3357,11 @@ def test_nan_stopped_on_iface_removal_with_ndp(dev, apdev, params):
                 logger.info("NDP recovery after radio destruction verified successfully")
     finally:
         if not radio1_destroyed:
-            radio1.__exit__(None, None, None)
+            try:
+                if pub and pub.wpas:
+                    pub.wpas.close_monitor()
+            finally:
+                radio1.__exit__(None, None, None)
 
 # Public Key Records, given as a PKRA body holding one signed record
 # (Wi-Fi Aware spec R5, Table 34 (PKR format) and Table 155 (PKRA format)):
