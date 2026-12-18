@@ -328,6 +328,34 @@ def test_ap_ft_old_key(dev, apdev):
 
     run_roams(dev[0], apdev, hapd0, hapd1, ssid, passphrase)
 
+def test_ap_ft_back_to_same_bss(dev, apdev):
+    """WPA2-PSK-FT and FT protocol back to the same BSS"""
+    run_ap_ft_back_to_same_bss(dev, apdev, False)
+
+def test_ap_ft_back_to_same_bss_pmf(dev, apdev):
+    """WPA2-PSK-FT and FT protocol back to the same BSS (PMF)"""
+    run_ap_ft_back_to_same_bss(dev, apdev, True)
+
+def run_ap_ft_back_to_same_bss(dev, apdev, pmf):
+    ssid = "test-ft"
+    passphrase = "12345678"
+
+    params = ft_params1(ssid=ssid, passphrase=passphrase)
+    if pmf:
+        params["ieee80211w"] = "2"
+    hapd = hostapd.add_ap(apdev[0], params)
+
+    dev[0].connect(ssid, psk=passphrase, key_mgmt="FT-PSK", proto="WPA2",
+                   ieee80211w="2" if pmf else "0", scan_freq="2412")
+    hapd.wait_sta()
+    hwsim_utils.test_connectivity(dev[0], hapd)
+
+    if "OK" not in dev[0].request("ROAM " + hapd.own_addr()):
+        raise Exception("ROAM command failed")
+    dev[0].wait_connected()
+    hapd.wait_sta()
+    hwsim_utils.test_connectivity(dev[0], hapd)
+
 def test_ap_ft_multi_akm(dev, apdev):
     """WPA2-PSK-FT AP with non-FT AKMs enabled"""
     ssid = "test-ft"
