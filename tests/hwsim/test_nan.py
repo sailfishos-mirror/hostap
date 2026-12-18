@@ -1780,9 +1780,18 @@ def _nan_discover_service(pub, sub, service_name, pssi, sssi, ttl=None,
 
     logger.info(f"Publish ID: {pid}, Subscribe ID: {sid}")
 
-    ev = sub.wpas.wait_event(["NAN-DISCOVERY-RESULT"], timeout=2)
-    if ev is None:
-        raise Exception(f"NAN-DISCOVERY-RESULT event not seen for {service_name}")
+    deadline = time.monotonic() + 2
+    while True:
+        timeout = deadline - time.monotonic()
+        ev = sub.wpas.wait_event(["NAN-DISCOVERY-RESULT"],
+                                 timeout=max(0, timeout))
+        if ev is None:
+            raise Exception(f"NAN-DISCOVERY-RESULT event not seen for {service_name}")
+
+        data = split_nan_event(ev)
+        if data.get("subscribe_id") == str(sid) and \
+           data.get("publish_id") == str(pid):
+            break
 
     nan_sync_verify_event(ev, paddr, pid, sid, pssi, data_path=data_path)
 
