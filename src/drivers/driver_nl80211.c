@@ -4484,7 +4484,8 @@ static int wpa_driver_nl80211_disconnect(struct wpa_driver_nl80211_data *drv,
 
 
 static int wpa_driver_nl80211_deauthenticate(struct i802_bss *bss,
-					     const u8 *addr, u16 reason_code)
+					     const u8 *addr, u16 reason_code,
+					     bool local_state_change)
 {
 	struct wpa_driver_nl80211_data *drv = bss->drv;
 	int ret;
@@ -4500,7 +4501,7 @@ static int wpa_driver_nl80211_deauthenticate(struct i802_bss *bss,
 		   __func__, MAC2STR(addr), reason_code);
 	nl80211_mark_disconnected(drv);
 	ret = wpa_driver_nl80211_mlme(drv, addr, NL80211_CMD_DEAUTHENTICATE,
-				      reason_code, 0, bss);
+				      reason_code, local_state_change, bss);
 	/*
 	 * For locally generated deauthenticate, supplicant already generates a
 	 * DEAUTH event, so ignore the event from NL80211.
@@ -4783,7 +4784,7 @@ retry:
 			drv->ignore_deauth_event = 1;
 			wpa_driver_nl80211_deauthenticate(
 				bss, params->bssid,
-				WLAN_REASON_PREV_AUTH_NOT_VALID);
+				WLAN_REASON_PREV_AUTH_NOT_VALID, true);
 			nlmsg_free(msg);
 			goto retry;
 		}
@@ -11948,7 +11949,7 @@ static int driver_nl80211_deauthenticate(void *priv, const u8 *addr,
 					 u16 reason_code)
 {
 	struct i802_bss *bss = priv;
-	return wpa_driver_nl80211_deauthenticate(bss, addr, reason_code);
+	return wpa_driver_nl80211_deauthenticate(bss, addr, reason_code, false);
 }
 
 
