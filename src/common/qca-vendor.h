@@ -4832,6 +4832,13 @@ enum qca_wlan_vendor_attr_config {
 	 */
 	QCA_WLAN_VENDOR_ATTR_CONFIG_ENABLE_FRESH_STATS = 153,
 
+	/* 8-bit unsigned value to configure Unequal modulation Rx support for
+	 * STA. This is for UHR device only.
+	 * 0 - Disable
+	 * 1 - Enable
+	 */
+	QCA_WLAN_VENDOR_ATTR_CONFIG_UHR_UEQM_RX_SUPPORT = 154,
+
 	/* keep last */
 	QCA_WLAN_VENDOR_ATTR_CONFIG_AFTER_LAST,
 	QCA_WLAN_VENDOR_ATTR_CONFIG_MAX =
@@ -12465,6 +12472,19 @@ enum qca_wlan_vendor_attr_wifi_test_config {
 	 * valid only for the current connection attempt.
 	 */
 	QCA_WLAN_VENDOR_ATTR_WIFI_TEST_CONFIG_EXTERNAL_AUTH_NEGATIVE_TEST = 93,
+
+	/* 8-bit unsigned value to configure the maximum number of Rx NSS.
+	 * 0 - Disable support
+	 * 1 - 2SS
+	 * 2 - 3SS
+	 * 3 - 4SS
+	 */
+	QCA_WLAN_VENDOR_ATTR_WIFI_TEST_CONFIG_UHR_UEQM_RX_MAX_NSS = 94,
+
+	/* 8-bit unsigned value to configure the maximum number of columns (Nc)
+	 * supported for a compressed beamforming/CQI report.
+	 */
+	QCA_WLAN_VENDOR_ATTR_WIFI_TEST_CONFIG_MAX_SUPP_NUM_COLUMN_CBF = 95,
 
 	/* keep last */
 	QCA_WLAN_VENDOR_ATTR_WIFI_TEST_CONFIG_AFTER_LAST,
