@@ -12486,6 +12486,16 @@ enum qca_wlan_vendor_attr_wifi_test_config {
 	 */
 	QCA_WLAN_VENDOR_ATTR_WIFI_TEST_CONFIG_MAX_SUPP_NUM_COLUMN_CBF = 95,
 
+	/* 8-bit unsigned value to configure the DPS Support subfield in the
+	 * UHR MAC Capabilities Information field of the UHR Capabilities
+	 * element transmitted by the STA in (Re)Association Request frames.
+	 * 0 - Disable DPS support
+	 * 1 - Enable DPS support
+	 *
+	 * This attribute is used to configure the testbed device.
+	 */
+	QCA_WLAN_VENDOR_ATTR_WIFI_TEST_CONFIG_UHR_DPS_SUPPORT = 96,
+
 	/* keep last */
 	QCA_WLAN_VENDOR_ATTR_WIFI_TEST_CONFIG_AFTER_LAST,
 	QCA_WLAN_VENDOR_ATTR_WIFI_TEST_CONFIG_MAX =
@@ -20419,12 +20429,36 @@ enum qca_wlan_vendor_attr_emlsr_info {
  * (not the actual padding delay duration). Applicable only when
  * %QCA_WLAN_VENDOR_ATTR_UHR_OMP_REQUEST_EMLSR_MODE requests enabling EMLSR
  * mode.
+ *
+ * @QCA_WLAN_VENDOR_ATTR_UHR_OMP_REQUEST_DPS_MODE: Optional attribute,
+ * u8. Indicates whether the non-AP UHR STA is requesting to enable or
+ * disable DPS using the UHR OMP Request frame.
+ * 0 - Disable DPS
+ * 1 - Enable DPS
+ *
+ * @QCA_WLAN_VENDOR_ATTR_UHR_OMP_REQUEST_DPS_ICF_REQUIRED: Optional
+ * attribute, u8. Configures the ICF Required bit in the DPS Mode
+ * Specific Parameters field of the UHR OMP Request frame.
+ * 0 - ICF not required
+ * 1 - ICF required
+ * Applicable only when
+ * %QCA_WLAN_VENDOR_ATTR_UHR_OMP_REQUEST_DPS_MODE is set to 1.
+ *
+ * @QCA_WLAN_VENDOR_ATTR_UHR_OMP_REQUEST_DPS_PADDING_DELAY: Optional
+ * attribute, u8. Configures the DPS Padding Delay field in the DPS
+ * Mode Specific Parameters field of the UHR OMP Request frame.
+ * The value is buffered in the driver and sent to the firmware after
+ * association. Applicable only when
+ * %QCA_WLAN_VENDOR_ATTR_UHR_OMP_REQUEST_DPS_MODE is set to 1.
  */
 enum qca_wlan_vendor_attr_uhr_omp_request {
 	QCA_WLAN_VENDOR_ATTR_UHR_OMP_REQUEST_INVALID = 0,
 	QCA_WLAN_VENDOR_ATTR_UHR_OMP_REQUEST_LINK_ID = 1,
 	QCA_WLAN_VENDOR_ATTR_UHR_OMP_REQUEST_EMLSR_MODE = 2,
 	QCA_WLAN_VENDOR_ATTR_UHR_OMP_REQUEST_EMLSR_PADDING_DELAY = 3,
+	QCA_WLAN_VENDOR_ATTR_UHR_OMP_REQUEST_DPS_MODE = 4,
+	QCA_WLAN_VENDOR_ATTR_UHR_OMP_REQUEST_DPS_ICF_REQUIRED = 5,
+	QCA_WLAN_VENDOR_ATTR_UHR_OMP_REQUEST_DPS_PADDING_DELAY = 6,
 
 	/* keep last */
 	QCA_WLAN_VENDOR_ATTR_UHR_OMP_REQUEST_AFTER_LAST,
