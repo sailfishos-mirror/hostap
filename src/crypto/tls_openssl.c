@@ -1563,6 +1563,15 @@ static int tls_engine_init(struct tls_connection *conn, const char *engine_id,
 		return -1;
 	}
 
+#ifdef CONFIG_TLS_ENGINE_TRUSTED_PATH
+	/* Reject engine_id values that OpenSSL might interpret as a full path
+	 * for a shared library and that could void the trusted path checks. */
+	if (os_strchr(engine_id, '/')) {
+		wpa_printf(MSG_ERROR, "ENGINE: '/' in engine_id not allowed");
+		return -1;
+	}
+#endif /* CONFIG_TLS_ENGINE_TRUSTED_PATH */
+
 	ERR_clear_error();
 #ifdef ANDROID
 	ENGINE_load_dynamic();
