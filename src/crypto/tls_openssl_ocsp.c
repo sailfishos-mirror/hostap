@@ -464,7 +464,7 @@ static X509 * ocsp_find_signer(STACK_OF(X509) *certs, ResponderID *rid)
 	/* byKey */
 	if (rid->value.byKey->length != SHA_DIGEST_LENGTH)
 		return NULL;
-	for (i = 0; i < sk_X509_num(certs); i++) {
+	for (i = 0; i < (int) sk_X509_num(certs); i++) {
 		X509 *x = sk_X509_value(certs, i);
 
 		X509_pubkey_digest(x, EVP_sha1(), hash, NULL);
