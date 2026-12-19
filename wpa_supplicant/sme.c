@@ -7361,6 +7361,7 @@ static void sme_auth_comeback_exp_eppke(struct wpa_supplicant *wpa_s)
 
 static void sme_auth_comeback_exp_802_1x(struct wpa_supplicant *wpa_s)
 {
+#ifdef CONFIG_IEEE8021X_AUTH
 	wpa_msg(wpa_s, MSG_DEBUG,
 		"EAP-AUTH: Authentication comeback timer expired, retry external authentication with "
 		MACSTR, MAC2STR(wpa_s->sme.ext_auth_bssid));
@@ -7371,6 +7372,7 @@ static void sme_auth_comeback_exp_802_1x(struct wpa_supplicant *wpa_s)
 		sme_send_external_auth_status(wpa_s,
 					      WLAN_STATUS_UNSPECIFIED_FAILURE);
 	}
+#endif /* CONFIG_IEEE8021X_AUTH */
 }
 
 
