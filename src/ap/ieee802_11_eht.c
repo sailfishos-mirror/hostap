@@ -1257,6 +1257,13 @@ u16 hostapd_process_ml_assoc_req(struct hostapd_data *hapd,
 	const u8 *ml_end;
 	u8 saved_peer_addr[ETH_ALEN];
 
+	if (!ap_sta_is_mld(hapd, sta)) {
+		if (elems->basic_mle)
+			wpa_printf(MSG_DEBUG,
+				   "MLD: Ignore (Re)Association Request frame MLE from a STA that did not include MLE in authentication");
+		return WLAN_STATUS_SUCCESS;
+	}
+
 	mlbuf = ieee802_11_defrag(elems->basic_mle, elems->basic_mle_len, true);
 	if (!mlbuf)
 		return WLAN_STATUS_SUCCESS;
