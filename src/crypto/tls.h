@@ -120,6 +120,7 @@ struct tls_config {
 #define TLS_CONN_ENABLE_TLSv1_2 BIT(16)
 #define TLS_CONN_TEAP_ANON_DH BIT(17)
 #define TLS_CONN_ALLOW_UNSAFE_RENEGOTIATION BIT(18)
+#define TLS_CONN_PQC BIT(19)
 
 /**
  * struct tls_connection_params - Parameters for TLS connection

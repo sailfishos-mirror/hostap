@@ -733,6 +733,15 @@ struct eap_peer_config {
 		EXT_CERT_CHECK_GOOD,
 		EXT_CERT_CHECK_BAD,
 	} pending_ext_cert_check;
+
+	/**
+	 * pqc - Whether PQC is used in link layer key management operations
+	 *
+	 * This provides a hint to the EAP layer on whether PQC is used for a
+	 * connection. An EAP method might use this to enable PQC options or
+	 * at least not disable PQC options, e.g., in TLS.
+	 */
+	bool pqc;
 };
 
 

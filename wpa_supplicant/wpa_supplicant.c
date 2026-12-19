@@ -367,6 +367,10 @@ void wpa_supplicant_initiate_eapol(struct wpa_supplicant *wpa_s)
 	struct eapol_config eapol_conf;
 	struct wpa_ssid *ssid = wpa_s->current_ssid;
 
+#ifdef CONFIG_PQC
+	ssid->eap.pqc = wpa_key_mgmt_pqc(wpa_s->key_mgmt);
+#endif /* CONFIG_PQC */
+
 #ifdef CONFIG_IBSS_RSN
 	if (ssid->mode == WPAS_MODE_IBSS &&
 	    wpa_s->key_mgmt != WPA_KEY_MGMT_NONE &&

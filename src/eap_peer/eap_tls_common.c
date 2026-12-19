@@ -234,6 +234,10 @@ static int eap_tls_params_from_conf(struct eap_sm *sm,
 	params->openssl_ciphers = config->openssl_ciphers;
 	params->openssl_ecdh_curves = config->openssl_ecdh_curves;
 	params->openssl_sigalgs = config->openssl_sigalgs;
+#ifdef CONFIG_PQC
+	if (config->pqc)
+		params->flags |= TLS_CONN_PQC;
+#endif /* CONFIG_PQC */
 
 	sm->ext_cert_check = !!(params->flags & TLS_CONN_EXT_CERT_CHECK);
 
