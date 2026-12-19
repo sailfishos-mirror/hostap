@@ -39,6 +39,8 @@ struct eap_ttls_data {
 	u8 mschapv2_ident;
 	struct wpabuf *pending_phase2_eap_resp;
 	int tnc_started;
+	bool eap_used;
+	bool user_name_selected;
 };
 
 
@@ -562,6 +564,7 @@ static void eap_ttls_process_phase2_pap(struct eap_sm *sm,
 	}
 
 	wpa_printf(MSG_DEBUG, "EAP-TTLS/PAP: Correct user password");
+	data->user_name_selected = true;
 	eap_ttls_state(data, SUCCESS);
 	eap_ttls_valid_session(sm, data);
 }
@@ -625,6 +628,7 @@ static void eap_ttls_process_phase2_chap(struct eap_sm *sm,
 	if (os_memcmp_const(hash, password + 1, EAP_TTLS_CHAP_PASSWORD_LEN) ==
 	    0) {
 		wpa_printf(MSG_DEBUG, "EAP-TTLS/CHAP: Correct user password");
+		data->user_name_selected = true;
 		eap_ttls_state(data, SUCCESS);
 		eap_ttls_valid_session(sm, data);
 	} else {
@@ -697,6 +701,7 @@ static void eap_ttls_process_phase2_mschap(struct eap_sm *sm,
 
 	if (os_memcmp_const(nt_response, response + 2 + 24, 24) == 0) {
 		wpa_printf(MSG_DEBUG, "EAP-TTLS/MSCHAP: Correct response");
+		data->user_name_selected = true;
 		eap_ttls_state(data, SUCCESS);
 		eap_ttls_valid_session(sm, data);
 	} else {
@@ -818,6 +823,7 @@ static void eap_ttls_process_phase2_mschapv2(struct eap_sm *sm,
 		wpa_printf(MSG_DEBUG, "EAP-TTLS/MSCHAPV2: Correct "
 			   "NT-Response");
 		data->mschapv2_resp_ok = 1;
+		data->user_name_selected = true;
 
 		if (sm->user->password_hash) {
 			generate_authenticator_response_pwhash(
@@ -1069,7 +1075,8 @@ static void eap_ttls_process_phase2(struct eap_sm *sm,
 		return;
 	}
 
-	if (parse.user_name) {
+	if (parse.user_name && !parse.eap && !data->eap_used &&
+	    !data->user_name_selected) {
 		char *nbuf;
 		nbuf = os_malloc(parse.user_name_len * 4 + 1);
 		if (nbuf) {
@@ -1105,7 +1112,15 @@ static void eap_ttls_process_phase2(struct eap_sm *sm,
 	}
 #endif /* EAP_SERVER_TNC */
 
+	if (data->eap_used && !parse.eap) {
+		wpa_printf(MSG_DEBUG,
+			   "EAP-TTLS: EAP was started but no EAP AVP from peer");
+		eap_ttls_state(data, FAILURE);
+		goto done;
+	}
+
 	if (parse.eap) {
+		data->eap_used = true;
 		eap_ttls_process_phase2_eap(sm, data, parse.eap,
 					    parse.eap_len);
 	} else if (parse.user_password) {
@@ -1129,6 +1144,10 @@ static void eap_ttls_process_phase2(struct eap_sm *sm,
 						 parse.mschap_challenge_len,
 						 parse.mschap2_response,
 						 parse.mschap2_response_len);
+	} else {
+		wpa_printf(MSG_DEBUG,
+			   "EAP-TTLS: No known AVP to perform authentication");
+		eap_ttls_state(data, FAILURE);
 	}
 
 done:
