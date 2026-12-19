@@ -3655,8 +3655,6 @@ pmk_r1_derived:
 
 	*resp_ies_len = pos - *resp_ies;
 
-	wpa_printf(MSG_INFO, "JKM:%s:ft_pending_auth %d->1",
-		   __func__, sm->ft_pending_auth);
 	sm->ft_pending_auth = 1;
 	retval = WLAN_STATUS_SUCCESS;
 	goto out;
@@ -3976,11 +3974,8 @@ int wpa_ft_validate_reassoc(struct wpa_state_machine *sm, const u8 *ies,
 	}
 #endif /* CONFIG_OCV */
 
-	if (clear_pending_auth) {
-		wpa_printf(MSG_INFO, "JKM:%s:ft_pending_auth %d->0",
-			   __func__, sm->ft_pending_auth);
+	if (clear_pending_auth)
 		sm->ft_pending_auth = 0;
-	}
 	retval = WLAN_STATUS_SUCCESS;
 out:
 	wpa_ft_parse_ies_free(&parse);
