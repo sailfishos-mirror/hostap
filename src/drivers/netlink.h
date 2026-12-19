@@ -22,6 +22,7 @@ struct netlink_config {
 
 struct netlink_data * netlink_init(struct netlink_config *cfg);
 void netlink_deinit(struct netlink_data *netlink);
+int netlink_request_link(struct netlink_data *netlink, int ifindex);
 int netlink_send_oper_ifla(struct netlink_data *netlink, int ifindex,
 			   int linkmode, int operstate);
 

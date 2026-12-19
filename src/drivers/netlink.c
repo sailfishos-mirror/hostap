@@ -138,6 +138,25 @@ void netlink_deinit(struct netlink_data *netlink)
 }
 
 
+/* Request an RTM_NEWLINK reply for delivery to newlink_cb. */
+int netlink_request_link(struct netlink_data *netlink, int ifindex)
+{
+	struct {
+		struct nlmsghdr hdr;
+		struct ifinfomsg ifinfo;
+	} req;
+
+	os_memset(&req, 0, sizeof(req));
+	req.hdr.nlmsg_len = NLMSG_LENGTH(sizeof(struct ifinfomsg));
+	req.hdr.nlmsg_type = RTM_GETLINK;
+	req.hdr.nlmsg_flags = NLM_F_REQUEST;
+	req.ifinfo.ifi_family = AF_UNSPEC;
+	req.ifinfo.ifi_index = ifindex;
+
+	return send(netlink->sock, &req, req.hdr.nlmsg_len, 0) < 0 ? -1 : 0;
+}
+
+
 static const char * linkmode_str(int mode)
 {
 	switch (mode) {

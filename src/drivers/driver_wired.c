@@ -415,38 +415,6 @@ static void wpa_driver_wired_event_rtm_newlink(void *ctx, struct ifinfomsg *ifi,
 }
 
 
-static bool wpa_driver_wired_is_initial_link_up(const char *ifname)
-{
-	char path[128], buf[32], *endp;
-	unsigned long flags;
-	FILE *f;
-
-	os_snprintf(path, sizeof(path), "/sys/class/net/%s/flags", ifname);
-	f = fopen(path, "r");
-	if (!f)
-		goto out_err;
-
-	if (!fgets(buf, sizeof(buf), f)) {
-		fclose(f);
-		goto out_err;
-	}
-	fclose(f);
-
-	flags = strtoul(buf, &endp, 0);
-	if (endp == buf)
-		goto out_err;
-
-	return (flags & IFF_UP) && (flags & IFF_LOWER_UP);
-
-out_err:
-	/* Assume up so a real unplug generates EVENT_INTERFACE_DISABLED
-	 * rather than being swallowed by a 0->0 no-op comparison. */
-	wpa_printf(MSG_INFO,
-		   "wired: Failed to query initial link state; assuming up");
-	return true;
-}
-
-
 static void
 wpa_driver_wired_link_monitor_init(struct wpa_driver_wired_data *drv,
 				   const char *ifname)
@@ -474,11 +442,15 @@ wpa_driver_wired_link_monitor_init(struct wpa_driver_wired_data *drv,
 		return;
 	}
 
-	/* Subscribe first, then snapshot state from sysfs. Any transition in
-	 * the gap between subscribe and read stays in the socket buffer and
-	 * is delivered normally by eloop - no events are lost. */
-	drv->link_up = wpa_driver_wired_is_initial_link_up(ifname);
-	wpa_printf(MSG_DEBUG, "wired: Initial link_up=%d", drv->link_up);
+	/*
+	 * The supplicant starts with the interface enabled. Request the
+	 * initial state on the subscribed socket so that lack of carrier
+	 * generates EVENT_INTERFACE_DISABLED through the normal event path.
+	 */
+	drv->link_up = true;
+	if (netlink_request_link(drv->netlink, drv->ifindex) < 0)
+		wpa_printf(MSG_INFO, "wired: Failed to request link state: %s",
+			   strerror(errno));
 }
 
 

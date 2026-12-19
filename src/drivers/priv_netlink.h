@@ -43,6 +43,7 @@
 #define RTM_BASE 0x10
 #define RTM_NEWLINK (RTM_BASE + 0)
 #define RTM_DELLINK (RTM_BASE + 1)
+#define RTM_GETLINK (RTM_BASE + 2)
 #define RTM_SETLINK (RTM_BASE + 3)
 
 #define NLMSG_ALIGNTO 4
