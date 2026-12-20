@@ -2232,6 +2232,8 @@ static int pr_process_pasn_ranging_wrapper(struct pr_data *pr,
 	}
 
 	os_memset(&msg, 0, sizeof(msg));
+	os_memset(&edca, 0, sizeof(edca));
+	os_memset(&ntb, 0, sizeof(ntb));
 	ies = mgmt->u.auth.variable;
 	if (offsetof(struct ieee80211_mgmt, u.auth.variable) > len)
 		return -1;
