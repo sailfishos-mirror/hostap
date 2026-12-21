@@ -3141,8 +3141,12 @@ prepare_802_1x_auth_resp(struct hostapd_data *hapd, struct sta_info *sta,
 	wpabuf_put_data(data, eap_req, eap_req_len);
 
 	if (status != WLAN_STATUS_SUCCESS &&
-	    status != WLAN_STATUS_802_1_X_AUTH_SUCCESS)
+	    status != WLAN_STATUS_802_1_X_AUTH_SUCCESS) {
+		/* Let the STA pick another group without guessing */
+		if (status == WLAN_STATUS_FINITE_CYCLIC_GROUP_NOT_SUPPORTED)
+			wpa_add_supported_groups(data, dot1x_auth_groups(hapd));
 		goto reply;
+	}
 
 	/* Authentication frames with transaction sequence greater than or
 	 * equal to 3 contain Authentication fields only.
