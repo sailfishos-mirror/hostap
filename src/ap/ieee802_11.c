@@ -3248,7 +3248,7 @@ prepare_802_1x_auth_resp(struct hostapd_data *hapd, struct sta_info *sta,
 
 	if (enc_assoc &&
 	    (status == WLAN_STATUS_802_1_X_AUTH_SUCCESS || cached_pmk))
-		wpa_add_supported_groups(data, hapd->conf->pasn_groups);
+		wpa_add_supported_groups(data, dot1x_auth_groups(hapd));
 
 reply:
 	return data;
