@@ -3386,6 +3386,27 @@ int rsn_pmkid_privacy(const u8 *pmkid_anonce, const u8 *pmkid_snonce,
 				return -1;
 		}
 #endif /* CONFIG_SAE */
+#ifdef CONFIG_PQC
+	} else if (wpa_key_mgmt_pqc(akmp)) {
+		/*
+		 * IEEE P802.11bt/D1.1, Table 9-224 and 12.7.1.3: The hash
+		 * aligns with the PQC profile and the PMK is as long as its
+		 * output.
+		 */
+		wpa_printf(MSG_DEBUG,
+			   "RSN: Derive PMKID using the PQC profile hash (PMK length %zu)",
+			   pmk_len);
+		if (pmk_len == SHA512_MAC_LEN) {
+			if (sha512_vector(3, addr, len, hash) < 0)
+				return -1;
+		} else if (pmk_len == SHA384_MAC_LEN) {
+			if (sha384_vector(3, addr, len, hash) < 0)
+				return -1;
+		} else {
+			if (sha256_vector(3, addr, len, hash) < 0)
+				return -1;
+		}
+#endif /* CONFIG_PQC */
 	} else {
 		wpa_printf(MSG_DEBUG, "RSN: Derive PMKID using SHA-256");
 		if (sha256_vector(3, addr, len, hash) < 0)
