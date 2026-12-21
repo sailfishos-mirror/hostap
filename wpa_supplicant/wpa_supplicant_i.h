@@ -1166,6 +1166,9 @@ struct wpa_supplicant {
 		u16 seq_num;
 		int *sae_rejected_groups;
 #endif /* CONFIG_SAE */
+#ifdef CONFIG_IEEE8021X_AUTH
+		int auth_1x_group_index;
+#endif /* CONFIG_IEEE8021X_AUTH */
 		u8 ext_auth_bssid[ETH_ALEN];
 		unsigned int ext_auth_freq;
 		struct wpa_ssid *ext_auth_wpa_ssid;

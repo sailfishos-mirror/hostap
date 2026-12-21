@@ -1855,8 +1855,9 @@ struct wpa_config {
 	 * authentication utilizing Authentication frames. This is a
 	 * zero-terminated array.
 	 *
-	 * The first group is used. If not set, group 19 is used. The
-	 * per-network parameter takes precedence. Not used with PQC AKMs.
+	 * The first group is used, and the next one the AP supports when the AP
+	 * rejects it. If not set, group 19 is used. The per-network parameter
+	 * takes precedence. Not used with PQC AKMs.
 	 */
 	int *ieee8021x_auth_groups;
 #endif /* CONFIG_IEEE8021X_AUTH */
