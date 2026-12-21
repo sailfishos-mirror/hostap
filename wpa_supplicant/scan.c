@@ -11,6 +11,7 @@
 #include "utils/common.h"
 #include "utils/eloop.h"
 #include "common/ieee802_11_defs.h"
+#include "common/ieee802_11_common.h"
 #include "common/wpa_ctrl.h"
 #include "config.h"
 #include "wpa_supplicant_i.h"
@@ -3136,6 +3137,23 @@ static u8 get_eht_num_punct_bits(const u8 *ies, size_t ies_len)
 }
 
 
+/* An AP may indicate support for 320 MHz while operating the BSS on a narrower
+ * channel. Return false if the operation elements show a narrower channel
+ * width. The capability-based assumption is kept if the operating channel width
+ * cannot be determined. */
+static bool wpas_bss_may_use_320mhz(const u8 *ies, size_t ies_len)
+{
+	struct ieee802_11_elems elems;
+	enum chan_width cw;
+
+	if (ieee802_11_parse_elems(ies, ies_len, &elems, 0) == ParseFailed)
+		return true;
+
+	cw = get_operation_channel_width(&elems);
+	return cw == CHAN_WIDTH_UNKNOWN || cw == CHAN_WIDTH_320;
+}
+
+
 unsigned int wpas_get_est_tpt(const struct wpa_supplicant *wpa_s,
 			      const u8 *ies, size_t ies_len, int rate,
 			      int snr, int freq, enum chan_width *max_cw)
@@ -3390,7 +3408,8 @@ unsigned int wpas_get_est_tpt(const struct wpa_supplicant *wpa_s,
 
 		if (is_6ghz_freq(freq) &&
 		    (eht->phy_cap[EHT_PHYCAP_320MHZ_IN_6GHZ_SUPPORT_IDX] &
-		     EHT_PHYCAP_320MHZ_IN_6GHZ_SUPPORT_MASK)) {
+		     EHT_PHYCAP_320MHZ_IN_6GHZ_SUPPORT_MASK) &&
+		    wpas_bss_may_use_320mhz(ies, ies_len)) {
 			if (*max_cw == CHAN_WIDTH_UNKNOWN ||
 			    *max_cw < CHAN_WIDTH_320)
 				*max_cw = CHAN_WIDTH_320;
