@@ -7682,6 +7682,7 @@ static int __check_assoc_ies(struct hostapd_data *hapd, struct sta_info *sta,
 #endif /* CONFIG_IEEE80211BE */
 
 	if (derive_next_pmkid && ap_sta_is_epp(sta) &&
+	    sta->auth_alg != WLAN_AUTH_FT &&
 	    hapd->conf->pmksa_caching_privacy &&
 	    ieee802_11_rsnx_capab_len(elems->rsnxe, elems->rsnxe_len,
 				      WLAN_RSNX_CAPAB_PMKSA_CACHING_PRIVACY)) {

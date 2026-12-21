@@ -6106,7 +6106,8 @@ mscs_fail:
 #ifdef CONFIG_PMKSA_PRIVACY
 	ap_rsnxe = wpa_bss_get_rsnxe(wpa_s, wpa_s->current_bss,
 				     NULL, wpa_s->valid_links);
-	if ((ssid->pmksa_privacy ||
+	if (auth_type != WLAN_AUTH_FT &&
+	    (ssid->pmksa_privacy ||
 	     (wpas_security_profile_active(wpa_s) &&
 	      sec_prof_list_has_epp(ssid->security_profiles))) &&
 	    (wpa_s->drv_flags2 &
