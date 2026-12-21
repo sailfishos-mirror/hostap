@@ -3075,6 +3075,16 @@ static int hostapd_config_fill(struct hostapd_config *conf,
 		}
 		os_free(bss->ieee8021x_auth_groups);
 		bss->ieee8021x_auth_groups = new_list;
+#ifdef CONFIG_TESTING_OPTIONS
+	} else if (os_strcmp(buf, "ieee8021x_auth_reject_groups") == 0) {
+		if (hostapd_parse_intlist(&bss->ieee8021x_auth_reject_groups,
+					  pos)) {
+			wpa_printf(MSG_ERROR,
+				   "Line %d: Invalid ieee8021x_auth_reject_groups value '%s'",
+				   line, pos);
+			return 1;
+		}
+#endif /* CONFIG_TESTING_OPTIONS */
 #endif /* CONFIG_IEEE8021X_AUTH */
 	} else if (os_strcmp(buf, "wpa_group_rekey") == 0) {
 		bss->wpa_group_rekey = atoi(pos);

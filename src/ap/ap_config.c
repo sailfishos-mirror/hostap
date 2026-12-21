@@ -1032,6 +1032,9 @@ void hostapd_config_free_bss(struct hostapd_bss_config *conf)
 
 #ifdef CONFIG_IEEE8021X_AUTH
 	os_free(conf->ieee8021x_auth_groups);
+#ifdef CONFIG_TESTING_OPTIONS
+	os_free(conf->ieee8021x_auth_reject_groups);
+#endif /* CONFIG_TESTING_OPTIONS */
 #endif /* CONFIG_IEEE8021X_AUTH */
 
 #ifdef CONFIG_PASN

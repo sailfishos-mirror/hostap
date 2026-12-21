@@ -3584,6 +3584,16 @@ u16 wpa_auth_validate_802_1x_frame(struct hostapd_data *hapd,
 				   group);
 			return WLAN_STATUS_FINITE_CYCLIC_GROUP_NOT_SUPPORTED;
 		}
+#ifdef CONFIG_TESTING_OPTIONS
+		if (int_array_includes(hapd->conf->ieee8021x_auth_reject_groups,
+				       group)) {
+			wpa_printf(MSG_INFO,
+				   "Reject supported group %u (testing)",
+				   group);
+
+			return WLAN_STATUS_FINITE_CYCLIC_GROUP_NOT_SUPPORTED;
+		}
+#endif /* CONFIG_TESTING_OPTIONS */
 		sta->eap_auth_data.group = group;
 		pubkey = elems->owe_dh + 2;
 		pubkey_len = elems->owe_dh_len - 2;

@@ -1047,6 +1047,9 @@ struct hostapd_bss_config {
 #endif /* CONFIG_ENC_ASSOC  */
 #ifdef CONFIG_IEEE8021X_AUTH
 	int *ieee8021x_auth_groups;
+#ifdef CONFIG_TESTING_OPTIONS
+	int *ieee8021x_auth_reject_groups;
+#endif /* CONFIG_TESTING_OPTIONS */
 #endif /* CONFIG_IEEE8021X_AUTH */
 #ifdef CONFIG_ROBUST_AV
 	bool enable_dscp_policy_capa;
