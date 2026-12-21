@@ -1472,6 +1472,22 @@ int wpa_ft_parse_ies(const u8 *ies, size_t ies_len, struct wpa_ft_ies *parse,
 	while (end - pos >= 2) {
 		u8 id, len;
 
+		/* Extended Length elements are not parsed here; skip them */
+		if (*pos == WLAN_EID_EXT_LENGTH) {
+			const struct element *elem =
+				(const struct element *) pos;
+			size_t left = end - pos;
+			size_t hdr_len = element_hdr_size(elem);
+
+			if (left < hdr_len ||
+			    element_datalen(elem) > left - hdr_len)
+				break;
+
+			pos = (const u8 *) element_next(elem);
+			is_fte = false;
+			continue;
+		}
+
 		id = *pos++;
 		len = *pos++;
 		if (len > end - pos)
