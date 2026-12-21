@@ -307,6 +307,67 @@ def get_bss_elem(dev, bssid, eid, ext_id=None, field="ie"):
             return data
     return None
 
+def parse_rsne(rsne):
+    if not rsne or len(rsne) == 0:
+        return None
+
+    left = rsne
+    info = {}
+
+    info['version'], = struct.unpack("<H", left[0:2])
+    left = left[2:]
+
+    if len(left) >= 4:
+        info['group_data_cipher_suite'], = struct.unpack("<L", left[0:4])
+        left = left[4:]
+
+    if len(left) >= 2:
+        count, = struct.unpack("<H", left[0:2])
+        left = left[2:]
+        if len(left) < 4 * count:
+            raise Exception("Truncated RSNE - not enough room for the Pairwise Cipher Suite List field")
+        ciphers = []
+        for i in range(count):
+            cipher, = struct.unpack("<L", left[0:4])
+            left = left[4:]
+            ciphers.append(cipher)
+        info['pairwise_cipher_suite_list'] = ciphers
+
+    if len(left) >= 2:
+        count, = struct.unpack("<H", left[0:2])
+        left = left[2:]
+        if len(left) < 4 * count:
+            raise Exception("Truncated RSNE - not enough room for the AKM Suite List field")
+        akms = []
+        for i in range(count):
+            akm, = struct.unpack("<L", left[0:4])
+            left = left[4:]
+            akms.append(akm)
+        info['akm_suite_list'] = akms
+
+    if len(left) >= 2:
+        info['rsn_capabilities'], = struct.unpack("<H", left[0:2])
+        left = left[2:]
+
+    if len(left) >= 2:
+        count, = struct.unpack("<H", left[0:2])
+        left = left[2:]
+        if len(left) < 16 * count:
+            raise Exception("Truncated RSNE - not enough room for the PMKID List field")
+        pmkids = []
+        for i in range(count):
+            pmkids.append(left[0:16])
+            left = left[16:]
+        info['pmkid_list'] = pmkids
+
+    if len(left) >= 4:
+        info['group_management_cipher_suite'], = struct.unpack("<L", left[0:4])
+        left = left[4:]
+
+    if len(left) > 0:
+        info['extra'] = left
+    return info
+
 def rsne_akm_suites(rsne):
     """List the AKM suite selectors of an RSNE payload"""
     pos = 2 + 4

@@ -2919,6 +2919,13 @@ def test_security_profile_9_mlo_rsne_without_mfpc(dev, apdev):
         params['channel'] = '6'
         hapd1 = eht_mld_enable_ap(hapd_iface, 1, params)
 
+        for bssid, freq in [(hapd0.own_addr(), 2412), (hapd1.own_addr(), 2437)]:
+            dev[0].scan_for_bss(bssid, freq=freq)
+            rsne = get_bss_elem(dev[0], bssid, WLAN_EID_RSN)
+            capa = parse_rsne(rsne)['rsn_capabilities']
+            if capa & 0x00c0:
+                raise Exception("Unexpected MFPR/MFPC=1 in the RSNE")
+
         try:
             enable_sta_security_profiles(wpas, 9)
             wpas.set("pasn_groups", "")
