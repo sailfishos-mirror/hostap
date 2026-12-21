@@ -13185,6 +13185,29 @@ static int nl80211_set_mac_addr(void *priv, const u8 *addr)
 	if (!addr)
 		addr = drv->perm_addr;
 
+	/*
+	 * Try to change the MAC address without taking the interface down
+	 * first if the driver has indicated support for that. The driver is
+	 * expected to reject the request for the interface types and states
+	 * for which it does not support this. Fall back to the down/set/up
+	 * sequence in such a case.
+	 */
+	if (drv->powered_addr_change) {
+		if (linux_set_ifhwaddr(drv->global->ioctl_sock, bss->ifname,
+				       addr) == 0) {
+			wpa_printf(MSG_DEBUG,
+				   "nl80211: set_mac_addr for %s to " MACSTR
+				   " (without interface down/up)",
+				   bss->ifname, MAC2STR(addr));
+			goto done;
+		}
+
+		wpa_printf(MSG_DEBUG,
+			   "nl80211: Failed to set_mac_addr for %s to " MACSTR
+			   " without interface down/up - retry with interface down/up",
+			   bss->ifname, MAC2STR(addr));
+	}
+
 	if (linux_set_iface_flags(drv->global->ioctl_sock, bss->ifname, 0) < 0)
 		return -1;
 
@@ -13203,9 +13226,6 @@ static int nl80211_set_mac_addr(void *priv, const u8 *addr)
 
 	wpa_printf(MSG_DEBUG, "nl80211: set_mac_addr for %s to " MACSTR,
 		   bss->ifname, MAC2STR(addr));
-	drv->addr_changed = new_addr;
-	os_memcpy(bss->prev_addr, bss->addr, ETH_ALEN);
-	os_memcpy(bss->addr, addr, ETH_ALEN);
 
 	if (linux_set_iface_flags(drv->global->ioctl_sock, bss->ifname, 1) < 0)
 	{
@@ -13213,6 +13233,10 @@ static int nl80211_set_mac_addr(void *priv, const u8 *addr)
 			   "nl80211: Could not restore interface UP after set_mac_addr");
 	}
 
+done:
+	drv->addr_changed = new_addr;
+	os_memcpy(bss->prev_addr, bss->addr, ETH_ALEN);
+	os_memcpy(bss->addr, addr, ETH_ALEN);
 	return 0;
 }
 
