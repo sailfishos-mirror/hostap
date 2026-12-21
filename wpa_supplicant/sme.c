@@ -4371,11 +4371,13 @@ static int sme_validate_802_1x_auth_mic(struct wpa_supplicant *wpa_s,
 	ssid = sme_get_ssid(wpa_s, external);
 	ap_rsne = wpa_bss_get_rsne(wpa_s, bss, ssid, false);
 	ap_rsnxe = wpa_bss_get_rsnxe(wpa_s, bss, ssid, false);
-	if (!ap_rsne || !ap_rsnxe)
+	if (!ap_rsne)
 		return -1;
 
 	ap_rsne_len = 2 + ap_rsne[1];
-	ap_rsnxe_len = 2 + ap_rsnxe[1];
+
+	/* The AP RSNXE is omitted from the MIC when it is not advertised */
+	ap_rsnxe_len = ap_rsnxe ? 2 + ap_rsnxe[1] : 0;
 
 	mic_elem = get_ie(frame_data, frame_data_len, WLAN_EID_MIC);
 	if (!mic_elem) {
@@ -4415,8 +4417,12 @@ static int sme_validate_802_1x_auth_mic(struct wpa_supplicant *wpa_s,
 	pos += ETH_ALEN;
 	os_memcpy(pos, ap_rsne, ap_rsne_len);
 	pos += ap_rsne_len;
-	os_memcpy(pos, ap_rsnxe, ap_rsnxe_len);
-	pos += ap_rsnxe_len;
+
+	if (ap_rsnxe) {
+		os_memcpy(pos, ap_rsnxe, ap_rsnxe_len);
+		pos += ap_rsnxe_len;
+	}
+
 	os_memcpy(pos, frame_data, frame_data_len);
 
 	/* Clear the MIC field */
