@@ -2969,6 +2969,17 @@ static u16 wpa_res_to_status_code(enum wpa_validate_result res)
 
 #ifdef CONFIG_IEEE8021X_AUTH
 
+static const int * dot1x_auth_groups(struct hostapd_data *hapd)
+{
+	static const int default_groups[] = { 19, 0 };
+
+	if (hapd->conf->ieee8021x_auth_groups)
+		return hapd->conf->ieee8021x_auth_groups;
+
+	return default_groups;
+}
+
+
 #ifdef CONFIG_PQC
 static struct wpabuf *
 build_802_1x_pqc_element(struct hostapd_data *hapd, struct sta_info *sta)
@@ -3428,7 +3439,6 @@ u16 wpa_auth_validate_802_1x_frame(struct hostapd_data *hapd,
 				   struct ieee802_11_elems *elems)
 {
 	struct wpa_ie_data rsn;
-	const int default_groups[] = { 19, 0 };
 	bool enc_assoc = ap_sta_support_enc_assoc(hapd,
 						  elems->rsnxe,
 						  elems->rsnxe_len);
@@ -3568,7 +3578,7 @@ u16 wpa_auth_validate_802_1x_frame(struct hostapd_data *hapd,
 		struct wpabuf *secret;
 
 		group = WPA_GET_LE16(elems->owe_dh);
-		if (!int_array_includes(default_groups, group)) {
+		if (!int_array_includes(dot1x_auth_groups(hapd), group)) {
 			wpa_printf(MSG_INFO,
 				   "Received unsupported group value %u",
 				   group);

@@ -1045,6 +1045,9 @@ struct hostapd_bss_config {
 	unsigned int pmksa_caching_privacy:1;
 	unsigned int eap_using_authentication_frames:1;
 #endif /* CONFIG_ENC_ASSOC  */
+#ifdef CONFIG_IEEE8021X_AUTH
+	int *ieee8021x_auth_groups;
+#endif /* CONFIG_IEEE8021X_AUTH */
 #ifdef CONFIG_ROBUST_AV
 	bool enable_dscp_policy_capa;
 #endif /* CONFIG_ROBUST_AV */

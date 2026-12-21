@@ -5262,6 +5262,30 @@ void wpa_add_supported_groups(struct wpabuf *buf, const int *groups)
 }
 
 
+bool wpa_802_1x_auth_groups_valid(const int *groups)
+{
+	const int *pos;
+
+	if (!groups || groups[0] <= 0)
+		return false;
+
+	for (pos = groups; *pos > 0; pos++) {
+		const int *prev;
+
+		if (*pos != 19 && *pos != 20 && *pos != 21)
+			return false;
+
+		/* Reject duplicates */
+		for (prev = groups; prev < pos; prev++) {
+			if (*prev == *pos)
+				return false;
+		}
+	}
+
+	return true;
+}
+
+
 static const struct security_profile_entry
 security_profile_table[] = {
 	/* number, key_mgmt, pairwise_cipher, ieee8021x_auth_frame,

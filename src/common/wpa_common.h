@@ -884,6 +884,7 @@ int wpa_auth_802_1x_pmk_to_ptk(const u8 *pmk, size_t pmk_len, const u8 *spa,
 			       size_t dhss_len, struct wpa_ptk *ptk,
 			       size_t kdk_len);
 void wpa_add_supported_groups(struct wpabuf *buf, const int *groups);
+bool wpa_802_1x_auth_groups_valid(const int *groups);
 
 /* Security Profile entry (IEEE P802.11bn/D2.0) */
 struct security_profile_entry {

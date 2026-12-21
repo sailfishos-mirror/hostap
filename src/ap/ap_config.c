@@ -1030,6 +1030,10 @@ void hostapd_config_free_bss(struct hostapd_bss_config *conf)
 	}
 #endif /* CONFIG_AIRTIME_POLICY */
 
+#ifdef CONFIG_IEEE8021X_AUTH
+	os_free(conf->ieee8021x_auth_groups);
+#endif /* CONFIG_IEEE8021X_AUTH */
+
 #ifdef CONFIG_PASN
 	os_free(conf->pasn_groups);
 #ifdef CONFIG_TESTING_OPTIONS

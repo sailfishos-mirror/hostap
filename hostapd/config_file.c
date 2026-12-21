@@ -3061,6 +3061,21 @@ static int hostapd_config_fill(struct hostapd_config *conf,
 	} else if (os_strcmp(buf, "eap_using_authentication_frames") == 0) {
 		bss->eap_using_authentication_frames = atoi(pos);
 #endif /* CONFIG_ENC_ASSOC  */
+#ifdef CONFIG_IEEE8021X_AUTH
+	} else if (os_strcmp(buf, "ieee8021x_auth_groups") == 0) {
+		int *new_list = NULL;
+
+		if (hostapd_parse_intlist(&new_list, pos) ||
+		    !wpa_802_1x_auth_groups_valid(new_list)) {
+			wpa_printf(MSG_ERROR,
+				   "Line %d: Invalid ieee8021x_auth_groups value '%s'",
+				   line, pos);
+			os_free(new_list);
+			return 1;
+		}
+		os_free(bss->ieee8021x_auth_groups);
+		bss->ieee8021x_auth_groups = new_list;
+#endif /* CONFIG_IEEE8021X_AUTH */
 	} else if (os_strcmp(buf, "wpa_group_rekey") == 0) {
 		bss->wpa_group_rekey = atoi(pos);
 		bss->wpa_group_rekey_set = 1;
