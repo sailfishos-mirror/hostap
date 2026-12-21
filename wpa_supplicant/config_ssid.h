@@ -1390,6 +1390,16 @@ struct wpa_ssid {
 	 */
 	int always_use_proxy_arp;
 
+#ifdef CONFIG_IEEE8021X_AUTH
+	/**
+	 * ieee8021x_auth_groups - Preference list of groups for IEEE 802.1X
+	 * authentication utilizing Authentication frames
+	 *
+	 * If not set, the global ieee8021x_auth_groups parameter is used.
+	 */
+	int *ieee8021x_auth_groups;
+#endif /* CONFIG_IEEE8021X_AUTH */
+
 #ifdef CONFIG_PASN
 	/**
 	 * pasn_groups - Preference list of enabled groups for PASN

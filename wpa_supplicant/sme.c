@@ -556,6 +556,21 @@ static void sme_802_1x_auth_data_free(struct wpa_supplicant *wpa_s)
 }
 
 
+static int sme_802_1x_dh_group(struct wpa_supplicant *wpa_s, bool external)
+{
+	struct wpa_ssid *ssid = external ? wpa_s->sme.ext_auth_wpa_ssid :
+		wpa_s->current_ssid;
+	const int *groups = ssid && ssid->ieee8021x_auth_groups ?
+		ssid->ieee8021x_auth_groups :
+		wpa_s->conf->ieee8021x_auth_groups;
+
+	if (groups && groups[0] > 0)
+		return groups[0];
+
+	return 19;
+}
+
+
 static int sme_init_802_1x_for_ptk(struct wpa_supplicant *wpa_s, bool external)
 {
 	struct auth_802_1x_data *auth_1x = wpa_s->auth_1x;
@@ -604,8 +619,7 @@ static int sme_init_802_1x_for_ptk(struct wpa_supplicant *wpa_s, bool external)
 		goto fail;
 #endif /* CONFIG_PQC */
 	} else {
-		/* TODO: Add support for other groups */
-		auth_1x->dh_group = 19;
+		auth_1x->dh_group = sme_802_1x_dh_group(wpa_s, external);
 	}
 
 	/* Initialize ECDH for Diffie-Hellman Parameter element.

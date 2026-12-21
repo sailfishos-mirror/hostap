@@ -2578,24 +2578,64 @@ static char * wpa_config_write_mac_value(const struct parse_data *data,
 #endif /* NO_CONFIG_WRITE */
 
 
-#ifdef CONFIG_PASN
-static int wpa_config_parse_pasn_groups(const struct parse_data *data,
-					struct wpa_ssid *ssid, int line,
-					const char *value)
+#if defined(CONFIG_IEEE8021X_AUTH) || defined(CONFIG_PASN)
+static int wpa_config_parse_groups(const char *name, int line,
+				   const char *value, int **dst,
+				   bool (*valid)(const int *groups))
 {
 	int *groups;
 
 	groups = wpa_config_parse_int_array(value);
 	if (!groups)
 		return -1;
-	if (groups[0] == 0) {
+
+	if (!groups[0]) {
 		os_free(groups);
 		groups = NULL;
+	} else if (valid && !valid(groups)) {
+		wpa_printf(MSG_ERROR, "Line %d: Invalid %s '%s'",
+			   line, name, value);
+		os_free(groups);
+		return -1;
 	}
-	os_free(ssid->pasn_groups);
-	ssid->pasn_groups = groups;
+
+	os_free(*dst);
+	*dst = groups;
 
 	return 0;
+}
+#endif /* CONFIG_IEEE8021X_AUTH || CONFIG_PASN */
+
+
+#ifdef CONFIG_IEEE8021X_AUTH
+static int wpa_config_parse_ieee8021x_auth_groups(const struct parse_data *data,
+						  struct wpa_ssid *ssid,
+						  int line, const char *value)
+{
+	return wpa_config_parse_groups(data->name, line, value,
+				       &ssid->ieee8021x_auth_groups,
+				       wpa_802_1x_auth_groups_valid);
+}
+
+
+#ifndef NO_CONFIG_WRITE
+static char *
+wpa_config_write_ieee8021x_auth_groups(const struct parse_data *data,
+				       struct wpa_ssid *ssid)
+{
+	return wpa_config_write_int_array(data, ssid->ieee8021x_auth_groups, 0);
+}
+#endif /* NO_CONFIG_WRITE */
+#endif /* CONFIG_IEEE8021X_AUTH */
+
+
+#ifdef CONFIG_PASN
+static int wpa_config_parse_pasn_groups(const struct parse_data *data,
+					struct wpa_ssid *ssid, int line,
+					const char *value)
+{
+	return wpa_config_parse_groups(data->name, line, value,
+				       &ssid->pasn_groups, NULL);
 }
 
 
@@ -3007,6 +3047,7 @@ static const struct parse_data ssid_fields[] = {
 #endif /* CONFIG_PMKSA_PRIVACY */
 #ifdef CONFIG_IEEE8021X_AUTH
 	{ INT_RANGE(eap_over_auth_frame, 0, 1)},
+	{ FUNC(ieee8021x_auth_groups) },
 #endif /* CONFIG_IEEE8021X_AUTH */
 	{ BOOL(drop_unicast_ip_in_l2_multicast)},
 	{ INT_RANGE(always_use_proxy_arp, 0, 2)},
@@ -3226,6 +3267,9 @@ void wpa_config_free_ssid(struct wpa_ssid *ssid)
 #ifdef CONFIG_SAE
 	sae_deinit_pt(ssid->pt);
 #endif /* CONFIG_SAE */
+#ifdef CONFIG_IEEE8021X_AUTH
+	os_free(ssid->ieee8021x_auth_groups);
+#endif /* CONFIG_IEEE8021X_AUTH */
 #ifdef CONFIG_PASN
 	os_free(ssid->pasn_groups);
 #endif /* CONFIG_PASN */
@@ -3360,6 +3404,9 @@ void wpa_config_free(struct wpa_config *config)
 	wpabuf_free(config->wps_nfc_dev_pw);
 	os_free(config->ext_password_backend);
 	os_free(config->sae_groups);
+#ifdef CONFIG_IEEE8021X_AUTH
+	os_free(config->ieee8021x_auth_groups);
+#endif /* CONFIG_IEEE8021X_AUTH */
 #ifdef CONFIG_PASN
 	os_free(config->pasn_groups);
 #endif /* CONFIG_PASN */
@@ -5599,6 +5646,19 @@ static int wpa_config_process_sae_groups(
 }
 
 
+#ifdef CONFIG_IEEE8021X_AUTH
+static int
+wpa_config_process_ieee8021x_auth_groups(const struct global_parse_data *data,
+					 struct wpa_config *config,
+					 int line, const char *pos)
+{
+	return wpa_config_parse_groups(data->name, line, pos,
+				       &config->ieee8021x_auth_groups,
+				       wpa_802_1x_auth_groups_valid);
+}
+#endif /* CONFIG_IEEE8021X_AUTH */
+
+
 #ifdef CONFIG_PASN
 static int wpa_config_process_pasn_groups(
 	const struct global_parse_data *data,
@@ -6067,6 +6127,9 @@ static const struct global_parse_data global_fields[] = {
 #endif /* CONFIG_WNM */
 	{ INT_RANGE(wowlan_disconnect_on_deinit, 0, 1), 0},
 	{ INT_RANGE(rsn_overriding, 0, 2), 0},
+#ifdef CONFIG_IEEE8021X_AUTH
+	{ FUNC(ieee8021x_auth_groups), 0 },
+#endif /* CONFIG_IEEE8021X_AUTH */
 #ifdef CONFIG_PASN
 	{ FUNC(pasn_groups), 0 },
 #ifdef CONFIG_TESTING_OPTIONS

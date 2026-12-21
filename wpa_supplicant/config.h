@@ -1849,6 +1849,18 @@ struct wpa_config {
 	 */
 	enum wpas_rsn_overriding rsn_overriding;
 
+#ifdef CONFIG_IEEE8021X_AUTH
+	/**
+	 * ieee8021x_auth_groups - Preference list of groups for IEEE 802.1X
+	 * authentication utilizing Authentication frames. This is a
+	 * zero-terminated array.
+	 *
+	 * The first group is used. If not set, group 19 is used. The
+	 * per-network parameter takes precedence. Not used with PQC AKMs.
+	 */
+	int *ieee8021x_auth_groups;
+#endif /* CONFIG_IEEE8021X_AUTH */
+
 #ifdef CONFIG_PASN
 	/**
 	 * pasn_groups - Preference list of enabled groups for PASN

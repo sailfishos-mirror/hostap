@@ -771,6 +771,22 @@ static void write_mka_ckn(FILE *f, struct wpa_ssid *ssid)
 #endif /* CONFIG_MACSEC */
 
 
+#ifdef CONFIG_IEEE8021X_AUTH
+
+static void write_ieee8021x_auth_groups(FILE *f, struct wpa_ssid *ssid)
+{
+	char *value = wpa_config_get(ssid, "ieee8021x_auth_groups");
+
+	if (!value)
+		return;
+
+	fprintf(f, "\tieee8021x_auth_groups=%s\n", value);
+	os_free(value);
+}
+
+#endif /* CONFIG_IEEE8021X_AUTH */
+
+
 #ifdef CONFIG_PASN
 static void write_pasn_groups(FILE *f, struct wpa_ssid *ssid)
 {
@@ -1069,6 +1085,7 @@ static void wpa_config_write_network(FILE *f, struct wpa_ssid *ssid,
 #endif /* CONFIG_PMKSA_PRIVACY */
 #ifdef CONFIG_IEEE8021X_AUTH
 	INT(eap_over_auth_frame);
+	write_ieee8021x_auth_groups(f, ssid);
 #endif /* CONFIG_IEEE8021X_AUTH */
 	INT_DEF(drop_unicast_ip_in_l2_multicast, 1);
 	INT_DEF(always_use_proxy_arp, 0);
@@ -1287,6 +1304,22 @@ static void write_global_bin(FILE *f, const char *field,
 		fprintf(f, "%02X", *pos++);
 	fprintf(f, "\n");
 }
+
+
+#if defined(CONFIG_IEEE8021X_AUTH) || defined(CONFIG_PASN)
+static void write_global_groups(FILE *f, const char *field, const int *groups)
+{
+	int i;
+
+	if (!groups)
+		return;
+
+	fprintf(f, "%s=", field);
+	for (i = 0; groups[i] > 0; i++)
+		fprintf(f, "%s%d", i > 0 ? " " : "", groups[i]);
+	fprintf(f, "\n");
+}
+#endif /* CONFIG_IEEE8021X_AUTH || CONFIG_PASN */
 
 
 static void wpa_config_write_global(FILE *f, struct wpa_config *config)
@@ -1851,17 +1884,13 @@ static void wpa_config_write_global(FILE *f, struct wpa_config *config)
 	if (config->security_profiles != DEFAULT_SECURITY_PROFILES)
 		fprintf(f, "security_profiles=%d\n", config->security_profiles);
 
-#ifdef CONFIG_PASN
-	if (config->pasn_groups) {
-		int i;
+#ifdef CONFIG_IEEE8021X_AUTH
+	write_global_groups(f, "ieee8021x_auth_groups",
+			    config->ieee8021x_auth_groups);
+#endif /* CONFIG_IEEE8021X_AUTH */
 
-		fprintf(f, "pasn_groups=");
-		for (i = 0; config->pasn_groups[i] > 0; i++) {
-			fprintf(f, "%s%d", i > 0 ? " " : "",
-				config->pasn_groups[i]);
-		}
-		fprintf(f, "\n");
-	}
+#ifdef CONFIG_PASN
+	write_global_groups(f, "pasn_groups", config->pasn_groups);
 #endif /* CONFIG_PASN */
 }
 
