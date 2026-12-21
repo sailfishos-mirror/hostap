@@ -240,7 +240,7 @@ static int try_pmk(struct wlantest *wt, struct wlantest_bss *bss,
 		sta->pmk_r1_len = sta->pmk_r0_len;
 		if (wpa_pmk_r1_to_ptk(sta->pmk_r1, sta->pmk_r1_len,
 				      sta->snonce, sta->anonce, sa,
-				      aa, sta->pmk_r1_name,
+				      aa, sta->pmk_r1_name, NULL, 0,
 				      &ptk, ptk_name, sta->key_mgmt,
 				      sta->pairwise_cipher, kdk_len) < 0 ||
 		    check_mic(sta, ptk.kck, ptk.kck_len, ver, data, len) < 0)

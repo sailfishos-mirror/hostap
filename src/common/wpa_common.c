@@ -3067,10 +3067,11 @@ int wpa_pmk_r1_to_ptk(const u8 *pmk_r1, size_t pmk_r1_len,
 		      const u8 *snonce, const u8 *anonce,
 		      const u8 *sta_addr, const u8 *bssid,
 		      const u8 *pmk_r1_name,
+		      const u8 *dhss, size_t dhss_len,
 		      struct wpa_ptk *ptk, u8 *ptk_name, int akmp, int cipher,
 		      size_t kdk_len)
 {
-	u8 buf[2 * WPA_NONCE_LEN + 2 * ETH_ALEN];
+	u8 buf[2 * WPA_NONCE_LEN + 2 * ETH_ALEN + DH_SS_MAX_LEN];
 	u8 *pos, hash[32];
 	const u8 *addr[6];
 	size_t len[6];
@@ -3087,6 +3088,11 @@ int wpa_pmk_r1_to_ptk(const u8 *pmk_r1, size_t pmk_r1_len,
 		return -1;
 	}
 
+	if (dhss_len > DH_SS_MAX_LEN) {
+		wpa_printf(MSG_DEBUG, "FT: DHss len=%zu too long", dhss_len);
+		return -1;
+	}
+
 	if (akmp == WPA_KEY_MGMT_FT_SAE_EXT_KEY &&
 	    (pmk_r1_len == SHA256_MAC_LEN || pmk_r1_len == SHA384_MAC_LEN ||
 	     pmk_r1_len == SHA512_MAC_LEN))
@@ -3098,7 +3104,7 @@ int wpa_pmk_r1_to_ptk(const u8 *pmk_r1, size_t pmk_r1_len,
 
 	/*
 	 * PTK = KDF-PTKLen(PMK-R1, "FT-PTK", SNonce || ANonce ||
-	 *                  BSSID || STA-ADDR)
+	 *                  BSSID || STA-ADDR [|| DHss])
 	 */
 	wpa_printf(MSG_DEBUG, "FT: Derive PTK using KDF-SHA%zu", key_len * 8);
 	wpa_hexdump_key(MSG_DEBUG, "FT: PMK-R1", pmk_r1, pmk_r1_len);
@@ -3115,6 +3121,12 @@ int wpa_pmk_r1_to_ptk(const u8 *pmk_r1, size_t pmk_r1_len,
 	pos += ETH_ALEN;
 	os_memcpy(pos, sta_addr, ETH_ALEN);
 	pos += ETH_ALEN;
+
+	if (dhss && dhss_len) {
+		wpa_hexdump_key(MSG_DEBUG, "FT: DHss", dhss, dhss_len);
+		os_memcpy(pos, dhss, dhss_len);
+		pos += dhss_len;
+	}
 
 	ptk->kck_len = wpa_kck_len(akmp, key_len);
 	ptk->kck2_len = wpa_kck2_len(akmp);
@@ -3224,6 +3236,7 @@ int wpa_pmk_r1_to_ptk(const u8 *pmk_r1, size_t pmk_r1_len,
 	wpa_hexdump(MSG_DEBUG, "FT: PTKName", ptk_name, WPA_PMK_NAME_LEN);
 
 	forced_memzero(tmp, sizeof(tmp));
+	forced_memzero(buf, sizeof(buf));
 
 	return 0;
 }

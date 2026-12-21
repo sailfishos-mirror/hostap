@@ -82,8 +82,8 @@ int wpa_derive_ptk_ft(struct wpa_sm *sm, const unsigned char *src_addr,
 
 	ret = wpa_pmk_r1_to_ptk(sm->pmk_r1, sm->pmk_r1_len, sm->snonce,
 				anonce, sm->own_addr, wpa_sm_get_auth_addr(sm),
-				sm->pmk_r1_name, ptk, ptk_name, sm->key_mgmt,
-				sm->pairwise_cipher, kdk_len);
+				sm->pmk_r1_name, NULL, 0, ptk, ptk_name,
+				sm->key_mgmt, sm->pairwise_cipher, kdk_len);
 	if (ret) {
 		wpa_printf(MSG_ERROR, "FT: PTK derivation failed");
 		return ret;
@@ -771,8 +771,8 @@ int wpa_ft_process_response(struct wpa_sm *sm, const u8 *ies, size_t ies_len,
 	/* TODO: AP MLD address for MLO */
 	if (wpa_pmk_r1_to_ptk(sm->pmk_r1, sm->pmk_r1_len, sm->snonce,
 			      parse.fte_anonce, sm->own_addr, bssid,
-			      sm->pmk_r1_name, &sm->ptk, ptk_name, sm->key_mgmt,
-			      sm->pairwise_cipher,
+			      sm->pmk_r1_name, NULL, 0, &sm->ptk, ptk_name,
+			      sm->key_mgmt, sm->pairwise_cipher,
 			      kdk_len) < 0)
 		goto fail;
 

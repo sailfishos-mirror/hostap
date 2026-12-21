@@ -3159,7 +3159,7 @@ static int wpa_derive_ptk(struct wpa_state_machine *sm, const u8 *snonce,
 						sm->SNonce, sm->ANonce,
 						wpa_auth_get_spa(sm),
 						wpa_auth_get_aa(sm),
-						sm->pmk_r1_name, ptk,
+						sm->pmk_r1_name, NULL, 0, ptk,
 						ptk_name, sm->wpa_key_mgmt,
 						sm->pairwise, kdk_len);
 		} else {
