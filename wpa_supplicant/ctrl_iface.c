@@ -9264,6 +9264,7 @@ static void wpa_supplicant_ctrl_iface_flush(struct wpa_supplicant *wpa_s)
 	wpa_s->conf->okc = 0;
 	wpa_s->conf->assoc_max_comeback_wait =
 		DEFAULT_ASSOC_MAX_COMEBACK_WAIT;
+	wpa_s->conf->security_profiles = DEFAULT_SECURITY_PROFILES;
 
 	ptksa_cache_flush(wpa_s->ptksa, NULL, WPA_CIPHER_NONE);
 	wpa_sm_pmksa_cache_flush(wpa_s->wpa, NULL);
