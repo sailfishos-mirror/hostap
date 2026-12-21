@@ -219,6 +219,7 @@ enum ft_mic_len_subfield {
 	FTE_MIC_LEN_16 = 0,
 	FTE_MIC_LEN_24 = 1,
 	FTE_MIC_LEN_32 = 2,
+	FTE_MIC_LEN_0 = 3,
 };
 
 

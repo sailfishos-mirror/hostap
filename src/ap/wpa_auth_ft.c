@@ -801,7 +801,7 @@ int wpa_write_ftie(struct wpa_auth_config *conf, int key_mgmt, size_t key_len,
 		   const u8 *r0kh_id, size_t r0kh_id_len,
 		   const u8 *anonce, const u8 *snonce,
 		   u8 *buf, size_t len, const u8 *subelem,
-		   size_t subelem_len, int rsnxe_used)
+		   size_t subelem_len, int rsnxe_used, bool no_mic)
 {
 	u8 *pos = buf, *ielen;
 	size_t hdrlen;
@@ -821,6 +821,9 @@ int wpa_write_ftie(struct wpa_auth_config *conf, int key_mgmt, size_t key_len,
 	else
 		hdrlen = sizeof(struct rsn_ftie);
 
+	if (no_mic)
+		hdrlen = 2 + 2 * WPA_NONCE_LEN;
+
 	if (len < 2 + hdrlen + 2 + FT_R1KH_ID_LEN + 2 + r0kh_id_len +
 	    subelem_len)
 		return -1;
@@ -828,8 +831,27 @@ int wpa_write_ftie(struct wpa_auth_config *conf, int key_mgmt, size_t key_len,
 	*pos++ = WLAN_EID_FAST_BSS_TRANSITION;
 	ielen = pos++;
 
-	if (key_mgmt == WPA_KEY_MGMT_FT_SAE_EXT_KEY &&
-	    key_len == SHA512_MAC_LEN) {
+	/* Zero octet MIC, Element Count 0 */
+	if (no_mic) {
+		mic_control |= FTE_MIC_LEN_0 << FTE_MIC_CTRL_MIC_LEN_SHIFT;
+		WPA_PUT_LE16(pos, mic_control);
+		pos += 2;
+
+		if (anonce)
+			os_memcpy(pos, anonce, WPA_NONCE_LEN);
+		else
+			os_memset(pos, 0, WPA_NONCE_LEN);
+
+		pos += WPA_NONCE_LEN;
+
+		if (snonce)
+			os_memcpy(pos, snonce, WPA_NONCE_LEN);
+		else
+			os_memset(pos, 0, WPA_NONCE_LEN);
+
+		pos += WPA_NONCE_LEN;
+	} else if (key_mgmt == WPA_KEY_MGMT_FT_SAE_EXT_KEY &&
+		   key_len == SHA512_MAC_LEN) {
 		struct rsn_ftie_sha512 *hdr = (struct rsn_ftie_sha512 *) pos;
 
 		os_memset(hdr, 0, sizeof(*hdr));
@@ -2896,7 +2918,7 @@ u8 * wpa_sm_write_assoc_resp_ies(struct wpa_state_machine *sm, u8 *pos,
 	res = wpa_write_ftie(conf, sm->wpa_key_mgmt, key_len,
 			     r0kh_id, r0kh_id_len,
 			     anonce, snonce, pos, end - pos,
-			     subelem, subelem_len, rsnxe_used);
+			     subelem, subelem_len, rsnxe_used, false);
 	os_free(subelem);
 	if (res < 0)
 		return NULL;
@@ -3654,7 +3676,7 @@ pmk_r1_derived:
 	ret = wpa_write_ftie(conf, parse.key_mgmt, pmk_r1_len,
 			     parse.r0kh_id, parse.r0kh_id_len,
 			     sm->ANonce, sm->SNonce, pos, end - pos, NULL, 0,
-			     0);
+			     0, false);
 	if (ret < 0)
 		goto fail;
 	pos += ret;

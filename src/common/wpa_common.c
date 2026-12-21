@@ -1401,7 +1401,9 @@ static int wpa_ft_parse_fte(int key_mgmt, const u8 *ie, size_t len,
 	parse->fte_elem_count = pos[1];
 	pos += 2;
 
-	if (key_mgmt == WPA_KEY_MGMT_FT_SAE_EXT_KEY) {
+	if (mic_len_info == FTE_MIC_LEN_0) {
+		mic_len = 0;
+	} else if (key_mgmt == WPA_KEY_MGMT_FT_SAE_EXT_KEY) {
 		switch (mic_len_info) {
 		case FTE_MIC_LEN_16:
 			mic_len = 16;
