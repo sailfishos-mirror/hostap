@@ -80,6 +80,51 @@ def test_ieee8021x_auth_alg_eap_tls(dev, apdev):
         raise Exception("Expected IEEE 802.1X auth (8), got: " + str(auth_alg))
     hwsim_utils.test_connectivity(dev[0], hapd)
 
+def test_ieee8021x_auth_groups_invalid(dev, apdev):
+    """Invalid and valid ieee8021x_auth_groups values"""
+    ssid = "test-ieee8021x-auth-groups"
+    invalid = ["19 19", "19 20 19", "22"]
+
+    params = hostapd.wpa2_eap_params(ssid=ssid)
+    params["wpa_key_mgmt"] = "WPA-EAP-SHA256"
+    params["eap_using_authentication_frames"] = "1"
+    params["assoc_frame_encryption"] = "1"
+    hapd = hostapd.add_ap(apdev[0], params, no_enable=True)
+    for val in invalid:
+        if "FAIL" not in hapd.request("SET ieee8021x_auth_groups " + val):
+            raise Exception("Invalid hostapd value accepted: " + val)
+
+    hapd.set("ieee8021x_auth_groups", "21 20 19")
+    hapd.enable()
+
+    try:
+        id = dev[0].add_network()
+        for val in invalid:
+            if "FAIL" not in dev[0].request("SET ieee8021x_auth_groups " + val):
+                raise Exception("Invalid wpa_supplicant value accepted: " + val)
+
+            if "FAIL" not in dev[0].request("SET_NETWORK %d ieee8021x_auth_groups %s" %
+                                            (id, val)):
+                raise Exception("Invalid network value accepted: " + val)
+
+        dev[0].set_network(id, "ieee8021x_auth_groups", "21 20 19")
+        dev[0].remove_network(id)
+
+        # With valid values on both sides, the connection succeeds
+        dev[0].set("ieee8021x_auth_groups", "21 20 19")
+        dev[0].connect(ssid, key_mgmt="WPA-EAP-SHA256", eap="TLS",
+                       identity="tls user", ca_cert="auth_serv/ca.pem",
+                       client_cert="auth_serv/user.pem",
+                       private_key="auth_serv/user.key", scan_freq="2412",
+                       eap_over_auth_frame="1")
+        hapd.wait_sta()
+        if hapd.get_sta(dev[0].own_addr()).get("auth_alg") != "8":
+            raise Exception("IEEE 802.1X authentication frames not used")
+
+        hwsim_utils.test_connectivity(dev[0], hapd)
+    finally:
+        dev[0].set("ieee8021x_auth_groups", "")
+
 def test_ieee8021x_auth_alg_eap_tls_sec_prof_sta_ap_no_sec_prof(dev, apdev, params):
     """IEEE 802.1X auth frames with security profiles enabled only on STA"""
     ssid = "test-ieee8021x-auth-sta-sec-prof"
