@@ -1798,9 +1798,19 @@ int wpas_pr_pasn_auth_tx_status(struct wpa_supplicant *wpa_s, const u8 *data,
 				size_t data_len, bool acked)
 {
 	struct pr_data *pr = wpa_s->global->pr;
+	const struct ieee80211_mgmt *mgmt;
 	int ret;
 
-	if (!wpa_s->pr_pasn_auth_work && is_zero_ether_addr(wpa_s->pd_addr))
+	if (!wpa_s->pr_pasn_auth_work && is_zero_ether_addr(wpa_s->pd_addr) &&
+	    (!pr || !pr->pr_pasn_params))
+		return -1;
+
+	if (!pr || !pr->pr_pasn_params || !data ||
+	    data_len < offsetof(struct ieee80211_mgmt, u.auth.variable))
+		return -1;
+
+	mgmt = (const struct ieee80211_mgmt *) data;
+	if (!ether_addr_equal(mgmt->da, pr->pr_pasn_params->peer_addr))
 		return -1;
 
 	ret = pr_pasn_auth_tx_status(pr, data, data_len, acked);

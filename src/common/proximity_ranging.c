@@ -2152,12 +2152,15 @@ int pr_pasn_auth_tx_status(struct pr_data *pr, const u8 *data, size_t data_len,
 		(const struct ieee80211_mgmt *) data;
 	u8 self_format_bw, peer_format_bw;
 
-	if (!pr)
+	if (!pr || !data ||
+	    data_len < offsetof(struct ieee80211_mgmt, u.auth.variable))
 		return -1;
 
 	dev = pr_get_device(pr, mgmt->da);
 	if (!dev || !dev->pasn) {
-		wpa_printf(MSG_INFO, "PR PASN: Peer not found " MACSTR,
+		wpa_printf(MSG_INFO,
+			   "PR PASN: Peer not found " MACSTR
+			   ", ignore the frame",
 			   MAC2STR(mgmt->da));
 		return -1;
 	}
