@@ -1532,6 +1532,8 @@ int wpas_pr_initiate_pasn_auth(struct wpa_supplicant *wpa_s,
 		    pr->pr_pasn_params->continuous_ranging_session_time > 0)
 			roc_time_ms = pr->pr_pasn_params->continuous_ranging_session_time;
 
+		eloop_cancel_timeout(wpas_pr_pasn_roc_total_timeout, wpa_s,
+				     NULL);
 		eloop_register_timeout(roc_time_ms / 1000,
 				       (roc_time_ms % 1000) * 1000,
 				       wpas_pr_pasn_roc_total_timeout,
@@ -2041,8 +2043,13 @@ int wpas_pr_pasn_auth_rx(struct wpa_supplicant *wpa_s,
 	 */
 	if (wpa_s->pr_responder_mode) {
 		if (auth_transaction == WLAN_AUTH_TR_SEQ_PASN_AUTH1) {
-			if (wpas_pr_check_pd_wdev_create(wpa_s) < 0)
+			if (wpas_pr_check_pd_wdev_create(wpa_s) < 0) {
+				wpas_pr_cancel_roc(wpa_s);
+				wpas_pr_pasn_abort_responder(wpa_s);
+				wpas_notify_pr_ranging_terminated(
+					wpa_s, PR_SESSION_END_NEG_FAILED);
 				return -1;
+			}
 
 			/*
 			 * Cancel the total-budget timer first so it does not
@@ -2088,25 +2095,21 @@ int wpas_pr_pasn_auth_rx(struct wpa_supplicant *wpa_s,
 		wpas_pr_clear_ranging_params(wpa_s->global->pr);
 		wpas_notify_pr_ranging_terminated(wpa_s,
 						  PR_SESSION_END_NEG_FAILED);
-	} else if (auth_transaction == WLAN_AUTH_TR_SEQ_PASN_AUTH1 &&
-		   !wpa_s->pr_pasn_auth_work) {
-		/*
-		 * Arm or refresh the PASN negotiation timeout on the
-		 * responder so that if M2 TX fails or M3 never arrives,
-		 * the PD wdev and ranging params are cleaned up rather
-		 * than leaving the responder wedged.
-		 */
+		return ret;
+	}
+
+	if (ret == 1 && auth_transaction == WLAN_AUTH_TR_SEQ_PASN_AUTH1) {
 		eloop_cancel_timeout(wpas_pr_pasn_timeout, wpa_s, NULL);
 		eloop_register_timeout(PR_PASN_AUTH_TIMEOUT, 0,
 				       wpas_pr_pasn_timeout, wpa_s,
 				       NULL);
-	} else if (auth_transaction == WLAN_AUTH_TR_SEQ_PASN_AUTH2) {
-		pr->auth_retry_count = 0;
+	} else if (ret == 1 &&
+		   auth_transaction == WLAN_AUTH_TR_SEQ_PASN_AUTH2) {
 		eloop_cancel_timeout(wpas_pr_pasn_auth_retry_timeout,
 				     wpa_s, NULL);
 	}
 
-	return ret;
+	return 0;
 }
 
 

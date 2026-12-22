@@ -2592,7 +2592,9 @@ static int pr_pasn_handle_auth_1(struct pr_data *pr, struct pr_device *dev,
 			      len - IEEE80211_HDRLEN) == 0) {
 			wpa_printf(MSG_DEBUG, "PR PASN: Retransmit Auth2 to "
 				   MACSTR, MAC2STR(mgmt->sa));
-			pr_pasn_auth_retransmit(pr, dev->pr_device_addr);
+			if (pr_pasn_auth_retransmit(pr,
+						    dev->pr_device_addr) == 0)
+				return 1;
 			return 0;
 		}
 
@@ -2661,7 +2663,7 @@ static int pr_pasn_handle_auth_1(struct pr_data *pr, struct pr_device *dev,
 		pr->cfg->negotiation_started(pr->cfg->cb_ctx, mgmt->sa,
 					     dev->ranging_role,
 					     dev->protocol_type);
-	ret = 0;
+	ret = 1;
 
 fail:
 	wpabuf_free(dev->ranging_wrapper);
@@ -2729,7 +2731,8 @@ static int pr_pasn_handle_auth_2(struct pr_data *pr, struct pr_device *dev,
 		wpa_printf(MSG_INFO, "PR PASN: Key configuration failed");
 		goto fail;
 	}
-	ret = 0;
+	pr->auth_retry_count = 0;
+	ret = 1;
 
 fail:
 	wpabuf_free(dev->ranging_wrapper);
@@ -2808,7 +2811,7 @@ static int pr_pasn_handle_auth_3(struct pr_data *pr, struct pr_device *dev,
 					    self_format_bw,
 					    peer_format_bw);
 	pr_flush(pr);
-	return 0;
+	return 1;
 
 fail:
 	/* Clear the keys as M3 processing failed */
