@@ -1289,6 +1289,8 @@ static void wpas_pr_pasn_roc_start_cb(struct wpa_radio_work *work, int deinit)
 		wpa_printf(MSG_ERROR,
 			   "PR PASN: Failed to start ROC for responder");
 		wpas_pr_pasn_roc_work_done(wpa_s);
+		eloop_cancel_timeout(wpas_pr_pasn_timeout, wpa_s, NULL);
+		wpas_pr_pd_stop(wpa_s);
 		wpas_pr_pasn_abort_responder(wpa_s);
 		wpas_notify_pr_ranging_terminated(wpa_s,
 						  PR_SESSION_END_NEG_FAILED);
@@ -1329,7 +1331,10 @@ static void wpas_pr_schedule_responder_roc(struct wpa_supplicant *wpa_s,
 	return;
 
 fail:
+	eloop_cancel_timeout(wpas_pr_pasn_timeout, wpa_s, NULL);
+	wpas_pr_pd_stop(wpa_s);
 	wpas_pr_pasn_abort_responder(wpa_s);
+	wpas_notify_pr_ranging_terminated(wpa_s, PR_SESSION_END_NEG_FAILED);
 }
 
 
@@ -1989,6 +1994,18 @@ int wpas_pr_pasn_auth_rx(struct wpa_supplicant *wpa_s,
 		wpas_pr_clear_ranging_params(wpa_s->global->pr);
 		wpas_notify_pr_ranging_terminated(wpa_s,
 						  PR_SESSION_END_NEG_FAILED);
+	} else if (auth_transaction == WLAN_AUTH_TR_SEQ_PASN_AUTH1 &&
+		   !wpa_s->pr_pasn_auth_work) {
+		/*
+		 * Arm or refresh the PASN negotiation timeout on the
+		 * responder so that if M2 TX fails or M3 never arrives,
+		 * the PD wdev and ranging params are cleaned up rather
+		 * than leaving the responder wedged.
+		 */
+		eloop_cancel_timeout(wpas_pr_pasn_timeout, wpa_s, NULL);
+		eloop_register_timeout(PR_PASN_AUTH_TIMEOUT, 0,
+				       wpas_pr_pasn_timeout, wpa_s,
+				       NULL);
 	}
 
 	return ret;
@@ -2027,6 +2044,7 @@ void wpas_pr_abort_ranging(struct wpa_supplicant *wpa_s)
 	/* Stop PD wdev and cleanup all ranging resources */
 	wpas_pr_pd_stop(wpa_s);
 
+	eloop_cancel_timeout(wpas_pr_pasn_timeout, wpa_s, NULL);
 	eloop_cancel_timeout(wpas_pr_pasn_auth_retry_timeout, wpa_s, NULL);
 	/* Free ranging params so a new session can be started */
 	wpas_pr_clear_ranging_params(pr);

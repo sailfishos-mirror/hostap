@@ -2754,6 +2754,10 @@ static int pr_pasn_handle_auth_3(struct pr_data *pr, struct pr_device *dev,
 		goto fail;
 	}
 	dev->pasn->trans_seq = WLAN_AUTH_TR_SEQ_PASN_AUTH3;
+	wpabuf_free(dev->pasn->frame);
+	dev->pasn->frame = NULL;
+	wpabuf_free(dev->pasn->auth1);
+	dev->pasn->auth1 = NULL;
 
 	if (pr->cfg->pasn_result)
 		pr->cfg->pasn_result(pr->cfg->cb_ctx, dev->ranging_role,
