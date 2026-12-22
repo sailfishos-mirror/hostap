@@ -2543,6 +2543,20 @@ static int pr_pasn_handle_auth_1(struct pr_data *pr, struct pr_device *dev,
 		pasn_groups[0] = 19;
 	}
 
+	if (dev->pasn_role == PR_ROLE_PASN_INITIATOR) {
+		wpa_printf(MSG_INFO,
+			   "PR PASN: Ignoring unexpected Auth1 on initiator");
+		return 0;
+	}
+
+	if (dev->pasn_role == PR_ROLE_PASN_RESPONDER && dev->pasn &&
+	    dev->pasn->trans_seq >= WLAN_AUTH_TR_SEQ_PASN_AUTH2) {
+		wpa_printf(MSG_INFO,
+			   "PR PASN: Ignoring duplicate Auth1 (trans_seq=%u)",
+			   dev->pasn->trans_seq);
+		return 0;
+	}
+
 	if (pr_process_pasn_ranging_wrapper(pr, dev, mgmt, len, 1)) {
 		wpa_printf(MSG_INFO,
 			   "PR PASN: Failed to handle Auth1 action wrapper");
@@ -2584,6 +2598,7 @@ static int pr_pasn_handle_auth_1(struct pr_data *pr, struct pr_device *dev,
 		wpa_printf(MSG_INFO, "PR PASN: Handle Auth1 failed");
 		goto fail;
 	}
+	dev->pasn->trans_seq = WLAN_AUTH_TR_SEQ_PASN_AUTH2;
 
 	if (!(dev->protocol_type & PR_EDCA_BASED_RANGING) &&
 	    pr->cfg->set_keys &&
