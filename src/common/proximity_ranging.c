@@ -2698,12 +2698,20 @@ static int pr_pasn_handle_auth_3(struct pr_data *pr, struct pr_device *dev,
 
 	if (dev->pasn_role != PR_ROLE_PASN_RESPONDER) {
 		wpa_printf(MSG_INFO,
-			   "PR PASN: Auth3 not expected on initiator");
-		return -1;
+			   "PR PASN: Ignoring unexpected Auth3 (role=%d)",
+			   dev->pasn_role);
+		return 0;
 	}
 
 	if (!dev->pasn)
 		return -1;
+
+	if (dev->pasn->trans_seq >= WLAN_AUTH_TR_SEQ_PASN_AUTH3) {
+		wpa_printf(MSG_INFO,
+			   "PR PASN: Ignoring duplicate Auth3 (trans_seq=%u)",
+			   dev->pasn->trans_seq);
+		return 0;
+	}
 
 	if (pr_process_pasn_ranging_wrapper_result(pr, dev, mgmt, len)) {
 		wpa_printf(MSG_INFO,
@@ -2716,6 +2724,7 @@ static int pr_pasn_handle_auth_3(struct pr_data *pr, struct pr_device *dev,
 		wpa_printf(MSG_INFO, "PR PASN: Failed to handle Auth3");
 		goto fail;
 	}
+	dev->pasn->trans_seq = WLAN_AUTH_TR_SEQ_PASN_AUTH3;
 
 	if (pr->cfg->pasn_result)
 		pr->cfg->pasn_result(pr->cfg->cb_ctx, dev->ranging_role,
