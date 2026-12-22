@@ -2631,12 +2631,20 @@ static int pr_pasn_handle_auth_2(struct pr_data *pr, struct pr_device *dev,
 
 	if (dev->pasn_role != PR_ROLE_PASN_INITIATOR) {
 		wpa_printf(MSG_INFO,
-			   "PR PASN: Auth2 not expected on responder");
-		return -1;
+			   "PR PASN: Ignoring unexpected Auth2 (role=%d)",
+			   dev->pasn_role);
+		return 0;
 	}
 
 	if (!dev->pasn)
 		return -1;
+
+	if (dev->pasn->trans_seq != WLAN_AUTH_TR_SEQ_PASN_AUTH1) {
+		wpa_printf(MSG_INFO,
+			   "PR PASN: Ignoring duplicate Auth2 (trans_seq=%u)",
+			   dev->pasn->trans_seq);
+		return 0;
+	}
 
 	if (pr_process_pasn_ranging_wrapper(pr, dev, mgmt, len, 2)) {
 		wpa_printf(MSG_INFO,
@@ -2646,13 +2654,26 @@ static int pr_pasn_handle_auth_2(struct pr_data *pr, struct pr_device *dev,
 	pasn_set_extra_ies(dev->pasn, wpabuf_head_u8(dev->ranging_wrapper),
 			   wpabuf_len(dev->ranging_wrapper));
 
-	if (wpa_pasn_auth_rx(dev->pasn, (const u8 *) mgmt, len,
-			     &pasn_data) < 0) {
+	ret = wpa_pasn_auth_rx(dev->pasn, (const u8 *) mgmt, len, &pasn_data);
+	if (ret == -2 || ret == -3) {
+		wpa_printf(MSG_INFO,
+			   "PR PASN: Ignoring invalid or out-of-order Auth2 (ret=%d)",
+			   ret);
+		ret = 0;
+		goto fail;
+	}
+	if (ret < 0) {
 		wpa_printf(MSG_INFO, "PR PASN: wpa_pasn_auth_rx() failed");
 		dev->pasn_role = PR_ROLE_IDLE;
 		goto fail;
 	}
 
+	/*
+	 * wpa_pasn_auth_rx() already advances dev->pasn->trans_seq to
+	 * WLAN_AUTH_TR_SEQ_PASN_AUTH2 in wpas_parse_pasn_frame() and to
+	 * WLAN_AUTH_TR_SEQ_PASN_AUTH3 in wpas_pasn_build_auth_3(), which
+	 * wpa_pasn_auth_tx_status() requires when M3 TX status arrives.
+	 */
 	if (!(dev->protocol_type & PR_EDCA_BASED_RANGING) &&
 	    pr->cfg->set_keys &&
 	    pr->cfg->set_keys(pr->cfg->cb_ctx, pr->cfg->dev_addr,
