@@ -1228,7 +1228,7 @@ static int get_mlo_info(struct nl_msg *msg, void *arg)
 	struct nlattr *tb[NL80211_ATTR_MAX + 1];
 	struct genlmsghdr *gnlh = nlmsg_data(nlmsg_hdr(msg));
 	struct nlattr *link_attr, *link_data[NL80211_ATTR_MAX + 1];
-	static struct nla_policy link_policy[NL80211_ATTR_MAX + 1] = {
+	static const struct nla_policy link_policy[NL80211_ATTR_MAX + 1] = {
 		[NL80211_ATTR_MLO_LINK_ID] = { .type = NLA_U8 },
 		[NL80211_ATTR_MAC] = { .minlen = ETH_ALEN, .maxlen = ETH_ALEN },
 	};
@@ -1743,7 +1743,7 @@ static int nl80211_get_assoc_freq_handler(struct nl_msg *msg, void *arg)
 	struct nlattr *tb[NL80211_ATTR_MAX + 1];
 	struct genlmsghdr *gnlh = nlmsg_data(nlmsg_hdr(msg));
 	struct nlattr *bss[NL80211_BSS_MAX + 1];
-	static struct nla_policy bss_policy[NL80211_BSS_MAX + 1] = {
+	static const struct nla_policy bss_policy[NL80211_BSS_MAX + 1] = {
 		[NL80211_BSS_BSSID] = { .type = NLA_UNSPEC },
 		[NL80211_BSS_FREQUENCY] = { .type = NLA_U32 },
 		[NL80211_BSS_INFORMATION_ELEMENTS] = { .type = NLA_UNSPEC },
@@ -1967,7 +1967,7 @@ static int get_link_noise(struct nl_msg *msg, void *arg)
 	struct nlattr *tb[NL80211_ATTR_MAX + 1];
 	struct genlmsghdr *gnlh = nlmsg_data(nlmsg_hdr(msg));
 	struct nlattr *sinfo[NL80211_SURVEY_INFO_MAX + 1];
-	static struct nla_policy survey_policy[NL80211_SURVEY_INFO_MAX + 1] = {
+	static const struct nla_policy survey_policy[NL80211_SURVEY_INFO_MAX + 1] = {
 		[NL80211_SURVEY_INFO_FREQUENCY] = { .type = NLA_U32 },
 		[NL80211_SURVEY_INFO_NOISE] = { .type = NLA_U8 },
 	};
@@ -8772,7 +8772,7 @@ static void get_sta_tid_stats(struct hostap_sta_driver_data *data,
 {
 	struct nlattr *tid_stats[NL80211_TID_STATS_MAX + 1], *tidattr;
 	struct nlattr *txq_stats[NL80211_TXQ_STATS_MAX + 1];
-	static struct nla_policy txq_stats_policy[NL80211_TXQ_STATS_MAX + 1] = {
+	static const struct nla_policy txq_stats_policy[NL80211_TXQ_STATS_MAX + 1] = {
 		[NL80211_TXQ_STATS_BACKLOG_BYTES] = { .type = NLA_U32 },
 		[NL80211_TXQ_STATS_BACKLOG_PACKETS] = { .type = NLA_U32 },
 	};
@@ -8799,7 +8799,7 @@ static void get_sta_tid_stats(struct hostap_sta_driver_data *data,
 
 static int get_link_sta_stats(struct hostap_sta_driver_data *data,
 			      struct nlattr **tb,
-			      struct nla_policy *stats_policy)
+			      const struct nla_policy *stats_policy)
 {
 	struct nlattr *link;
 	int rem;
@@ -8850,7 +8850,7 @@ static int get_sta_handler(struct nl_msg *msg, void *arg)
 	struct get_sta_arg *ctx = arg;
 	struct hostap_sta_driver_data *data = ctx->data;
 	struct nlattr *stats[NL80211_STA_INFO_MAX + 1];
-	static struct nla_policy stats_policy[NL80211_STA_INFO_MAX + 1] = {
+	static const struct nla_policy stats_policy[NL80211_STA_INFO_MAX + 1] = {
 		[NL80211_STA_INFO_INACTIVE_TIME] = { .type = NLA_U32 },
 		[NL80211_STA_INFO_RX_BYTES] = { .type = NLA_U32 },
 		[NL80211_STA_INFO_TX_BYTES] = { .type = NLA_U32 },
@@ -8876,7 +8876,7 @@ static int get_sta_handler(struct nl_msg *msg, void *arg)
 		[NL80211_STA_INFO_TX_DURATION] = { .type = NLA_U64 },
 	};
 	struct nlattr *rate[NL80211_RATE_INFO_MAX + 1];
-	static struct nla_policy rate_policy[NL80211_RATE_INFO_MAX + 1] = {
+	static const struct nla_policy rate_policy[NL80211_RATE_INFO_MAX + 1] = {
 		[NL80211_RATE_INFO_BITRATE] = { .type = NLA_U16 },
 		[NL80211_RATE_INFO_BITRATE32] = { .type = NLA_U32 },
 		[NL80211_RATE_INFO_MCS] = { .type = NLA_U8 },
@@ -10878,7 +10878,7 @@ static int get_links_noise(struct nl_msg *msg, void *arg)
 	struct nlattr *tb[NL80211_ATTR_MAX + 1];
 	struct genlmsghdr *gnlh = nlmsg_data(nlmsg_hdr(msg));
 	struct nlattr *sinfo[NL80211_SURVEY_INFO_MAX + 1];
-	static struct nla_policy survey_policy[NL80211_SURVEY_INFO_MAX + 1] = {
+	static const struct nla_policy survey_policy[NL80211_SURVEY_INFO_MAX + 1] = {
 		[NL80211_SURVEY_INFO_FREQUENCY] = { .type = NLA_U32 },
 		[NL80211_SURVEY_INFO_NOISE] = { .type = NLA_U8 },
 	};
@@ -11448,7 +11448,7 @@ static int survey_handler(struct nl_msg *msg, void *arg)
 	u32 surveyed_freq = 0;
 	u32 ifidx;
 
-	static struct nla_policy survey_policy[NL80211_SURVEY_INFO_MAX + 1] = {
+	static const struct nla_policy survey_policy[NL80211_SURVEY_INFO_MAX + 1] = {
 		[NL80211_SURVEY_INFO_FREQUENCY] = { .type = NLA_U32 },
 		[NL80211_SURVEY_INFO_NOISE] = { .type = NLA_U8 },
 	};
@@ -14442,7 +14442,7 @@ nl80211_get_bss_transition_status_handler(struct nl_msg *msg, void *arg)
 	struct nlattr *tb_msg[NL80211_ATTR_MAX + 1];
 	struct nlattr *tb_vendor[QCA_WLAN_VENDOR_ATTR_MAX + 1];
 	struct nlattr *tb[QCA_WLAN_VENDOR_ATTR_BTM_CANDIDATE_INFO_MAX + 1];
-	static struct nla_policy policy[
+	static const struct nla_policy policy[
 		QCA_WLAN_VENDOR_ATTR_BTM_CANDIDATE_INFO_MAX + 1] = {
 		[QCA_WLAN_VENDOR_ATTR_BTM_CANDIDATE_INFO_BSSID] = {
 			.minlen = ETH_ALEN

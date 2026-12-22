@@ -544,20 +544,20 @@ static int macsec_drv_enable_controlled_port(void *priv, bool enabled)
 }
 
 
-static struct nla_policy sa_policy[MACSEC_SA_ATTR_MAX + 1] = {
+static const struct nla_policy sa_policy[MACSEC_SA_ATTR_MAX + 1] = {
 	[MACSEC_SA_ATTR_AN] = { .type = NLA_U8 },
 	[MACSEC_SA_ATTR_ACTIVE] = { .type = NLA_U8 },
 	[MACSEC_SA_ATTR_PN] = { .type = NLA_U32 },
 	[MACSEC_SA_ATTR_KEYID] = { .type = NLA_BINARY },
 };
 
-static struct nla_policy sc_policy[MACSEC_RXSC_ATTR_MAX + 1] = {
+static const struct nla_policy sc_policy[MACSEC_RXSC_ATTR_MAX + 1] = {
 	[MACSEC_RXSC_ATTR_SCI] = { .type = NLA_U64 },
 	[MACSEC_RXSC_ATTR_ACTIVE] = { .type = NLA_U8 },
 	[MACSEC_RXSC_ATTR_SA_LIST] = { .type = NLA_NESTED },
 };
 
-static struct nla_policy main_policy[MACSEC_ATTR_MAX + 1] = {
+static const struct nla_policy main_policy[MACSEC_ATTR_MAX + 1] = {
 	[MACSEC_ATTR_IFINDEX] = { .type = NLA_U32 },
 	[MACSEC_ATTR_SECY] = { .type = NLA_NESTED },
 	[MACSEC_ATTR_TXSA_LIST] = { .type = NLA_NESTED },

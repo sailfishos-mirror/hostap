@@ -155,7 +155,7 @@ static int wiphy_info_iface_comb_process(struct wiphy_info_data *info,
 	struct nlattr *nl_limit, *nl_mode;
 	int err, rem_limit, rem_mode;
 	int combination_has_p2p = 0, combination_has_mgd = 0;
-	static struct nla_policy
+	static const struct nla_policy
 	iface_combination_policy[NUM_NL80211_IFACE_COMB] = {
 		[NL80211_IFACE_COMB_LIMITS] = { .type = NLA_NESTED },
 		[NL80211_IFACE_COMB_MAXNUM] = { .type = NLA_U32 },
@@ -994,14 +994,14 @@ static void wiphy_info_nan_capa_handler(struct wpa_driver_capa *capa,
 					struct wiphy_info_data *info,
 					struct nlattr *attr)
 {
-	static struct nla_policy
+	static const struct nla_policy
 		nan_capa_policy[NL80211_NAN_CAPABILITIES_MAX + 1] = {
 		[NL80211_NAN_CAPA_CONFIGURABLE_SYNC] = { .type = NLA_FLAG },
 		[NL80211_NAN_CAPA_USERSPACE_DE] = { .type = NLA_FLAG },
 		[NL80211_NAN_CAPA_INSTANT_COMM] = { .type = NLA_FLAG },
 	};
 	struct nlattr *tb_nan_capa[NL80211_NAN_CAPABILITIES_MAX + 1];
-	static struct nla_policy
+	static const struct nla_policy
 		nan_capa_phy_policy[NL80211_NAN_PHY_CAP_ATTR_MAX + 1] = {
 		[NL80211_NAN_PHY_CAP_ATTR_HT_CAPA] = { .type = NLA_U16 },
 		[NL80211_NAN_PHY_CAP_ATTR_HT_AMPDU_FACTOR] = {
@@ -1328,7 +1328,7 @@ static void wiphy_info_pmsr_capa(struct wpa_driver_nl80211_data *drv,
 				 struct nlattr *tb[])
 {
 	struct nlattr *pmsr_capa[NL80211_PMSR_ATTR_MAX + 1];
-	static struct nla_policy
+	static const struct nla_policy
 	pmsr_policy[NL80211_PMSR_ATTR_MAX + 1] = {
 		[NL80211_PMSR_ATTR_MAX_PEERS] = { .type = NLA_U32 },
 		[NL80211_PMSR_ATTR_TYPE_CAPA] = { .type = NLA_NESTED },
@@ -2298,7 +2298,7 @@ static void phy_info_freq(struct hostapd_hw_modes *mode,
 
 	chan->wmm_rules_valid = 0;
 	if (tb_freq[NL80211_FREQUENCY_ATTR_WMM]) {
-		static struct nla_policy wmm_policy[NL80211_WMMR_MAX + 1] = {
+		static const struct nla_policy wmm_policy[NL80211_WMMR_MAX + 1] = {
 			[NL80211_WMMR_CW_MIN] = { .type = NLA_U16 },
 			[NL80211_WMMR_CW_MAX] = { .type = NLA_U16 },
 			[NL80211_WMMR_AIFSN] = { .type = NLA_U8 },
@@ -2361,7 +2361,7 @@ static void phy_info_freq(struct hostapd_hw_modes *mode,
 static int phy_info_freqs(struct phy_info_arg *phy_info,
 			  struct hostapd_hw_modes *mode, struct nlattr *tb)
 {
-	static struct nla_policy freq_policy[NL80211_FREQUENCY_ATTR_MAX + 1] = {
+	static const struct nla_policy freq_policy[NL80211_FREQUENCY_ATTR_MAX + 1] = {
 		[NL80211_FREQUENCY_ATTR_FREQ] = { .type = NLA_U32 },
 		[NL80211_FREQUENCY_ATTR_DISABLED] = { .type = NLA_FLAG },
 		[NL80211_FREQUENCY_ATTR_NO_IR] = { .type = NLA_FLAG },
@@ -2421,7 +2421,7 @@ static int phy_info_freqs(struct phy_info_arg *phy_info,
 
 static int phy_info_rates(struct hostapd_hw_modes *mode, struct nlattr *tb)
 {
-	static struct nla_policy rate_policy[NL80211_BITRATE_ATTR_MAX + 1] = {
+	static const struct nla_policy rate_policy[NL80211_BITRATE_ATTR_MAX + 1] = {
 		[NL80211_BITRATE_ATTR_RATE] = { .type = NLA_U32 },
 		[NL80211_BITRATE_ATTR_2GHZ_SHORTPREAMBLE] =
 		{ .type = NLA_FLAG },
@@ -3090,7 +3090,7 @@ static int nl80211_get_reg(struct nl_msg *msg, void *arg)
 	struct nlattr *nl_rule;
 	struct nlattr *tb_rule[NL80211_FREQUENCY_ATTR_MAX + 1];
 	int rem_rule;
-	static struct nla_policy reg_policy[NL80211_FREQUENCY_ATTR_MAX + 1] = {
+	static const struct nla_policy reg_policy[NL80211_FREQUENCY_ATTR_MAX + 1] = {
 		[NL80211_ATTR_REG_RULE_FLAGS] = { .type = NLA_U32 },
 		[NL80211_ATTR_FREQ_RANGE_START] = { .type = NLA_U32 },
 		[NL80211_ATTR_FREQ_RANGE_END] = { .type = NLA_U32 },

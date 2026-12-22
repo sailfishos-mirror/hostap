@@ -261,7 +261,7 @@ static void nl80211_parse_wmm_params(struct nlattr *wmm_attr,
 				     struct wmm_params *wmm_params)
 {
 	struct nlattr *wmm_info[NL80211_STA_WME_MAX + 1];
-	static struct nla_policy wme_policy[NL80211_STA_WME_MAX + 1] = {
+	static const struct nla_policy wme_policy[NL80211_STA_WME_MAX + 1] = {
 		[NL80211_STA_WME_UAPSD_QUEUES] = { .type = NLA_U8 },
 	};
 
@@ -2306,7 +2306,7 @@ static void send_scan_event(struct i802_bss *bss, int aborted,
 static void nl80211_cqm_event(struct i802_bss *bss, struct nlattr *tb[])
 {
 	struct wpa_driver_nl80211_data *drv = bss->drv;
-	static struct nla_policy cqm_policy[NL80211_ATTR_CQM_MAX + 1] = {
+	static const struct nla_policy cqm_policy[NL80211_ATTR_CQM_MAX + 1] = {
 		[NL80211_ATTR_CQM_RSSI_THOLD] = { .type = NLA_U32 },
 		[NL80211_ATTR_CQM_RSSI_HYST] = { .type = NLA_U8 },
 		[NL80211_ATTR_CQM_RSSI_THRESHOLD_EVENT] = { .type = NLA_U32 },
@@ -2535,7 +2535,7 @@ static void nl80211_rekey_offload_event(struct wpa_driver_nl80211_data *drv,
 					struct nlattr **tb)
 {
 	struct nlattr *rekey_info[NUM_NL80211_REKEY_DATA];
-	static struct nla_policy rekey_policy[NUM_NL80211_REKEY_DATA] = {
+	static const struct nla_policy rekey_policy[NUM_NL80211_REKEY_DATA] = {
 		[NL80211_REKEY_DATA_KEK] = {
 			.minlen = NL80211_KEK_LEN,
 			.maxlen = NL80211_KEK_LEN,
@@ -2574,7 +2574,7 @@ static void nl80211_pmksa_candidate_event(struct wpa_driver_nl80211_data *drv,
 					  struct nlattr **tb)
 {
 	struct nlattr *cand[NUM_NL80211_PMKSA_CANDIDATE];
-	static struct nla_policy cand_policy[NUM_NL80211_PMKSA_CANDIDATE] = {
+	static const struct nla_policy cand_policy[NUM_NL80211_PMKSA_CANDIDATE] = {
 		[NL80211_PMKSA_CANDIDATE_INDEX] = { .type = NLA_U32 },
 		[NL80211_PMKSA_CANDIDATE_BSSID] = {
 			.minlen = ETH_ALEN,
@@ -4098,7 +4098,7 @@ static void nl80211_reg_change_event(struct wpa_driver_nl80211_data *drv,
 static void nl80211_parse_freq_attrs(const char *title, struct nlattr *nl_freq,
 				     struct frequency_attrs *attrs)
 {
-	static struct nla_policy freq_policy[NL80211_FREQUENCY_ATTR_MAX + 1] = {
+	static const struct nla_policy freq_policy[NL80211_FREQUENCY_ATTR_MAX + 1] = {
 		[NL80211_FREQUENCY_ATTR_FREQ] = { .type = NLA_U32 },
 		[NL80211_FREQUENCY_ATTR_DISABLED] = { .type = NLA_FLAG },
 		[NL80211_FREQUENCY_ATTR_NO_IR] = { .type = NLA_FLAG },
@@ -4635,17 +4635,17 @@ static void nl80211_peer_measurement_result_event(struct i802_bss *bss,
 	struct nlattr *peer;
 	u64 cookie = 0;
 	int rem;
-	struct nla_policy pmsr_policy[NL80211_PMSR_ATTR_MAX + 1] = {
+	static const struct nla_policy pmsr_policy[NL80211_PMSR_ATTR_MAX + 1] = {
 		[NL80211_PMSR_ATTR_PEERS] = { .type = NLA_NESTED },
 	};
-	struct nla_policy peer_policy[NL80211_PMSR_PEER_ATTR_MAX + 1] = {
+	static const struct nla_policy peer_policy[NL80211_PMSR_PEER_ATTR_MAX + 1] = {
 		[NL80211_PMSR_PEER_ATTR_ADDR] = {
 			.minlen = ETH_ALEN,
 			.maxlen = ETH_ALEN,
 		},
 		[NL80211_PMSR_PEER_ATTR_RESP] = { .type = NLA_NESTED },
 	};
-	struct nla_policy resp_policy[NL80211_PMSR_RESP_ATTR_MAX + 1] = {
+	static const struct nla_policy resp_policy[NL80211_PMSR_RESP_ATTR_MAX + 1] = {
 		[NL80211_PMSR_RESP_ATTR_DATA] = { .type = NLA_NESTED },
 		[NL80211_PMSR_RESP_ATTR_STATUS] = { .type = NLA_U32 },
 		[NL80211_PMSR_RESP_ATTR_HOST_TIME] = { .type = NLA_U64 },
