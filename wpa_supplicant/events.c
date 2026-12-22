@@ -8060,8 +8060,10 @@ void wpa_supplicant_event(void *ctx, enum wpa_event_type event,
 		wpas_nan_usd_cancel_remain_on_channel_cb(
 			wpa_s, data->remain_on_channel.freq);
 #ifdef CONFIG_PR
+#ifdef CONFIG_PASN
 		wpas_pr_cancel_remain_on_channel_cb(
 			wpa_s, data->remain_on_channel.freq);
+#endif /* CONFIG_PASN */
 #endif /* CONFIG_PR */
 		break;
 	case EVENT_EAPOL_RX:

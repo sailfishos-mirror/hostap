@@ -665,6 +665,7 @@ static void wpas_pr_ranging_params(void *ctx, const u8 *dev_addr,
 				      protocol_type, freq, op_channel, bw,
 				      format_bw);
 
+#ifdef CONFIG_PASN
 	/*
 	 * PASN succeeded - cancel the PASN timeout so it does not fire and
 	 * prematurely stop the PD wdev while ranging is in progress.
@@ -673,6 +674,7 @@ static void wpas_pr_ranging_params(void *ctx, const u8 *dev_addr,
 	wpas_pr_cancel_pasn_timeouts(wpa_s);
 	wpas_pr_pasn_auth_work_done(wpa_s);
 	wpas_pr_cancel_roc(wpa_s);
+#endif /* CONFIG_PASN */
 
 	/* Trigger ranging measurement after successful PASN authentication */
 	if (wpas_pr_trigger_ranging(wpa_s, peer_addr, freq, op_class,

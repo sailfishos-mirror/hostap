@@ -298,6 +298,7 @@ ifdef CONFIG_PR
 OBJS += src/common/proximity_ranging.c
 OBJS += pr_supplicant.c
 L_CFLAGS += -DCONFIG_PR
+CONFIG_AP=y
 endif
 
 ifdef NEED_NAN

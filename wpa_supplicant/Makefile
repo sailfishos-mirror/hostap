@@ -364,6 +364,7 @@ ifdef CONFIG_PR
 OBJS += ../src/common/proximity_ranging.o
 OBJS += pr_supplicant.o
 CFLAGS += -DCONFIG_PR
+CONFIG_AP=y
 endif
 
 ifdef CONFIG_OWE
