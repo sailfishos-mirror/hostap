@@ -1866,22 +1866,64 @@ int wpas_pr_pasn_auth_rx(struct wpa_supplicant *wpa_s,
 			 int freq)
 {
 	struct pr_data *pr = wpa_s->global->pr;
+	const u8 *own_addr;
+	u16 auth_alg, auth_transaction;
 	int ret;
 
-	if (!pr)
+	if (!pr || !pr->pr_pasn_params)
 		return -2;
+
+	if (!mgmt || len < offsetof(struct ieee80211_mgmt, u.auth.variable))
+		return -1;
+
+	if (!ether_addr_equal(mgmt->sa, pr->pr_pasn_params->peer_addr)) {
+		wpa_printf(MSG_DEBUG,
+			   "PR PASN: Ignore frame from unexpected SA " MACSTR
+			   " (expected " MACSTR ")",
+			   MAC2STR(mgmt->sa),
+			   MAC2STR(pr->pr_pasn_params->peer_addr));
+		return -1;
+	}
+
+	if (!is_zero_ether_addr(wpa_s->pd_addr))
+		own_addr = wpa_s->pd_addr;
+	else if (!is_zero_ether_addr(pr->pr_pasn_params->src_addr))
+		own_addr = pr->pr_pasn_params->src_addr;
+	else
+		own_addr = wpa_s->own_addr;
+
+	if (!ether_addr_equal(mgmt->da, own_addr)) {
+		wpa_printf(MSG_DEBUG,
+			   "PR PASN: Ignore frame with unexpected DA " MACSTR
+			   " (expected " MACSTR ")",
+			   MAC2STR(mgmt->da), MAC2STR(own_addr));
+		return -1;
+	}
+
+	auth_alg = le_to_host16(mgmt->u.auth.auth_alg);
+	if (auth_alg != WLAN_AUTH_PASN) {
+		wpa_printf(MSG_DEBUG,
+			   "PR PASN: Unexpected auth_alg=%u, ignore frame",
+			   auth_alg);
+		return -1;
+	}
+
+	auth_transaction = le_to_host16(mgmt->u.auth.auth_transaction);
+	if (auth_transaction != WLAN_AUTH_TR_SEQ_PASN_AUTH1 &&
+	    auth_transaction != WLAN_AUTH_TR_SEQ_PASN_AUTH2 &&
+	    auth_transaction != WLAN_AUTH_TR_SEQ_PASN_AUTH3) {
+		wpa_printf(MSG_DEBUG,
+			   "PR PASN: Invalid auth_transaction=%u, ignore frame",
+			   auth_transaction);
+		return -1;
+	}
 
 	/*
 	 * Responder path: when we are waiting for PASN M1 on the parent
 	 * interface ROC, create the PD wdev on first receipt of Auth1 before
 	 * handing the frame to the common layer.
 	 */
-	if (wpa_s->pr_responder_mode &&
-	    len >= offsetof(struct ieee80211_mgmt, u.auth.variable)) {
-		u16 auth_transaction;
-
-		auth_transaction = le_to_host16(mgmt->u.auth.auth_transaction);
-
+	if (wpa_s->pr_responder_mode) {
 		if (auth_transaction == WLAN_AUTH_TR_SEQ_PASN_AUTH1) {
 			if (wpas_pr_check_pd_wdev_create(wpa_s) < 0)
 				return -1;
