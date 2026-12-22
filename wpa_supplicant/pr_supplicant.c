@@ -22,6 +22,7 @@
 
 #ifdef CONFIG_PASN
 static void wpas_pr_pasn_timeout(void *eloop_ctx, void *timeout_ctx);
+static void wpas_pr_pasn_m3_wait_timeout(void *eloop_ctx, void *timeout_ctx);
 static void wpas_pr_pasn_roc_total_timeout(void *eloop_ctx, void *timeout_ctx);
 static void wpas_pr_pasn_auth_work_done(struct wpa_supplicant *wpa_s);
 static void wpas_pr_pasn_auth_retry_timeout(void *eloop_ctx, void *timeout_ctx);
@@ -33,6 +34,8 @@ static void wpas_pr_cancel_roc(struct wpa_supplicant *wpa_s);
 #define PR_PASN_M2_DWELL_MS 1000
 /* Responder ROC duration (ms) on Auth2 TX failure to catch retry Auth1 */
 #define PR_PASN_M2_RETRY_ROC_DURATION_MS 3000
+/* Responder wait timeout (ms) for M3 after Auth2 TX is ACKed */
+#define PR_PASN_M3_WAIT_TIMEOUT_MS 1000
 /* Initiator PASN authentication timeout (s) */
 #define PR_PASN_AUTH_TIMEOUT           10
 /* Retry interval (ms) for unacked PASN Authentication frame 1 */
@@ -46,6 +49,7 @@ static void wpas_pr_cancel_roc(struct wpa_supplicant *wpa_s);
 static void wpas_pr_cancel_pasn_timeouts(struct wpa_supplicant *wpa_s)
 {
 	eloop_cancel_timeout(wpas_pr_pasn_timeout, wpa_s, NULL);
+	eloop_cancel_timeout(wpas_pr_pasn_m3_wait_timeout, wpa_s, NULL);
 	eloop_cancel_timeout(wpas_pr_pasn_auth_retry_timeout, wpa_s, NULL);
 }
 
@@ -1379,10 +1383,21 @@ void wpas_pr_cancel_remain_on_channel_cb(struct wpa_supplicant *wpa_s,
 	}
 
 	if (wpa_s->global->pr && wpa_s->global->pr->pr_pasn_params) {
+		if (pr_is_pasn_responder_waiting_m3(
+			    wpa_s->global->pr,
+			    wpa_s->global->pr->pr_pasn_params->peer_addr)) {
+			wpa_printf(MSG_DEBUG,
+				   "PR PASN: Responder M2 retry ROC chunk expired, "
+				   "restarting next chunk");
+			wpas_pr_schedule_responder_roc(wpa_s, freq);
+			return;
+		}
+
 		wpa_printf(MSG_DEBUG,
-			   "PR PASN: Responder M2 retry ROC chunk expired, "
-			   "restarting next chunk");
-		wpas_pr_schedule_responder_roc(wpa_s, freq);
+			   "PR PASN: Responder M2 retry ROC expired, "
+			   "aborting PASN");
+		wpas_pr_cancel_pasn_timeouts(wpa_s);
+		wpas_pr_pasn_timeout(wpa_s, NULL);
 		return;
 	}
 
@@ -1415,6 +1430,16 @@ static void wpas_pr_pasn_timeout(void *eloop_ctx, void *timeout_ctx)
 
 	wpa_printf(MSG_DEBUG, "PR: PASN timed out");
 	wpas_notify_pr_ranging_terminated(wpa_s, PR_SESSION_END_NEG_FAILED);
+}
+
+
+static void wpas_pr_pasn_m3_wait_timeout(void *eloop_ctx, void *timeout_ctx)
+{
+	struct wpa_supplicant *wpa_s = eloop_ctx;
+
+	wpa_printf(MSG_DEBUG,
+		   "PR PASN: M3 wait timeout expired after M2 TX");
+	wpas_pr_pasn_timeout(wpa_s, timeout_ctx);
 }
 
 
@@ -1855,6 +1880,7 @@ int wpas_pr_pasn_auth_tx_status(struct wpa_supplicant *wpa_s, const u8 *data,
 {
 	struct pr_data *pr = wpa_s->global->pr;
 	const struct ieee80211_mgmt *mgmt;
+	u16 auth_transaction;
 	int ret;
 
 	if (!wpa_s->pr_pasn_auth_work && is_zero_ether_addr(wpa_s->pd_addr) &&
@@ -1869,6 +1895,7 @@ int wpas_pr_pasn_auth_tx_status(struct wpa_supplicant *wpa_s, const u8 *data,
 	if (!ether_addr_equal(mgmt->da, pr->pr_pasn_params->peer_addr))
 		return -1;
 
+	auth_transaction = le_to_host16(mgmt->u.auth.auth_transaction);
 	ret = pr_pasn_auth_tx_status(pr, data, data_len, acked);
 	if (ret == 2) {
 		/*
@@ -1919,10 +1946,13 @@ int wpas_pr_pasn_auth_tx_status(struct wpa_supplicant *wpa_s, const u8 *data,
 		 * no retry M1 or M3 arrives, similar to P2P GO Negotiation
 		 * Response recovery.
 		 */
-		if (pr && pr->pr_pasn_params) {
+		if (pr && pr->pr_pasn_params &&
+		    pr_is_pasn_responder_waiting_m3(pr, mgmt->da)) {
 			wpas_pr_cancel_roc(wpa_s);
 			wpas_pr_schedule_responder_roc(
 				wpa_s, pr->pr_pasn_params->freq);
+			eloop_cancel_timeout(wpas_pr_pasn_m3_wait_timeout,
+					     wpa_s, NULL);
 			eloop_cancel_timeout(wpas_pr_pasn_timeout, wpa_s,
 					     NULL);
 			eloop_register_timeout(
@@ -1930,6 +1960,16 @@ int wpas_pr_pasn_auth_tx_status(struct wpa_supplicant *wpa_s, const u8 *data,
 				wpas_pr_pasn_timeout, wpa_s, NULL);
 		}
 		return 0;
+	}
+	if (ret == 0 && auth_transaction == WLAN_AUTH_TR_SEQ_PASN_AUTH2 &&
+	    acked && pr_is_pasn_responder_waiting_m3(pr, mgmt->da)) {
+		wpa_printf(MSG_DEBUG,
+			   "PR PASN: M2 ACKed, wait %d ms for M3",
+			   PR_PASN_M3_WAIT_TIMEOUT_MS);
+		eloop_cancel_timeout(wpas_pr_pasn_m3_wait_timeout, wpa_s, NULL);
+		eloop_register_timeout(0, PR_PASN_M3_WAIT_TIMEOUT_MS * 1000,
+				       wpas_pr_pasn_m3_wait_timeout, wpa_s,
+				       NULL);
 	}
 
 	return ret < 0 ? -1 : 0;
@@ -2077,7 +2117,7 @@ int wpas_pr_pasn_auth_rx(struct wpa_supplicant *wpa_s,
 			wpa_printf(MSG_DEBUG,
 				   "PR PASN: M1 processed, proceeding with PASN");
 		}
-	} else if (!wpa_s->pr_pasn_auth_work) {
+	} else if (pr_is_pasn_responder_waiting_m3(pr, mgmt->sa)) {
 		/*
 		 * Cancel any active post-M2-NACK recovery ROC on the responder
 		 * when duplicate M1 or M3 arrives from the peer.
@@ -2099,6 +2139,8 @@ int wpas_pr_pasn_auth_rx(struct wpa_supplicant *wpa_s,
 	}
 
 	if (ret == 1 && auth_transaction == WLAN_AUTH_TR_SEQ_PASN_AUTH1) {
+		eloop_cancel_timeout(wpas_pr_pasn_m3_wait_timeout,
+				     wpa_s, NULL);
 		eloop_cancel_timeout(wpas_pr_pasn_timeout, wpa_s, NULL);
 		eloop_register_timeout(PR_PASN_AUTH_TIMEOUT, 0,
 				       wpas_pr_pasn_timeout, wpa_s,

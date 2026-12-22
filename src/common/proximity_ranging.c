@@ -2864,4 +2864,18 @@ int pr_pasn_auth_rx(struct pr_data *pr, const struct ieee80211_mgmt *mgmt,
 	return -1;
 }
 
+
+bool pr_is_pasn_responder_waiting_m3(struct pr_data *pr, const u8 *addr)
+{
+	struct pr_device *dev;
+
+	if (!pr || !addr)
+		return false;
+
+	dev = pr_get_device(pr, addr);
+	return dev && dev->pasn_role == PR_ROLE_PASN_RESPONDER &&
+		dev->pasn &&
+		dev->pasn->trans_seq == WLAN_AUTH_TR_SEQ_PASN_AUTH2;
+}
+
 #endif /* CONFIG_PASN */

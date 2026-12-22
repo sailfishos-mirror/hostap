@@ -694,5 +694,6 @@ int pr_pasn_auth_tx_status(struct pr_data *pr, const u8 *data, size_t data_len,
 int pr_pasn_auth_retransmit(struct pr_data *pr, const u8 *addr);
 int pr_pasn_auth_rx(struct pr_data *pr, const struct ieee80211_mgmt *mgmt,
 		    size_t len, int freq);
+bool pr_is_pasn_responder_waiting_m3(struct pr_data *pr, const u8 *addr);
 
 #endif /* PROXIMITY_RANGING_H */
