@@ -41,6 +41,14 @@ static void wpas_pr_cancel_roc(struct wpa_supplicant *wpa_s);
 #define PR_PASN_AUTH1_ACKED_RETRY_INTERVAL_MS 512
 /* Maximum number of PASN authentication frame 1 retransmissions */
 #define PR_PASN_MAX_AUTH_RETRIES 3
+
+
+static void wpas_pr_cancel_pasn_timeouts(struct wpa_supplicant *wpa_s)
+{
+	eloop_cancel_timeout(wpas_pr_pasn_timeout, wpa_s, NULL);
+	eloop_cancel_timeout(wpas_pr_pasn_auth_retry_timeout, wpa_s, NULL);
+}
+
 #endif /* CONFIG_PASN */
 
 
@@ -658,8 +666,7 @@ static void wpas_pr_ranging_params(void *ctx, const u8 *dev_addr,
 	 * prematurely stop the PD wdev while ranging is in progress.
 	 * Cleanup happens on COMPLETE event or session timeout.
 	 */
-	eloop_cancel_timeout(wpas_pr_pasn_timeout, wpa_s, NULL);
-	eloop_cancel_timeout(wpas_pr_pasn_auth_retry_timeout, wpa_s, NULL);
+	wpas_pr_cancel_pasn_timeouts(wpa_s);
 	wpas_pr_pasn_auth_work_done(wpa_s);
 	wpas_pr_cancel_roc(wpa_s);
 
@@ -941,9 +948,8 @@ void wpas_pr_deinit(struct wpa_supplicant *wpa_s)
 	}
 
 #ifdef CONFIG_PASN
-	eloop_cancel_timeout(wpas_pr_pasn_timeout, wpa_s, NULL);
+	wpas_pr_cancel_pasn_timeouts(wpa_s);
 	eloop_cancel_timeout(wpas_pr_pasn_roc_total_timeout, wpa_s, NULL);
-	eloop_cancel_timeout(wpas_pr_pasn_auth_retry_timeout, wpa_s, NULL);
 #endif /* CONFIG_PASN */
 	eloop_cancel_timeout(wpas_pr_ranging_session_timeout, wpa_s, NULL);
 }
@@ -1299,7 +1305,7 @@ static void wpas_pr_pasn_roc_start_cb(struct wpa_radio_work *work, int deinit)
 		wpa_printf(MSG_ERROR,
 			   "PR PASN: Failed to start ROC for responder");
 		wpas_pr_pasn_roc_work_done(wpa_s);
-		eloop_cancel_timeout(wpas_pr_pasn_timeout, wpa_s, NULL);
+		wpas_pr_cancel_pasn_timeouts(wpa_s);
 		wpas_pr_pd_stop(wpa_s);
 		wpas_pr_pasn_abort_responder(wpa_s);
 		wpas_notify_pr_ranging_terminated(wpa_s,
@@ -1343,7 +1349,7 @@ static void wpas_pr_schedule_responder_roc(struct wpa_supplicant *wpa_s,
 	return;
 
 fail:
-	eloop_cancel_timeout(wpas_pr_pasn_timeout, wpa_s, NULL);
+	wpas_pr_cancel_pasn_timeouts(wpa_s);
 	wpas_pr_pd_stop(wpa_s);
 	wpas_pr_pasn_abort_responder(wpa_s);
 	wpas_notify_pr_ranging_terminated(wpa_s, PR_SESSION_END_NEG_FAILED);
@@ -1389,7 +1395,7 @@ static void wpas_pr_pasn_timeout(void *eloop_ctx, void *timeout_ctx)
 {
 	struct wpa_supplicant *wpa_s = eloop_ctx;
 
-	eloop_cancel_timeout(wpas_pr_pasn_auth_retry_timeout, wpa_s, NULL);
+	wpas_pr_cancel_pasn_timeouts(wpa_s);
 	wpas_pr_cancel_roc(wpa_s);
 
 	if (wpa_s->pr_pasn_auth_work) {
@@ -1422,9 +1428,7 @@ static void wpas_pr_pasn_auth_start_cb(struct wpa_radio_work *work, int deinit)
 
 	if (deinit) {
 		if (work->started) {
-			eloop_cancel_timeout(wpas_pr_pasn_timeout, wpa_s, NULL);
-			eloop_cancel_timeout(wpas_pr_pasn_auth_retry_timeout,
-					     wpa_s, NULL);
+			wpas_pr_cancel_pasn_timeouts(wpa_s);
 			wpa_s->pr_pasn_auth_work = NULL;
 		}
 
@@ -2077,9 +2081,7 @@ int wpas_pr_pasn_auth_rx(struct wpa_supplicant *wpa_s,
 	ret = pr_pasn_auth_rx(pr, mgmt, len, freq);
 
 	if (ret < 0) {
-		eloop_cancel_timeout(wpas_pr_pasn_timeout, wpa_s, NULL);
-		eloop_cancel_timeout(wpas_pr_pasn_auth_retry_timeout, wpa_s,
-				     NULL);
+		wpas_pr_cancel_pasn_timeouts(wpa_s);
 		wpas_pr_pasn_auth_work_done(wpa_s);
 		wpas_pr_cancel_roc(wpa_s);
 		wpas_pr_pd_stop(wpa_s);
@@ -2139,8 +2141,7 @@ void wpas_pr_abort_ranging(struct wpa_supplicant *wpa_s)
 	/* Stop PD wdev and cleanup all ranging resources */
 	wpas_pr_pd_stop(wpa_s);
 
-	eloop_cancel_timeout(wpas_pr_pasn_timeout, wpa_s, NULL);
-	eloop_cancel_timeout(wpas_pr_pasn_auth_retry_timeout, wpa_s, NULL);
+	wpas_pr_cancel_pasn_timeouts(wpa_s);
 	/* Free ranging params so a new session can be started */
 	wpas_pr_clear_ranging_params(pr);
 	wpas_notify_pr_ranging_terminated(wpa_s, PR_SESSION_END_USER_ABORT);
