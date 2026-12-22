@@ -2776,14 +2776,16 @@ int pr_pasn_auth_rx(struct pr_data *pr, const struct ieee80211_mgmt *mgmt,
 
 	dev = pr_get_device(pr, mgmt->sa);
 	if (!dev) {
-		wpa_printf(MSG_INFO, "PR: Peer not found " MACSTR,
+		wpa_printf(MSG_INFO,
+			   "PR PASN: Peer not found " MACSTR ", ignore the frame",
 			   MAC2STR(mgmt->sa));
-		return -1;
+		return 0;
 	}
 
 	if (!ether_addr_equal(mgmt->da, pr->cfg->dev_addr)) {
-		wpa_printf(MSG_INFO, "PR PASN: Not our frame");
-		return -1;
+		wpa_printf(MSG_INFO,
+			   "PR PASN: Not our frame, ignore the frame");
+		return 0;
 	}
 
 	if (len < offsetof(struct ieee80211_mgmt, u.auth.variable))
@@ -2792,9 +2794,9 @@ int pr_pasn_auth_rx(struct pr_data *pr, const struct ieee80211_mgmt *mgmt,
 	auth_alg = le_to_host16(mgmt->u.auth.auth_alg);
 	if (auth_alg != WLAN_AUTH_PASN) {
 		wpa_printf(MSG_INFO,
-			   "PR: Unexpected Authentication frame, auth_alg=%d",
+			   "PR: Unexpected Authentication frame, auth_alg=%d, ignore the frame",
 			   auth_alg);
-		return -1;
+		return 0;
 	}
 
 	auth_transaction = le_to_host16(mgmt->u.auth.auth_transaction);
