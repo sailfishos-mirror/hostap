@@ -448,6 +448,10 @@ static void wpas_pr_pasn_result(void *ctx, u8 role, u8 protocol_type,
 static void wpas_pr_clear_ranging_params(struct pr_data *pr)
 {
 	if (pr) {
+		if (pr->pr_pasn_params)
+			pr_reset_pasn_state(pr, pr->pr_pasn_params->peer_addr);
+		else
+			pr_reset_pasn_state(pr, NULL);
 		os_free(pr->pr_pasn_params);
 		pr->pr_pasn_params = NULL;
 		pr->ranging_final_received = false;
@@ -1419,6 +1423,9 @@ int wpas_pr_initiate_pasn_auth(struct wpa_supplicant *wpa_s,
 	/* Add OOB peer if not already in the discovery list */
 	if (pr && pr_ensure_oob_peer(pr, peer_addr, freq) < 0)
 		return -1;
+
+	if (pr)
+		pr_reset_pasn_state(pr, peer_addr);
 
 	if (pasn_role == PR_ROLE_PASN_RESPONDER) {
 		struct wpa_pr_pasn_roc_work *rwork;

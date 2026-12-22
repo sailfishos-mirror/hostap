@@ -132,6 +132,35 @@ void pr_flush(struct pr_data *pr)
 #endif /* CONFIG_PASN */
 }
 
+
+void pr_reset_pasn_state(struct pr_data *pr, const u8 *addr)
+{
+	struct pr_device *dev;
+
+	if (!pr)
+		return;
+
+	if (addr) {
+		dev = pr_get_device(pr, addr);
+		if (dev) {
+			dev->pasn_role = PR_ROLE_IDLE;
+#ifdef CONFIG_PASN
+			if (dev->pasn)
+				wpa_pasn_reset(dev->pasn);
+#endif /* CONFIG_PASN */
+		}
+		return;
+	}
+
+	dl_list_for_each(dev, &pr->devices, struct pr_device, list) {
+		dev->pasn_role = PR_ROLE_IDLE;
+#ifdef CONFIG_PASN
+		if (dev->pasn)
+			wpa_pasn_reset(dev->pasn);
+#endif /* CONFIG_PASN */
+	}
+}
+
 void pr_deinit(struct pr_data *pr)
 {
 	struct pr_device *dev, *prev;
