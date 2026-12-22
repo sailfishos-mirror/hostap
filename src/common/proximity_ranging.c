@@ -2188,6 +2188,14 @@ int pr_pasn_auth_tx_status(struct pr_data *pr, const u8 *data, size_t data_len,
 	    acked)
 		return 3;
 
+	/*
+	 * Preserve Authentication frame 2 until M3 arrives so the responder
+	 * can replay the cached M2 if the initiator retransmits a duplicate
+	 * M1, similar to P2P GO Negotiation Response.
+	 */
+	if (ret == 0 && pasn->trans_seq == WLAN_AUTH_TR_SEQ_PASN_AUTH2)
+		return acked ? 0 : 4;
+
 	if (ret == 1 && acked && pr->cfg->pasn_result)
 		pr->cfg->pasn_result(pr->cfg->cb_ctx, dev->ranging_role,
 				     dev->protocol_type, dev->final_op_class,

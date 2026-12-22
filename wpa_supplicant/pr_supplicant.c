@@ -25,11 +25,14 @@ static void wpas_pr_pasn_timeout(void *eloop_ctx, void *timeout_ctx);
 static void wpas_pr_pasn_roc_total_timeout(void *eloop_ctx, void *timeout_ctx);
 static void wpas_pr_pasn_auth_work_done(struct wpa_supplicant *wpa_s);
 static void wpas_pr_pasn_auth_retry_timeout(void *eloop_ctx, void *timeout_ctx);
+static void wpas_pr_cancel_roc(struct wpa_supplicant *wpa_s);
 
 /* Total listen window (ms) for the PASN responder ROC */
 #define PR_PASN_RESPONDER_ROC_DURATION 10000
 /* Off-channel dwell time (ms) when PR responder transmits PASN Auth2 (M2) */
 #define PR_PASN_M2_DWELL_MS 1000
+/* Responder ROC duration (ms) on Auth2 TX failure to catch retry Auth1 */
+#define PR_PASN_M2_RETRY_ROC_DURATION_MS 3000
 /* Initiator PASN authentication timeout (s) */
 #define PR_PASN_AUTH_TIMEOUT           10
 /* Retry interval (ms) for unacked PASN Authentication frame 1 */
@@ -658,6 +661,7 @@ static void wpas_pr_ranging_params(void *ctx, const u8 *dev_addr,
 	eloop_cancel_timeout(wpas_pr_pasn_timeout, wpa_s, NULL);
 	eloop_cancel_timeout(wpas_pr_pasn_auth_retry_timeout, wpa_s, NULL);
 	wpas_pr_pasn_auth_work_done(wpa_s);
+	wpas_pr_cancel_roc(wpa_s);
 
 	/* Trigger ranging measurement after successful PASN authentication */
 	if (wpas_pr_trigger_ranging(wpa_s, peer_addr, freq, op_class,
@@ -1327,6 +1331,8 @@ static void wpas_pr_schedule_responder_roc(struct wpa_supplicant *wpa_s,
 	    !is_zero_ether_addr(wpa_s->pr_responder_src_addr))
 		os_memcpy(rwork->src_addr, wpa_s->pr_responder_src_addr,
 			  ETH_ALEN);
+	else if (!is_zero_ether_addr(wpa_s->pd_addr))
+		os_memcpy(rwork->src_addr, wpa_s->pd_addr, ETH_ALEN);
 
 	if (!radio_add_work(wpa_s, freq, "pr-pasn-roc", 0,
 			    wpas_pr_pasn_roc_start_cb, rwork)) {
@@ -1366,6 +1372,14 @@ void wpas_pr_cancel_remain_on_channel_cb(struct wpa_supplicant *wpa_s,
 		return;
 	}
 
+	if (wpa_s->global->pr && wpa_s->global->pr->pr_pasn_params) {
+		wpa_printf(MSG_DEBUG,
+			   "PR PASN: Responder M2 retry ROC chunk expired, "
+			   "restarting next chunk");
+		wpas_pr_schedule_responder_roc(wpa_s, freq);
+		return;
+	}
+
 	wpa_printf(MSG_DEBUG,
 		   "PR PASN: ROC total timeout reached, responder done");
 }
@@ -1376,6 +1390,7 @@ static void wpas_pr_pasn_timeout(void *eloop_ctx, void *timeout_ctx)
 	struct wpa_supplicant *wpa_s = eloop_ctx;
 
 	eloop_cancel_timeout(wpas_pr_pasn_auth_retry_timeout, wpa_s, NULL);
+	wpas_pr_cancel_roc(wpa_s);
 
 	if (wpa_s->pr_pasn_auth_work) {
 		wpas_pr_pasn_cancel_auth_work(wpa_s);
@@ -1890,6 +1905,26 @@ int wpas_pr_pasn_auth_tx_status(struct wpa_supplicant *wpa_s, const u8 *data,
 				       wpa_s, NULL);
 		return 0;
 	}
+	if (ret == 4) {
+		/*
+		 * M2 was not ACKed by the initiator. Schedule ROC
+		 * on the responder to stay on-channel for the initiator's
+		 * retransmitted M1, and arm a timeout to tear down if
+		 * no retry M1 or M3 arrives, similar to P2P GO Negotiation
+		 * Response recovery.
+		 */
+		if (pr && pr->pr_pasn_params) {
+			wpas_pr_cancel_roc(wpa_s);
+			wpas_pr_schedule_responder_roc(
+				wpa_s, pr->pr_pasn_params->freq);
+			eloop_cancel_timeout(wpas_pr_pasn_timeout, wpa_s,
+					     NULL);
+			eloop_register_timeout(
+				0, PR_PASN_M2_RETRY_ROC_DURATION_MS * 1000,
+				wpas_pr_pasn_timeout, wpa_s, NULL);
+		}
+		return 0;
+	}
 
 	return ret < 0 ? -1 : 0;
 }
@@ -2031,6 +2066,12 @@ int wpas_pr_pasn_auth_rx(struct wpa_supplicant *wpa_s,
 			wpa_printf(MSG_DEBUG,
 				   "PR PASN: M1 processed, proceeding with PASN");
 		}
+	} else if (!wpa_s->pr_pasn_auth_work) {
+		/*
+		 * Cancel any active post-M2-NACK recovery ROC on the responder
+		 * when duplicate M1 or M3 arrives from the peer.
+		 */
+		wpas_pr_cancel_roc(wpa_s);
 	}
 
 	ret = pr_pasn_auth_rx(pr, mgmt, len, freq);
@@ -2040,6 +2081,7 @@ int wpas_pr_pasn_auth_rx(struct wpa_supplicant *wpa_s,
 		eloop_cancel_timeout(wpas_pr_pasn_auth_retry_timeout, wpa_s,
 				     NULL);
 		wpas_pr_pasn_auth_work_done(wpa_s);
+		wpas_pr_cancel_roc(wpa_s);
 		wpas_pr_pd_stop(wpa_s);
 		wpas_pr_clear_ranging_params(wpa_s->global->pr);
 		wpas_notify_pr_ranging_terminated(wpa_s,
@@ -2090,10 +2132,9 @@ void wpas_pr_abort_ranging(struct wpa_supplicant *wpa_s)
 	 */
 	wpas_pr_pasn_cancel_auth_work(wpa_s);
 	wpa_s->pr_pasn_auth_work = NULL;
-	if (wpa_s->pr_responder_mode) {
-		wpas_pr_cancel_roc(wpa_s);
+	wpas_pr_cancel_roc(wpa_s);
+	if (wpa_s->pr_responder_mode)
 		wpas_pr_pasn_abort_responder(wpa_s);
-	}
 
 	/* Stop PD wdev and cleanup all ranging resources */
 	wpas_pr_pd_stop(wpa_s);
