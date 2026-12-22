@@ -2230,8 +2230,12 @@ int pr_pasn_auth_retransmit(struct pr_data *pr, const u8 *addr)
 		return -1;
 
 	pasn = dev->pasn;
-	wpa_printf(MSG_DEBUG, "PR PASN: retransmit Authentication frame 1 to "
-		   MACSTR, MAC2STR(addr));
+	if (pasn->trans_seq != WLAN_AUTH_TR_SEQ_PASN_AUTH1 &&
+	    pasn->trans_seq != WLAN_AUTH_TR_SEQ_PASN_AUTH2)
+		return -1;
+
+	wpa_printf(MSG_DEBUG, "PR PASN: retransmit Authentication frame %u to "
+		   MACSTR, pasn->trans_seq, MAC2STR(addr));
 	return pasn->send_mgmt(pasn->cb_ctx, wpabuf_head(pasn->frame),
 			       wpabuf_len(pasn->frame), 0, pasn->freq, 1000);
 }
@@ -2553,11 +2557,33 @@ static int pr_pasn_handle_auth_1(struct pr_data *pr, struct pr_device *dev,
 	}
 
 	if (dev->pasn_role == PR_ROLE_PASN_RESPONDER && dev->pasn &&
-	    dev->pasn->trans_seq >= WLAN_AUTH_TR_SEQ_PASN_AUTH2) {
+	    dev->pasn->trans_seq >= WLAN_AUTH_TR_SEQ_PASN_AUTH3) {
 		wpa_printf(MSG_INFO,
 			   "PR PASN: Ignoring duplicate Auth1 (trans_seq=%u)",
 			   dev->pasn->trans_seq);
 		return 0;
+	}
+
+	if (dev->pasn_role == PR_ROLE_PASN_RESPONDER && dev->pasn &&
+	    dev->pasn->trans_seq == WLAN_AUTH_TR_SEQ_PASN_AUTH2) {
+		if (dev->pasn->frame && dev->pasn->auth1 &&
+		    len > IEEE80211_HDRLEN &&
+		    wpabuf_len(dev->pasn->auth1) == len - IEEE80211_HDRLEN &&
+		    os_memcmp(wpabuf_head(dev->pasn->auth1),
+			      ((const u8 *) mgmt) + IEEE80211_HDRLEN,
+			      len - IEEE80211_HDRLEN) == 0) {
+			wpa_printf(MSG_DEBUG, "PR PASN: Retransmit Auth2 to "
+				   MACSTR, MAC2STR(mgmt->sa));
+			pr_pasn_auth_retransmit(pr, dev->pr_device_addr);
+			return 0;
+		}
+
+		wpa_printf(MSG_DEBUG, "PR PASN: New Auth1 in state 2, restart");
+		if (!(dev->protocol_type & PR_EDCA_BASED_RANGING) &&
+		    pr->cfg->clear_keys)
+			pr->cfg->clear_keys(pr->cfg->cb_ctx,
+					    pr->cfg->dev_addr,
+					    dev->pr_device_addr);
 	}
 
 	if (pr_process_pasn_ranging_wrapper(pr, dev, mgmt, len, 1)) {
