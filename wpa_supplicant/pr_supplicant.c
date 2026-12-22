@@ -1242,7 +1242,8 @@ static void wpas_pr_pasn_roc_start_cb(struct wpa_radio_work *work, int deinit)
 		 * regardless of whether the work was started or not - the
 		 * ROC will never fire now.
 		 */
-		wpas_pr_pasn_abort_responder(wpa_s);
+		if (wpa_s->pr_responder_mode)
+			wpas_pr_pasn_abort_responder(wpa_s);
 		os_free(rwork);
 		work->ctx = NULL;
 		return;
@@ -1936,6 +1937,10 @@ int wpas_pr_pasn_auth_rx(struct wpa_supplicant *wpa_s,
 			eloop_cancel_timeout(wpas_pr_pasn_roc_total_timeout,
 					     wpa_s, NULL);
 
+			/* Clear responder mode before cancelling ROC */
+			wpa_s->pr_responder_mode = false;
+			os_memset(wpa_s->pr_responder_src_addr, 0, ETH_ALEN);
+
 			/*
 			 * Cancel ROC on the listening interface; the dedicated
 			 * PR interface (if created) will handle all subsequent
@@ -1946,10 +1951,6 @@ int wpas_pr_pasn_auth_rx(struct wpa_supplicant *wpa_s,
 			 * already queued).
 			 */
 			wpas_pr_cancel_roc(wpa_s);
-
-			/* Clear responder mode */
-			wpa_s->pr_responder_mode = false;
-			os_memset(wpa_s->pr_responder_src_addr, 0, ETH_ALEN);
 
 			wpa_printf(MSG_DEBUG,
 				   "PR PASN: M1 processed, proceeding with PASN");
