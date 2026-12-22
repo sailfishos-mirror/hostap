@@ -28,6 +28,8 @@ static void wpas_pr_pasn_auth_retry_timeout(void *eloop_ctx, void *timeout_ctx);
 
 /* Total listen window (ms) for the PASN responder ROC */
 #define PR_PASN_RESPONDER_ROC_DURATION 10000
+/* Off-channel dwell time (ms) when PR responder transmits PASN Auth2 (M2) */
+#define PR_PASN_M2_DWELL_MS 1000
 /* Initiator PASN authentication timeout (s) */
 #define PR_PASN_AUTH_TIMEOUT           10
 /* Retry interval (ms) for unacked PASN Authentication frame 1 */
@@ -412,6 +414,27 @@ static int wpas_pr_pasn_send_mgmt(void *ctx, const u8 *data, size_t data_len,
 				  unsigned int wait)
 {
 	struct wpa_supplicant *wpa_s = ctx;
+#ifdef CONFIG_PASN
+	const struct ieee80211_mgmt *mgmt;
+	u16 fc;
+
+	/*
+	 * Only the PR responder sends PASN Auth2 (M2). The generic PASN
+	 * responder keeps wait = 0 for AP/P2P/NAN, so apply the 1000ms
+	 * off-channel dwell here for PR M2 transmissions.
+	 */
+	if (wait == 0 && data &&
+	    data_len >= offsetof(struct ieee80211_mgmt, u.auth.variable)) {
+		mgmt = (const struct ieee80211_mgmt *) data;
+		fc = le_to_host16(mgmt->frame_control);
+		if (WLAN_FC_GET_TYPE(fc) == WLAN_FC_TYPE_MGMT &&
+		    WLAN_FC_GET_STYPE(fc) == WLAN_FC_STYPE_AUTH &&
+		    le_to_host16(mgmt->u.auth.auth_alg) == WLAN_AUTH_PASN &&
+		    le_to_host16(mgmt->u.auth.auth_transaction) ==
+		    WLAN_AUTH_TR_SEQ_PASN_AUTH2)
+			wait = PR_PASN_M2_DWELL_MS;
+	}
+#endif /* CONFIG_PASN */
 
 	return wpa_drv_send_mlme(wpa_s, data, data_len, noack, freq, wait);
 }
