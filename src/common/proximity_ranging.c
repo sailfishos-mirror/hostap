@@ -2214,6 +2214,19 @@ int pr_pasn_auth_tx_status(struct pr_data *pr, const u8 *data, size_t data_len,
 	wpa_printf(MSG_DEBUG, "PR PASN: TX status from " MACSTR " ack=%d",
 		   MAC2STR(mgmt->da), acked);
 
+	/*
+	 * Ignore stale TX status when trans_seq has already advanced
+	 * so we do not free a newer pasn->frame (such as M3 queued during M2 RX).
+	 */
+	if (le_to_host16(mgmt->u.auth.auth_transaction) != pasn->trans_seq) {
+		wpa_printf(MSG_DEBUG,
+			   "PR PASN: Ignore stale Auth%u TX status "
+			   "(trans_seq=%u) from " MACSTR,
+			   le_to_host16(mgmt->u.auth.auth_transaction),
+			   pasn->trans_seq, MAC2STR(mgmt->da));
+		return 0;
+	}
+
 	ret = wpa_pasn_auth_tx_status(pasn, data, data_len, acked);
 
 	/*
