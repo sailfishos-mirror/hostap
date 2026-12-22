@@ -7638,10 +7638,15 @@ void wpa_supplicant_event(void *ctx, enum wpa_event_type event,
 			break;
 #endif /* CONFIG_P2P */
 #ifdef CONFIG_PR
+		/*
+		 * Do not gate on wpa_s->pr_pasn_auth_work here because it is
+		 * only allocated on the PASN initiator and is NULL on the
+		 * responder; non-PR frames are filtered inside
+		 * wpas_pr_pasn_auth_tx_status().
+		 */
 		if (data->tx_status.type == WLAN_FC_TYPE_MGMT &&
 		    data->tx_status.stype == WLAN_FC_STYPE_AUTH &&
 		    !wpa_s->pasn_auth_work &&
-		    wpa_s->pr_pasn_auth_work &&
 		    wpas_pr_pasn_auth_tx_status(wpa_s,
 						data->tx_status.data,
 						data->tx_status.data_len,
