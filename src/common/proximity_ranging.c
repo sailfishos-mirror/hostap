@@ -145,6 +145,7 @@ void pr_reset_pasn_state(struct pr_data *pr, const u8 *addr)
 		if (dev) {
 			dev->pasn_role = PR_ROLE_IDLE;
 #ifdef CONFIG_PASN
+			dev->pasn_m3_retries = 0;
 			if (dev->pasn)
 				wpa_pasn_reset(dev->pasn);
 #endif /* CONFIG_PASN */
@@ -155,6 +156,7 @@ void pr_reset_pasn_state(struct pr_data *pr, const u8 *addr)
 	dl_list_for_each(dev, &pr->devices, struct pr_device, list) {
 		dev->pasn_role = PR_ROLE_IDLE;
 #ifdef CONFIG_PASN
+		dev->pasn_m3_retries = 0;
 		if (dev->pasn)
 			wpa_pasn_reset(dev->pasn);
 #endif /* CONFIG_PASN */
@@ -1832,6 +1834,7 @@ static int pr_pasn_initialize(struct pr_data *pr, struct pr_device *dev,
 	struct wpabuf *rsnxe;
 	struct pasn_data *pasn;
 
+	dev->pasn_m3_retries = 0;
 	if (dev->pasn) {
 		wpa_pasn_reset(dev->pasn);
 	} else {
@@ -2143,6 +2146,48 @@ out:
 }
 
 
+#define PR_PASN_M3_MAX_RETRY 1
+
+static void pr_pasn_complete_auth3(struct pr_data *pr, struct pr_device *dev)
+{
+	u8 self_format_bw, peer_format_bw;
+
+	if (pr->cfg->pasn_result)
+		pr->cfg->pasn_result(pr->cfg->cb_ctx, dev->ranging_role,
+				     dev->protocol_type, dev->final_op_class,
+				     dev->final_op_channel, pr->cfg->country);
+
+	if (pr->cfg->get_ranging_params) {
+		if (dev->protocol_type & PR_EDCA_BASED_RANGING) {
+			self_format_bw = pr->cfg->edca_format_and_bw;
+			peer_format_bw = dev->edca_caps.edca_hw_caps &
+				EDCA_FORMAT_AND_BW_MASK;
+		} else if ((dev->protocol_type &
+			    PR_NTB_SECURE_LTF_BASED_RANGING) ||
+			   (dev->protocol_type & PR_NTB_OPEN_BASED_RANGING)) {
+			self_format_bw = pr->cfg->ntb_format_and_bw;
+			peer_format_bw = dev->ntb_caps.ntb_hw_caps &
+				NTB_FORMAT_AND_BW_MASK;
+		} else {
+			wpa_printf(MSG_INFO,
+				   "PR PASN: Invalid protocol type: %u",
+				   dev->protocol_type);
+			return;
+		}
+
+		pr->cfg->get_ranging_params(pr->cfg->cb_ctx, pr->cfg->dev_addr,
+					    dev->pr_device_addr,
+					    dev->ranging_role,
+					    dev->protocol_type,
+					    dev->final_op_class,
+					    dev->final_op_channel,
+					    self_format_bw,
+					    peer_format_bw);
+		pr_flush(pr);
+	}
+}
+
+
 int pr_pasn_auth_tx_status(struct pr_data *pr, const u8 *data, size_t data_len,
 			   bool acked)
 {
@@ -2151,7 +2196,6 @@ int pr_pasn_auth_tx_status(struct pr_data *pr, const u8 *data, size_t data_len,
 	struct pasn_data *pasn;
 	const struct ieee80211_mgmt *mgmt =
 		(const struct ieee80211_mgmt *) data;
-	u8 self_format_bw, peer_format_bw;
 
 	if (!pr || !data ||
 	    data_len < offsetof(struct ieee80211_mgmt, u.auth.variable))
@@ -2196,41 +2240,39 @@ int pr_pasn_auth_tx_status(struct pr_data *pr, const u8 *data, size_t data_len,
 	if (ret == 0 && pasn->trans_seq == WLAN_AUTH_TR_SEQ_PASN_AUTH2)
 		return acked ? 0 : 4;
 
-	if (ret == 1 && acked && pr->cfg->pasn_result)
-		pr->cfg->pasn_result(pr->cfg->cb_ctx, dev->ranging_role,
-				     dev->protocol_type, dev->final_op_class,
-				     dev->final_op_channel, pr->cfg->country);
-
-	if (ret == 1 && acked && pr->cfg->get_ranging_params) {
-		if (dev->protocol_type & PR_EDCA_BASED_RANGING) {
-			self_format_bw = pr->cfg->edca_format_and_bw;
-			peer_format_bw = dev->edca_caps.edca_hw_caps &
-				EDCA_FORMAT_AND_BW_MASK;
-		} else if ((dev->protocol_type &
-			    PR_NTB_SECURE_LTF_BASED_RANGING) ||
-			   (dev->protocol_type & PR_NTB_OPEN_BASED_RANGING)) {
-			self_format_bw = pr->cfg->ntb_format_and_bw;
-			peer_format_bw = dev->ntb_caps.ntb_hw_caps &
-				NTB_FORMAT_AND_BW_MASK;
-		} else {
-			wpa_printf(MSG_INFO,
-				   "PR PASN: Invalid protocol type: %u",
-				   dev->protocol_type);
-			goto out;
+	if (ret == 1) {
+		/*
+		 * pasn->frame holds the serialized Auth3 buffer queued on M2
+		 * RX and is freed below once PASN completes and hands off to
+		 * ranging on the negotiated channel. A NULL frame here means
+		 * PASN already completed and this is a duplicate/late Auth3
+		 * TX status.
+		 */
+		if (!pasn->frame) {
+			wpa_printf(MSG_DEBUG,
+				   "PR PASN: Auth3 already completed for "
+				   MACSTR ", ignore TX status",
+				   MAC2STR(mgmt->da));
+			return 0;
 		}
-
-		pr->cfg->get_ranging_params(pr->cfg->cb_ctx, pr->cfg->dev_addr,
-					    dev->pr_device_addr,
-					    dev->ranging_role,
-					    dev->protocol_type,
-					    dev->final_op_class,
-					    dev->final_op_channel,
-					    self_format_bw,
-					    peer_format_bw);
-		pr_flush(pr);
+		if (!acked && dev->pasn_m3_retries < PR_PASN_M3_MAX_RETRY) {
+			dev->pasn_m3_retries++;
+			wpa_printf(MSG_DEBUG,
+				   "PR PASN: Auth3 not acked by " MACSTR
+				   ", schedule retry (%u/%u)",
+				   MAC2STR(mgmt->da), dev->pasn_m3_retries,
+				   PR_PASN_M3_MAX_RETRY);
+			return 2;
+		}
+		if (!acked) {
+			wpa_printf(MSG_INFO,
+				   "PR PASN: Assume Auth3 TX was received by "
+				   MACSTR " even though ACK was not reported",
+				   MAC2STR(mgmt->da));
+		}
+		pr_pasn_complete_auth3(pr, dev);
 	}
 
-out:
 	wpabuf_free(pasn->frame);
 	pasn->frame = NULL;
 
@@ -2242,20 +2284,31 @@ int pr_pasn_auth_retransmit(struct pr_data *pr, const u8 *addr)
 {
 	struct pr_device *dev;
 	struct pasn_data *pasn;
+	unsigned int wait_time;
+	int ret;
 
 	dev = pr_get_device(pr, addr);
 	if (!dev || !dev->pasn || !dev->pasn->frame)
 		return -1;
 
 	pasn = dev->pasn;
-	if (pasn->trans_seq != WLAN_AUTH_TR_SEQ_PASN_AUTH1 &&
-	    pasn->trans_seq != WLAN_AUTH_TR_SEQ_PASN_AUTH2)
-		return -1;
+	wait_time = pasn->trans_seq == WLAN_AUTH_TR_SEQ_PASN_AUTH3 ? 100 : 1000;
+	wpa_printf(MSG_DEBUG,
+		   "PR PASN: retransmit Authentication frame %u to " MACSTR,
+		   pasn->trans_seq, MAC2STR(addr));
+	ret = pasn->send_mgmt(pasn->cb_ctx, wpabuf_head(pasn->frame),
+			      wpabuf_len(pasn->frame), 0, pasn->freq,
+			      wait_time);
+	if (ret < 0 && pasn->trans_seq == WLAN_AUTH_TR_SEQ_PASN_AUTH3) {
+		wpa_printf(MSG_INFO,
+			   "PR PASN: Auth3 retry TX failed, assume received by "
+			   MACSTR, MAC2STR(addr));
+		wpabuf_free(pasn->frame);
+		pasn->frame = NULL;
+		pr_pasn_complete_auth3(pr, dev);
+	}
 
-	wpa_printf(MSG_DEBUG, "PR PASN: retransmit Authentication frame %u to "
-		   MACSTR, pasn->trans_seq, MAC2STR(addr));
-	return pasn->send_mgmt(pasn->cb_ctx, wpabuf_head(pasn->frame),
-			       wpabuf_len(pasn->frame), 0, pasn->freq, 1000);
+	return ret;
 }
 
 
@@ -2546,6 +2599,12 @@ fail:
 }
 
 
+/*
+ * Returns:
+ *   1 if Auth1 is accepted and Auth2 is transmitted (initial or replayed)
+ *   0 if the frame is ignored
+ * < 0 on error
+ */
 static int pr_pasn_handle_auth_1(struct pr_data *pr, struct pr_device *dev,
 				 const struct ieee80211_mgmt *mgmt, size_t len,
 				 int freq)
@@ -2672,6 +2731,12 @@ fail:
 }
 
 
+/*
+ * Returns:
+ *   1 if Auth2 is accepted and Auth3 is transmitted
+ *   0 if the frame is ignored
+ * < 0 on error
+ */
 static int pr_pasn_handle_auth_2(struct pr_data *pr, struct pr_device *dev,
 				 const struct ieee80211_mgmt *mgmt, size_t len)
 {
@@ -2740,7 +2805,12 @@ fail:
 	return ret;
 }
 
-
+/*
+ * Returns:
+ *   1 if Auth3 is accepted and ranging parameters are requested
+ *   0 if the frame is ignored
+ * < 0 on error
+ */
 static int pr_pasn_handle_auth_3(struct pr_data *pr, struct pr_device *dev,
 				 const struct ieee80211_mgmt *mgmt, size_t len)
 {

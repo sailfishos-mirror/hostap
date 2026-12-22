@@ -1899,8 +1899,9 @@ int wpas_pr_pasn_auth_tx_status(struct wpa_supplicant *wpa_s, const u8 *data,
 	ret = pr_pasn_auth_tx_status(pr, data, data_len, acked);
 	if (ret == 2) {
 		/*
-		 * M1 was not ACKed (peer may not be on-channel yet). Keep
-		 * retrying every 100ms across the 10s PASN timeout window.
+		 * Unacked M1 (retried across the 10s PASN timeout window) or
+		 * unacked M3 (retried once): schedule retransmission after
+		 * 100ms from eloop timer context.
 		 */
 		eloop_cancel_timeout(wpas_pr_pasn_auth_retry_timeout, wpa_s,
 				     NULL);
@@ -1963,6 +1964,11 @@ int wpas_pr_pasn_auth_tx_status(struct wpa_supplicant *wpa_s, const u8 *data,
 	}
 	if (ret == 0 && auth_transaction == WLAN_AUTH_TR_SEQ_PASN_AUTH2 &&
 	    acked && pr_is_pasn_responder_waiting_m3(pr, mgmt->da)) {
+		/*
+		 * M2 was ACKed by the initiator. Arm a 1s wait timer for M3
+		 * so that if M3 is lost over the air, the responder tears down
+		 * in 1s rather than waiting for the 10s failsafe timeout.
+		 */
 		wpa_printf(MSG_DEBUG,
 			   "PR PASN: M2 ACKed, wait %d ms for M3",
 			   PR_PASN_M3_WAIT_TIMEOUT_MS);
@@ -2139,6 +2145,15 @@ int wpas_pr_pasn_auth_rx(struct wpa_supplicant *wpa_s,
 	}
 
 	if (ret == 1 && auth_transaction == WLAN_AUTH_TR_SEQ_PASN_AUTH1) {
+		/*
+		 * Arm or refresh the PASN negotiation timeout on the
+		 * responder when a valid Auth1 is accepted (initial M1
+		 * or duplicate M1 that replayed M2) so that if M2 TX
+		 * fails or M3 never arrives, the PD wdev and ranging
+		 * params are cleaned up rather than leaving the
+		 * responder wedged. Cancel any M3 wait timer from a
+		 * prior M2 attempt before replaying or restarting M2.
+		 */
 		eloop_cancel_timeout(wpas_pr_pasn_m3_wait_timeout,
 				     wpa_s, NULL);
 		eloop_cancel_timeout(wpas_pr_pasn_timeout, wpa_s, NULL);
@@ -2147,9 +2162,16 @@ int wpas_pr_pasn_auth_rx(struct wpa_supplicant *wpa_s,
 				       NULL);
 	} else if (ret == 1 &&
 		   auth_transaction == WLAN_AUTH_TR_SEQ_PASN_AUTH2) {
+		/*
+		 * Valid Auth2 accepted on the initiator at
+		 * trans_seq == AUTH1 and M3 sent; cancel any pending
+		 * M1 retry timer.
+		 */
 		eloop_cancel_timeout(wpas_pr_pasn_auth_retry_timeout,
 				     wpa_s, NULL);
 	}
+	/* Auth3 session timeout are canceled in wpas_pr_ranging_params()
+	 * callback */
 
 	return 0;
 }

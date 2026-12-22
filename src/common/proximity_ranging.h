@@ -436,6 +436,7 @@ struct pr_device {
 	struct pasn_data *pasn;
 	struct wpabuf *ranging_wrapper;
 	enum pr_pasn_role pasn_role;
+	u8 pasn_m3_retries;
 #endif /* CONFIG_PASN */
 
 	u8 ranging_role;
