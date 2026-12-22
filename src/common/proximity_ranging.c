@@ -1950,6 +1950,7 @@ static int pr_pasn_initialize(struct pr_data *pr, struct pr_device *dev,
 	pasn->cb_ctx = pr->cfg->cb_ctx;
 	pasn->send_mgmt = pr->cfg->pasn_send_mgmt;
 	pasn->freq = freq;
+	pr->auth_retry_count = 0;
 	return 0;
 }
 
@@ -2177,6 +2178,15 @@ int pr_pasn_auth_tx_status(struct pr_data *pr, const u8 *data, size_t data_len,
 	 */
 	if (ret == 2)
 		return ret;
+
+	/*
+	 * Authentication frame 1 was acked, but M2 may be lost over the air.
+	 * Preserve pasn->frame and ask caller to arm a fallback retry timer
+	 * if M2 does not arrive, similar to P2P GO Negotiation Request.
+	 */
+	if (ret == 0 && pasn->trans_seq == WLAN_AUTH_TR_SEQ_PASN_AUTH1 &&
+	    acked)
+		return 3;
 
 	if (ret == 1 && acked && pr->cfg->pasn_result)
 		pr->cfg->pasn_result(pr->cfg->cb_ctx, dev->ranging_role,

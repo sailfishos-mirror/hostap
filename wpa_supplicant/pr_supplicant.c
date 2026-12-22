@@ -34,6 +34,10 @@ static void wpas_pr_pasn_auth_retry_timeout(void *eloop_ctx, void *timeout_ctx);
 #define PR_PASN_AUTH_TIMEOUT           10
 /* Retry interval (ms) for unacked PASN Authentication frame 1 */
 #define PR_PASN_AUTH1_RETRY_INTERVAL_MS 100
+/* Fallback retry interval (ms) for acked PASN Auth1 when Auth2 is lost */
+#define PR_PASN_AUTH1_ACKED_RETRY_INTERVAL_MS 512
+/* Maximum number of PASN authentication frame 1 retransmissions */
+#define PR_PASN_MAX_AUTH_RETRIES 3
 #endif /* CONFIG_PASN */
 
 
@@ -478,6 +482,7 @@ static void wpas_pr_clear_ranging_params(struct pr_data *pr)
 		os_free(pr->pr_pasn_params);
 		pr->pr_pasn_params = NULL;
 		pr->ranging_final_received = false;
+		pr->auth_retry_count = 0;
 	}
 }
 
@@ -651,6 +656,7 @@ static void wpas_pr_ranging_params(void *ctx, const u8 *dev_addr,
 	 * Cleanup happens on COMPLETE event or session timeout.
 	 */
 	eloop_cancel_timeout(wpas_pr_pasn_timeout, wpa_s, NULL);
+	eloop_cancel_timeout(wpas_pr_pasn_auth_retry_timeout, wpa_s, NULL);
 	wpas_pr_pasn_auth_work_done(wpa_s);
 
 	/* Trigger ranging measurement after successful PASN authentication */
@@ -1844,6 +1850,10 @@ int wpas_pr_pasn_auth_tx_status(struct wpa_supplicant *wpa_s, const u8 *data,
 
 	ret = pr_pasn_auth_tx_status(pr, data, data_len, acked);
 	if (ret == 2) {
+		/*
+		 * M1 was not ACKed (peer may not be on-channel yet). Keep
+		 * retrying every 100ms across the 10s PASN timeout window.
+		 */
 		eloop_cancel_timeout(wpas_pr_pasn_auth_retry_timeout, wpa_s,
 				     NULL);
 		eloop_register_timeout(0,
@@ -1852,8 +1862,36 @@ int wpas_pr_pasn_auth_tx_status(struct wpa_supplicant *wpa_s, const u8 *data,
 				       wpa_s, NULL);
 		return 0;
 	}
+	if (ret == 3) {
+		/*
+		 * M1 was ACKed by the responder, but M2 may be lost over the
+		 * air. Arm a 512ms (500 TU) fallback retry timer (up to
+		 * PR_PASN_MAX_AUTH_RETRIES times) to retransmit M1 so the
+		 * responder replays its cached M2; after the final retry, arm
+		 * one last 512ms window for M2 before aborting PASN instead
+		 * of waiting for the 10s PASN timeout.
+		 */
+		eloop_cancel_timeout(wpas_pr_pasn_auth_retry_timeout, wpa_s,
+				     NULL);
+		if (pr->auth_retry_count >= PR_PASN_MAX_AUTH_RETRIES) {
+			wpa_printf(MSG_DEBUG,
+				   "PR PASN: Max acked M1 retries (%u) "
+				   "reached, wait %dms before aborting",
+				   pr->auth_retry_count,
+				   PR_PASN_AUTH1_ACKED_RETRY_INTERVAL_MS);
+			pr->auth_retry_count = PR_PASN_MAX_AUTH_RETRIES + 1;
+		} else {
+			pr->auth_retry_count++;
+		}
+		eloop_register_timeout(0,
+				       PR_PASN_AUTH1_ACKED_RETRY_INTERVAL_MS *
+				       1000,
+				       wpas_pr_pasn_auth_retry_timeout,
+				       wpa_s, NULL);
+		return 0;
+	}
 
-	return ret;
+	return ret < 0 ? -1 : 0;
 }
 
 
@@ -1864,6 +1902,16 @@ static void wpas_pr_pasn_auth_retry_timeout(void *eloop_ctx, void *timeout_ctx)
 
 	if (!pr || !pr->pr_pasn_params)
 		return;
+
+	if (pr->auth_retry_count > PR_PASN_MAX_AUTH_RETRIES) {
+		wpa_printf(MSG_DEBUG,
+			   "PR PASN: Max acked M1 retries (%u) exhausted, "
+			   "aborting PASN",
+			   PR_PASN_MAX_AUTH_RETRIES);
+		eloop_cancel_timeout(wpas_pr_pasn_timeout, wpa_s, NULL);
+		wpas_pr_pasn_timeout(wpa_s, NULL);
+		return;
+	}
 
 	pr_pasn_auth_retransmit(pr, pr->pr_pasn_params->peer_addr);
 }
@@ -1989,6 +2037,8 @@ int wpas_pr_pasn_auth_rx(struct wpa_supplicant *wpa_s,
 
 	if (ret < 0) {
 		eloop_cancel_timeout(wpas_pr_pasn_timeout, wpa_s, NULL);
+		eloop_cancel_timeout(wpas_pr_pasn_auth_retry_timeout, wpa_s,
+				     NULL);
 		wpas_pr_pasn_auth_work_done(wpa_s);
 		wpas_pr_pd_stop(wpa_s);
 		wpas_pr_clear_ranging_params(wpa_s->global->pr);
@@ -2006,6 +2056,10 @@ int wpas_pr_pasn_auth_rx(struct wpa_supplicant *wpa_s,
 		eloop_register_timeout(PR_PASN_AUTH_TIMEOUT, 0,
 				       wpas_pr_pasn_timeout, wpa_s,
 				       NULL);
+	} else if (auth_transaction == WLAN_AUTH_TR_SEQ_PASN_AUTH2) {
+		pr->auth_retry_count = 0;
+		eloop_cancel_timeout(wpas_pr_pasn_auth_retry_timeout,
+				     wpa_s, NULL);
 	}
 
 	return ret;

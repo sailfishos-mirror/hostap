@@ -640,6 +640,9 @@ struct pr_data {
 
 	/* Set when final measurement result received; blocks further results */
 	bool ranging_final_received;
+
+	/* Number of PASN authentication frame retries in current session */
+	unsigned int auth_retry_count;
 };
 
 /* PR Device Identity Resolution Attribute parameters */
