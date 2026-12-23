@@ -2073,6 +2073,103 @@ def run_fils_and_ft_setup(dev, apdev, params, key_mgmt):
 
     return hapd, hapd2
 
+def fils_ft_akm_params(key_mgmt):
+    params = hostapd.wpa2_eap_params(ssid="fils-ft")
+    params['wpa_key_mgmt'] = key_mgmt
+    params['auth_server_port'] = "18128"
+    params['erp_domain'] = 'example.com'
+    params['fils_realm'] = 'example.com'
+    params['disable_pmksa_caching'] = '1'
+    params["mobility_domain"] = "a1b2"
+    params['nas_identifier'] = "nas1.w1.fi"
+    params['r1_key_holder'] = "000102030405"
+    params['ieee80211w'] = "2"
+    return params
+
+def test_fils_and_ft_akm_mismatch(dev, apdev, params):
+    """FT-FILS-SHA384 AP and FT-FILS-SHA256 STA"""
+    check_fils_capa(dev[0])
+    check_erp_capa(dev[0])
+
+    start_erp_as(msk_dump=os.path.join(params['logdir'], "msk.lst"))
+
+    bssid = apdev[0]['bssid']
+    hapd = hostapd.add_ap(apdev[0], fils_ft_akm_params("FT-FILS-SHA384"))
+
+    logger.info("Matching AKM to verify configuration and to set up ERP keys")
+    dev[0].scan_for_bss(bssid, freq=2412)
+    dev[0].request("ERP_FLUSH")
+    id = dev[0].connect("fils-ft", key_mgmt="FT-FILS-SHA384", ieee80211w="2",
+                        eap="PSK", identity="psk.user@example.com",
+                        password_hex="0123456789abcdef0123456789abcdef",
+                        erp="1", scan_freq="2412")
+    hapd.wait_sta()
+    ie = parse_ie(dev[0].get_bss(bssid)['ie'])
+    dev[0].request("DISCONNECT")
+    dev[0].wait_disconnected()
+    hapd.wait_sta_disconnect()
+
+    logger.info("STA must not select the AP based on its real RSNE")
+    dev[0].set_network(id, "key_mgmt", "FT-FILS-SHA256")
+    dev[0].dump_monitor()
+    dev[0].select_network(id, freq=2412)
+    ev = dev[0].wait_event(["CTRL-EVENT-NETWORK-NOT-FOUND",
+                            "Trying to associate",
+                            "SME: Trying to authenticate"], timeout=10)
+    if ev is None:
+        raise Exception("No network selection result reported")
+    if "CTRL-EVENT-NETWORK-NOT-FOUND" not in ev:
+        raise Exception("STA tried to connect with mismatching AKM: " + ev)
+    dev[0].request("DISCONNECT")
+
+    # Advertise FT-FILS-SHA256 without enabling it to make the STA request it
+    logger.info("AP must reject the AKM that is not enabled")
+    rsne = binascii.hexlify(ie[48]).decode()
+    if rsne.count("000fac11") != 1:
+        raise Exception("Unexpected RSNE from the AP: " + rsne)
+    rsne = rsne.replace("000fac11", "000fac10")
+    override = "30%02x" % len(ie[48]) + rsne
+    override += "36%02x" % len(ie[54]) + binascii.hexlify(ie[54]).decode()
+    hapd.disable()
+    hapd.set("own_ie_override", override)
+    hapd.enable()
+    dev[0].flush_scan_cache()
+    dev[0].scan_for_bss(bssid, freq=2412, force_scan=True)
+    flags = dev[0].get_bss(bssid)['flags']
+    if "FT-FILS-SHA256" not in flags or "SHA384" in flags:
+        raise Exception("RSNE override not in use: " + flags)
+
+    logger.info("FILS authentication")
+    dev[0].dump_monitor()
+    dev[0].select_network(id, freq=2412)
+    fils_ft_akm_rejected(dev[0], hapd, "CTRL-EVENT-AUTH-REJECT")
+
+    logger.info("Open System authentication followed by association")
+    dev[0].request("DISCONNECT")
+    dev[0].request("ERP_FLUSH")
+    dev[0].request("BSSID_IGNORE clear")
+    dev[0].dump_monitor()
+    dev[0].select_network(id, freq=2412)
+    fils_ft_akm_rejected(dev[0], hapd, "CTRL-EVENT-ASSOC-REJECT")
+
+def fils_ft_akm_rejected(dev, hapd, event):
+    ev = dev.wait_event(["CTRL-EVENT-AUTH-REJECT",
+                         "CTRL-EVENT-ASSOC-REJECT",
+                         "CTRL-EVENT-EAP-STARTED",
+                         "CTRL-EVENT-CONNECTED"], timeout=15)
+    if ev is None:
+        raise Exception("Connection attempt timed out")
+    sta = hapd.get_sta(dev.own_addr())
+    if sta.get("AKMSuiteSelector") == "00-0f-ac-16":
+        raise Exception("AP selected FT-FILS-SHA256 that is not enabled")
+    if event not in ev:
+        raise Exception("Unexpected connection result: " + ev)
+    # 43 = WLAN_STATUS_INVALID_AKMP
+    if "status_code=43" not in ev.split():
+        raise Exception("Unexpected rejection reason: " + ev)
+    if "[ASSOC]" in sta.get("flags", ""):
+        raise Exception("STA is associated")
+
 def test_fils_assoc_replay(dev, apdev, params):
     """FILS AP and replayed Association Request frame"""
     capfile = os.path.join(params['logdir'], "hwsim0.pcapng")
