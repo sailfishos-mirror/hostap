@@ -2133,6 +2133,97 @@ def test_radius_tls_acct_split(dev, apdev):
     """RADIUS/TLS accounting response record split around a request"""
     run_radsec_acct_stream(dev, apdev, "split")
 
+def radius_tls_fail_handshake(lsock):
+    conn, addr = lsock.accept()
+    try:
+        conn.settimeout(5)
+        if len(conn.recv(4096)) == 0:
+            raise Exception("No ClientHello received")
+        # TLS alert: fatal, handshake_failure
+        conn.sendall(b'\x15\x03\x03\x00\x02\x02\x28')
+        time.sleep(0.1)
+    finally:
+        conn.close()
+
+def run_radius_tls_handshake_failure(apdev, server):
+    port = 18084
+    lsock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    lsock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    lsock.bind(("127.0.0.1", port))
+    lsock.listen(1)
+    lsock.settimeout(10)
+    srv = None
+
+    try:
+        if server == "acct":
+            hapd = radsec_acct_ap(apdev[0], port)
+        else:
+            params = hostapd.wpa2_eap_params(ssid="radsec-auth")
+            params['auth_server_port'] = str(port)
+            params['auth_server_type'] = "TLS"
+            params['auth_server_shared_secret'] = "radsec"
+            params['auth_server_ca_cert'] = "auth_serv/ca.pem"
+            params['auth_server_client_cert'] = "auth_serv/user.pem"
+            params['auth_server_private_key'] = "auth_serv/user.key"
+            hapd = hostapd.add_ap(apdev[0], params)
+
+        # hostapd is expected to try again on its own with increasing delay
+        radius_tls_fail_handshake(lsock)
+        first = time.time()
+        radius_tls_fail_handshake(lsock)
+        second = time.time()
+        if second - first < 0.9:
+            raise Exception("Too fast reconnection attempt")
+        lsock.close()
+        srv = RadSecServer(port, "records")
+        srv.start()
+        if not srv.ready.wait(10):
+            raise Exception("RADIUS/TLS connection was not established after failures")
+        if "PONG" not in hapd.request("PING"):
+            raise Exception("PING failed")
+    finally:
+        lsock.close()
+        if srv:
+            srv.stop()
+
+def test_radius_tls_auth_handshake_failure(dev, apdev):
+    """RADIUS/TLS authentication server failing the TLS handshake"""
+    run_radius_tls_handshake_failure(apdev, "auth")
+
+def test_radius_tls_acct_reconnect(dev, apdev):
+    """RADIUS/TLS accounting server closing an established connection"""
+    port = 18084
+    srv = RadSecServer(port, "records")
+    srv.start()
+    srv2 = None
+
+    try:
+        hapd = radsec_acct_ap(apdev[0], port)
+        if not srv.ready.wait(5):
+            raise Exception("No RADIUS/TLS connection")
+        srv.stop()
+        srv.join()
+
+        # A new connection is opened when there is something to send
+        srv2 = RadSecServer(port, "records")
+        srv2.start()
+        dev[0].connect("radsec-acct", psk="12345678", scan_freq="2412")
+        if not srv2.ready.wait(20):
+            raise Exception("RADIUS/TLS connection was not re-established")
+        dev[1].connect("radsec-acct", psk="12345678", scan_freq="2412")
+        for i in range(100):
+            if len(srv2.requests) >= 2:
+                break
+            time.sleep(0.1)
+        if len(srv2.requests) < 2:
+            raise Exception("Accounting messages not received over the new connection")
+        if srv2.error:
+            raise Exception("RADIUS/TLS server: " + srv2.error)
+    finally:
+        if srv2:
+            srv2.stop()
+        srv.stop()
+
 def test_radius_eapol_test(dev, apdev, test_params):
     """RADIUS testing with eapol_test"""
     et_path = "../../wpa_supplicant/eapol_test"
