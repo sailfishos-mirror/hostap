@@ -361,6 +361,10 @@ def test_ap_vlan_radius_mac_acl_sae(dev, apdev, test_params):
     """AP VLAN based on RADIUS MAC ACL (WPA3-Personal)"""
     run_vlan_radius_mac_acl(dev, apdev, test_params, "sae", check_pmksa=False)
 
+def test_ap_vlan_radius_mac_acl_sae_pmksa(dev, apdev, test_params):
+    """AP VLAN based on RADIUS MAC ACL and PMKSA caching (WPA3-Personal)"""
+    run_vlan_radius_mac_acl(dev, apdev, test_params, "sae")
+
 def test_ap_vlan_radius_mac_acl_owe(dev, apdev, test_params):
     """AP VLAN based on RADIUS MAC ACL and PMKSA caching (OWE)"""
     run_vlan_radius_mac_acl(dev, apdev, test_params, "owe")
