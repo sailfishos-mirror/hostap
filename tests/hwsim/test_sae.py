@@ -1402,6 +1402,91 @@ def test_sae_proto_hostapd_status_127(dev, apdev):
     check_commit_status(hapd, 127, 1)
     check_commit_status(hapd, 0, 0)
 
+def sae_rx_auth(hapd, addr, transaction, status, payload):
+    hapd.dump_monitor()
+    bssid = hapd.own_addr().replace(':', '')
+    hdr = "b0003a01" + bssid + addr + bssid + "1000"
+    auth = binascii.hexlify(struct.pack('<HHH', 3, transaction, status)).decode()
+    if "OK" not in hapd.request("MGMT_RX_PROCESS freq=2412 datarate=0 ssi_signal=-30 frame=" + hdr + auth + payload):
+        raise Exception("MGMT_RX_PROCESS failed")
+
+    # Return Status Code and the following fields from the response
+    while True:
+        ev = hapd.wait_event(["MGMT-TX-STATUS"], timeout=5)
+        if ev is None:
+            raise Exception("No response to SAE authentication frame")
+        msg = ev.split(' ')[3].split('=')[1]
+        if msg.startswith("b0") and msg[8:20] == addr:
+            break
+    alg, trans, status = struct.unpack('<HHH', binascii.unhexlify(msg[48:60]))
+    if alg != 3 or trans != transaction:
+        raise Exception("Unexpected response to SAE authentication frame: " + msg)
+    return status, msg[60:]
+
+def run_sae_proto_hostapd_group_0(dev, apdev, sae_pwe, sae_groups):
+    params = hostapd.wpa2_params(ssid="test-sae", passphrase="foofoofoo")
+    params['wpa_key_mgmt'] = 'SAE'
+    params['ieee80211w'] = '2'
+    params['sae_pwe'] = str(sae_pwe)
+    if sae_groups:
+        params['sae_groups'] = sae_groups
+    hapd = hostapd.add_ap(apdev[0], params)
+    hapd.set("ext_mgmt_frame_handling", "1")
+    success = 126 if sae_pwe == 1 else 0
+    addr = "020000000000"
+    addr2 = "020000000001"
+    scalar = "033d3635b39666ed427fd4a3e7d37acec2810afeaf1687f746a14163ff0e6d03"
+    element_x = "559cb8928db4ce4e3cbd6555e837591995e5ebe503ef36b503d9ca519d63728d"
+    element_y = "d3c7c676b8e8081831b6bc3a64bdf136061a7de175e17d1965bfa41983ed02f8"
+    commit = scalar + element_x + element_y
+
+    def check_group_0(sta, payload):
+        status, data = sae_rx_auth(hapd, sta, 1, success, "0000" + payload)
+        # Unsupported finite cyclic group and the rejected group
+        if status != 77 or data != "0000":
+            raise Exception("Unexpected response to group 0: status=%d data=%s" % (status, data))
+
+    def check_valid(sta):
+        status, data = sae_rx_auth(hapd, sta, 1, success, "1300" + commit)
+        if status != success or not data.startswith("1300"):
+            raise Exception("Unexpected response to valid commit: status=%d data=%s" % (status, data))
+
+    # No group has been selected for the STA
+    check_group_0(addr, commit)
+    check_group_0(addr, "")
+    # Unexpected continuation with confirm
+    status, data = sae_rx_auth(hapd, addr, 2, 0, "0000" + 32 * "11")
+    if status == 0:
+        raise Exception("Confirm accepted after group 0")
+    # The same STA can continue with an enabled group
+    check_valid(addr)
+
+    # Group 0 after a valid commit
+    check_valid(addr2)
+    check_group_0(addr2, commit)
+    check_valid(addr2)
+
+    # hostapd continues to work with other STAs
+    hapd.set("ext_mgmt_frame_handling", "0")
+    try:
+        dev[0].set("sae_groups", "")
+        dev[0].set("sae_pwe", str(sae_pwe))
+        dev[0].connect("test-sae", psk="foofoofoo", key_mgmt="SAE",
+                       ieee80211w="2", scan_freq="2412")
+        hapd.wait_sta()
+    finally:
+        dev[0].set("sae_pwe", "0")
+
+def test_sae_proto_hostapd_group_0(dev, apdev):
+    """SAE protocol testing with hostapd (STA using group 0)"""
+    check_sae_capab(dev[0])
+    run_sae_proto_hostapd_group_0(dev, apdev, 0, None)
+
+def test_sae_proto_hostapd_group_0_h2e(dev, apdev):
+    """SAE protocol testing with hostapd (STA using group 0 with H2E)"""
+    check_sae_capab(dev[0])
+    run_sae_proto_hostapd_group_0(dev, apdev, 1, "19 20")
+
 def test_sae_proto_hostapd_valid_commit_after_fail(dev, apdev):
     """SAE protocol testing with hostapd and valid commit after failed one"""
     params = hostapd.wpa2_params(ssid="test-sae")
