@@ -2170,6 +2170,37 @@ def fils_ft_akm_rejected(dev, hapd, event):
     if "[ASSOC]" in sta.get("flags", ""):
         raise Exception("STA is associated")
 
+def test_fils_and_ft_akm_mismatch_multi(dev, apdev, params):
+    """FT-FILS-SHA384 AP and STA RSNE with FT-FILS-SHA256 and another AKM"""
+    check_fils_capa(dev[0])
+    check_erp_capa(dev[0])
+
+    start_erp_as(msk_dump=os.path.join(params['logdir'], "msk.lst"))
+
+    bssid = apdev[0]['bssid']
+    params = fils_ft_akm_params("FT-FILS-SHA384 WPA-EAP-SHA256")
+    hapd = hostapd.add_ap(apdev[0], params)
+
+    # RSNE with AKMs WPA-EAP-SHA256 (enabled) and FT-FILS-SHA256 (not enabled)
+    rsne = "301e0100000fac040100000fac040200000fac05000fac10c0000000000fac06"
+    if "OK" not in dev[0].request("TEST_ASSOC_IE " + rsne):
+        raise Exception("Could not set TEST_ASSOC_IE")
+    # The FT AKM is ignored unless MDE is included in Association Request frame
+    dev[0].scan_for_bss(bssid, freq=2412)
+    mde = parse_ie(dev[0].get_bss(bssid)['ie'])[54]
+    mde = "36%02x" % len(mde) + binascii.hexlify(mde).decode()
+    try:
+        if "OK" not in dev[0].request("VENDOR_ELEM_ADD 13 " + mde):
+            raise Exception("VENDOR_ELEM_ADD failed")
+        dev[0].connect("fils-ft", key_mgmt="WPA-EAP-SHA256", ieee80211w="2",
+                       eap="PSK", identity="psk.user@example.com",
+                       password_hex="0123456789abcdef0123456789abcdef",
+                       scan_freq="2412", wait_connect=False)
+        # MDE is not allowed with the only enabled AKM in the RSNE
+        fils_ft_akm_rejected(dev[0], hapd, "CTRL-EVENT-ASSOC-REJECT")
+    finally:
+        dev[0].request("VENDOR_ELEM_REMOVE 13 *")
+
 def test_fils_assoc_replay(dev, apdev, params):
     """FILS AP and replayed Association Request frame"""
     capfile = os.path.join(params['logdir'], "hwsim0.pcapng")
