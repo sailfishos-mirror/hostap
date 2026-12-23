@@ -1105,7 +1105,7 @@ static int radius_server_reject(struct radius_server_data *data,
 	client->counters.access_rejects++;
 	buf = radius_msg_get_buf(msg);
 	if (sendto(data->auth_sock, wpabuf_head(buf), wpabuf_len(buf), 0,
-		   (struct sockaddr *) from, sizeof(*from)) < 0) {
+		   (struct sockaddr *) from, fromlen) < 0) {
 		wpa_printf(MSG_INFO, "sendto[RADIUS SRV]: %s", strerror(errno));
 		ret = -1;
 	}
