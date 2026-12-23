@@ -685,3 +685,53 @@ def test_nan_usd_followup_a3(dev, apdev, params):
         if not a3.startswith("50:6f:9a:01:"):
             raise Exception("Unexpected A3 in a Follow-up of the subscriber: " +
                             a3)
+
+def test_nan_usd_publish_hostapd(dev, apdev):
+    """NAN USD Publish commands in hostapd"""
+    hapd = hostapd.add_ap(apdev[0], {"ssid": "open", "channel": "6"})
+
+    for cmd in ["NAN_PUBLISH service_name=_test foo=bar",
+                "NAN_PUBLISH service_name=_test ssi=q",
+                "NAN_PUBLISH service_name=_test ssi=11 ssi=22",
+                "NAN_PUBLISH service_name=_test solicited=0 unsolicited=0",
+                "NAN_PUBLISH ttl=10",
+                "NAN_UPDATE_PUBLISH ssi=1122",
+                "NAN_UPDATE_PUBLISH publish_id=1 ssi=q",
+                "NAN_UPDATE_PUBLISH publish_id=1 foo=bar",
+                "NAN_UPDATE_PUBLISH publish_id=1 ssi=1122",
+                "NAN_CANCEL_PUBLISH foo=bar",
+                "NAN_CANCEL_PUBLISH publish_id=0"]:
+        if "FAIL" not in hapd.request(cmd):
+            raise Exception("Invalid command accepted: " + cmd)
+
+    id0 = hapd.request("NAN_PUBLISH service_name=_test srv_proto_type=2 ssi=6677")
+    if "FAIL" in id0:
+        raise Exception("NAN_PUBLISH failed")
+    if "OK" not in hapd.request("NAN_UPDATE_PUBLISH publish_id=" + id0 +
+                                " ssi=1122334455"):
+        raise Exception("NAN_UPDATE_PUBLISH failed")
+    if "OK" not in hapd.request("NAN_CANCEL_PUBLISH publish_id=" + id0):
+        raise Exception("NAN_CANCEL_PUBLISH failed")
+    ev = hapd.wait_event(["NAN-PUBLISH-TERMINATED"], timeout=1)
+    if ev is None:
+        raise Exception("PublishTerminated event not seen")
+    vals = split_nan_event(ev)
+    if vals['publish_id'] != id0 or vals['reason'] != "user-request":
+        raise Exception("Unexpected PublishTerminated event: " + ev)
+
+    id0 = hapd.request("NAN_PUBLISH service_name=_test ttl=2")
+    if "FAIL" in id0:
+        raise Exception("NAN_PUBLISH failed (2)")
+    ev = hapd.wait_event(["NAN-PUBLISH-TERMINATED"], timeout=5)
+    if ev is None:
+        raise Exception("PublishTerminated event not seen (2)")
+    vals = split_nan_event(ev)
+    if vals['publish_id'] != id0 or vals['reason'] != "timeout":
+        raise Exception("Unexpected PublishTerminated event (2): " + ev)
+
+def test_nan_usd_followup_hostapd_publisher(dev, apdev):
+    """NAN USD Publish/Subscribe match and follow-up with hostapd as Publisher"""
+    check_nan_usd_capab(dev[1])
+    hapd = hostapd.add_ap(apdev[0], {"ssid": "open",
+                                     "channel": "6"})
+    run_nan_usd_followup(dev[1], hapd)
