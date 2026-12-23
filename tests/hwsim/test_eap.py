@@ -420,7 +420,7 @@ def test_eap_teap_errors2(dev, apdev):
                            scan_freq="2412",
                            eap="TEAP", identity="user", password="password",
                            anonymous_identity="TEAP",
-                           ca_cert="auth_serv/ca.pem", phase2="auth=MSCHAPV2",
+                           ca_cert="auth_serv/ca.pem",
                            wait_connect=False)
             wait_eap_proposed(dev[0], wait_trigger="GET_ALLOC_FAIL")
 
@@ -431,7 +431,7 @@ def test_eap_teap_errors2(dev, apdev):
                            scan_freq="2412",
                            eap="TEAP", identity="user", password="password",
                            anonymous_identity="TEAP",
-                           ca_cert="auth_serv/ca.pem", phase2="auth=MSCHAPV2",
+                           ca_cert="auth_serv/ca.pem",
                            wait_connect=False)
             wait_eap_proposed(dev[0], wait_trigger="GET_FAIL")
 
