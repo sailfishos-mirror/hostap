@@ -576,3 +576,48 @@ def run_radsec_server_blocked_tx(apdev, test_params):
             if r:
                 c.recv()
                 count += c.process()
+
+def test_radsec_server_ipv6(dev, apdev):
+    """RADIUS/TLS server and IPv6"""
+    params = radsec_server_params()
+    params["radius_server_ipv6"] = "1"
+    params["radius_server_clients"] = "auth_serv/radius_clients_ipv6.conf"
+    srv = hostapd.add_ap(apdev[1], params)
+    radsec_ap(apdev[0], addr="::1")
+    radsec_connect(dev[0])
+    wait_server_mib(srv, "radiusAccServTotalResponses", 2)
+
+def run_radius_server_unknown_user(dev, apdev, test_params, tls):
+    user_file = test_params['prefix'] + '.eap_user'
+    with open(user_file, 'w') as f:
+        f.write('"user" TTLS\n')
+    params = radsec_server_params()
+    params["radius_server_ipv6"] = "1"
+    params["radius_server_clients"] = "auth_serv/radius_clients_ipv6.conf"
+    params["eap_user_file"] = user_file
+    if not tls:
+        params["radius_server_auth_port"] = "18127"
+    hostapd.add_ap(apdev[1], params)
+
+    if tls:
+        hapd = radsec_ap(apdev[0], addr="::1")
+    else:
+        params = hostapd.wpa2_eap_params(ssid="radsec")
+        params['auth_server_addr'] = "::1"
+        params['auth_server_port'] = "18127"
+        hapd = hostapd.add_ap(apdev[0], params)
+    radsec_connect(dev[0], wait_connect=False)
+    # Access-Reject results in immediate disconnection
+    ev = dev[0].wait_event(["CTRL-EVENT-DISCONNECTED"], timeout=2)
+    if ev is None or "reason=23" not in ev:
+        raise Exception("Authentication failure not reported")
+    if int(hapd.get_mib()["radiusAuthClientAccessRejects"]) < 1:
+        raise Exception("Access-Reject not received")
+
+def test_radsec_server_ipv6_unknown_user(dev, apdev, test_params):
+    """RADIUS/TLS server, IPv6, and Access-Reject for an unknown user"""
+    run_radius_server_unknown_user(dev, apdev, test_params, True)
+
+def test_radius_server_ipv6_unknown_user(dev, apdev, test_params):
+    """RADIUS/UDP server, IPv6, and Access-Reject for an unknown user"""
+    run_radius_server_unknown_user(dev, apdev, test_params, False)
