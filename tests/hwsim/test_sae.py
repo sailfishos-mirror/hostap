@@ -4195,3 +4195,40 @@ def test_sae_pmksa_caching_and_psk(dev, apdev):
         raise Exception("No connection result reported")
     if "CTRL-EVENT-CONNECTED" in ev:
         raise Exception("Unexpected connection")
+
+def test_sae_accept_h2e_without_use(dev, apdev):
+    """SAE AP accepting a STA that indicates H2E support without using it"""
+    check_sae_capab(dev[0])
+    params = hostapd.wpa2_params(ssid="test-sae", passphrase="12345678")
+    params['wpa_key_mgmt'] = 'SAE'
+    params['ieee80211w'] = '2'
+    params['sae_pwe'] = '2'
+    hapd = hostapd.add_ap(apdev[0], params)
+
+    try:
+        # Use hunting-and-pecking, but claim support for H2E in the RSNXE
+        dev[0].set("sae_pwe", "0")
+        dev[0].set("sae_groups", "")
+        dev[0].set("rsnxe_override_assoc", "f40120")
+        dev[0].set("rsnxe_override_eapol", "f40120")
+        for accept in [False, True]:
+            hapd.set("sae_accept_h2e_without_use", "1" if accept else "0")
+            dev[0].connect("test-sae", psk="12345678", key_mgmt="SAE",
+                           ieee80211w="2", scan_freq="2412",
+                           wait_connect=False)
+            ev = dev[0].wait_event(["CTRL-EVENT-ASSOC-REJECT",
+                                    "CTRL-EVENT-CONNECTED"], timeout=10)
+            if ev is None:
+                raise Exception("Connection result not reported")
+            if ("CTRL-EVENT-CONNECTED" in ev) != accept:
+                raise Exception("Unexpected connection result (accept=%s): %s" % (str(accept), ev))
+            if accept:
+                hapd.wait_sta()
+                if dev[0].get_status_field("sae_h2e") != "0":
+                    raise Exception("Hunting-and-pecking was not used")
+            dev[0].request("REMOVE_NETWORK all")
+            dev[0].request("BSSID_IGNORE clear")
+            dev[0].dump_monitor()
+    finally:
+        dev[0].set("rsnxe_override_assoc", "NULL")
+        dev[0].set("rsnxe_override_eapol", "NULL")
