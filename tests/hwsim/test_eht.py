@@ -196,6 +196,7 @@ def start_eht_sae_ap(apdev, ml=False, transition_mode=False,
            str(e) == "Failed to set hostapd parameter ieee80211be":
             raise HwsimSkip("EHT not supported")
         raise
+    return hapd
 
 def test_eht_sae(dev, apdev):
     """EHT AP with SAE"""
@@ -233,8 +234,11 @@ def test_eht_old_sae_rejected(dev, apdev):
                    ieee80211w="2", beacon_prot="1",
                    pairwise="GCMP-256", group="GCMP-256 CCMP",
                    group_mgmt="BIP-GMAC-256 AES-128-CMAC", scan_freq="2412")
-    dev[0].request("REMOVE_NETWORK *")
+    dev[0].request("DISCONNECT")
     dev[0].wait_disconnected()
+    hapd.wait_sta_disconnect()
+    dev[0].request("REMOVE_NETWORK *")
+    time.sleep(0.1)
 
     dev[0].connect("eht", key_mgmt="SAE", psk="12345678",
                    ieee80211w="2", beacon_prot="1",
