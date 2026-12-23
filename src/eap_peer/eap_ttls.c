@@ -736,13 +736,20 @@ static int eap_ttls_phase2_request_pap(struct eap_sm *sm,
 	size_t pad;
 	const u8 *identity, *password;
 	size_t identity_len, password_len;
+	int pwhash = 0;
 
 	wpa_printf(MSG_DEBUG, "EAP-TTLS: Phase 2 PAP Request");
 
 	identity = eap_get_config_identity(sm, &identity_len);
-	password = eap_get_config_password(sm, &password_len);
+	password = eap_get_config_password2(sm, &password_len, &pwhash);
 	if (identity == NULL || password == NULL)
 		return -1;
+
+	if (pwhash) {
+		wpa_printf(MSG_INFO,
+			   "EAP-TTLS/PAP: Plaintext password not available - do not send NtPasswordHash");
+		return -1;
+	}
 
 	msg = wpabuf_alloc(identity_len + password_len + 100);
 	if (msg == NULL) {
