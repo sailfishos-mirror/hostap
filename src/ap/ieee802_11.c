@@ -1118,43 +1118,58 @@ static void send_8021x_auth_reply(struct hostapd_data *hapd,
 
 
 #if defined(CONFIG_IEEE8021X_AUTH) || defined(CONFIG_SAE)
-static int assign_vlan(struct hostapd_data *hapd, struct sta_info *sta,
-		       int vlan_id)
+static int assign_vlan_desc(struct hostapd_data *hapd, struct sta_info *sta,
+			    struct vlan_description *vlan_desc)
 {
 #ifndef CONFIG_NO_VLAN
-	struct vlan_description vlan_desc;
+	const char *tagged;
 
-	if (vlan_id > 0) {
-		wpa_printf(MSG_DEBUG, "Assign STA " MACSTR " to VLAN ID %d",
-			   MAC2STR(sta->addr), vlan_id);
+	if (!vlan_desc || !vlan_desc->notempty)
+		return 0;
 
-		if (!(hapd->iface->drv_flags & WPA_DRIVER_FLAGS_VLAN_OFFLOAD)) {
-			os_memset(&vlan_desc, 0, sizeof(vlan_desc));
-			vlan_desc.notempty = 1;
-			vlan_desc.untagged = vlan_id;
-			if (!hostapd_vlan_valid(hapd->conf->vlan, &vlan_desc)) {
-				wpa_printf(MSG_INFO, "Invalid VLAN ID %d",
-					   vlan_id);
-				return -1;
-			}
+	tagged = vlan_desc->tagged[0] ? "+" : "";
+	wpa_printf(MSG_DEBUG, "Assign STA " MACSTR " to VLAN ID %d%s",
+		   MAC2STR(sta->addr), vlan_desc->untagged, tagged);
 
-			if (ap_sta_set_vlan(hapd, sta, &vlan_desc) < 0 ||
-			    ap_sta_bind_vlan(hapd, sta) < 0) {
-				wpa_printf(MSG_INFO,
-					   "Failed to assign VLAN ID %d to "
-					   MACSTR, vlan_id,
-					   MAC2STR(sta->addr));
-				return -1;
-			}
-		} else {
-			sta->vlan_id = vlan_id;
-		}
+	if (hapd->iface->drv_flags & WPA_DRIVER_FLAGS_VLAN_OFFLOAD) {
+		sta->vlan_id = vlan_desc->untagged;
+		return 0;
+	}
+
+	if (!hostapd_vlan_valid(hapd->conf->vlan, vlan_desc)) {
+		wpa_printf(MSG_INFO, "Invalid VLAN ID %d%s",
+			   vlan_desc->untagged, tagged);
+		return -1;
+	}
+
+	if (ap_sta_set_vlan(hapd, sta, vlan_desc) < 0 ||
+	    ap_sta_bind_vlan(hapd, sta) < 0) {
+		wpa_printf(MSG_INFO, "Failed to assign VLAN ID %d%s to " MACSTR,
+			   vlan_desc->untagged, tagged, MAC2STR(sta->addr));
+		return -1;
 	}
 #endif /* CONFIG_NO_VLAN */
 
 	return 0;
 }
 #endif /* CONFIG_IEEE8021X_AUTH || CONFIG_SAE */
+
+
+#ifdef CONFIG_SAE
+static int assign_vlan(struct hostapd_data *hapd, struct sta_info *sta,
+		       int vlan_id)
+{
+	struct vlan_description vlan_desc;
+
+	if (vlan_id <= 0)
+		return 0;
+
+	os_memset(&vlan_desc, 0, sizeof(vlan_desc));
+	vlan_desc.notempty = 1;
+	vlan_desc.untagged = vlan_id;
+	return assign_vlan_desc(hapd, sta, &vlan_desc);
+}
+#endif /* CONFIG_SAE */
 
 
 #ifdef CONFIG_IEEE80211R_AP
@@ -4062,10 +4077,8 @@ static void handle_auth_802_1x(struct hostapd_data *hapd, struct sta_info *sta,
 				goto fail;
 			}
 
-			if (cached_pmk->vlan_desc &&
-			    cached_pmk->vlan_desc->notempty &&
-			    assign_vlan(hapd, sta,
-					cached_pmk->vlan_desc->untagged)) {
+			if (assign_vlan_desc(hapd, sta,
+					     cached_pmk->vlan_desc) < 0) {
 				wpa_printf(MSG_INFO,
 					   "Failed to assign STA to a VLAN based on cached PMKSA entry");
 				wpabuf_free(reply);
@@ -4180,10 +4193,7 @@ static void handle_auth_802_1x(struct hostapd_data *hapd, struct sta_info *sta,
 			goto fail;
 		}
 
-		if (cached_pmk->vlan_desc &&
-		    cached_pmk->vlan_desc->notempty &&
-		    assign_vlan(hapd, sta,
-				cached_pmk->vlan_desc->untagged)) {
+		if (assign_vlan_desc(hapd, sta, cached_pmk->vlan_desc) < 0) {
 			wpa_printf(MSG_INFO,
 				   "Failed to assign STA to a VLAN based on cached PMKSA entry");
 			wpabuf_free(reply);
@@ -10400,7 +10410,7 @@ fail:
 #ifdef CONFIG_IEEE8021X_AUTH
 	if (auth_alg == WLAN_AUTH_802_1X &&
 	    status_code == WLAN_STATUS_802_1_X_AUTH_SUCCESS &&
-	    assign_vlan(hapd, sta, sta->vlan_id) == 0) {
+	    (!sta->vlan_id || ap_sta_bind_vlan(hapd, sta) >= 0)) {
 		sta->flags |= WLAN_STA_AUTH;
 		sta->auth_alg = WLAN_AUTH_802_1X;
 		success_status = true;
