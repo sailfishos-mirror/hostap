@@ -1605,6 +1605,37 @@ def test_ap_ft_sae_with_both_akms(dev, apdev):
     run_roams(dev[0], apdev, hapd0, hapd, ssid, passphrase, sae=True,
               sae_and_psk=True)
 
+def test_ap_ft_sae_first_sta(dev, apdev):
+    """Group traffic when the first STA joins a BSS using FT-SAE"""
+    check_sae_capab(dev[0])
+    check_sae_capab(dev[1])
+    ssid = "test-ft"
+    passphrase = "12345678"
+
+    params = ft_params1(ssid=ssid, passphrase=passphrase)
+    params['wpa_key_mgmt'] = "FT-SAE SAE"
+    hapd0 = hostapd.add_ap(apdev[0], params)
+    params = ft_params2(ssid=ssid, passphrase=passphrase)
+    params['wpa_key_mgmt'] = "FT-SAE SAE"
+    hapd1 = hostapd.add_ap(apdev[1], params)
+
+    netw = dev[0].connect(ssid, key_mgmt="FT-SAE", sae_password=passphrase,
+                          scan_freq="2412", bssid=hapd0.own_addr())
+    dev[0].set_network(netw, "bssid", "any")
+    if dev[0].get_status_field("bssid") != hapd0.own_addr():
+        raise Exception("Unexpected initial BSS")
+    dev[0].scan_for_bss(hapd1.own_addr(), freq=2412)
+    dev[0].roam(hapd1.own_addr())
+    hapd1.wait_sta()
+    if hapd1.get_sta(dev[0].own_addr())["auth_alg"] != "2":
+        raise Exception("Expected FT authentication")
+    hwsim_utils.test_connectivity(dev[0], hapd1)
+
+    dev[1].connect(ssid, key_mgmt="SAE", sae_password=passphrase,
+                   scan_freq="2412", bssid=hapd1.own_addr())
+    hwsim_utils.test_connectivity(dev[1], hapd1)
+    hwsim_utils.test_connectivity(dev[0], hapd1)
+
 def test_ap_ft_sae_pmksa_caching(dev, apdev):
     """WPA2-FT-SAE AP and PMKSA caching for initial mobility domain association"""
     check_sae_capab(dev[0])
