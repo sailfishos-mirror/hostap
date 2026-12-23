@@ -14,8 +14,11 @@ import subprocess
 
 import hostapd
 from wpasupplicant import WpaSupplicant
+import hwsim_utils
+from hwsim import HWSimRadio
 from utils import *
 from wlantest import Wlantest
+from test_eht import eht_mld_ap_wpa2_params, eht_mld_enable_ap
 from datetime import datetime
 
 def clear_regdom_state(dev, hapd, hapd2):
@@ -244,6 +247,124 @@ def test_wnm_ess_disassoc_imminent_pmf(dev, apdev):
     ev = dev[0].wait_event(["CTRL-EVENT-SCAN-RESULTS"])
     if ev is None:
         raise Exception("Timeout while waiting for re-connection scan")
+
+def check_ess_disassoc_pmksa(dev, hapd, rekey=False):
+    addr = dev.own_addr()
+    hapd.wait_sta()
+    if addr not in hapd.request("PMKSA"):
+        raise Exception("No PMKSA cache entry on the AP")
+    # Prevent the STA from reacting to the request on its own
+    if "OK" not in dev.request("SET reject_btm_req_reason 123"):
+        raise Exception("Failed to set reject_btm_req_reason")
+    dev.dump_monitor()
+
+    # Disassociation Timer: 20 * beacon interval of 100 TU = 2.048 s
+    start = time.time()
+    if "OK" not in hapd.request("ESS_DISASSOC " + addr + " 20 http://example.com/session-info"):
+        raise Exception("ESS_DISASSOC failed")
+    if addr in hapd.request("PMKSA"):
+        raise Exception("PMKSA cache entry was not removed")
+    if rekey:
+        if "OK" not in hapd.request("REKEY_PTK " + addr):
+            raise Exception("REKEY_PTK failed")
+        ev = dev.wait_event(["WPA: Key negotiation completed",
+                             "CTRL-EVENT-DISCONNECTED"], timeout=1)
+        if ev is None:
+            raise Exception("PTK rekeying timed out")
+        if "CTRL-EVENT-DISCONNECTED" in ev:
+            raise Exception("Disconnected during PTK rekeying: " + ev)
+    ev = dev.wait_event(["CTRL-EVENT-DISCONNECTED"], timeout=1)
+    if ev is not None:
+        raise Exception("Disconnected before the end of the timeout: " + ev)
+    hwsim_utils.test_connectivity(dev, hapd)
+
+    ev = dev.wait_disconnected(timeout=5)
+    duration = time.time() - start
+    logger.info("Disconnected after %.3f seconds" % duration)
+    if duration < 1.9:
+        raise Exception("Disconnected too early (%.3f seconds)" % duration)
+    if duration > 4:
+        raise Exception("Disconnected too late (%.3f seconds)" % duration)
+    if "reason=2" not in ev.split() or "locally_generated=1" in ev:
+        raise Exception("Unexpected disconnection reason: " + ev)
+
+def run_wnm_ess_disassoc_imminent_sae(dev, apdev, pmksa_caching=False,
+                                      rekey=False):
+    check_sae_capab(dev[0])
+    params = hostapd.wpa3_params(ssid="test-wnm-rsn", password="12345678")
+    params["bss_transition"] = "1"
+    hapd = hostapd.add_ap(apdev[0], params)
+    dev[0].set("sae_groups", "")
+    dev[0].connect("test-wnm-rsn", sae_password="12345678", key_mgmt="SAE",
+                   ieee80211w="2", scan_freq="2412")
+    if pmksa_caching:
+        hapd.wait_sta()
+        dev[0].request("DISCONNECT")
+        dev[0].wait_disconnected()
+        hapd.wait_sta_disconnect()
+        dev[0].request("RECONNECT")
+        dev[0].wait_connected()
+        if dev[0].get_status_field("sae_group") is not None:
+            raise Exception("PMKSA caching was not used")
+    check_ess_disassoc_pmksa(dev[0], hapd, rekey=rekey)
+
+    dev[0].wait_connected()
+    if dev[0].get_status_field("sae_group") is None:
+        raise Exception("Full SAE authentication was not used")
+
+def test_wnm_ess_disassoc_imminent_pmksa_sae(dev, apdev):
+    """WNM ESS Disassociation Imminent and PMKSA removal with SAE"""
+    run_wnm_ess_disassoc_imminent_sae(dev, apdev)
+
+def test_wnm_ess_disassoc_imminent_pmksa_sae_rekey(dev, apdev):
+    """WNM ESS Disassociation Imminent and PMKSA removal with SAE PMKSA caching and PTK rekeying"""
+    run_wnm_ess_disassoc_imminent_sae(dev, apdev, pmksa_caching=True,
+                                      rekey=True)
+
+def test_wnm_ess_disassoc_imminent_pmksa_eap(dev, apdev):
+    """WNM ESS Disassociation Imminent and PMKSA removal with EAP"""
+    params = hostapd.wpa2_eap_params(ssid="test-wnm-rsn")
+    params["bss_transition"] = "1"
+    hapd = hostapd.add_ap(apdev[0], params)
+    dev[0].connect("test-wnm-rsn", key_mgmt="WPA-EAP", eap="PSK",
+                   identity="psk.user@example.com",
+                   password_hex="0123456789abcdef0123456789abcdef",
+                   scan_freq="2412")
+    check_ess_disassoc_pmksa(dev[0], hapd)
+
+    ev = dev[0].wait_event(["CTRL-EVENT-EAP-SUCCESS",
+                            "CTRL-EVENT-CONNECTED"], timeout=15)
+    if ev is None:
+        raise Exception("Reconnection timed out")
+    if "CTRL-EVENT-EAP-SUCCESS" not in ev:
+        raise Exception("Full EAP authentication was not used")
+    dev[0].wait_connected()
+
+def test_wnm_ess_disassoc_imminent_pmksa_mld(dev, apdev):
+    """WNM ESS Disassociation Imminent and PMKSA removal with MLO"""
+    with HWSimRadio(use_mlo=True) as (hapd_radio, hapd_iface), \
+         HWSimRadio(use_mlo=True) as (wpas_radio, wpas_iface):
+        wpas = WpaSupplicant(global_iface='/tmp/wpas-wlan5')
+        wpas.interface_add(wpas_iface)
+        check_sae_capab(wpas)
+
+        params = eht_mld_ap_wpa2_params("test-wnm-mld", "qwertyuiop",
+                                        key_mgmt="SAE-EXT-KEY", pwe="1")
+        params["bss_transition"] = "1"
+        hapd0 = eht_mld_enable_ap(hapd_iface, 0, params)
+        params["channel"] = "6"
+        hapd1 = eht_mld_enable_ap(hapd_iface, 1, params)
+
+        wpas.set("sae_pwe", "1")
+        wpas.connect("test-wnm-mld", sae_password="qwertyuiop",
+                     key_mgmt="SAE-EXT-KEY", ieee80211w="2",
+                     scan_freq="2412 2437")
+        hapd1.wait_sta()
+        check_ess_disassoc_pmksa(wpas, hapd0)
+
+        wpas.wait_connected()
+        if wpas.get_status_field("sae_group") is None:
+            raise Exception("Full SAE authentication was not used")
 
 def check_wnm_sleep_mode_enter_exit(hapd, dev, interval=None, tfs_req=None,
                                     rekey=False):
