@@ -419,3 +419,52 @@ def test_ap_vlan_sae_mac_pmksa_h2e(dev, apdev, test_params):
 def test_ap_vlan_sae_mac_pmksa_ext_key(dev, apdev):
     """AP VLAN based on STA specific SAE passwords and PMKSA caching (SAE-EXT-KEY)"""
     run_vlan_sae_mac(dev, apdev, "1", key_mgmt="SAE-EXT-KEY")
+
+def run_vlan_ft_eap(dev, apdev, identity, untagged, tagged, over_ds=False):
+    keys = [2 * "300102030405060708090a0b0c0d0e0f",
+            2 * "200102030405060708090a0b0c0d0e0f"]
+    hapd = []
+    for i in range(2):
+        peer = 1 - i
+        params = hostapd.wpa2_eap_params(ssid="test-vlan")
+        params['wpa_key_mgmt'] = "FT-EAP"
+        params['dynamic_vlan'] = "1"
+        params['mobility_domain'] = "a1b2"
+        params['r0_key_lifetime'] = "10000"
+        params['pmk_r1_push'] = "1"
+        params['reassociation_deadline'] = "1000"
+        params['nas_identifier'] = "nas%d.example.com" % i
+        params['r1_key_holder'] = "00010203040%d" % i
+        params['r0kh'] = "%s nas%d.example.com %s" % (apdev[peer]['bssid'],
+                                                      peer, keys[peer])
+        params['r1kh'] = "%s 00:01:02:03:04:0%d %s" % (apdev[peer]['bssid'],
+                                                       peer, keys[i])
+        if over_ds:
+            params['ft_over_ds'] = "1"
+        hapd.append(hostapd.add_ap(apdev[i], params))
+
+    dev.connect("test-vlan", key_mgmt="FT-EAP", proto="WPA2", eap="PAX",
+                identity=identity, password_hex=PAX_KEY, scan_freq="2412")
+    cur = 0 if dev.get_status_field('bssid') == apdev[0]['bssid'] else 1
+    hapd[cur].wait_sta()
+    with StaVlans(dev, tagged):
+        vlan_check(hapd[cur], dev, untagged, tagged)
+        for i in range(3):
+            cur = 1 - cur
+            bssid = apdev[cur]['bssid']
+            dev.scan_for_bss(bssid, freq="2412")
+            dev.dump_monitor()
+            if over_ds:
+                dev.roam_over_ds(bssid)
+            else:
+                dev.roam(bssid)
+            hapd[cur].wait_sta()
+            vlan_check(hapd[cur], dev, untagged, tagged)
+
+def test_ap_vlan_ft_eap_tagged(dev, apdev):
+    """AP VLAN with FT-EAP (tagged)"""
+    run_vlan_ft_eap(dev[0], apdev, "vlan1tagged", None, [1])
+
+def test_ap_vlan_ft_eap_mixed_over_ds(dev, apdev):
+    """AP VLAN with FT-EAP over DS (tagged+untagged)"""
+    run_vlan_ft_eap(dev[0], apdev, "vlan12mixed", 2, [1], over_ds=True)
