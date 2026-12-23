@@ -50,6 +50,7 @@ static struct wpabuf * eap_gtc_process(struct eap_sm *sm, void *priv,
 	const u8 *pos, *password, *identity;
 	size_t password_len, identity_len, len, plen;
 	int otp;
+	int pwhash = 0;
 	u8 id;
 
 	pos = eap_hdr_validate(EAP_VENDOR_IETF, EAP_TYPE_GTC, reqData, &len);
@@ -78,8 +79,23 @@ static struct wpabuf * eap_gtc_process(struct eap_sm *sm, void *priv,
 	if (password)
 		otp = 1;
 	else {
-		password = eap_get_config_password(sm, &password_len);
+		password = eap_get_config_password2(sm, &password_len, &pwhash);
 		otp = 0;
+	}
+
+	if (password && pwhash) {
+		wpa_printf(MSG_INFO,
+			   "EAP-GTC: Plaintext password not available - do not send NtPasswordHash");
+		ret->ignore = false;
+		ret->methodState = METHOD_DONE;
+		ret->decision = DECISION_FAIL;
+		ret->allowNotifications = false;
+		/* Legacy Nak with no desired alternative */
+		resp = eap_msg_alloc(EAP_VENDOR_IETF, EAP_TYPE_NAK, 1,
+				     EAP_CODE_RESPONSE, id);
+		if (resp)
+			wpabuf_put_u8(resp, EAP_TYPE_NONE);
+		return resp;
 	}
 
 	if (password == NULL) {
