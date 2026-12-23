@@ -1901,3 +1901,47 @@ def test_ap_pmf_deauth_class2_after_sa_query_timeout(dev, apdev):
     if wt.get_sta_counter("reassocresp_comeback", apdev[0]['bssid'],
                           dev[0].own_addr()) < 1:
         raise Exception("AP did not use association comeback")
+
+def run_ap_pmf_protected_deauth(dev, apdev, ap):
+    check_sae_capab(dev[0])
+    ssid = "test-pmf-sae"
+    password = "12345678"
+    params = hostapd.wpa3_params(ssid=ssid, password=password)
+    hapd = hostapd.add_ap(apdev[0], params)
+
+    addr = dev[0].own_addr()
+    dev[0].connect(ssid, sae_password=password, ieee80211w="2", key_mgmt="SAE",
+                   proto="WPA2", scan_freq="2412")
+    hapd.wait_sta()
+
+    if ap:
+        hapd.request("DEAUTHENTICATE " + addr)
+    else:
+        dev[0].request("DISCONNECT")
+
+    dev[0].wait_disconnected()
+    hapd.wait_sta_disconnect()
+
+    start = os.times()[4]
+    while True:
+        now = os.times()[4]
+        if "FAIL" in hapd.request("STA " + addr):
+            break
+        if now - start > 20:
+            raise Exception("STA entry was not removed")
+        time.sleep(0.1)
+    dur = now - start
+    if dur > 0.9:
+        raise Exception("It took too much time to remove a STA entry after disconnection: %f" % dur)
+
+def test_ap_pmf_protected_deauth_from_ap(dev, apdev):
+    """SAE and AP deauthenticating a STA"""
+    try:
+        dev[0].request("STA_AUTOCONNECT 0")
+        run_ap_pmf_protected_deauth(dev, apdev, True)
+    finally:
+        dev[0].request("STA_AUTOCONNECT 1")
+
+def test_ap_pmf_protected_deauth_from_sta(dev, apdev):
+    """SAE and STA deauthenticating"""
+    run_ap_pmf_protected_deauth(dev, apdev, False)
