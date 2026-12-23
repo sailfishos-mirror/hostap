@@ -213,3 +213,92 @@ def test_scs_request_without_ap_capa(dev, apdev):
     cmd = "SCS scs_id=1 add scs_up=7 classifier_type=10 prot_instance=1 prot_number=udp filter_value=11223344 filter_mask=ffffffff"
     if "FAIL" not in dev[0].request(cmd):
         raise Exception("SCS add accepted")
+
+def test_scs_reconfigure_on_roam(dev, apdev):
+    """SCS streams are requested again after roaming"""
+    params = hostapd.wpa2_params(ssid="scs", passphrase="12345678")
+    params["ext_capa"] = 6*"00" + "40"
+    hapd = hostapd.add_ap(apdev[0], params)
+    register_scs_req(hapd)
+    dev[0].connect("scs", psk="12345678", scan_freq="2412")
+    hapd.wait_sta()
+
+    hapd.dump_monitor()
+    hapd.set("ext_mgmt_frame_handling", "1")
+    streams = {1: "scs_up=7 classifier_type=10 prot_instance=1 prot_number=udp filter_value=11223344 filter_mask=ffffffff",
+               2: "scs_up=5 classifier_type=4 ip_version=ipv4 src_ip=1.2.3.4 dst_ip=5.6.7.8 src_port=12345 dst_port=23456 protocol=udp",
+               3: "scs_up=6 classifier_type=4 ip_version=ipv6 src_ip=::1 dst_ip=::1 src_port=12345 dst_port=23456 next_header=udp"}
+    for scsid in streams:
+        if "OK" not in dev[0].request("SCS scs_id=%d add %s" %
+                                      (scsid, streams[scsid])):
+            raise Exception("SCS add failed")
+        handle_scs_req(hapd, scsid=scsid)
+        wait_scs_result(dev[0])
+    # Only the active streams are to be requested from the new AP
+    if "OK" not in dev[0].request("SCS scs_id=2 remove"):
+        raise Exception("SCS remove failed")
+    # TCLAS_PROCESSING_TERMINATED
+    handle_scs_req(hapd, scsid=2, status_code=97)
+    wait_scs_result(dev[0], expect_status="97")
+    hapd.set("ext_mgmt_frame_handling", "0")
+
+    hapd2 = hostapd.add_ap(apdev[1], params)
+    bssid2 = hapd2.own_addr()
+    register_scs_req(hapd2)
+    dev[0].scan_for_bss(bssid2, freq=2412, force_scan=True)
+    dev[0].dump_monitor()
+
+    # The SCS Request frame is sent immediately when the 4-way handshake is
+    # completed. Hold EAPOL-Key msg 1/4 to be able to enable external
+    # processing of Management frames between that and association.
+    hapd2.set("ext_eapol_frame_io", "1")
+    if "OK" not in dev[0].request("ROAM " + bssid2):
+        raise Exception("ROAM failed")
+    ev = hapd2.wait_event(["EAPOL-TX"], timeout=10)
+    if ev is None:
+        raise Exception("Timeout on EAPOL-TX from the new AP")
+    hapd2.set("ext_eapol_frame_io", "0")
+    hapd2.set("ext_mgmt_frame_handling", "1")
+    if "OK" not in dev[0].request("EAPOL_RX " + bssid2 + " " + ev.split(' ')[2]):
+        raise Exception("EAPOL_RX to wpa_supplicant failed")
+    dev[0].wait_connected()
+
+    msg = hapd2.mgmt_rx()
+    if msg is None or msg['subtype'] != 13:
+        raise Exception("SCS Request frame not received after roaming")
+    payload = msg['payload']
+    categ, act, dialog_token = struct.unpack('BBB', payload[0:3])
+    if categ != 19 or act != 0:
+        raise Exception("Unexpected Action frame after roaming")
+    pos = payload[3:]
+    received = []
+    while len(pos) >= 2:
+        eid, elen = struct.unpack('BB', pos[0:2])
+        if eid != 185 or elen < 2 or len(pos) < 2 + elen:
+            raise Exception("Unexpected element in SCS Request")
+        scsid, req_type = struct.unpack('BB', pos[2:4])
+        if req_type != 0:
+            raise Exception("Unexpected SCS request type %d" % req_type)
+        received.append(scsid)
+        pos = pos[2 + elen:]
+    if sorted(received) != [1, 3]:
+        raise Exception("Unexpected SCSIDs requested after roaming: " +
+                        str(received))
+
+    msg['da'] = msg['sa']
+    msg['sa'] = bssid2
+    resp = struct.pack('BBBB', 19, 1, dialog_token, len(received))
+    for scsid in received:
+        resp += struct.pack('<BH', scsid, 0)
+    msg['payload'] = resp
+    hapd2.mgmt_tx(msg)
+    for scsid in received:
+        wait_scs_result(dev[0])
+
+    # The streams are active again
+    if "FAIL" not in dev[0].request("SCS scs_id=1 add " + streams[1]):
+        raise Exception("SCS add for an active stream accepted")
+    if "OK" not in dev[0].request("SCS scs_id=3 remove"):
+        raise Exception("SCS remove failed after roaming")
+    handle_scs_req(hapd2, scsid=3, status_code=97)
+    wait_scs_result(dev[0], expect_status="97")
