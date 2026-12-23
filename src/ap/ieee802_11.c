@@ -1977,7 +1977,8 @@ void sae_accept_sta(struct hostapd_data *hapd, struct sta_info *sta)
 	wpa_auth_pmksa_add_sae(hapd->wpa_auth, sta->addr,
 			       sta->sae->pmk, sta->sae->pmk_len,
 			       sta->sae->pmkid, sta->sae->akmp,
-			       ap_sta_is_mld(hapd, sta), sta->vlan_id);
+			       ap_sta_is_mld(hapd, sta),
+			       sta->sae->tmp ? sta->sae->tmp->vlan_id : 0);
 	sae_sme_send_external_auth_status(hapd, sta, WLAN_STATUS_SUCCESS);
 	if (sta->sae->tmp) {
 		struct sae_temporary_data *tmp = sta->sae->tmp;
