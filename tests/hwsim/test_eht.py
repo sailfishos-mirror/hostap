@@ -3545,3 +3545,107 @@ def run_eht_mld_notif_disassoc_hapd_sta_mismatch(dev, apdev):
 def test_eht_mld_notif_disassoc_hapd_sta_mismatch(dev, apdev):
     """EHT MLD: NOTIF_DISASSOC hapd/sta mismatch causing double-free"""
     run_eht_mld_notif_disassoc_hapd_sta_mismatch(dev, apdev)
+
+def btm_neighbor_mld(bssid, chan, mld_addr, link_id, pref=255, profiles=[]):
+    """BSS_TM_REQ neighbor parameter with a Basic Multi-Link subelement"""
+    # Multi-Link Control: Basic, Link ID Info Present
+    ml = "1000" + "08" + mld_addr.replace(':', '') + "%02x" % link_id
+    for link in profiles:
+        # Per-STA Profile subelement with only the STA Control field
+        ml += "0002" + "%02x00" % link
+    subelems = "0301%02x" % pref + "c9%02x" % (len(ml) // 2) + ml
+    return "neighbor=%s,0x0000,81,%d,14,%s" % (bssid, chan, subelems)
+
+def start_btm_mld(dev, apdev, hapd_iface):
+    """Connect to a non-MLD AP that is in the same ESS with an AP MLD"""
+    ssid = "btm-mld"
+    params = eht_mld_ap_wpa2_params(ssid, "12345678", mfp="1")
+    params['bss_transition'] = '1'
+    links = []
+    for i, chan in enumerate([1, 6]):
+        params['channel'] = str(chan)
+        links.append(eht_mld_enable_ap(hapd_iface, i, params))
+
+    params['channel'] = '11'
+    hapd = hostapd.add_ap(apdev[0], params)
+    dev[0].flush_scan_cache()
+    id = dev[0].connect(ssid, psk="12345678", key_mgmt="WPA-PSK-SHA256",
+                        ieee80211w="1", scan_freq="2462")
+    hapd.wait_sta()
+    dev[0].set_network(id, "scan_freq", "2412 2437 2462")
+    for h, freq in zip(links, [2412, 2437]):
+        dev[0].scan_for_bss(h.own_addr(), freq=freq)
+    dev[0].dump_monitor()
+    return hapd, links
+
+def test_eht_mld_btm_neighbor_link(dev, apdev):
+    """BSS transition to a specific link of a neighboring AP MLD"""
+    with HWSimRadio(use_mlo=True) as (hapd_radio, hapd_iface):
+        hapd, links = start_btm_mld(dev, apdev, hapd_iface)
+        addr = dev[0].own_addr()
+        mld_addr = links[0].get_status_field("mld_addr[0]")
+        bssids = [l.own_addr() for l in links]
+
+        # The first link is not included in the Multi-Link subelement
+        nei = btm_neighbor_mld(bssids[1], 6, mld_addr, 1)
+        if "OK" not in hapd.request("BSS_TM_REQ %s pref=1 abridged=1 valid_int=255 %s" % (addr, nei)):
+            raise Exception("BSS_TM_REQ command failed")
+        ev = hapd.wait_event(['BSS-TM-RESP'], timeout=10)
+        if ev is None:
+            raise Exception("No BSS Transition Management Response")
+        if "status_code=0" not in ev or "target_bssid=" + bssids[1] not in ev:
+            raise Exception("Unexpected BSS transition response: " + ev)
+        ev = dev[0].wait_connected()
+        if bssids[1] not in ev:
+            raise Exception("Unexpected BSS after transition: " + ev)
+
+def test_eht_mld_btm_neighbor_excluded(dev, apdev):
+    """BSS transition with an excluded neighboring AP MLD"""
+    with HWSimRadio(use_mlo=True) as (hapd_radio, hapd_iface):
+        hapd, links = start_btm_mld(dev, apdev, hapd_iface)
+        addr = dev[0].own_addr()
+        mld_addr = links[0].get_status_field("mld_addr[0]")
+
+        # Preference 0 for an affiliated AP excludes the whole AP MLD while the
+        # same candidate is acceptable with a non-zero preference.
+        for pref in [0, 255]:
+            nei = btm_neighbor_mld(links[0].own_addr(), 1, mld_addr, 0,
+                                   pref=pref, profiles=[1])
+            if "OK" not in hapd.request("BSS_TM_REQ %s pref=1 abridged=1 valid_int=255 %s" % (addr, nei)):
+                raise Exception("BSS_TM_REQ command failed")
+            ev = hapd.wait_event(['BSS-TM-RESP'], timeout=10)
+            if ev is None:
+                raise Exception("No BSS Transition Management Response")
+            if (" status_code=0 " in ev) != (pref != 0):
+                raise Exception("Unexpected BSS transition response (pref=%d): %s" % (pref, ev))
+        dev[0].wait_connected()
+
+def test_eht_mld_btm_neighbor_invalid_ml(dev, apdev):
+    """BSS transition and invalid Multi-Link subelements"""
+    with HWSimRadio(use_mlo=True) as (hapd_radio, hapd_iface):
+        hapd, links = start_btm_mld(dev, apdev, hapd_iface)
+        addr = dev[0].own_addr()
+        mld_addr = "021122334466"
+
+        tests = [("too short subelement", "1000080211"),
+                 ("too short Common Info", "100006" + mld_addr + "01"),
+                 ("no room for Link ID Info", "100007" + mld_addr + "01"),
+                 ("too long Common Info", "100009" + mld_addr + "01"),
+                 ("invalid Link ID", "100008" + mld_addr + "0f"),
+                 ("truncated Per-STA Profile",
+                  "100008" + mld_addr + "00" + "000401"),
+                 ("too short Per-STA Profile",
+                  "100008" + mld_addr + "00" + "000101"),
+                 ("extra octet at the end", "100008" + mld_addr + "00" + "00")]
+        for desc, ml in tests:
+            logger.info("Invalid Multi-Link subelement: " + desc)
+            # The neighbor itself is not an available BSS
+            nei = "neighbor=02:11:22:33:44:55,0x0000,81,1,14,0301ff" + \
+                "c9%02x" % (len(ml) // 2) + ml
+            if "OK" not in hapd.request("BSS_TM_REQ %s pref=1 abridged=1 valid_int=255 %s" % (addr, nei)):
+                raise Exception("BSS_TM_REQ command failed")
+            ev = hapd.wait_event(['BSS-TM-RESP'], timeout=10)
+            if ev is None:
+                raise Exception("No BSS Transition Management Response: " + desc)
+        if dev[0].get_status_field("wpa_state") != "COMPLETED":
+            raise Exception("STA not connected anymore")
