@@ -4674,6 +4674,18 @@ static void handle_auth_fils_finish(struct hostapd_data *hapd,
 		goto fail;
 	}
 
+	/* The group keys are delivered in the (Re)Association Response frame,
+	 * i.e., before the STA gets bound to the VLAN, so select the correct
+	 * group now. */
+	if (wpa_auth_sta_set_vlan(sta->wpa_sm, hapd->wpa_auth,
+				  sta->vlan_id) < 0) {
+		wpa_printf(MSG_INFO, "FILS: Failed to set VLAN");
+		resp = WLAN_STATUS_UNSPECIFIED_FAILURE;
+		wpabuf_free(data);
+		data = NULL;
+		goto fail;
+	}
+
 	if (fils_auth_pmk_to_ptk(sta->wpa_sm, pmk, pmk_len,
 				 sta->fils_snonce, fils_nonce,
 				 sta->fils_dh_ss ?
