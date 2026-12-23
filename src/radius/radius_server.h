@@ -28,6 +28,34 @@ struct radius_server_conf {
 	int acct_port;
 
 	/**
+	 * tls_port - TCP port to listen to for RADIUS/TLS connections
+	 *
+	 * RADIUS/TLS (RFC 6614) uses the same port for both authentication and
+	 * accounting. 0 = RADIUS/TLS disabled.
+	 */
+	int tls_port;
+
+	/**
+	 * tls_ca_cert - Trusted CA certificate(s) for RADIUS/TLS clients
+	 */
+	const char *tls_ca_cert;
+
+	/**
+	 * tls_server_cert - Server certificate for RADIUS/TLS
+	 */
+	const char *tls_server_cert;
+
+	/**
+	 * tls_private_key - Private key for tls_server_cert
+	 */
+	const char *tls_private_key;
+
+	/**
+	 * tls_private_key_passwd - Passphrase for tls_private_key
+	 */
+	const char *tls_private_key_passwd;
+
+	/**
 	 * client_file - RADIUS client configuration file
 	 *
 	 * This file contains the RADIUS clients and the shared secret to be

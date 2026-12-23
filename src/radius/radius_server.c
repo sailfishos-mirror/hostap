@@ -8,6 +8,10 @@
 
 #include "includes.h"
 #include <net/if.h>
+#ifdef CONFIG_RADIUS_TLS
+#include <fcntl.h>
+#include <netinet/tcp.h>
+#endif /* CONFIG_RADIUS_TLS */
 #ifdef CONFIG_SQLITE
 #include <sqlite3.h>
 #endif /* CONFIG_SQLITE */
@@ -34,6 +38,24 @@
  * RADIUS_MAX_SESSION - Maximum number of active sessions
  */
 #define RADIUS_MAX_SESSION 1000
+
+#ifdef CONFIG_RADIUS_TLS
+
+/**
+ * RADIUS_TLS_MAX_CONN - Maximum number of concurrent RADIUS/TLS connections
+ */
+#define RADIUS_TLS_MAX_CONN 256
+
+/**
+ * RADIUS_TLS_HANDSHAKE_TIMEOUT - Maximum time for TLS handshake in seconds
+ */
+#define RADIUS_TLS_HANDSHAKE_TIMEOUT 10
+
+#ifndef MSG_NOSIGNAL
+#define MSG_NOSIGNAL 0
+#endif /* MSG_NOSIGNAL */
+
+#endif /* CONFIG_RADIUS_TLS */
 
 static const struct eapol_callbacks radius_server_eapol_cb;
 
@@ -140,6 +162,21 @@ struct radius_client {
 	u8 pending_dac_disconnect_addr[ETH_ALEN];
 };
 
+#ifdef CONFIG_RADIUS_TLS
+/**
+ * struct radius_server_tls_conn - RADIUS/TLS connection from a client
+ */
+struct radius_server_tls_conn {
+	struct dl_list list; /* struct radius_server_data::tls_conns */
+	struct radius_server_data *data;
+	struct radius_server_src src;
+	struct tls_connection *tls;
+	bool established; /* TLS handshake completed */
+	bool closing; /* waiting for radius_server_tls_close_timeout() */
+	struct wpabuf *tx; /* encrypted data waiting for room in the socket */
+};
+#endif /* CONFIG_RADIUS_TLS */
+
 /**
  * struct radius_server_data - Internal RADIUS server data
  */
@@ -153,6 +190,23 @@ struct radius_server_data {
 	 * acct_sock - Socket for RADIUS accounting messages
 	 */
 	int acct_sock;
+
+#ifdef CONFIG_RADIUS_TLS
+	/**
+	 * tls_sock - Listening socket for RADIUS/TLS connections
+	 */
+	int tls_sock;
+
+	/**
+	 * tls_ctx - TLS context for RADIUS/TLS connections
+	 */
+	void *tls_ctx;
+
+	/**
+	 * tls_conns - Open RADIUS/TLS connections
+	 */
+	struct dl_list tls_conns; /* struct radius_server_tls_conn */
+#endif /* CONFIG_RADIUS_TLS */
 
 	/**
 	 * clients - List of authorized RADIUS clients
@@ -1771,18 +1825,33 @@ static int radius_server_disable_pmtu_discovery(int s)
 }
 
 
-static int radius_server_open_socket(int port)
+static void radius_server_reuse_addr(int s)
+{
+	int on = 1;
+
+	/* Allow the server to be restarted without having to wait for the old
+	 * TCP connections to time out. */
+	if (setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &on, sizeof(on)) < 0)
+		wpa_printf(MSG_DEBUG, "RADIUS: setsockopt(SO_REUSEADDR): %s",
+			   strerror(errno));
+}
+
+
+static int radius_server_open_socket(int type, int port)
 {
 	int s;
 	struct sockaddr_in addr;
 
-	s = socket(PF_INET, SOCK_DGRAM, 0);
+	s = socket(PF_INET, type, 0);
 	if (s < 0) {
 		wpa_printf(MSG_INFO, "RADIUS: socket: %s", strerror(errno));
 		return -1;
 	}
 
-	radius_server_disable_pmtu_discovery(s);
+	if (type == SOCK_DGRAM)
+		radius_server_disable_pmtu_discovery(s);
+	else
+		radius_server_reuse_addr(s);
 
 	os_memset(&addr, 0, sizeof(addr));
 	addr.sin_family = AF_INET;
@@ -1798,17 +1867,20 @@ static int radius_server_open_socket(int port)
 
 
 #ifdef CONFIG_IPV6
-static int radius_server_open_socket6(int port)
+static int radius_server_open_socket6(int type, int port)
 {
 	int s;
 	struct sockaddr_in6 addr;
 
-	s = socket(PF_INET6, SOCK_DGRAM, 0);
+	s = socket(PF_INET6, type, 0);
 	if (s < 0) {
 		wpa_printf(MSG_INFO, "RADIUS: socket[IPv6]: %s",
 			   strerror(errno));
 		return -1;
 	}
+
+	if (type == SOCK_STREAM)
+		radius_server_reuse_addr(s);
 
 	os_memset(&addr, 0, sizeof(addr));
 	addr.sin6_family = AF_INET6;
@@ -1823,6 +1895,436 @@ static int radius_server_open_socket6(int port)
 	return s;
 }
 #endif /* CONFIG_IPV6 */
+
+
+#ifdef CONFIG_RADIUS_TLS
+
+static void radius_server_tls_receive(int sock, void *eloop_ctx,
+				      void *sock_ctx);
+static void radius_server_tls_handshake_timeout(void *eloop_ctx,
+						void *timeout_ctx);
+static void radius_server_tls_close_timeout(void *eloop_ctx, void *timeout_ctx);
+
+
+static void radius_server_tls_event_cb(void *ctx, enum tls_event ev,
+				       union tls_event_data *data)
+{
+	switch (ev) {
+	case TLS_CERT_CHAIN_FAILURE:
+		wpa_printf(MSG_INFO,
+			   "RADIUS SRV: TLS client certificate chain failure: reason=%d depth=%d subject='%s' err='%s'",
+			   data->cert_fail.reason, data->cert_fail.depth,
+			   data->cert_fail.subject, data->cert_fail.reason_txt);
+		break;
+	case TLS_PEER_CERTIFICATE:
+		RADIUS_DEBUG("TLS client certificate: depth=%d subject='%s'",
+			     data->peer_cert.depth, data->peer_cert.subject);
+		break;
+	case TLS_ALERT:
+		RADIUS_DEBUG("%s TLS alert: %s",
+			     data->alert.is_local ? "Local" : "Remote",
+			     data->alert.description);
+		break;
+	default:
+		break;
+	}
+}
+
+
+/* Close a connection and free conn */
+static void radius_server_tls_close(struct radius_server_tls_conn *conn)
+{
+	struct radius_server_data *data = conn->data;
+
+	RADIUS_DEBUG("Close TLS connection from %s:%d",
+		     conn->src.addr_txt, conn->src.port);
+
+	eloop_cancel_timeout(radius_server_tls_handshake_timeout, conn, NULL);
+	eloop_cancel_timeout(radius_server_tls_close_timeout, conn, NULL);
+	eloop_unregister_sock(conn->src.sock, conn->tx ? EVENT_TYPE_WRITE :
+			      EVENT_TYPE_READ);
+	close(conn->src.sock);
+	tls_connection_deinit(data->tls_ctx, conn->tls);
+	wpabuf_free(conn->tx);
+	dl_list_del(&conn->list);
+	os_free(conn);
+}
+
+
+static void radius_server_tls_close_timeout(void *eloop_ctx, void *timeout_ctx)
+{
+	radius_server_tls_close(eloop_ctx);
+}
+
+
+/*
+ * Close a connection from the event loop. This is used when the callers might
+ * still be using conn.
+ */
+static void
+radius_server_tls_schedule_close(struct radius_server_tls_conn *conn)
+{
+	if (conn->closing)
+		return;
+	conn->closing = true;
+	eloop_register_timeout(0, 0, radius_server_tls_close_timeout, conn,
+			       NULL);
+}
+
+
+static void radius_server_tls_handshake_timeout(void *eloop_ctx,
+						void *timeout_ctx)
+{
+	struct radius_server_tls_conn *conn = eloop_ctx;
+
+	RADIUS_DEBUG("TLS handshake with %s:%d timed out",
+		     conn->src.addr_txt, conn->src.port);
+	radius_server_tls_close(conn);
+}
+
+
+static void radius_server_tls_write_ready(int sock, void *eloop_ctx,
+					  void *sock_ctx)
+{
+	struct radius_server_tls_conn *conn = eloop_ctx;
+	ssize_t res;
+
+	res = send(sock, wpabuf_head(conn->tx), wpabuf_len(conn->tx),
+		   MSG_NOSIGNAL);
+	if (res < 0) {
+		if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)
+			return;
+		wpa_printf(MSG_INFO, "RADIUS SRV: send[TLS]: %s",
+			   strerror(errno));
+		radius_server_tls_close(conn);
+		return;
+	}
+
+	if ((size_t) res < wpabuf_len(conn->tx)) {
+		os_memmove(wpabuf_mhead(conn->tx),
+			   wpabuf_head_u8(conn->tx) + res,
+			   wpabuf_len(conn->tx) - res);
+		conn->tx->used -= res;
+		return;
+	}
+
+	/* Everything was sent - continue receiving messages */
+	eloop_unregister_sock(sock, EVENT_TYPE_WRITE);
+	wpabuf_free(conn->tx);
+	conn->tx = NULL;
+	if (eloop_register_read_sock(sock, radius_server_tls_receive, conn,
+				     NULL))
+		radius_server_tls_close(conn);
+}
+
+
+/* Send already encrypted data (or TLS handshake messages) */
+static int radius_server_tls_send_raw(struct radius_server_tls_conn *conn,
+				      const struct wpabuf *buf)
+{
+	const u8 *pos = wpabuf_head(buf);
+	size_t left = wpabuf_len(buf);
+	ssize_t res;
+
+	if (conn->closing)
+		return -1;
+
+	if (conn->tx) {
+		if (wpabuf_resize(&conn->tx, left))
+			goto fail;
+		wpabuf_put_data(conn->tx, pos, left);
+		return 0;
+	}
+
+	if (!left)
+		return 0;
+
+	res = send(conn->src.sock, pos, left, MSG_NOSIGNAL);
+	if (res < 0) {
+		if (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) {
+			wpa_printf(MSG_INFO, "RADIUS SRV: send[TLS]: %s",
+				   strerror(errno));
+			goto fail;
+		}
+		res = 0;
+	}
+	pos += res;
+	left -= res;
+	if (!left)
+		return 0;
+
+	/* Do not receive more messages before the pending data has been sent
+	 * to avoid unlimited buffering if the client does not read it. */
+	RADIUS_DEBUG("%zu bytes of TLS data waiting to be sent to %s:%d",
+		     left, conn->src.addr_txt, conn->src.port);
+	conn->tx = wpabuf_alloc_copy(pos, left);
+	if (!conn->tx)
+		goto fail;
+	eloop_unregister_read_sock(conn->src.sock);
+	if (eloop_register_sock(conn->src.sock, EVENT_TYPE_WRITE,
+				radius_server_tls_write_ready, conn, NULL))
+		goto fail;
+
+	return 0;
+
+fail:
+	radius_server_tls_schedule_close(conn);
+	return -1;
+}
+
+
+static int radius_server_tls_handshake(struct radius_server_tls_conn *conn,
+				       const struct wpabuf *in,
+				       struct wpabuf **appl_data)
+{
+	struct radius_server_data *data = conn->data;
+	struct wpabuf *out;
+	int res;
+
+	out = tls_connection_server_handshake(data->tls_ctx, conn->tls, in,
+					      appl_data);
+	if (!out) {
+		RADIUS_DEBUG("Could not generate TLS handshake data");
+		return -1;
+	}
+
+	/* This includes the possible TLS alert in failure cases */
+	res = radius_server_tls_send_raw(conn, out);
+	wpabuf_free(out);
+	if (res < 0)
+		return -1;
+
+	if (tls_connection_get_failed(data->tls_ctx, conn->tls)) {
+		wpa_printf(MSG_INFO,
+			   "RADIUS SRV: TLS handshake with %s:%d failed",
+			   conn->src.addr_txt, conn->src.port);
+		return -1;
+	}
+
+	if (tls_connection_established(data->tls_ctx, conn->tls)) {
+		RADIUS_DEBUG("TLS connection with %s:%d established",
+			     conn->src.addr_txt, conn->src.port);
+		conn->established = true;
+		eloop_cancel_timeout(radius_server_tls_handshake_timeout, conn,
+				     NULL);
+	}
+
+	return 0;
+}
+
+
+static void radius_server_tls_receive(int sock, void *eloop_ctx, void *sock_ctx)
+{
+	struct radius_server_tls_conn *conn = eloop_ctx;
+	struct wpabuf *in, *plain = NULL;
+	u8 buf[RADIUS_MAX_MSG_LEN];
+	ssize_t len;
+
+	if (conn->closing)
+		return;
+
+	len = recv(sock, buf, sizeof(buf), 0);
+	if (len < 0) {
+		if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)
+			return;
+		wpa_printf(MSG_INFO, "RADIUS SRV: recv[TLS]: %s",
+			   strerror(errno));
+		goto fail;
+	}
+	if (len == 0) {
+		RADIUS_DEBUG("TLS connection closed by %s:%d",
+			     conn->src.addr_txt, conn->src.port);
+		goto fail;
+	}
+
+	in = wpabuf_alloc_copy(buf, len);
+	if (!in)
+		goto fail;
+
+	if (!conn->established) {
+		if (radius_server_tls_handshake(conn, in, &plain) < 0) {
+			wpabuf_free(in);
+			goto fail;
+		}
+	} else {
+		plain = tls_connection_decrypt(conn->data->tls_ctx, conn->tls,
+					       in);
+		if (!plain) {
+			wpa_printf(MSG_INFO,
+				   "RADIUS SRV: Failed to decrypt TLS data from %s:%d",
+				   conn->src.addr_txt, conn->src.port);
+			wpabuf_free(in);
+			goto fail;
+		}
+	}
+	wpabuf_free(in);
+
+	/* TODO: Process RADIUS messages */
+	wpabuf_clear_free(plain);
+	return;
+
+fail:
+	wpabuf_clear_free(plain);
+	radius_server_tls_close(conn);
+}
+
+
+static void radius_server_tls_accept(int sock, void *eloop_ctx, void *sock_ctx)
+{
+	struct radius_server_data *data = eloop_ctx;
+	struct radius_server_tls_conn *conn;
+	unsigned int flags = TLS_CONN_DISABLE_TLSv1_0 |
+		TLS_CONN_DISABLE_TLSv1_1;
+	int s, on = 1;
+
+	conn = os_zalloc(sizeof(*conn));
+	if (!conn)
+		return;
+	conn->data = data;
+	conn->src.addrlen = sizeof(conn->src.addr);
+	s = accept(sock, (struct sockaddr *) &conn->src.addr,
+		   &conn->src.addrlen);
+	if (s < 0) {
+		wpa_printf(MSG_INFO, "RADIUS SRV: accept[TLS]: %s",
+			   strerror(errno));
+		os_free(conn);
+		return;
+	}
+	conn->src.sock = s;
+	radius_server_set_src(data, &conn->src);
+	RADIUS_DEBUG("New TLS connection from %s:%d",
+		     conn->src.addr_txt, conn->src.port);
+
+	if (!conn->src.client) {
+		RADIUS_DEBUG("Unknown client %s - connection rejected",
+			     conn->src.addr_txt);
+		goto fail;
+	}
+
+	if (dl_list_len(&data->tls_conns) >= RADIUS_TLS_MAX_CONN) {
+		wpa_printf(MSG_INFO,
+			   "RADIUS SRV: Too many TLS connections - reject connection from %s",
+			   conn->src.addr_txt);
+		goto fail;
+	}
+
+	if (fcntl(s, F_SETFL, O_NONBLOCK) != 0) {
+		wpa_printf(MSG_INFO, "RADIUS SRV: fcntl(O_NONBLOCK): %s",
+			   strerror(errno));
+		goto fail;
+	}
+
+	/* Detect clients that disappear without closing the connection and
+	 * send the (short) responses without delay. */
+	if (setsockopt(s, SOL_SOCKET, SO_KEEPALIVE, &on, sizeof(on)) < 0 ||
+	    setsockopt(s, IPPROTO_TCP, TCP_NODELAY, &on, sizeof(on)) < 0)
+		RADIUS_DEBUG("Could not set TCP socket options: %s",
+			     strerror(errno));
+
+	conn->tls = tls_connection_init(data->tls_ctx);
+	if (!conn->tls ||
+	    tls_connection_set_verify(data->tls_ctx, conn->tls, 1, flags,
+				      NULL, 0)) {
+		wpa_printf(MSG_INFO,
+			   "RADIUS SRV: Failed to initialize TLS connection");
+		goto fail;
+	}
+
+	if (eloop_register_read_sock(s, radius_server_tls_receive, conn, NULL))
+		goto fail;
+	eloop_register_timeout(RADIUS_TLS_HANDSHAKE_TIMEOUT, 0,
+			       radius_server_tls_handshake_timeout, conn, NULL);
+	dl_list_add(&data->tls_conns, &conn->list);
+	return;
+
+fail:
+	if (conn->tls)
+		tls_connection_deinit(data->tls_ctx, conn->tls);
+	close(s);
+	os_free(conn);
+}
+
+
+static void radius_server_tls_deinit(struct radius_server_data *data)
+{
+	struct radius_server_tls_conn *conn, *prev;
+
+	if (data->tls_sock >= 0) {
+		eloop_unregister_read_sock(data->tls_sock);
+		close(data->tls_sock);
+	}
+
+	dl_list_for_each_safe(conn, prev, &data->tls_conns,
+			      struct radius_server_tls_conn, list)
+		radius_server_tls_close(conn);
+
+	if (data->tls_ctx)
+		tls_deinit(data->tls_ctx);
+}
+
+#endif /* CONFIG_RADIUS_TLS */
+
+
+static int radius_server_tls_init(struct radius_server_data *data,
+				  const struct radius_server_conf *conf)
+{
+#ifdef CONFIG_RADIUS_TLS
+	struct tls_config tls_conf;
+	struct tls_connection_params params;
+
+	/* The client certificate is what authenticates the client, so do not
+	 * allow the server to be started without a trust root. */
+	if (!conf->tls_ca_cert || !conf->tls_server_cert ||
+	    !conf->tls_private_key) {
+		wpa_printf(MSG_ERROR,
+			   "RADIUS/TLS server requires CA certificate, server certificate, and private key to be configured");
+		return -1;
+	}
+
+	os_memset(&tls_conf, 0, sizeof(tls_conf));
+	tls_conf.event_cb = radius_server_tls_event_cb;
+	tls_conf.cb_ctx = data;
+	data->tls_ctx = tls_init(&tls_conf);
+	if (!data->tls_ctx) {
+		wpa_printf(MSG_ERROR, "Failed to initialize TLS for RADIUS");
+		return -1;
+	}
+
+	os_memset(&params, 0, sizeof(params));
+	params.ca_cert = conf->tls_ca_cert;
+	params.client_cert = conf->tls_server_cert;
+	params.private_key = conf->tls_private_key;
+	params.private_key_passwd = conf->tls_private_key_passwd;
+	params.flags = TLS_CONN_DISABLE_TLSv1_0 | TLS_CONN_DISABLE_TLSv1_1;
+	if (tls_global_set_params(data->tls_ctx, &params)) {
+		wpa_printf(MSG_ERROR,
+			   "Failed to set TLS parameters for RADIUS/TLS server");
+		return -1;
+	}
+
+#ifdef CONFIG_IPV6
+	if (conf->ipv6)
+		data->tls_sock = radius_server_open_socket6(SOCK_STREAM,
+							    conf->tls_port);
+	else
+#endif /* CONFIG_IPV6 */
+	data->tls_sock = radius_server_open_socket(SOCK_STREAM, conf->tls_port);
+	if (data->tls_sock < 0 ||
+	    fcntl(data->tls_sock, F_SETFL, O_NONBLOCK) != 0 ||
+	    listen(data->tls_sock, 16) < 0 ||
+	    eloop_register_read_sock(data->tls_sock, radius_server_tls_accept,
+				     data, NULL)) {
+		wpa_printf(MSG_ERROR,
+			   "Failed to open TCP socket for RADIUS/TLS server");
+		return -1;
+	}
+
+	return 0;
+#else /* CONFIG_RADIUS_TLS */
+	wpa_printf(MSG_ERROR, "RADIUS server compiled without TLS support");
+	return -1;
+#endif /* CONFIG_RADIUS_TLS */
+}
 
 
 static void radius_server_free_sessions(struct radius_server_data *data,
@@ -2040,6 +2542,10 @@ radius_server_init(struct radius_server_conf *conf)
 	data->eap_cfg = conf->eap_cfg;
 	data->auth_sock = -1;
 	data->acct_sock = -1;
+#ifdef CONFIG_RADIUS_TLS
+	data->tls_sock = -1;
+	dl_list_init(&data->tls_conns);
+#endif /* CONFIG_RADIUS_TLS */
 	dl_list_init(&data->erp_keys);
 	os_get_reltime(&data->start_time);
 	data->conf_ctx = conf->conf_ctx;
@@ -2088,10 +2594,12 @@ radius_server_init(struct radius_server_conf *conf)
 
 #ifdef CONFIG_IPV6
 	if (conf->ipv6)
-		data->auth_sock = radius_server_open_socket6(conf->auth_port);
+		data->auth_sock = radius_server_open_socket6(SOCK_DGRAM,
+							     conf->auth_port);
 	else
 #endif /* CONFIG_IPV6 */
-	data->auth_sock = radius_server_open_socket(conf->auth_port);
+	data->auth_sock = radius_server_open_socket(SOCK_DGRAM,
+						    conf->auth_port);
 	if (data->auth_sock < 0) {
 		wpa_printf(MSG_ERROR, "Failed to open UDP socket for RADIUS authentication server");
 		goto fail;
@@ -2106,10 +2614,11 @@ radius_server_init(struct radius_server_conf *conf)
 #ifdef CONFIG_IPV6
 		if (conf->ipv6)
 			data->acct_sock = radius_server_open_socket6(
-				conf->acct_port);
+				SOCK_DGRAM, conf->acct_port);
 		else
 #endif /* CONFIG_IPV6 */
-		data->acct_sock = radius_server_open_socket(conf->acct_port);
+		data->acct_sock = radius_server_open_socket(SOCK_DGRAM,
+							    conf->acct_port);
 		if (data->acct_sock < 0) {
 			wpa_printf(MSG_ERROR, "Failed to open UDP socket for RADIUS accounting server");
 			goto fail;
@@ -2121,6 +2630,9 @@ radius_server_init(struct radius_server_conf *conf)
 	} else {
 		data->acct_sock = -1;
 	}
+
+	if (conf->tls_port && radius_server_tls_init(data, conf) < 0)
+		goto fail;
 
 	return data;
 fail:
@@ -2165,6 +2677,10 @@ void radius_server_deinit(struct radius_server_data *data)
 		eloop_unregister_read_sock(data->acct_sock);
 		close(data->acct_sock);
 	}
+
+#ifdef CONFIG_RADIUS_TLS
+	radius_server_tls_deinit(data);
+#endif /* CONFIG_RADIUS_TLS */
 
 	radius_server_free_clients(data, data->clients);
 
