@@ -256,3 +256,95 @@ def test_ap_vlan_radius_disabled(dev, apdev):
     run_vlan_eap(dev[0], apdev, [("vlan1", None, []),
                                  ("vlan1tagged", None, [])],
                  ap_params={"dynamic_vlan": "0"})
+
+def vlan_security(dev, security):
+    """Return AP parameters, STA parameters, and use of PMKSA caching"""
+    if security == "open":
+        return {}, {"key_mgmt": "NONE"}, False
+    if security == "psk":
+        return hostapd.wpa2_params(passphrase="12345678"), \
+            {"psk": "12345678"}, False
+    params = hostapd.wpa2_params()
+    params["ieee80211w"] = "2"
+    if security == "sae":
+        check_sae_capab(dev)
+        params["wpa_key_mgmt"] = "SAE"
+        params["sae_password"] = "12345678"
+        return params, {"sae_password": "12345678", "key_mgmt": "SAE",
+                        "ieee80211w": "2"}, True
+    if security == "owe":
+        if "OWE" not in dev.get_capability("key_mgmt"):
+            raise HwsimSkip("OWE not supported")
+        params["wpa_key_mgmt"] = "OWE"
+        return params, {"key_mgmt": "OWE", "ieee80211w": "2"}, True
+    raise Exception("Unknown security: " + security)
+
+def run_vlan_stas(dev, hapd, exp, sta_params, pmksa_caching):
+    """Verify VLANs with multiple associated STAs and after reconnection"""
+    with StaVlans(dev[0], exp[0][1]), StaVlans(dev[1], exp[1][1]), \
+         StaVlans(dev[2], exp[2][1]):
+        for i in range(3):
+            dev[i].connect("test-vlan", scan_freq="2412", **sta_params)
+            hapd.wait_sta()
+        for i in range(3):
+            vlan_check(hapd, dev[i], *exp[i])
+        for i in range(3):
+            vlan_reconnect(hapd, dev[i], pmksa_caching)
+        for i in range(3):
+            vlan_check(hapd, dev[i], *exp[i])
+
+def run_vlan_mac(dev, apdev, security, ap_params, exp, check_pmksa=True):
+    params, sta_params, pmksa_caching = vlan_security(dev[0], security)
+    if not check_pmksa:
+        pmksa_caching = False
+    params["ssid"] = "test-vlan"
+    params["dynamic_vlan"] = "1"
+    params.update(ap_params)
+    hapd = hostapd.add_ap(apdev[0], params)
+    if security == "sae":
+        for i in range(3):
+            dev[i].set("sae_groups", "")
+    run_vlan_stas(dev, hapd, exp, sta_params, pmksa_caching)
+
+def run_vlan_radius_mac_acl(dev, apdev, test_params, security,
+                            check_pmksa=True):
+    attrs = [tunnel_attrs(1), egress_attrs(None, [1, 3]), egress_attrs(2, [1])]
+    start_vlan_as(apdev[1], test_params,
+                  [(dev[i].own_addr().replace(':', ''), "MACACL", attrs[i])
+                   for i in range(3)])
+    ap_params = hostapd.radius_params()
+    ap_params["auth_server_port"] = "18128"
+    ap_params["macaddr_acl"] = "2"
+    run_vlan_mac(dev, apdev, security, ap_params,
+                 [(1, []), (None, [1, 3]), (2, [1])], check_pmksa)
+
+def test_ap_vlan_radius_mac_acl_open(dev, apdev, test_params):
+    """AP VLAN based on RADIUS MAC ACL (open)"""
+    run_vlan_radius_mac_acl(dev, apdev, test_params, "open")
+
+def test_ap_vlan_radius_mac_acl_psk(dev, apdev, test_params):
+    """AP VLAN based on RADIUS MAC ACL (WPA2-Personal)"""
+    run_vlan_radius_mac_acl(dev, apdev, test_params, "psk")
+
+def test_ap_vlan_radius_mac_acl_sae(dev, apdev, test_params):
+    """AP VLAN based on RADIUS MAC ACL (WPA3-Personal)"""
+    run_vlan_radius_mac_acl(dev, apdev, test_params, "sae", check_pmksa=False)
+
+def test_ap_vlan_radius_mac_acl_owe(dev, apdev, test_params):
+    """AP VLAN based on RADIUS MAC ACL and PMKSA caching (OWE)"""
+    run_vlan_radius_mac_acl(dev, apdev, test_params, "owe")
+
+def run_vlan_accept_mac(dev, apdev, test_params, security):
+    fname = test_params['prefix'] + '.accept'
+    with open(fname, 'w') as f:
+        f.write("%s 1\n%s 2\n" % (dev[0].own_addr(), dev[1].own_addr()))
+    run_vlan_mac(dev, apdev, security, {"accept_mac_file": fname},
+                 [(1, []), (2, []), (None, [])])
+
+def test_ap_vlan_accept_mac_sae(dev, apdev, test_params):
+    """AP VLAN based on accept_mac_file and PMKSA caching (WPA3-Personal)"""
+    run_vlan_accept_mac(dev, apdev, test_params, "sae")
+
+def test_ap_vlan_accept_mac_owe(dev, apdev, test_params):
+    """AP VLAN based on accept_mac_file and PMKSA caching (OWE)"""
+    run_vlan_accept_mac(dev, apdev, test_params, "owe")
