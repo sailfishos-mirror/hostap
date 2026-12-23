@@ -4,9 +4,12 @@
 # This software may be distributed under the terms of the BSD license.
 # See README for more details.
 
+import os
+
 import hostapd
 from wpasupplicant import WpaSupplicant
 from utils import *
+from tshark import run_tshark
 
 def test_multi_ap_association(dev, apdev):
     """Multi-AP association in backhaul BSS"""
@@ -111,6 +114,95 @@ def test_multi_ap_fronthaul_on_ap(dev, apdev):
         raise Exception("Connection result not reported")
     if "CTRL-EVENT-DISCONNECTED" not in ev:
         raise Exception("Unexpected connection result")
+
+def check_multi_ap_assoc_resp(params, bssid, subelems):
+    # The Multi-AP element is included only in (Re)Association Response frames
+    elem = "506f9a1b" + subelems
+    val = ":".join([elem[i:i + 2] for i in range(0, len(elem), 2)])
+    out = run_tshark(os.path.join(params['logdir'], "hwsim0.pcapng"),
+                     "wlan.fc.type_subtype == 0x01 && wlan.sa == %s && frame contains %s" % (bssid, val),
+                     display=["wlan.da"])
+    if len(out.splitlines()) < 1:
+        raise Exception("Expected Multi-AP element not seen: " + elem)
+
+def run_multi_ap_client_disallow(dev, apdev, test_params, disallow, allowed,
+                                 rejected):
+    params = hostapd.wpa2_params(ssid="multi-ap", passphrase="12345678")
+    params["multi_ap"] = "3"
+    params["multi_ap_client_disallow"] = str(disallow)
+    hapd = hostapd.add_ap(apdev[0], params)
+    bssid = hapd.own_addr()
+
+    for profile in rejected:
+        dev[0].connect("multi-ap", psk="12345678", scan_freq="2412",
+                       multi_ap_backhaul_sta="1",
+                       multi_ap_profile=str(profile), wait_connect=False)
+        ev = dev[0].wait_event(["CTRL-EVENT-CONNECTED",
+                                "CTRL-EVENT-ASSOC-REJECT"], timeout=10)
+        if ev is None:
+            raise Exception("Connection result not reported")
+        if "CTRL-EVENT-ASSOC-REJECT" not in ev or "status_code=12" not in ev:
+            raise Exception("Association with disallowed profile %d not rejected: %s" % (profile, ev))
+        dev[0].request("REMOVE_NETWORK all")
+        dev[0].request("ABORT_SCAN")
+        dev[0].wait_event(["CTRL-EVENT-DISCONNECTED",
+                           "CTRL-EVENT-SCAN-RESULTS"], timeout=0.5)
+        dev[0].request("BSSID_IGNORE clear")
+        dev[0].dump_monitor()
+
+    for profile in allowed:
+        dev[0].connect("multi-ap", psk="12345678", scan_freq="2412",
+                       multi_ap_backhaul_sta="1",
+                       multi_ap_profile=str(profile))
+        hapd.wait_sta()
+        dev[0].request("REMOVE_NETWORK all")
+        dev[0].wait_disconnected()
+        hapd.wait_sta_disconnect()
+        dev[0].dump_monitor()
+
+    # Non-Multi-AP stations are not affected
+    dev[1].connect("multi-ap", psk="12345678", scan_freq="2412")
+
+    # The Multi-AP Extension subelement indicates which clients are disallowed
+    capab = 0x60
+    if disallow & 1:
+        capab |= 0x08
+    if disallow & 2:
+        capab |= 0x04
+    check_multi_ap_assoc_resp(test_params, bssid, "0601%02x" % capab)
+
+def test_multi_ap_profile1_disallow(dev, apdev, params):
+    """Multi-AP Profile-1 backhaul STA association disallowed"""
+    run_multi_ap_client_disallow(dev, apdev, params, 1, [2, 3], [1])
+
+def test_multi_ap_profile2_disallow(dev, apdev, params):
+    """Multi-AP Profile-2 backhaul STA association disallowed"""
+    run_multi_ap_client_disallow(dev, apdev, params, 2, [1], [2, 3])
+
+def test_multi_ap_profile_and_vlan(dev, apdev, test_params):
+    """Multi-AP profile and primary VLAN ID advertisement"""
+    params = hostapd.wpa2_params(ssid="multi-ap", passphrase="12345678")
+    params["multi_ap"] = "1"
+
+    for name, value in [("multi_ap_profile", "0"), ("multi_ap_profile", "7"),
+                        ("multi_ap_client_disallow", "4"),
+                        ("multi_ap_vlanid", "4095")]:
+        hapd = hostapd.add_ap(apdev[0], params, no_enable=True)
+        if "FAIL" not in hapd.request("SET %s %s" % (name, value)):
+            raise Exception("Invalid %s=%s accepted" % (name, value))
+
+    params["multi_ap_profile"] = "3"
+    params["multi_ap_vlanid"] = "100"
+    hapd = hostapd.add_ap(apdev[0], params)
+    bssid = hapd.own_addr()
+    dev[0].connect("multi-ap", psk="12345678", scan_freq="2412",
+                   multi_ap_backhaul_sta="1", multi_ap_profile="2")
+    hapd.wait_sta()
+
+    # Multi-AP Extension, Multi-AP Profile, and Multi-AP Default 802.1Q Setting
+    # subelements (Wi-Fi EasyMesh Specification)
+    check_multi_ap_assoc_resp(test_params, bssid,
+                              "060140" + "070103" + "08026400")
 
 def remove_apdev(dev, ifname):
     hglobal = hostapd.HostapdGlobal()
