@@ -19,6 +19,8 @@ struct eap_user;
 struct radius_server_conf {
 	/**
 	 * auth_port - UDP port to listen to as an authentication server
+	 *
+	 * 0 = RADIUS/UDP authentication disabled if RADIUS/TLS is enabled.
 	 */
 	int auth_port;
 

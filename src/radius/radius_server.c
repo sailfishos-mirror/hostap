@@ -2750,22 +2750,25 @@ radius_server_init(struct radius_server_conf *conf)
 		goto fail;
 	}
 
+	/* RADIUS/UDP authentication can be disabled if RADIUS/TLS is used */
+	if (conf->auth_port || !conf->tls_port) {
 #ifdef CONFIG_IPV6
-	if (conf->ipv6)
-		data->auth_sock = radius_server_open_socket6(SOCK_DGRAM,
-							     conf->auth_port);
-	else
+		if (conf->ipv6)
+			data->auth_sock = radius_server_open_socket6(
+				SOCK_DGRAM, conf->auth_port);
+		else
 #endif /* CONFIG_IPV6 */
-	data->auth_sock = radius_server_open_socket(SOCK_DGRAM,
-						    conf->auth_port);
-	if (data->auth_sock < 0) {
-		wpa_printf(MSG_ERROR, "Failed to open UDP socket for RADIUS authentication server");
-		goto fail;
-	}
-	if (eloop_register_read_sock(data->auth_sock,
-				     radius_server_receive_auth,
-				     data, NULL)) {
-		goto fail;
+		data->auth_sock = radius_server_open_socket(SOCK_DGRAM,
+							    conf->auth_port);
+		if (data->auth_sock < 0) {
+			wpa_printf(MSG_ERROR,
+				   "Failed to open UDP socket for RADIUS authentication server");
+			goto fail;
+		}
+		if (eloop_register_read_sock(data->auth_sock,
+					     radius_server_receive_auth,
+					     data, NULL))
+			goto fail;
 	}
 
 	if (conf->acct_port) {
@@ -3232,6 +3235,11 @@ int radius_server_dac_request(struct radius_server_data *data, const char *req)
 
 	if (!data->db) {
 		RADIUS_ERROR("SQLite database not in use");
+		return -1;
+	}
+
+	if (data->auth_sock < 0) {
+		RADIUS_ERROR("No RADIUS/UDP socket available for DAC");
 		return -1;
 	}
 
