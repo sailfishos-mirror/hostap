@@ -2397,7 +2397,17 @@ def test_wnm_bss_tm_6ghz_multi_chan(dev, apdev):
     """BSS transition management with multiple 6 GHz candidates"""
     run_wnm_bss_tm_6ghz(dev, apdev, True)
 
-def run_wnm_bss_tm_6ghz(dev, apdev, multi_chan):
+def test_wnm_bss_tm_6ghz_short_validity(dev, apdev):
+    """BSS transition management to a 6 GHz candidate with too short validity time"""
+    # The validity time (about 0.2 s) is extended to 5 seconds
+    run_wnm_bss_tm_6ghz(dev, apdev, False, valid_int=2, scan_delay=1)
+
+def test_wnm_bss_tm_6ghz_long_validity(dev, apdev):
+    """BSS transition management to a 6 GHz candidate with long validity time"""
+    # The validity time (about 26 s) is not reduced to 5 seconds
+    run_wnm_bss_tm_6ghz(dev, apdev, False, valid_int=255, scan_delay=6)
+
+def run_wnm_bss_tm_6ghz(dev, apdev, multi_chan, valid_int=255, scan_delay=0):
     check_sae_capab(dev[0])
     hapd = None
     hapd2 = None
@@ -2431,8 +2441,20 @@ def run_wnm_bss_tm_6ghz(dev, apdev, multi_chan):
         nei = "neighbor=%s,0x0000,131,5,14,0301ff" % bssid2
         if multi_chan:
             nei += " neighbor=02:11:22:33:44:55,0x0000,131,37,14,030110"
-        if "OK" not in hapd.request("BSS_TM_REQ %s pref=1 abridged=1 valid_int=255 %s" % (dev[0].own_addr(), nei)):
+        if scan_delay:
+            # Use an external radio work to delay the start of the scan
+            work_id = dev[0].request("RADIO_WORK add block-work")
+            ev = dev[0].wait_event(["EXT-RADIO-WORK-START"], timeout=5)
+            if ev is None:
+                raise Exception("Timeout while waiting radio work to start")
+        if "OK" not in hapd.request("BSS_TM_REQ %s pref=1 abridged=1 valid_int=%d %s" % (dev[0].own_addr(), valid_int, nei)):
             raise Exception("BSS_TM_REQ command failed")
+        if scan_delay:
+            time.sleep(scan_delay)
+            if "scan@" not in dev[0].request("RADIO_WORK show"):
+                raise Exception("Scan was not waiting for the radio work")
+            if "OK" not in dev[0].request("RADIO_WORK done " + work_id):
+                raise Exception("Failed to complete radio work")
         ev = hapd.wait_event(['BSS-TM-RESP'], timeout=20)
         if ev is None:
             raise Exception("No BSS Transition Management Response")
