@@ -780,6 +780,21 @@ static void db_update_last_msk(struct radius_session *sess, const char *msk)
 }
 
 
+static int radius_server_send(const struct radius_server_src *src,
+			      struct radius_msg *msg)
+{
+	struct wpabuf *buf = radius_msg_get_buf(msg);
+
+	if (sendto(src->sock, wpabuf_head(buf), wpabuf_len(buf), 0,
+		   (const struct sockaddr *) &src->addr, src->addrlen) < 0) {
+		wpa_printf(MSG_INFO, "sendto[RADIUS SRV]: %s", strerror(errno));
+		return -1;
+	}
+
+	return 0;
+}
+
+
 static struct radius_msg *
 radius_server_encapsulate_eap(struct radius_server_data *data,
 			      const struct radius_server_src *src,
@@ -1072,9 +1087,8 @@ static int radius_server_reject(struct radius_server_data *data,
 				struct radius_msg *request)
 {
 	struct radius_msg *msg;
-	int ret = 0;
+	int ret;
 	struct eap_hdr eapfail;
-	struct wpabuf *buf;
 	struct radius_hdr *hdr = radius_msg_get_hdr(request);
 
 	RADIUS_DEBUG("Reject invalid request from %s:%d",
@@ -1120,12 +1134,7 @@ static int radius_server_reject(struct radius_server_data *data,
 
 	data->counters.access_rejects++;
 	src->client->counters.access_rejects++;
-	buf = radius_msg_get_buf(msg);
-	if (sendto(src->sock, wpabuf_head(buf), wpabuf_len(buf), 0,
-		   (const struct sockaddr *) &src->addr, src->addrlen) < 0) {
-		wpa_printf(MSG_INFO, "sendto[RADIUS SRV]: %s", strerror(errno));
-		ret = -1;
-	}
+	ret = radius_server_send(src, msg);
 
 	radius_msg_free(msg);
 
@@ -1231,16 +1240,7 @@ static int radius_server_request(struct radius_server_data *data,
 		client->counters.dup_access_requests++;
 
 		if (sess->last_reply) {
-			struct wpabuf *buf;
-			buf = radius_msg_get_buf(sess->last_reply);
-			res = sendto(src->sock, wpabuf_head(buf),
-				     wpabuf_len(buf), 0,
-				     (const struct sockaddr *) &src->addr,
-				     src->addrlen);
-			if (res < 0) {
-				wpa_printf(MSG_INFO, "sendto[RADIUS SRV]: %s",
-					   strerror(errno));
-			}
+			radius_server_send(src, sess->last_reply);
 			return 0;
 		}
 
@@ -1324,7 +1324,6 @@ static int radius_server_request(struct radius_server_data *data,
 
 send_reply:
 	if (reply) {
-		struct wpabuf *buf;
 		struct radius_hdr *hdr;
 
 		RADIUS_DEBUG("Reply to %s:%d", src->addr_txt, src->port);
@@ -1348,14 +1347,7 @@ send_reply:
 			client->counters.access_challenges++;
 			break;
 		}
-		buf = radius_msg_get_buf(reply);
-		res = sendto(src->sock, wpabuf_head(buf), wpabuf_len(buf), 0,
-			     (const struct sockaddr *) &src->addr,
-			     src->addrlen);
-		if (res < 0) {
-			wpa_printf(MSG_INFO, "sendto[RADIUS SRV]: %s",
-				   strerror(errno));
-		}
+		radius_server_send(src, reply);
 		radius_msg_free(sess->last_reply);
 		sess->last_reply = reply;
 		sess->last_from_port = src->port;
@@ -1647,11 +1639,10 @@ static void radius_server_receive_acct(int sock, void *eloop_ctx,
 	struct radius_server_data *data = eloop_ctx;
 	u8 *buf = NULL;
 	struct radius_server_src src;
-	int len, res;
+	int len;
 	struct radius_client *client = NULL;
 	struct radius_msg *msg = NULL, *resp = NULL;
 	struct radius_hdr *hdr;
-	struct wpabuf *rbuf;
 	u32 status_type;
 
 	buf = os_malloc(RADIUS_MAX_MSG_LEN);
@@ -1740,15 +1731,9 @@ static void radius_server_receive_acct(int sock, void *eloop_ctx,
 	if (wpa_debug_level <= MSG_MSGDUMP) {
 		radius_msg_dump(resp);
 	}
-	rbuf = radius_msg_get_buf(resp);
 	data->counters.acct_responses++;
 	client->counters.acct_responses++;
-	res = sendto(src.sock, wpabuf_head(rbuf), wpabuf_len(rbuf), 0,
-		     (struct sockaddr *) &src.addr, src.addrlen);
-	if (res < 0) {
-		wpa_printf(MSG_INFO, "sendto[RADIUS SRV]: %s",
-			   strerror(errno));
-	}
+	radius_server_send(&src, resp);
 
 fail:
 	radius_msg_free(resp);
