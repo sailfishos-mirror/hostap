@@ -51,6 +51,11 @@
  */
 #define RADIUS_TLS_HANDSHAKE_TIMEOUT 10
 
+/**
+ * RADIUS_TLS_SHARED_SECRET - Fixed shared secret for RADIUS/TLS (RFC 6614, 2.3)
+ */
+#define RADIUS_TLS_SHARED_SECRET "radsec"
+
 #ifndef MSG_NOSIGNAL
 #define MSG_NOSIGNAL 0
 #endif /* MSG_NOSIGNAL */
@@ -61,6 +66,7 @@ static const struct eapol_callbacks radius_server_eapol_cb;
 
 struct radius_client;
 struct radius_server_data;
+struct radius_server_tls_conn;
 
 /**
  * struct radius_server_counters - RADIUS server statistics counters
@@ -106,6 +112,11 @@ struct radius_server_src {
 	socklen_t addrlen;
 	char addr_txt[50];
 	int port;
+
+#ifdef CONFIG_RADIUS_TLS
+	/* RADIUS/TLS connection or %NULL if RADIUS/UDP is used */
+	struct radius_server_tls_conn *tls_conn;
+#endif /* CONFIG_RADIUS_TLS */
 };
 
 /**
@@ -173,6 +184,7 @@ struct radius_server_tls_conn {
 	struct tls_connection *tls;
 	bool established; /* TLS handshake completed */
 	bool closing; /* waiting for radius_server_tls_close_timeout() */
+	struct wpabuf *rx; /* decrypted data not yet processed */
 	struct wpabuf *tx; /* encrypted data waiting for room in the socket */
 };
 #endif /* CONFIG_RADIUS_TLS */
@@ -834,10 +846,23 @@ static void db_update_last_msk(struct radius_session *sess, const char *msk)
 }
 
 
+#ifdef CONFIG_RADIUS_TLS
+static int radius_server_tls_send(struct radius_server_tls_conn *conn,
+				  const struct wpabuf *buf);
+static void
+radius_server_tls_schedule_close(struct radius_server_tls_conn *conn);
+#endif /* CONFIG_RADIUS_TLS */
+
+
 static int radius_server_send(const struct radius_server_src *src,
 			      struct radius_msg *msg)
 {
 	struct wpabuf *buf = radius_msg_get_buf(msg);
+
+#ifdef CONFIG_RADIUS_TLS
+	if (src->tls_conn)
+		return radius_server_tls_send(src->tls_conn, buf);
+#endif /* CONFIG_RADIUS_TLS */
 
 	if (sendto(src->sock, wpabuf_head(buf), wpabuf_len(buf), 0,
 		   (const struct sockaddr *) &src->addr, src->addrlen) < 0) {
@@ -846,6 +871,19 @@ static int radius_server_send(const struct radius_server_src *src,
 	}
 
 	return 0;
+}
+
+
+/*
+ * RFC 6613, 2.6.4: A connection needs to be closed when a message that would be
+ * silently discarded with RADIUS/UDP due to failed validation is received.
+ */
+static void radius_server_invalid_msg(const struct radius_server_src *src)
+{
+#ifdef CONFIG_RADIUS_TLS
+	if (src->tls_conn)
+		radius_server_tls_schedule_close(src->tls_conn);
+#endif /* CONFIG_RADIUS_TLS */
 }
 
 
@@ -1639,6 +1677,7 @@ static void radius_server_process_auth(struct radius_server_data *data,
 			     src->addr_txt);
 		data->counters.bad_authenticators++;
 		client->counters.bad_authenticators++;
+		radius_server_invalid_msg(src);
 		goto fail;
 	}
 
@@ -1720,6 +1759,7 @@ static void radius_server_process_acct(struct radius_server_data *data,
 			     src->addr_txt);
 		data->counters.acct_bad_authenticators++;
 		client->counters.acct_bad_authenticators++;
+		radius_server_invalid_msg(src);
 		goto fail;
 	}
 
@@ -1935,6 +1975,7 @@ static void radius_server_tls_event_cb(void *ctx, enum tls_event ev,
 static void radius_server_tls_close(struct radius_server_tls_conn *conn)
 {
 	struct radius_server_data *data = conn->data;
+	struct radius_session *sess;
 
 	RADIUS_DEBUG("Close TLS connection from %s:%d",
 		     conn->src.addr_txt, conn->src.port);
@@ -1944,7 +1985,18 @@ static void radius_server_tls_close(struct radius_server_tls_conn *conn)
 	eloop_unregister_sock(conn->src.sock, conn->tx ? EVENT_TYPE_WRITE :
 			      EVENT_TYPE_READ);
 	close(conn->src.sock);
+
+	/* Drop requests that are waiting for pending EAP processing since there
+	 * is no connection for sending the response anymore. */
+	for (sess = conn->src.client->sessions; sess; sess = sess->next) {
+		if (sess->last_msg && sess->last_msg_src.tls_conn == conn) {
+			radius_msg_free(sess->last_msg);
+			sess->last_msg = NULL;
+		}
+	}
+
 	tls_connection_deinit(data->tls_ctx, conn->tls);
+	wpabuf_clear_free(conn->rx);
 	wpabuf_free(conn->tx);
 	dl_list_del(&conn->list);
 	os_free(conn);
@@ -2073,6 +2125,29 @@ fail:
 }
 
 
+static int radius_server_tls_send(struct radius_server_tls_conn *conn,
+				  const struct wpabuf *buf)
+{
+	struct wpabuf *out;
+	int res;
+
+	if (conn->closing)
+		return -1;
+
+	out = tls_connection_encrypt(conn->data->tls_ctx, conn->tls, buf);
+	if (!out) {
+		wpa_printf(MSG_INFO,
+			   "RADIUS SRV: Failed to encrypt RADIUS message (TLS)");
+		radius_server_tls_schedule_close(conn);
+		return -1;
+	}
+
+	res = radius_server_tls_send_raw(conn, out);
+	wpabuf_free(out);
+	return res;
+}
+
+
 static int radius_server_tls_handshake(struct radius_server_tls_conn *conn,
 				       const struct wpabuf *in,
 				       struct wpabuf **appl_data)
@@ -2108,6 +2183,84 @@ static int radius_server_tls_handshake(struct radius_server_tls_conn *conn,
 		eloop_cancel_timeout(radius_server_tls_handshake_timeout, conn,
 				     NULL);
 	}
+
+	return 0;
+}
+
+
+static int radius_server_tls_process_msg(struct radius_server_tls_conn *conn,
+					 const u8 *buf, size_t len)
+{
+	struct radius_server_data *data = conn->data;
+	struct radius_client *client = conn->src.client;
+	struct radius_msg *msg;
+	bool acct = buf[0] == RADIUS_CODE_ACCOUNTING_REQUEST;
+
+	RADIUS_DEBUG("Received %zu byte message from %s:%d (TLS)",
+		     len, conn->src.addr_txt, conn->src.port);
+	RADIUS_DUMP("Received data", buf, len);
+
+	msg = radius_msg_parse(buf, len);
+	if (!msg) {
+		RADIUS_DEBUG("Parsing incoming RADIUS frame failed");
+		if (acct) {
+			data->counters.malformed_acct_requests++;
+			client->counters.malformed_acct_requests++;
+		} else {
+			data->counters.malformed_access_requests++;
+			client->counters.malformed_access_requests++;
+		}
+		return -1;
+	}
+
+	if (wpa_debug_level <= MSG_MSGDUMP)
+		radius_msg_dump(msg);
+
+	if (acct)
+		radius_server_process_acct(data, &conn->src, msg);
+	else
+		radius_server_process_auth(data, &conn->src, msg);
+
+	return 0;
+}
+
+
+/*
+ * RADIUS/TLS is a byte stream: a decrypted chunk can hold several RADIUS
+ * messages or part of one. Collect it and process every complete message,
+ * framed by its Length field.
+ */
+static int radius_server_tls_process(struct radius_server_tls_conn *conn,
+				     const struct wpabuf *plain)
+{
+	const u8 *pos;
+	size_t left, len;
+
+	if (wpabuf_resize(&conn->rx, wpabuf_len(plain)))
+		return -1;
+	wpabuf_put_buf(conn->rx, plain);
+
+	pos = wpabuf_head(conn->rx);
+	left = wpabuf_len(conn->rx);
+	while (left >= sizeof(struct radius_hdr) && !conn->closing) {
+		len = WPA_GET_BE16(pos + 2);
+		if (len < sizeof(struct radius_hdr) ||
+		    len > RADIUS_MAX_MSG_LEN) {
+			wpa_printf(MSG_INFO,
+				   "RADIUS SRV: Invalid message length %zu from %s:%d (TLS)",
+				   len, conn->src.addr_txt, conn->src.port);
+			return -1;
+		}
+		if (left < len)
+			break; /* wait for the rest of the message */
+		if (radius_server_tls_process_msg(conn, pos, len) < 0)
+			return -1;
+		pos += len;
+		left -= len;
+	}
+
+	os_memmove(wpabuf_mhead(conn->rx), pos, left);
+	conn->rx->used = left;
 
 	return 0;
 }
@@ -2159,7 +2312,8 @@ static void radius_server_tls_receive(int sock, void *eloop_ctx, void *sock_ctx)
 	}
 	wpabuf_free(in);
 
-	/* TODO: Process RADIUS messages */
+	if (plain && radius_server_tls_process(conn, plain) < 0)
+		goto fail;
 	wpabuf_clear_free(plain);
 	return;
 
@@ -2191,7 +2345,10 @@ static void radius_server_tls_accept(int sock, void *eloop_ctx, void *sock_ctx)
 		return;
 	}
 	conn->src.sock = s;
+	conn->src.tls_conn = conn;
 	radius_server_set_src(data, &conn->src);
+	conn->src.shared_secret = (const u8 *) RADIUS_TLS_SHARED_SECRET;
+	conn->src.shared_secret_len = os_strlen(RADIUS_TLS_SHARED_SECRET);
 	RADIUS_DEBUG("New TLS connection from %s:%d",
 		     conn->src.addr_txt, conn->src.port);
 
