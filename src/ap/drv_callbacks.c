@@ -1655,9 +1655,14 @@ static int hostapd_mgmt_rx(struct hostapd_data *hapd, struct rx_mgmt *rx_mgmt)
 		u16 fc = le_to_host16(hdr->frame_control);
 
 #ifdef CONFIG_NAN_USD
-		/* Unicast NAN SDFs may use a cluster ID instead of the BSSID.
-		 */
-		if (is_nan_sdf(rx_mgmt->frame, rx_mgmt->frame_len)) {
+		/* NAN SDFs may use a cluster ID instead of the BSSID. Process
+		 * multicast SDFs like broadcast and find the matching BSS for
+		 * unicast SDFs. */
+		if (is_nan_sdf(rx_mgmt->frame, rx_mgmt->frame_len) &&
+		    nan_de_is_nan_network_id(hdr->addr1) &&
+		    nan_de_is_nan_cluster_id(bssid)) {
+			hapd = HAPD_BROADCAST;
+		} else if (is_nan_sdf(rx_mgmt->frame, rx_mgmt->frame_len)) {
 			unsigned int i;
 
 			for (i = 0; i < iface->num_bss; i++) {
