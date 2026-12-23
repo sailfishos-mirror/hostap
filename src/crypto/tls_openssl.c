@@ -5139,34 +5139,55 @@ openssl_handshake(struct tls_connection *conn, const struct wpabuf *in_data)
 }
 
 
+/*
+ * Read every complete record: one SSL_read() returns at most one, and a record
+ * left behind would wait for the peer's next data.
+ */
+static int openssl_read_records(struct tls_connection *conn,
+				struct wpabuf **buf)
+{
+	int res;
+
+	for (;;) {
+		if (wpabuf_tailroom(*buf) < 500 &&
+		    wpabuf_resize(buf, wpabuf_size(*buf)))
+			return -1;
+		res = SSL_read(conn->ssl, wpabuf_put(*buf, 0),
+			       wpabuf_tailroom(*buf));
+		if (res > 0) {
+			wpabuf_put(*buf, res);
+			continue;
+		}
+		if (res == 0 ||
+		    SSL_get_error(conn->ssl, res) == SSL_ERROR_WANT_READ)
+			return 0;
+		return -1;
+	}
+}
+
+
 static struct wpabuf *
 openssl_get_appl_data(struct tls_connection *conn, size_t max_len)
 {
 	struct wpabuf *appl_data;
-	int res;
 
-	appl_data = wpabuf_alloc(max_len + 100);
+	appl_data = wpabuf_alloc(max_len + 500);
 	if (appl_data == NULL)
 		return NULL;
 
-	res = SSL_read(conn->ssl, wpabuf_mhead(appl_data),
-		       wpabuf_size(appl_data));
-	if (res < 0) {
-		int err = SSL_get_error(conn->ssl, res);
-		if (err == SSL_ERROR_WANT_READ ||
-		    err == SSL_ERROR_WANT_WRITE) {
-			wpa_printf(MSG_DEBUG, "SSL: No Application Data "
-				   "included");
-		} else {
-			tls_show_errors(MSG_INFO, __func__,
-					"Failed to read possible "
-					"Application Data");
-		}
+	if (openssl_read_records(conn, &appl_data) < 0) {
+		tls_show_errors(MSG_INFO, __func__,
+				"Failed to read possible Application Data");
 		wpabuf_free(appl_data);
 		return NULL;
 	}
 
-	wpabuf_put(appl_data, res);
+	if (wpabuf_len(appl_data) == 0) {
+		wpa_printf(MSG_DEBUG, "SSL: No Application Data included");
+		wpabuf_free(appl_data);
+		return NULL;
+	}
+
 	wpa_hexdump_buf_key(MSG_MSGDUMP, "SSL: Application Data in Finished "
 			    "message", appl_data);
 
@@ -5324,25 +5345,7 @@ struct wpabuf * tls_connection_decrypt(void *tls_ctx,
 	buf = wpabuf_alloc((wpabuf_len(in_data) + 500) * 3);
 	if (buf == NULL)
 		return NULL;
-	/*
-	 * Read every complete record: one SSL_read() returns at most one, and
-	 * a record left behind would wait for the peer's next data.
-	 */
-	for (;;) {
-		if (wpabuf_tailroom(buf) < 500 &&
-		    wpabuf_resize(&buf, wpabuf_size(buf))) {
-			wpabuf_free(buf);
-			return NULL;
-		}
-		res = SSL_read(conn->ssl, wpabuf_put(buf, 0),
-			       wpabuf_tailroom(buf));
-		if (res > 0) {
-			wpabuf_put(buf, res);
-			continue;
-		}
-		if (res == 0 ||
-		    SSL_get_error(conn->ssl, res) == SSL_ERROR_WANT_READ)
-			break;
+	if (openssl_read_records(conn, &buf) < 0) {
 		tls_show_errors(MSG_INFO, __func__,
 				"Decryption failed - SSL_read");
 		wpabuf_free(buf);
