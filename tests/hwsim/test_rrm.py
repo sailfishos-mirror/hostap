@@ -7,6 +7,7 @@
 # See README for more details.
 
 import binascii
+import os
 import re
 import logging
 logger = logging.getLogger()
@@ -16,6 +17,7 @@ import time
 
 import hostapd
 from wpasupplicant import WpaSupplicant
+from tshark import run_tshark
 from utils import *
 from remotehost import remote_compatible
 
@@ -2408,3 +2410,140 @@ def test_rrm_reassociation(dev, apdev):
     dev[0].roam(bssid)
     hapd.wait_sta()
     check_beacon_req(hapd, addr, 3)
+
+def start_link_measurement(dev, apdev):
+    params = {"ssid": "rrm", "rrm_link_measurement_report": "1"}
+    hapd = hostapd.add_ap(apdev, params)
+    dev.connect("rrm", key_mgmt="NONE", scan_freq="2412")
+    hapd.wait_sta()
+    return hapd
+
+def test_rrm_link_measurement_ap_req(dev, apdev):
+    """Link measurement requested by hostapd"""
+    check_tx_power_support(dev[0])
+    hapd = start_link_measurement(dev[0], apdev[0])
+    addr = dev[0].own_addr()
+
+    for cmd in ["REQ_LINK_MEASUREMENT ",
+                "REQ_LINK_MEASUREMENT 02:11:22:33:44",
+                "REQ_LINK_MEASUREMENT 02:11:22:33:44:55"]:
+        if "FAIL" not in hapd.request(cmd):
+            raise Exception("Invalid command accepted: " + cmd)
+
+    tokens = []
+    for i in range(2):
+        token = hapd.request("REQ_LINK_MEASUREMENT " + addr)
+        if "FAIL" in token:
+            raise Exception("REQ_LINK_MEASUREMENT failed")
+        ev = hapd.wait_event(["LINK-MSR-RESP-RX"], timeout=5)
+        if ev is None:
+            raise Exception("Link measurement report not received")
+        vals = ev.split(' ')
+        if vals[1] != addr or vals[2] != token:
+            raise Exception("Unexpected link measurement report: " + ev)
+        # TPC Report element, Receive Antenna ID, Transmit Antenna ID, RCPI,
+        # RSNI
+        report = binascii.unhexlify(vals[3])
+        if len(report) != 8 or report[0:2] != b'\x23\x02':
+            raise Exception("Invalid link measurement report: " + ev)
+        # hwsim uses a fixed -30 dBm signal level by default
+        if report[6] != 2 * (-30 + 110):
+            raise Exception("Unexpected RCPI in the report: " + ev)
+        tokens.append(token)
+    if tokens[0] == tokens[1]:
+        raise Exception("Dialog Token was not changed")
+
+def test_rrm_link_measurement_ap_req_not_supported(dev, apdev):
+    """Link measurement requested by hostapd from a STA without support"""
+    check_tx_power_support(dev[0])
+    params = {"ssid": "rrm"}
+    hapd = hostapd.add_ap(apdev[0], params)
+    # The STA does not include RM Enabled Capabilities since the AP does not
+    # indicate support for radio measurements.
+    dev[0].connect("rrm", key_mgmt="NONE", scan_freq="2412")
+    hapd.wait_sta()
+    if "FAIL" not in hapd.request("REQ_LINK_MEASUREMENT " + dev[0].own_addr()):
+        raise Exception("Request to a STA without support accepted")
+
+def test_rrm_link_measurement_ap_req_timeout(dev, apdev):
+    """Link measurement requested by hostapd and unexpected reports"""
+    check_tx_power_support(dev[0])
+    hapd = start_link_measurement(dev[0], apdev[0])
+    addr = dev[0].own_addr()
+
+    hapd.set("ext_mgmt_frame_handling", "1")
+    token = hapd.request("REQ_LINK_MEASUREMENT " + addr)
+    if "FAIL" in token:
+        raise Exception("REQ_LINK_MEASUREMENT failed")
+    ev = hapd.wait_event(["MGMT-RX"], timeout=5)
+    if ev is None:
+        raise Exception("No link measurement report seen")
+    frame = ev.split(' ')[1]
+    if not frame[48:].startswith("0503%02x" % int(token)):
+        raise Exception("Unexpected frame: " + ev)
+    cmd = "MGMT_RX_PROCESS freq=2412 datarate=0 ssi_signal=-30 frame="
+
+    # Incorrect Dialog Token and a truncated frame
+    wrong = "%02x" % ((int(token) + 1) % 256)
+    for f in [frame[0:52] + wrong + frame[54:], frame[0:-2]]:
+        if "OK" not in hapd.request(cmd + f):
+            raise Exception("MGMT_RX_PROCESS failed")
+        ev = hapd.wait_event(["LINK-MSR-RESP-RX"], timeout=0.1)
+        if ev is not None:
+            raise Exception("Unexpected report accepted: " + ev)
+
+    # The pending request is still there for the matching report
+    if "OK" not in hapd.request(cmd + frame):
+        raise Exception("MGMT_RX_PROCESS failed")
+    ev = hapd.wait_event(["LINK-MSR-RESP-RX"], timeout=1)
+    if ev is None:
+        raise Exception("Link measurement report not reported")
+
+    # Report that is received after HOSTAPD_RRM_REQUEST_TIMEOUT
+    if "FAIL" in hapd.request("REQ_LINK_MEASUREMENT " + addr):
+        raise Exception("REQ_LINK_MEASUREMENT failed (2)")
+    ev = hapd.wait_event(["MGMT-RX"], timeout=5)
+    if ev is None:
+        raise Exception("No link measurement report seen (2)")
+    time.sleep(5.1)
+    if "OK" not in hapd.request(cmd + ev.split(' ')[1]):
+        raise Exception("MGMT_RX_PROCESS failed")
+    ev = hapd.wait_event(["LINK-MSR-RESP-RX"], timeout=0.1)
+    if ev is not None:
+        raise Exception("Report accepted after timeout: " + ev)
+
+def test_rrm_link_measurement_sta_req(dev, apdev, params):
+    """Link measurement requested by a STA"""
+    check_tx_power_support(dev[0])
+    hapd = start_link_measurement(dev[0], apdev[0])
+    run_rrm_link_measurement_sta_req(dev[0], hapd, params, 1)
+
+def test_rrm_link_measurement_sta_req_disabled(dev, apdev, params):
+    """Link measurement requested by a STA while disabled on the AP"""
+    check_tx_power_support(dev[0])
+    hapd = hostapd.add_ap(apdev[0], {"ssid": "rrm",
+                                     "rrm_neighbor_report": "1"})
+    dev[0].connect("rrm", key_mgmt="NONE", scan_freq="2412")
+    hapd.wait_sta()
+    run_rrm_link_measurement_sta_req(dev[0], hapd, params, 0)
+
+def run_rrm_link_measurement_sta_req(dev, hapd, params, reports):
+    bssid = hapd.own_addr()
+    # Dialog Token 0x11: too short without the Max Transmit Power field
+    # Dialog Token 0x22: valid request
+    for req in ["05021100", "0502220000"]:
+        if "OK" not in dev.request("MGMT_TX %s %s freq=2412 action=%s" % (bssid, bssid, req)):
+            raise Exception("Could not send Link Measurement Request")
+        time.sleep(0.1)
+
+    # wpa_supplicant does not send requests on its own and does not register to
+    # receive the reports, so check the response from a capture.
+    for token, expected in [("11", 0), ("22", reports)]:
+        out = run_tshark(os.path.join(params['logdir'], "hwsim0.pcapng"),
+                         "wlan.sa == %s && frame contains 05:03:%s:23:02" % (bssid, token),
+                         display=["wlan.da"])
+        frames = out.splitlines()
+        if len(frames) != expected:
+            raise Exception("Unexpected number of Link Measurement Reports for token %s: %d" % (token, len(frames)))
+        if expected and frames[0] != dev.own_addr():
+            raise Exception("Unexpected report destination: " + frames[0])
