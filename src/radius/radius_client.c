@@ -657,43 +657,63 @@ static void radius_client_timer(void *eloop_ctx, void *timeout_ctx)
 
 #ifdef CONFIG_RADIUS_TLS
 
-static void radius_tls_schedule_reconnect(struct radius_client_data *radius);
+static void radius_tls_schedule_reconnect(struct radius_client_data *radius,
+					  RadiusType msg_type);
 
 static void radius_tls_reconnect(void *eloop_ctx, void *timeout_ctx)
 {
 	struct radius_client_data *radius = eloop_ctx;
 	struct hostapd_radius_servers *conf = radius->conf;
-	struct hostapd_radius_server *next, *old;
+	RadiusType msg_type = (uintptr_t) timeout_ctx;
+	bool auth = msg_type != RADIUS_ACCT;
+	struct hostapd_radius_server *next, *old, *servers;
+	int num_servers;
 
-	wpa_printf(MSG_DEBUG, "RADIUS: TLS reconnect attempt %u",
-		   radius->tls_reconnect_attempts);
+	if (auth) {
+		old = conf->auth_server;
+		servers = conf->auth_servers;
+		num_servers = conf->num_auth_servers;
+	} else {
+		old = conf->acct_server;
+		servers = conf->acct_servers;
+		num_servers = conf->num_acct_servers;
+	}
+
+	wpa_printf(MSG_DEBUG, "RADIUS: TLS reconnect attempt %u (%s)",
+		   radius->tls_reconnect_attempts, auth ? "auth" : "acct");
 
 	radius->tls_reconnect_pending = false;
+	if (!old)
+		return;
+
 	/* Until maximum reconnect attempts are reached, retry connection to
 	 * the same server. */
 	if (radius->tls_reconnect_attempts >=
 	    radius->tls_reconnect_max_attempts &&
-	    conf->num_auth_servers > 1) {
+	    num_servers > 1) {
 		wpa_printf(MSG_DEBUG, "RADIUS: Switching to next server");
 
-		old = conf->auth_server;
 		next = old + 1;
-		if (next > &(conf->auth_servers[conf->num_auth_servers - 1]))
-			next = conf->auth_servers;
-		conf->auth_server = next;
+		if (next > &servers[num_servers - 1])
+			next = servers;
+		if (auth)
+			conf->auth_server = next;
+		else
+			conf->acct_server = next;
 		/* Reset attempts if trying a different server */
 		radius->tls_reconnect_attempts = 0;
-		radius_change_server(radius, next, old, 1);
+		radius_change_server(radius, next, old, auth);
 	} else {
-		radius_change_server(radius, conf->auth_server, NULL, 1);
+		radius_change_server(radius, old, NULL, auth);
 		radius->tls_reconnect_attempts++;
 	}
 
-	radius_tls_schedule_reconnect(radius);
+	radius_tls_schedule_reconnect(radius, msg_type);
 }
 
 
-static void radius_tls_schedule_reconnect(struct radius_client_data *radius)
+static void radius_tls_schedule_reconnect(struct radius_client_data *radius,
+					  RadiusType msg_type)
 {
 	unsigned int delay_sec, jitter;
 
@@ -706,9 +726,9 @@ static void radius_tls_schedule_reconnect(struct radius_client_data *radius)
 	wpa_printf(MSG_DEBUG, "RADIUS: Next TLS reconnect attempt in %u sec",
 		  delay_sec);
 
-	eloop_cancel_timeout(radius_tls_reconnect, radius, NULL);
+	eloop_cancel_timeout(radius_tls_reconnect, radius, (void *) msg_type);
 	eloop_register_timeout(delay_sec, jitter, radius_tls_reconnect,
-			       radius, NULL);
+			       radius, (void *) msg_type);
 }
 
 #endif /* CONFIG_RADIUS_TLS */
@@ -1129,7 +1149,8 @@ radius_client_process_tls_handshake(struct radius_client_data *radius,
 			   sock);
 		radius->tls_reconnect_attempts = 0;
 		radius->tls_reconnect_pending = false;
-		eloop_cancel_timeout(radius_tls_reconnect, radius, NULL);
+		eloop_cancel_timeout(radius_tls_reconnect, radius,
+				     (void *) msg_type);
 
 		if (msg_type == RADIUS_ACCT)
 			radius->acct_tls_ready = true;
@@ -1202,7 +1223,7 @@ fail:
 	radius->tls_reconnect_pending = true;
 	radius_client_close_tcp(radius, sock, msg_type);
 
-	radius_tls_schedule_reconnect(radius);
+	radius_tls_schedule_reconnect(radius, msg_type);
 }
 
 #endif /* CONFIG_RADIUS_TLS */
@@ -2077,7 +2098,7 @@ void radius_client_deinit(struct radius_client_data *radius)
 
 	eloop_cancel_timeout(radius_retry_primary_timer, radius, NULL);
 #ifdef CONFIG_RADIUS_TLS
-	eloop_cancel_timeout(radius_tls_reconnect, radius, NULL);
+	eloop_cancel_timeout(radius_tls_reconnect, radius, ELOOP_ALL_CTX);
 #endif /* CONFIG_RADIUS_TLS */
 
 	radius_client_flush(radius, 0);
