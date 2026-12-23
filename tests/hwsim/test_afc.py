@@ -335,3 +335,106 @@ def test_afc_chan_320mhz_2(dev, apdev):
                  afc_gen_chan_info([47, 79], 134, 32.0),
                  afc_gen_chan_info([63], 137, 35.0)]
     _test_afc(dev, apdev, None, chan_info, 37, 137, 63)
+
+def afc_restart_server(freq_info=None, chan_info=None):
+    t = threading.Thread(target=run_afcd_server, args=(freq_info, chan_info))
+    t.start()
+    # Wait for the server to be ready for a connection
+    for i in range(50):
+        if os.path.exists('/tmp/afcd.sock'):
+            break
+        time.sleep(0.01)
+    return t
+
+def run_afc_refresh(dev, apdev, freq_info2, expect_freq):
+    check_sae_capab(dev[0])
+    dev[0].cmd_execute(['iw', 'reg', 'set', 'CA'])
+    wait_regdom_changes(dev[0])
+    hapd = None
+    t = afc_restart_server([afc_gen_freq_info(5975, 10.0)])
+
+    try:
+        if not he_6ghz_supported():
+            raise HwsimSkip("6 GHz frequency is not supported")
+
+        params = init_afc_dut_params()
+        params["he_6ghz_reg_pwr_type"] = "1"
+        params["channel"] = "5"
+        params["op_class"] = "131"
+        params["he_oper_centr_freq_seg0_idx"] = "5"
+        try:
+            hapd = hostapd.add_ap(apdev[0], params)
+        except Exception as e:
+            if str(e) == "Failed to set hostapd parameter afcd_sock":
+                raise HwsimSkip("AFC is not supported")
+            raise
+        t.join()
+        if hapd.get_status_field("freq") != "5975":
+            raise Exception("Unexpected initial frequency")
+
+        req = json.loads(hapd.request("AFC_GET_REQUEST"))
+        id1 = req["availableSpectrumInquiryRequests"][0]["requestId"]
+        resp = json.loads(hapd.request("AFC_GET_RESPONSE"))
+        id2 = resp["availableSpectrumInquiryResponses"][0]["requestId"]
+        if id1 != id2:
+            raise Exception("AFC request/response mismatch: %s %s" % (id1, id2))
+
+        dev[0].set("sae_pwe", "1")
+        dev[0].connect("AFC", key_mgmt="SAE", sae_password="password",
+                       ieee80211w="2", scan_freq="5975 5995")
+        hapd.wait_sta()
+
+        # Refresh the information from the AFC system
+        t = afc_restart_server(freq_info2)
+        hapd.dump_monitor()
+        if "OK" not in hapd.request("AFC_SEND_REQUEST"):
+            raise Exception("AFC_SEND_REQUEST failed")
+        ev = hapd.wait_event(["AFC-EVENT-RECEIVED"], timeout=5)
+        if ev is None:
+            raise Exception("New AFC response not received")
+        t.join()
+
+        if expect_freq == 5975:
+            ev = hapd.wait_event(["AFC-EVENT-COMPLETE", "AP-DISABLED"],
+                                 timeout=5)
+            if ev is None or "AFC-EVENT-COMPLETE" not in ev:
+                raise Exception("AFC processing not completed: " + str(ev))
+            ev = dev[0].wait_event(["CTRL-EVENT-DISCONNECTED"], timeout=0.5)
+            if ev is not None:
+                raise Exception("STA disconnected even though the channel remained available")
+        elif expect_freq:
+            ev = hapd.wait_event(["AP-ENABLED"], timeout=15)
+            if ev is None:
+                raise Exception("AP not enabled on a new channel")
+            freq = hapd.get_status_field("freq")
+            if int(freq) != expect_freq:
+                raise Exception("Unexpected frequency after AFC refresh: " + freq)
+            dev[0].wait_disconnected()
+            dev[0].wait_connected(timeout=20)
+            if dev[0].get_status_field("freq") != freq:
+                raise Exception("STA did not follow the AP")
+        else:
+            ev = hapd.wait_event(["AP-DISABLED"], timeout=5)
+            if ev is None:
+                raise Exception("AP not disabled without available channels")
+            ev = hapd.wait_event(["AP-ENABLED"], timeout=2)
+            if ev is not None:
+                raise Exception("AP enabled without available channels")
+            return
+        hwsim_utils.test_connectivity(dev[0], hapd)
+    finally:
+        t.join()
+        dev[0].set("sae_pwe", "0")
+        clear_regdom(hapd, dev)
+
+def test_afc_refresh_same_channel(dev, apdev):
+    """AFC refresh and the operating channel remaining available"""
+    run_afc_refresh(dev, apdev, [afc_gen_freq_info(5975, 10.0)], 5975)
+
+def test_afc_refresh_channel_change(dev, apdev):
+    """AFC refresh and the operating channel not available anymore"""
+    run_afc_refresh(dev, apdev, [afc_gen_freq_info(5995, 10.0)], 5995)
+
+def test_afc_refresh_no_channel(dev, apdev):
+    """AFC refresh and no available channel"""
+    run_afc_refresh(dev, apdev, None, None)
