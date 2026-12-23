@@ -190,6 +190,14 @@ def test_ap_vlan_eap_in_auth_pmksa(dev, apdev):
     """AP VLAN with EAP-in-Authentication-frames and PMKSA caching (untagged)"""
     run_vlan_eap_in_auth(dev[0], apdev, USERS_UNTAGGED)
 
+def test_ap_vlan_eap_in_auth_pmksa_tagged(dev, apdev):
+    """AP VLAN with EAP-in-Authentication-frames and PMKSA caching (tagged)"""
+    run_vlan_eap_in_auth(dev[0], apdev, USERS_TAGGED[0:1])
+
+def test_ap_vlan_eap_in_auth_pmksa_mixed(dev, apdev):
+    """AP VLAN with EAP-in-Authentication-frames and PMKSA caching (tagged+untagged)"""
+    run_vlan_eap_in_auth(dev[0], apdev, USERS_TAGGED[1:])
+
 def run_vlan_eap_users(dev, apdev, test_params, users, ap_params={},
                        as_erp=False, **kwargs):
     start_vlan_as(apdev[1], test_params,
