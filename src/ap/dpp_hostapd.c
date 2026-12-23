@@ -2166,7 +2166,7 @@ static void hostapd_dpp_rx_peer_disc_req(struct hostapd_data *hapd,
 
 	if (wpa_auth_pmksa_add2(hapd->wpa_auth, src, intro.pmk, intro.pmk_len,
 				intro.pmkid, expiration,
-				WPA_KEY_MGMT_DPP, pkhash, false) < 0) {
+				WPA_KEY_MGMT_DPP, pkhash, false, NULL) < 0) {
 		wpa_printf(MSG_ERROR, "DPP: Failed to add PMKSA cache entry");
 		goto done;
 	}
@@ -2175,7 +2175,7 @@ static void hostapd_dpp_rx_peer_disc_req(struct hostapd_data *hapd,
 	if (hapd->conf->mld_ap &&
 	    wpa_auth_pmksa_add2(hapd->wpa_auth, src, intro.pmk, intro.pmk_len,
 				intro.pmkid, expiration,
-				WPA_KEY_MGMT_DPP, pkhash, true) < 0) {
+				WPA_KEY_MGMT_DPP, pkhash, true, NULL) < 0) {
 		wpa_printf(MSG_ERROR,
 			   "DPP: Failed to add PMKSA cache entry (MLD)");
 		goto done;
@@ -2953,7 +2953,7 @@ hostapd_dpp_rx_priv_peer_intro_update(struct hostapd_data *hapd, const u8 *src,
 
 	if (wpa_auth_pmksa_add2(hapd->wpa_auth, src, intro.pmk, intro.pmk_len,
 				intro.pmkid, expiration,
-				WPA_KEY_MGMT_DPP, pkhash, false) < 0) {
+				WPA_KEY_MGMT_DPP, pkhash, false, NULL) < 0) {
 		wpa_printf(MSG_ERROR, "DPP: Failed to add PMKSA cache entry");
 		goto done;
 	}
@@ -2962,7 +2962,7 @@ hostapd_dpp_rx_priv_peer_intro_update(struct hostapd_data *hapd, const u8 *src,
 	if (hapd->conf->mld_ap &&
 	    wpa_auth_pmksa_add2(hapd->wpa_auth, src, intro.pmk, intro.pmk_len,
 				intro.pmkid, expiration,
-				WPA_KEY_MGMT_DPP, pkhash, true) < 0) {
+				WPA_KEY_MGMT_DPP, pkhash, true, NULL) < 0) {
 		wpa_printf(MSG_ERROR,
 			   "DPP: Failed to add PMKSA cache entry (MLD)");
 		goto done;

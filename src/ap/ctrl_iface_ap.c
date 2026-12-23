@@ -1681,14 +1681,15 @@ int hostapd_ctrl_iface_pmksa_add(struct hostapd_data *hapd, char *cmd)
 		return -1;
 
 	ret = wpa_auth_pmksa_add2(hapd->wpa_auth, spa, pmk, pmk_len,
-				  pmkid, expiration, akmp, NULL, false);
+				  pmkid, expiration, akmp, NULL, false, NULL);
 	if (ret)
 		return ret;
 
 #ifdef CONFIG_IEEE80211BE
 	if (hapd->conf->mld_ap)
 		ret = wpa_auth_pmksa_add2(hapd->wpa_auth, spa, pmk, pmk_len,
-					  pmkid, expiration, akmp, NULL, true);
+					  pmkid, expiration, akmp, NULL, true,
+					  NULL);
 #endif /* CONFIG_IEEE80211BE */
 
 	return ret;

@@ -4656,7 +4656,8 @@ static void handle_auth_fils_finish(struct hostapd_data *hapd,
 				    sta->fils_erp_pmkid,
 				    session_timeout,
 				    wpa_auth_sta_key_mgmt(sta->wpa_sm),
-				    NULL, ap_sta_is_mld(hapd, sta)) < 0) {
+				    NULL, ap_sta_is_mld(hapd, sta),
+				    sta->eapol_sm) < 0) {
 				wpa_printf(MSG_ERROR,
 					   "FILS: Failed to add PMKSA cache entry based on ERP");
 			}
@@ -6803,7 +6804,7 @@ static u16 owe_process_assoc_req(struct hostapd_data *hapd,
 	wpa_hexdump(MSG_DEBUG, "OWE: PMKID", pmkid, PMKID_LEN);
 	wpa_auth_pmksa_add2(hapd->wpa_auth, sta->addr, sta->owe_pmk,
 			    sta->owe_pmk_len, pmkid, 0, WPA_KEY_MGMT_OWE,
-			    NULL, ap_sta_is_mld(hapd, sta));
+			    NULL, ap_sta_is_mld(hapd, sta), NULL);
 
 	return WLAN_STATUS_SUCCESS;
 }
