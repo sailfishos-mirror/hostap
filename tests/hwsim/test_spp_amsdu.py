@@ -114,6 +114,7 @@ def _run(dev, apdev, logdir, spp_amsdu, cipher=''):
         raise HwsimSkip('%s not supported' % cipher)
 
     check_sae_capab(dev)
+    dev.flush_scan_cache()
 
     ssid='test-spp-amsdu-%s' % cipher if cipher != '' else 'open'
     hapd, wpa_passphrase = setup_ap(apdev, ssid, spp_amsdu=spp_amsdu,
