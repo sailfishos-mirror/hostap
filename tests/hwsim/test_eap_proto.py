@@ -5465,6 +5465,7 @@ def test_eap_proto_sim_errors(dev, apdev):
             raise Exception("Timeout on EAP start")
         dev[0].request("REMOVE_NETWORK all")
         dev[0].wait_disconnected()
+        hapd.dump_monitor()
 
     with fail_test(dev[0], 1, "os_get_random;eap_sim_init"):
         dev[0].connect("eap-test", key_mgmt="WPA-EAP", scan_freq="2412",
@@ -5477,10 +5478,12 @@ def test_eap_proto_sim_errors(dev, apdev):
             raise Exception("Timeout on EAP start")
         dev[0].request("REMOVE_NETWORK all")
         dev[0].wait_disconnected()
+        hapd.dump_monitor()
 
     dev[0].connect("eap-test", key_mgmt="WPA-EAP", scan_freq="2412",
                    eap="SIM", identity="1232010000000000",
                    password="90dca4eda45b53cf0f12d7c9c3bc6a89:cb9cccc4b9258e6dca4760379fb82581")
+    hapd.wait_sta()
 
     with fail_test(dev[0], 1, "aes_128_cbc_encrypt;eap_sim_response_reauth"):
         hapd.request("EAPOL_REAUTH " + dev[0].own_addr())
@@ -5490,10 +5493,12 @@ def test_eap_proto_sim_errors(dev, apdev):
         wait_fail_trigger(dev[0], "GET_FAIL")
         dev[0].request("REMOVE_NETWORK all")
         dev[0].dump_monitor()
+        hapd.dump_monitor()
 
     dev[0].connect("eap-test", key_mgmt="WPA-EAP", scan_freq="2412",
                    eap="SIM", identity="1232010000000000",
                    password="90dca4eda45b53cf0f12d7c9c3bc6a89:cb9cccc4b9258e6dca4760379fb82581")
+    hapd.wait_sta()
 
     with fail_test(dev[0], 1, "os_get_random;eap_sim_msg_add_encr_start"):
         hapd.request("EAPOL_REAUTH " + dev[0].own_addr())
@@ -5503,10 +5508,12 @@ def test_eap_proto_sim_errors(dev, apdev):
         wait_fail_trigger(dev[0], "GET_FAIL")
         dev[0].request("REMOVE_NETWORK all")
         dev[0].dump_monitor()
+        hapd.dump_monitor()
 
     dev[0].connect("eap-test", key_mgmt="WPA-EAP", scan_freq="2412",
                    eap="SIM", identity="1232010000000000",
                    password="90dca4eda45b53cf0f12d7c9c3bc6a89:cb9cccc4b9258e6dca4760379fb82581")
+    hapd.wait_sta()
 
     with fail_test(dev[0], 1, "os_get_random;eap_sim_init_for_reauth"):
         hapd.request("EAPOL_REAUTH " + dev[0].own_addr())
@@ -5516,10 +5523,12 @@ def test_eap_proto_sim_errors(dev, apdev):
         wait_fail_trigger(dev[0], "GET_FAIL")
         dev[0].request("REMOVE_NETWORK all")
         dev[0].dump_monitor()
+        hapd.dump_monitor()
 
     dev[0].connect("eap-test", key_mgmt="WPA-EAP", scan_freq="2412",
                    eap="SIM", identity="1232010000000000",
                    password="90dca4eda45b53cf0f12d7c9c3bc6a89:cb9cccc4b9258e6dca4760379fb82581")
+    hapd.wait_sta()
 
     with alloc_fail(dev[0], 1, "eap_sim_parse_encr;eap_sim_process_reauthentication"):
         hapd.request("EAPOL_REAUTH " + dev[0].own_addr())
@@ -5529,6 +5538,7 @@ def test_eap_proto_sim_errors(dev, apdev):
         wait_fail_trigger(dev[0], "GET_ALLOC_FAIL")
         dev[0].request("REMOVE_NETWORK all")
         dev[0].dump_monitor()
+        hapd.dump_monitor()
 
     tests = [(1, "eap_sim_verify_mac"),
              (1, "eap_sim_parse_encr;eap_sim_process_challenge"),
@@ -5551,6 +5561,7 @@ def test_eap_proto_sim_errors(dev, apdev):
             wait_fail_trigger(dev[0], "GET_ALLOC_FAIL")
             dev[0].request("REMOVE_NETWORK all")
             dev[0].dump_monitor()
+            hapd.dump_monitor()
 
     tests = [(1, "aes_128_cbc_decrypt;eap_sim_parse_encr")]
     for count, func in tests:
@@ -5562,6 +5573,7 @@ def test_eap_proto_sim_errors(dev, apdev):
             wait_fail_trigger(dev[0], "GET_FAIL")
             dev[0].request("REMOVE_NETWORK all")
             dev[0].dump_monitor()
+            hapd.dump_monitor()
 
     params = int_eap_server_params()
     params['eap_sim_db'] = "unix:/tmp/hlr_auc_gw.sock"
@@ -5580,6 +5592,7 @@ def test_eap_proto_sim_errors(dev, apdev):
         wait_fail_trigger(dev[0], "GET_ALLOC_FAIL")
         dev[0].request("REMOVE_NETWORK all")
         dev[0].dump_monitor()
+        hapd.dump_monitor()
 
     hapd2.dump_monitor()
     tests = ["eap_sim_msg_add_encr_start;eap_sim_response_notification",
@@ -5640,6 +5653,7 @@ def test_eap_proto_aka_errors(dev, apdev):
             raise Exception("Timeout on EAP start")
         dev[0].request("REMOVE_NETWORK all")
         dev[0].wait_disconnected()
+        hapd.dump_monitor()
 
     tests = [(1, "=eap_aka_learn_ids"),
              (2, "=eap_aka_learn_ids"),
@@ -5657,6 +5671,7 @@ def test_eap_proto_aka_errors(dev, apdev):
             wait_fail_trigger(dev[0], "GET_ALLOC_FAIL")
             dev[0].request("REMOVE_NETWORK all")
             dev[0].dump_monitor()
+            hapd.dump_monitor()
 
     params = int_eap_server_params()
     params['eap_sim_db'] = "unix:/tmp/hlr_auc_gw.sock"
@@ -5757,9 +5772,11 @@ def test_eap_proto_aka_prime_errors(dev, apdev):
         dev[0].request("REMOVE_NETWORK all")
         dev[0].wait_disconnected()
 
+    hapd.dump_monitor()
     dev[0].connect("eap-test", key_mgmt="WPA-EAP", scan_freq="2412",
                    eap="AKA'", identity="6555444333222111",
                    password="5122250214c33e723a5dd523fc145fc0:981d464c7c52eb6e5036234984ad0bcf:000000000123")
+    hapd.wait_sta()
 
     with fail_test(dev[0], 1, "aes_128_cbc_encrypt;eap_aka_response_reauth"):
         hapd.request("EAPOL_REAUTH " + dev[0].own_addr())
@@ -5770,9 +5787,11 @@ def test_eap_proto_aka_prime_errors(dev, apdev):
         dev[0].request("REMOVE_NETWORK all")
         dev[0].dump_monitor()
 
+    hapd.dump_monitor()
     dev[0].connect("eap-test", key_mgmt="WPA-EAP", scan_freq="2412",
                    eap="AKA'", identity="6555444333222111",
                    password="5122250214c33e723a5dd523fc145fc0:981d464c7c52eb6e5036234984ad0bcf:000000000123")
+    hapd.wait_sta()
 
     with alloc_fail(dev[0], 1, "eap_sim_parse_encr;eap_aka_process_reauthentication"):
         hapd.request("EAPOL_REAUTH " + dev[0].own_addr())
@@ -5794,6 +5813,7 @@ def test_eap_proto_aka_prime_errors(dev, apdev):
             wait_fail_trigger(dev[0], "GET_ALLOC_FAIL")
             dev[0].request("REMOVE_NETWORK all")
             dev[0].dump_monitor()
+            hapd.dump_monitor()
 
 def test_eap_proto_ikev2(dev, apdev):
     """EAP-IKEv2 protocol tests"""
