@@ -1101,7 +1101,10 @@ static bool match_type4_classifier(const struct type4_params *query,
 				   const struct type4_params *policy,
 				   u8 ip_version)
 {
-	if (query->classifier_mask != policy->classifier_mask)
+	/* The Version bit is mandatory in the received TCLAS and the IP version
+	 * has already been compared, so ignore that bit here. */
+	if ((query->classifier_mask & ~TCLAS_MASK_VERSION) !=
+	    (policy->classifier_mask & ~TCLAS_MASK_VERSION))
 		return false;
 
 	switch (ip_version) {
@@ -1171,13 +1174,9 @@ static int policy_matches_query(struct dscp_context *ctx)
 			if (!match && query->frame_classifier &&
 			    policy->frame_classifier) {
 				u8 ip_version = query->type4_param.ip_version;
-				u8 classifier_mask =
-					query->type4_param.classifier_mask;
 
 				if (ip_version ==
 				    policy->type4_param.ip_version &&
-				    classifier_mask ==
-				    policy->type4_param.classifier_mask &&
 				    match_type4_classifier(&query->type4_param,
 							   &policy->type4_param,
 							   ip_version))
