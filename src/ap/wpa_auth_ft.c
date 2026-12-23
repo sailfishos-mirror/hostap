@@ -2758,6 +2758,12 @@ u8 * wpa_sm_write_assoc_resp_ies(struct wpa_state_machine *sm, u8 *pos,
 
 	/* Fast BSS Transition Information */
 	if (auth_alg == WLAN_AUTH_FT) {
+		/*
+		 * FT skips AUTHENTICATION2. Initialize the group keys before
+		 * delivering the GTK so that a subsequent 4-way handshake does
+		 * not replace it without notifying this STA.
+		 */
+		wpa_auth_ensure_group_init(sm);
 		subelem = wpa_ft_gtk_subelem(sm, &subelem_len, reassoc,
 					     vlan_id);
 		if (!subelem) {
