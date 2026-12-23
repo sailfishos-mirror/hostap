@@ -442,6 +442,29 @@ static struct wpabuf * eap_teap_process_eap_payload_tlv(
 }
 
 
+static bool eap_teap_basic_auth_allowed(struct eap_sm *sm)
+{
+	struct eap_peer_config *config = eap_get_config(sm);
+	const char *phase2, *pos;
+
+	if (!config)
+		return false;
+
+	/* Basic-Password-Auth sends the plaintext password to the server, so do
+	 * not allow it if the configuration limits Phase 2 to specific EAP
+	 * methods. */
+	phase2 = sm->use_machine_cred ? config->machine_phase2 : config->phase2;
+	pos = phase2;
+	while (pos && (pos = os_strstr(pos, "auth="))) {
+		if (pos == phase2 || *(pos - 1) == ' ')
+			return false;
+		pos += 5;
+	}
+
+	return true;
+}
+
+
 static struct wpabuf * eap_teap_process_basic_auth_req(
 	struct eap_sm *sm, struct eap_teap_data *data,
 	u8 *basic_auth_req, size_t basic_auth_req_len,
@@ -454,6 +477,12 @@ static struct wpabuf * eap_teap_process_basic_auth_req(
 	wpa_hexdump_ascii(MSG_DEBUG, "EAP-TEAP: Basic-Password-Auth-Req prompt",
 			  basic_auth_req, basic_auth_req_len);
 	/* TODO: send over control interface */
+
+	if (!eap_teap_basic_auth_allowed(sm)) {
+		wpa_printf(MSG_INFO,
+			   "EAP-TEAP: Reject Basic-Password-Auth since phase2 allows only specific EAP methods");
+		return eap_teap_tlv_nak(0, TEAP_TLV_BASIC_PASSWORD_AUTH_REQ);
+	}
 
 	identity = eap_get_config_identity(sm, &identity_len);
 	password = eap_get_config_password(sm, &password_len);
