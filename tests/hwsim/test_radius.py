@@ -2190,6 +2190,10 @@ def test_radius_tls_auth_handshake_failure(dev, apdev):
     """RADIUS/TLS authentication server failing the TLS handshake"""
     run_radius_tls_handshake_failure(apdev, "auth")
 
+def test_radius_tls_acct_handshake_failure(dev, apdev):
+    """RADIUS/TLS accounting server failing the TLS handshake"""
+    run_radius_tls_handshake_failure(apdev, "acct")
+
 def test_radius_tls_acct_reconnect(dev, apdev):
     """RADIUS/TLS accounting server closing an established connection"""
     port = 18084
