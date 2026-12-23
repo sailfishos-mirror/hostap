@@ -371,6 +371,47 @@ def test_eap_teap_eap_mschapv2_user_and_eap_tls_machine(dev, apdev):
                 machine_client_cert="auth_serv/user.pem",
                 machine_private_key="auth_serv/user.key")
 
+def run_eap_password_hash(dev, apdev, method, identity,
+                          local_error_report=False, **kwargs):
+    check_eap_capa(dev[0], method)
+    params = hostapd.wpa2_eap_params(ssid="test-wpa2-eap")
+    hapd = hostapd.add_ap(apdev[0], params)
+
+    # The plaintext password of this user on the server is the 16 octet binary
+    # value of the NT hash, i.e., authentication succeeds if the hash is sent.
+    nt_hash = "8846f7eaee8fb117ad06bdd830b7586c"
+    logger.info("Verify that the server would accept the NT hash as password")
+    eap_connect(dev[1], hapd, method, identity,
+                anonymous_identity=method, password_hex=nt_hash,
+                ca_cert="auth_serv/ca.pem", **kwargs)
+
+    logger.info("NT hash must not be sent")
+    eap_connect(dev[0], hapd, method, identity,
+                anonymous_identity=method, password_hex="hash:" + nt_hash,
+                ca_cert="auth_serv/ca.pem", expect_failure=True,
+                local_error_report=local_error_report, **kwargs)
+
+def test_eap_peap_gtc_password_hash(dev, apdev):
+    """EAP-PEAP/GTC selected by server and password configured as NT hash"""
+    check_eap_capa(dev[0], "GTC")
+    run_eap_password_hash(dev, apdev, "PEAP", "gtc-nt-hash-as-password")
+
+def test_eap_ttls_gtc_password_hash(dev, apdev):
+    """EAP-TTLS/EAP-GTC selected by server and password configured as NT hash"""
+    check_eap_capa(dev[0], "GTC")
+    run_eap_password_hash(dev, apdev, "TTLS", "gtc-nt-hash-as-password")
+
+def test_eap_teap_gtc_password_hash(dev, apdev):
+    """EAP-TEAP/GTC selected by server and password configured as NT hash"""
+    check_eap_capa(dev[0], "GTC")
+    run_eap_password_hash(dev, apdev, "TEAP", "gtc-nt-hash-as-password")
+
+def test_eap_ttls_pap_password_hash(dev, apdev):
+    """EAP-TTLS/PAP and password configured as NT hash"""
+    # wpa_supplicant rejects this locally without a response to the server
+    run_eap_password_hash(dev, apdev, "TTLS", "pap-nt-hash-as-password",
+                          local_error_report=True, phase2="auth=PAP")
+
 def run_inner_eap_tls_server_match(dev, apdev, prefix, suffix):
     # Constraints for the server certificate in the inner EAP-TLS. The
     # server certificate of the tunnel is the same and it is accepted.
