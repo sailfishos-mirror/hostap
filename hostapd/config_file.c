@@ -3329,6 +3329,31 @@ static int hostapd_config_fill(struct hostapd_config *conf,
 		bss->radius_server_acct_log = atoi(pos);
 	} else if (os_strcmp(buf, "radius_server_ipv6") == 0) {
 		bss->radius_server_ipv6 = atoi(pos);
+#ifdef CONFIG_RADIUS_TLS
+	} else if (os_strcmp(buf, "radius_server_tls_port") == 0) {
+		int val = atoi(pos);
+
+		if (val < 0 || val > 65535) {
+			wpa_printf(MSG_ERROR,
+				   "Line %d: Invalid radius_server_tls_port %d",
+				   line, val);
+			return 1;
+		}
+		bss->radius_server_tls_port = val;
+	} else if (os_strcmp(buf, "radius_server_tls_ca_cert") == 0) {
+		os_free(bss->radius_server_tls_ca_cert);
+		bss->radius_server_tls_ca_cert = os_strdup(pos);
+	} else if (os_strcmp(buf, "radius_server_tls_server_cert") == 0) {
+		os_free(bss->radius_server_tls_server_cert);
+		bss->radius_server_tls_server_cert = os_strdup(pos);
+	} else if (os_strcmp(buf, "radius_server_tls_private_key") == 0) {
+		os_free(bss->radius_server_tls_private_key);
+		bss->radius_server_tls_private_key = os_strdup(pos);
+	} else if (os_strcmp(buf, "radius_server_tls_private_key_passwd") ==
+		   0) {
+		str_clear_free(bss->radius_server_tls_private_key_passwd);
+		bss->radius_server_tls_private_key_passwd = os_strdup(pos);
+#endif /* CONFIG_RADIUS_TLS */
 #endif /* RADIUS_SERVER */
 	} else if (os_strcmp(buf, "use_pae_group_addr") == 0) {
 		bss->use_pae_group_addr = atoi(pos);
