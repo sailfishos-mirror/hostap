@@ -104,6 +104,8 @@ def start_vlan_as(apdev, test_params, users, erp=False):
         for identity, method, attrs in users:
             if method == "MACACL":
                 f.write('"%s"\tMACACL\t"%s"\n' % (identity, identity))
+            elif identity == "*":
+                f.write('*\t%s\n' % method)
             else:
                 f.write('"%s"\t%s\t%s\n' % (identity, method, PAX_KEY))
             for attr in attrs:
@@ -232,6 +234,53 @@ def test_ap_vlan_fils_pmksa_tagged(dev, apdev, test_params):
     """AP VLAN with FILS and PMKSA caching (tagged+untagged)"""
     run_vlan_fils(dev[0], apdev, test_params,
                   [("sta2@example.com", egress_attrs(2, [1]), 2, [1])])
+
+def test_ap_vlan_fils_erp(dev, apdev, test_params):
+    """AP VLAN with FILS using ERP"""
+    if "FILS" not in dev[0].get_capability("fils"):
+        raise HwsimSkip("FILS not supported")
+    if "ERP" not in dev[0].get_capability("erp"):
+        raise HwsimSkip("ERP not supported")
+    attrs = egress_attrs(2, [1])
+    # The wildcard entry is used for the ERP keyName-NAI
+    start_vlan_as(apdev[1], test_params,
+                  [("sta3@example.com", "PAX", attrs), ("*", "PAX", attrs)],
+                  erp=True)
+    params = hostapd.wpa2_eap_params(ssid="test-vlan")
+    params['dynamic_vlan'] = "1"
+    params['wpa_key_mgmt'] = "FILS-SHA256"
+    params['auth_server_port'] = "18128"
+    params['erp_domain'] = "example.com"
+    params['fils_realm'] = "example.com"
+    hapd = hostapd.add_ap(apdev[0], params)
+
+    dev[0].request("ERP_FLUSH")
+    dev[0].connect("test-vlan", key_mgmt="FILS-SHA256", eap="PAX", erp="1",
+                   identity="sta3@example.com", password_hex=PAX_KEY,
+                   scan_freq="2412")
+    hapd.wait_sta()
+    with StaVlans(dev[0], [1]):
+        vlan_check(hapd, dev[0], 2, [1])
+
+        dev[0].request("DISCONNECT")
+        dev[0].wait_disconnected()
+        hapd.wait_sta_disconnect()
+        dev[0].request("PMKSA_FLUSH")
+        dev[0].dump_monitor()
+        dev[0].request("RECONNECT")
+        ev = dev[0].wait_event(["CTRL-EVENT-EAP-STARTED",
+                                "EVENT-ASSOC-REJECT",
+                                "CTRL-EVENT-CONNECTED"], timeout=15)
+        if ev is None:
+            raise Exception("Connection using FILS/ERP timed out")
+        if "CTRL-EVENT-CONNECTED" not in ev:
+            raise Exception("FILS/ERP was not used: " + ev)
+        hapd.wait_sta()
+        vlan_check(hapd, dev[0], 2, [1])
+
+        logger.info("PMKSA caching with the entry from ERP")
+        vlan_reconnect(hapd, dev[0], True)
+        vlan_check(hapd, dev[0], 2, [1])
 
 def test_ap_vlan_radius_attributes(dev, apdev, test_params):
     """AP VLAN with different RADIUS attribute combinations"""
