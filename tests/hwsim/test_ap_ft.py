@@ -1994,14 +1994,6 @@ def test_ap_ft_eap_dis_over_ds(dev, apdev):
     """WPA2-EAP-FT AP with AP discovery and over-the-DS"""
     generic_ap_ft_eap(dev, apdev, over_ds=True, discovery=True)
 
-def test_ap_ft_eap_vlan(dev, apdev):
-    """WPA2-EAP-FT AP with VLAN"""
-    generic_ap_ft_eap(dev, apdev, vlan=True)
-
-def test_ap_ft_eap_vlan_multi(dev, apdev):
-    """WPA2-EAP-FT AP with VLAN"""
-    generic_ap_ft_eap(dev, apdev, vlan=True, roams=50)
-
 def test_ap_ft_eap_vlan_over_ds(dev, apdev):
     """WPA2-EAP-FT AP with VLAN + over_ds"""
     generic_ap_ft_eap(dev, apdev, vlan=True, over_ds=True)

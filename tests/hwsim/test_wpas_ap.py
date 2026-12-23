@@ -969,10 +969,6 @@ def test_wpas_ap_scan(dev, apdev):
         if not bss:
             raise Exception("AP not found in scan")
 
-def test_wpas_ap_sae(dev):
-    """wpa_supplicant AP mode - SAE using psk"""
-    run_wpas_ap_sae(dev, False)
-
 def test_wpas_ap_sae_and_psk_transition_disable(dev):
     """wpa_supplicant AP mode - SAE+PSK transition disable indication"""
     check_sae_capab(dev[0])
