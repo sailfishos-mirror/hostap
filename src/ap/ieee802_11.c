@@ -3541,6 +3541,17 @@ prepare_auth_resp_fils(struct hostapd_data *hapd,
 			}
 		}
 	} else if (pmksa) {
+#ifndef CONFIG_NO_VLAN
+		if (pmksa->vlan_desc && pmksa->vlan_desc->notempty &&
+		    ap_sta_set_vlan(hapd, sta, pmksa->vlan_desc) < 0) {
+			wpa_printf(MSG_INFO,
+				   "FILS: Failed to assign STA to a VLAN based on cached PMKSA entry");
+			*resp = WLAN_STATUS_UNSPECIFIED_FAILURE;
+			wpabuf_free(data);
+			data = NULL;
+			goto fail;
+		}
+#endif /* CONFIG_NO_VLAN */
 		pmk = pmksa->pmk;
 		pmk_len = pmksa->pmk_len;
 	}
