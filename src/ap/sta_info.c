@@ -287,6 +287,8 @@ void ap_free_sta(struct hostapd_data *hapd, struct sta_info *sta)
 	int set_beacon = 0;
 	bool remove = true;
 
+	wpa_printf(MSG_DEBUG, "%s: Remove STA entry %p for " MACSTR,
+		   __func__, sta, MAC2STR(sta->addr));
 	accounting_sta_stop(hapd, sta);
 
 	/* just in case */
@@ -978,7 +980,6 @@ struct sta_info * ap_sta_add(struct hostapd_data *hapd, const u8 *addr)
 	if (sta)
 		return sta;
 
-	wpa_printf(MSG_DEBUG, "  New STA");
 	if (hapd->num_sta >= hapd->conf->max_num_sta) {
 		/* FIX: might try to remove some old STAs first? */
 		wpa_printf(MSG_DEBUG, "no more room for new STAs (%d/%d)",
@@ -991,6 +992,8 @@ struct sta_info * ap_sta_add(struct hostapd_data *hapd, const u8 *addr)
 		wpa_printf(MSG_ERROR, "malloc failed");
 		return NULL;
 	}
+	wpa_printf(MSG_DEBUG, "%s: Added new STA entry %p for " MACSTR,
+		   __func__, sta, MAC2STR(addr));
 	sta->acct_interim_interval = hapd->conf->acct_interim_interval;
 	if (accounting_sta_get_id(hapd, sta) < 0) {
 		os_free(sta);
