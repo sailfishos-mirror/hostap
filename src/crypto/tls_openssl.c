@@ -331,7 +331,6 @@ struct tls_context {
 			 union tls_event_data *data);
 	void *cb_ctx;
 	int cert_in_cb;
-	char *ocsp_stapling_response;
 	struct dl_list sessions; /* struct tls_session_data */
 };
 
@@ -348,6 +347,7 @@ struct tls_data {
 	struct os_reltime crl_last_reload;
 	char *check_cert_subject;
 	char *openssl_ciphers;
+	char *ocsp_stapling_response;
 };
 
 struct tls_connection {
@@ -1605,14 +1605,13 @@ void tls_deinit(void *ssl_ctx)
 		ERR_free_strings();
 		EVP_cleanup();
 #endif /* < 1.1.0 */
-		os_free(tls_global->ocsp_stapling_response);
-		tls_global->ocsp_stapling_response = NULL;
 		os_free(tls_global);
 		tls_global = NULL;
 	}
 
 	os_free(data->check_cert_subject);
 	os_free(data->openssl_ciphers);
+	os_free(data->ocsp_stapling_response);
 	os_free(data);
 }
 
@@ -5753,16 +5752,17 @@ static int ocsp_resp_cb(SSL *s, void *arg)
 
 static int ocsp_status_cb(SSL *s, void *arg)
 {
+	struct tls_data *data = arg;
 	char *tmp;
 	char *resp;
 	size_t len;
 
-	if (tls_global->ocsp_stapling_response == NULL) {
+	if (!data->ocsp_stapling_response) {
 		wpa_printf(MSG_DEBUG, "OpenSSL: OCSP status callback - no response configured");
 		return SSL_TLSEXT_ERR_OK;
 	}
 
-	resp = os_readfile(tls_global->ocsp_stapling_response, &len);
+	resp = os_readfile(data->ocsp_stapling_response, &len);
 	if (resp == NULL) {
 		wpa_printf(MSG_DEBUG, "OpenSSL: OCSP status callback - could not read response file");
 		/* TODO: Build OCSPResponse with responseStatus = internalError
@@ -6356,13 +6356,13 @@ int tls_global_set_params(void *tls_ctx,
 
 #ifdef HAVE_OCSP
 	SSL_CTX_set_tlsext_status_cb(ssl_ctx, ocsp_status_cb);
-	SSL_CTX_set_tlsext_status_arg(ssl_ctx, ssl_ctx);
-	os_free(tls_global->ocsp_stapling_response);
+	SSL_CTX_set_tlsext_status_arg(ssl_ctx, data);
+	os_free(data->ocsp_stapling_response);
 	if (params->ocsp_stapling_response)
-		tls_global->ocsp_stapling_response =
+		data->ocsp_stapling_response =
 			os_strdup(params->ocsp_stapling_response);
 	else
-		tls_global->ocsp_stapling_response = NULL;
+		data->ocsp_stapling_response = NULL;
 #endif /* HAVE_OCSP */
 
 	openssl_debug_dump_ctx(ssl_ctx);
