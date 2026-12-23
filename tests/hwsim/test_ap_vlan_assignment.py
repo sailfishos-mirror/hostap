@@ -6,6 +6,7 @@
 
 import logging
 logger = logging.getLogger()
+import time
 
 import hwsim_utils
 import hostapd
@@ -81,6 +82,47 @@ def vlan_reconnect(hapd, dev, pmksa_caching):
         if pmksa2 is None or pmksa2['pmkid'] != pmksa['pmkid']:
             raise Exception("PMKSA cache entry was not used")
 
+def tunnel_attrs(vlan):
+    """Tunnel-Type, Tunnel-Medium-Type, Tunnel-Private-Group-ID"""
+    return ["64:d:13", "65:d:6", "81:s:%d" % vlan]
+
+def tunnel_attrs_tag(tag, vlan):
+    return ["64:x:%02x00000d" % tag, "65:x:%02x000006" % tag,
+            "81:x:%02x%s" % (tag, str(vlan).encode().hex())]
+
+def egress_attrs(untagged=None, tagged=[]):
+    """Egress-VLANID"""
+    attrs = ["56:x:31%06x" % vlan for vlan in tagged]
+    if untagged:
+        attrs.append("56:x:32%06x" % untagged)
+    return attrs
+
+def start_vlan_as(apdev, test_params, users, erp=False):
+    """Start an authentication server with user specific RADIUS attributes"""
+    user_file = test_params['prefix'] + '.eap_user'
+    with open(user_file, 'w') as f:
+        for identity, method, attrs in users:
+            if method == "MACACL":
+                f.write('"%s"\tMACACL\t"%s"\n' % (identity, identity))
+            else:
+                f.write('"%s"\t%s\t%s\n' % (identity, method, PAX_KEY))
+            for attr in attrs:
+                f.write("radius_accept_attr=%s\n" % attr)
+            f.write("\n")
+    params = {"ssid": "as",
+              "beacon_int": "2000",
+              "radius_server_clients": "auth_serv/radius_clients.conf",
+              "radius_server_auth_port": '18128',
+              "eap_server": "1",
+              "eap_user_file": user_file,
+              "ca_cert": "auth_serv/ca.pem",
+              "server_cert": "auth_serv/server.pem",
+              "private_key": "auth_serv/server.key"}
+    if erp:
+        params["eap_server_erp"] = "1"
+        params["erp_domain"] = "example.com"
+    return hostapd.add_ap(apdev, params)
+
 # Users in the default authentication server: identity, untagged, tagged
 USERS_UNTAGGED = [("vlan1", 1, []),
                   ("vlan1b", 1, []),
@@ -147,3 +189,70 @@ def run_vlan_eap_in_auth(dev, apdev, users):
 def test_ap_vlan_eap_in_auth_pmksa(dev, apdev):
     """AP VLAN with EAP-in-Authentication-frames and PMKSA caching (untagged)"""
     run_vlan_eap_in_auth(dev[0], apdev, USERS_UNTAGGED)
+
+def run_vlan_eap_users(dev, apdev, test_params, users, ap_params={},
+                       as_erp=False, **kwargs):
+    start_vlan_as(apdev[1], test_params,
+                  [(identity, "PAX", attrs)
+                   for identity, attrs, untagged, tagged in users], erp=as_erp)
+    params = {"auth_server_port": "18128"}
+    params.update(ap_params)
+    run_vlan_eap(dev, apdev,
+                 [(identity, untagged, tagged)
+                  for identity, attrs, untagged, tagged in users],
+                 ap_params=params, **kwargs)
+
+def test_ap_vlan_radius_attributes(dev, apdev, test_params):
+    """AP VLAN with different RADIUS attribute combinations"""
+    run_vlan_eap_users(dev[0], apdev, test_params, [
+        # The tunnel with the lowest tag is used
+        ("tags", tunnel_attrs_tag(2, 3) + tunnel_attrs_tag(1, 2), 2, []),
+        # Tunnel attributes are preferred for the untagged VLAN
+        ("both", egress_attrs(1) + tunnel_attrs(2), 2, []),
+        # Multiple tagged VLANs in non-ascending order
+        ("tagged", egress_attrs(None, [3, 1]), None, [1, 3]),
+        ("all", egress_attrs(2, [3, 1]), 2, [1, 3]),
+        # Incomplete tunnel attributes are ignored
+        ("incomplete", ["81:s:1"], None, [])])
+
+def test_ap_vlan_radius_invalid(dev, apdev, test_params):
+    """AP VLAN with invalid and unknown VLANs from RADIUS server"""
+    vlan_file = test_params['prefix'] + '.vlan'
+    with open(vlan_file, 'w') as f:
+        f.write("1\t%s.1\tbrvlan1\n" % apdev[0]['ifname'])
+    users = [("invalid", "PAX", tunnel_attrs(5000)),
+             ("invalid-tagged", "PAX", egress_attrs(1, [5000])),
+             ("unknown", "PAX", tunnel_attrs(2)),
+             ("known", "PAX", tunnel_attrs(1))]
+    start_vlan_as(apdev[1], test_params, users)
+    params = hostapd.wpa2_eap_params(ssid="test-vlan")
+    params['dynamic_vlan'] = "1"
+    params['vlan_file'] = vlan_file
+    params['auth_server_port'] = "18128"
+    hapd = hostapd.add_ap(apdev[0], params)
+
+    for identity, method, attrs in users:
+        dev[0].connect("test-vlan", key_mgmt="WPA-EAP", eap="PAX",
+                       identity=identity, password_hex=PAX_KEY,
+                       scan_freq="2412", wait_connect=False)
+        ev = dev[0].wait_event(["CTRL-EVENT-CONNECTED",
+                                "CTRL-EVENT-DISCONNECTED"], timeout=20)
+        if ev is None:
+            raise Exception("Timeout on connection attempt")
+        if identity == "known":
+            if "CTRL-EVENT-CONNECTED" not in ev:
+                raise Exception("Connection with a known VLAN failed")
+            hapd.wait_sta()
+            vlan_check(hapd, dev[0], 1)
+        elif "CTRL-EVENT-CONNECTED" in ev:
+            raise Exception("Unexpected connection for " + identity)
+        dev[0].request("REMOVE_NETWORK all")
+        dev[0].request("PMKSA_FLUSH")
+        time.sleep(0.1)
+        dev[0].dump_monitor()
+
+def test_ap_vlan_radius_disabled(dev, apdev):
+    """RADIUS VLAN attributes ignored when dynamic VLANs are disabled"""
+    run_vlan_eap(dev[0], apdev, [("vlan1", None, []),
+                                 ("vlan1tagged", None, [])],
+                 ap_params={"dynamic_vlan": "0"})
