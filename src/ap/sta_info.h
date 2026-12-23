@@ -514,11 +514,11 @@ void ap_sta_remove_link_sta(struct hostapd_data *hapd, struct sta_info *sta);
 
 static inline bool ap_sta_is_epp(const struct sta_info *sta)
 {
-#ifdef CONFIG_ENC_ASSOC
+#if defined(CONFIG_ENC_ASSOC) || defined(CONFIG_IEEE8021X_AUTH)
 	return sta && sta->epp_sta;
-#else /* CONFIG_ENC_ASSOC */
+#else /* CONFIG_ENC_ASSOC || CONFIG_IEEE8021X_AUTH */
 	return false;
-#endif /* CONFIG_ENC_ASSOC */
+#endif /* CONFIG_ENC_ASSOC || CONFIG_IEEE8021X_AUTH */
 }
 
 static inline bool ap_sta_support_enc_assoc(struct hostapd_data *hapd,
