@@ -11,6 +11,7 @@ import time
 import hostapd
 import hwsim_utils
 from utils import *
+from test_ap_eap import check_check_cert_subject_support
 
 RADSEC_PORT = 2083
 
@@ -62,6 +63,14 @@ def wait_server_mib(srv, field, value):
         time.sleep(0.1)
     raise Exception("Unexpected RADIUS server MIB value: %s=%s (expected %d)" %
                     (field, mib[field], value))
+
+def check_no_requests(srv):
+    mib = server_mib(srv)
+    for f in ["radiusAuthServTotalAccessRequests",
+              "radiusAccServTotalRequests"]:
+        if int(mib[f]) != 0:
+            raise Exception("Unexpected request processed: %s=%s" %
+                            (f, mib[f]))
 
 def test_radsec_server(dev, apdev):
     """RADIUS/TLS server and client in hostapd"""
@@ -154,3 +163,68 @@ def test_radsec_server_restart(dev, apdev):
     # The counters are initialized when the server is started
     wait_server_mib(srv, "radiusAuthServTotalAccessAccepts", 1)
     wait_server_mib(srv, "radiusAccServTotalResponses", 1)
+
+def run_radsec_server_reject(dev, apdev, server_params={}, **kwargs):
+    params = radsec_server_params()
+    params.update(server_params)
+    srv = hostapd.add_ap(apdev[1], params)
+    radsec_ap(apdev[0], **kwargs)
+    radsec_connect(dev[0], wait_connect=False)
+    ev = dev[0].wait_event(["CTRL-EVENT-EAP-STARTED"], timeout=10)
+    if ev is None:
+        raise Exception("EAP authentication not started")
+    ev = dev[0].wait_event(["CTRL-EVENT-EAP-PROPOSED-METHOD",
+                            "CTRL-EVENT-CONNECTED"], timeout=5)
+    if ev is not None:
+        raise Exception("Unexpected response from RADIUS server: " + ev)
+    check_no_requests(srv)
+
+def test_radsec_server_untrusted_client(dev, apdev):
+    """RADIUS/TLS server and client certificate from an untrusted CA"""
+    run_radsec_server_reject(dev, apdev, cert="auth_serv/rsa3072-user")
+
+def test_radsec_server_unknown_client_addr(dev, apdev):
+    """RADIUS/TLS server and unknown client address"""
+    params = {"radius_server_clients": "auth_serv/radius_clients_none.conf"}
+    run_radsec_server_reject(dev, apdev, server_params=params)
+
+def test_radsec_server_client_subject_mismatch(dev, apdev):
+    """RADIUS/TLS server and client certificate subject mismatch"""
+    check_check_cert_subject_support(dev[0])
+    params = {"radius_server_tls_check_cert_subject": "C=FI/O=w1.fi/CN=AP*"}
+    run_radsec_server_reject(dev, apdev, server_params=params)
+
+def test_radsec_server_client_subject_match(dev, apdev):
+    """RADIUS/TLS server and client certificate subject match"""
+    check_check_cert_subject_support(dev[0])
+    params = radsec_server_params()
+    params["radius_server_tls_check_cert_subject"] = "C=FI/O=w1.fi/CN=Test*"
+    hostapd.add_ap(apdev[1], params)
+    radsec_ap(apdev[0])
+    radsec_connect(dev[0])
+
+def test_radsec_server_invalid_config(dev, apdev):
+    """RADIUS/TLS server and invalid configuration"""
+    for field, value in [("radius_server_tls_ca_cert", None),
+                         ("radius_server_tls_server_cert", None),
+                         ("radius_server_tls_private_key", None),
+                         ("radius_server_tls_ca_cert",
+                          "auth_serv/does-not-exist.pem"),
+                         ("radius_server_tls_private_key",
+                          "auth_serv/user.key")]:
+        params = radsec_server_params()
+        if value:
+            params[field] = value
+        else:
+            del params[field]
+        srv = hostapd.add_ap(apdev[1], params, no_enable=True)
+        if "FAIL" not in srv.request("ENABLE"):
+            raise Exception("Invalid configuration accepted: %s=%s" %
+                            (field, value))
+        hostapd.remove_bss(apdev[1])
+
+    srv = hostapd.add_ap(apdev[1], radsec_server_params(), no_enable=True)
+    for cmd in ["radius_server_tls_port -1", "radius_server_tls_port 65536",
+                "radius_server_tls_check_cert_subject "]:
+        if "FAIL" not in srv.request("SET " + cmd):
+            raise Exception("Invalid value accepted: " + cmd)
