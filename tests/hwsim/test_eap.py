@@ -169,6 +169,71 @@ def test_eap_teap_basic_password_auth_user_and_machine_no_machine(dev, apdev):
                 ca_cert="auth_serv/ca.pem",
                 expect_failure=True)
 
+def test_eap_teap_basic_password_auth_not_allowed(dev, apdev):
+    """EAP-TEAP with Basic-Password-Auth when only MSCHAPv2 is allowed"""
+    check_eap_capa(dev[0], "TEAP")
+    check_eap_capa(dev[0], "MSCHAPV2")
+    params = int_teap_server_params(eap_teap_auth="1")
+    hapd = hostapd.add_ap(apdev[0], params)
+
+    logger.info("Verify that the server accepts the password")
+    eap_connect(dev[1], hapd, "TEAP", "user",
+                anonymous_identity="TEAP", password="password",
+                ca_cert="auth_serv/ca.pem")
+
+    logger.info("Password must not be sent if phase2 allows only MSCHAPv2")
+    eap_connect(dev[0], hapd, "TEAP", "user",
+                anonymous_identity="TEAP", password="password",
+                ca_cert="auth_serv/ca.pem", phase2="auth=MSCHAPV2",
+                expect_failure=True)
+
+def test_eap_teap_basic_password_auth_not_allowed_machine(dev, apdev):
+    """EAP-TEAP with Basic-Password-Auth when only MSCHAPv2 is allowed (machine)"""
+    check_eap_capa(dev[0], "TEAP")
+    check_eap_capa(dev[0], "MSCHAPV2")
+    params = int_teap_server_params(eap_teap_auth="1", eap_teap_id="2")
+    hapd = hostapd.add_ap(apdev[0], params)
+
+    logger.info("Verify that the server accepts the password")
+    eap_connect(dev[1], hapd, "TEAP", "",
+                anonymous_identity="TEAP",
+                machine_identity="machine", machine_password="machine-password",
+                ca_cert="auth_serv/ca.pem")
+
+    logger.info("Password must not be sent if machine_phase2 allows only MSCHAPv2")
+    eap_connect(dev[0], hapd, "TEAP", "",
+                anonymous_identity="TEAP",
+                machine_identity="machine", machine_password="machine-password",
+                ca_cert="auth_serv/ca.pem", machine_phase2="auth=MSCHAPV2",
+                expect_failure=True)
+
+def test_eap_teap_basic_password_auth_not_allowed_hash(dev, apdev):
+    """EAP-TEAP with Basic-Password-Auth when only MSCHAPv2 is allowed (NT hash)"""
+    run_eap_teap_basic_password_auth_hash(dev, apdev, phase2="auth=MSCHAPV2")
+
+def test_eap_teap_basic_password_auth_hash(dev, apdev):
+    """EAP-TEAP with Basic-Password-Auth and password configured as NT hash"""
+    run_eap_teap_basic_password_auth_hash(dev, apdev)
+
+def run_eap_teap_basic_password_auth_hash(dev, apdev, **kwargs):
+    check_eap_capa(dev[0], "TEAP")
+    check_eap_capa(dev[0], "MSCHAPV2")
+    params = int_teap_server_params(eap_teap_auth="1")
+    hapd = hostapd.add_ap(apdev[0], params)
+
+    # The plaintext password of this user on the server is the 16 octet binary
+    # value of the NT hash, i.e., authentication succeeds if the hash is sent.
+    nt_hash = "8846f7eaee8fb117ad06bdd830b7586c"
+    logger.info("Verify that the server would accept the NT hash as password")
+    eap_connect(dev[1], hapd, "TEAP", "user-nt-hash-as-password",
+                anonymous_identity="TEAP", password_hex=nt_hash,
+                ca_cert="auth_serv/ca.pem")
+
+    logger.info("NT hash must not be sent")
+    eap_connect(dev[0], hapd, "TEAP", "user-nt-hash-as-password",
+                anonymous_identity="TEAP", password_hex="hash:" + nt_hash,
+                ca_cert="auth_serv/ca.pem", expect_failure=True, **kwargs)
+
 def test_eap_teap_peer_outer_tlvs(dev, apdev):
     """EAP-TEAP with peer Outer TLVs"""
     check_eap_capa(dev[0], "TEAP")
