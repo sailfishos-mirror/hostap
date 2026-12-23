@@ -2388,3 +2388,65 @@ def test_wnm_event_report(dev, apdev):
     mgmt_tx(dev[0], cmd + binascii.hexlify(payload).decode())
 
     time.sleep(11)
+
+def test_wnm_bss_tm_6ghz(dev, apdev):
+    """BSS transition management to a 6 GHz candidate"""
+    run_wnm_bss_tm_6ghz(dev, apdev, False)
+
+def test_wnm_bss_tm_6ghz_multi_chan(dev, apdev):
+    """BSS transition management with multiple 6 GHz candidates"""
+    run_wnm_bss_tm_6ghz(dev, apdev, True)
+
+def run_wnm_bss_tm_6ghz(dev, apdev, multi_chan):
+    check_sae_capab(dev[0])
+    hapd = None
+    hapd2 = None
+    try:
+        dev[0].cmd_execute(['iw', 'reg', 'set', 'DE'])
+        wait_regdom_changes(dev[0])
+        if not he_6ghz_supported():
+            raise HwsimSkip("6 GHz frequency is not supported")
+
+        params = hostapd.wpa2_params(ssid="test-wnm-6ghz")
+        params.update({"country_code": "DE", "wpa_key_mgmt": "SAE",
+                       "ieee80211w": "2", "sae_pwe": "1",
+                       "sae_password": "password", "bss_transition": "1",
+                       "ieee80211ax": "1"})
+        hapd = hostapd.add_ap(apdev[0], params)
+        params["op_class"] = "131"
+        params["channel"] = "5"
+        hapd2 = hostapd.add_ap(apdev[1], params, set_channel=False)
+        bssid2 = hapd2.own_addr()
+
+        dev[0].set("sae_pwe", "1")
+        id = dev[0].connect("test-wnm-6ghz", sae_password="password",
+                            key_mgmt="SAE", ieee80211w="2", scan_freq="2412")
+        hapd.wait_sta()
+        dev[0].set_network(id, "scan_freq", "")
+        if dev[0].get_bss(bssid2):
+            raise Exception("6 GHz BSS known before the transition request")
+
+        # The candidate needs to be discovered with a scan that is triggered
+        # by the request.
+        nei = "neighbor=%s,0x0000,131,5,14,0301ff" % bssid2
+        if multi_chan:
+            nei += " neighbor=02:11:22:33:44:55,0x0000,131,37,14,030110"
+        if "OK" not in hapd.request("BSS_TM_REQ %s pref=1 abridged=1 valid_int=255 %s" % (dev[0].own_addr(), nei)):
+            raise Exception("BSS_TM_REQ command failed")
+        ev = hapd.wait_event(['BSS-TM-RESP'], timeout=20)
+        if ev is None:
+            raise Exception("No BSS Transition Management Response")
+        if " status_code=0 " not in ev or "target_bssid=" + bssid2 not in ev:
+            raise Exception("Unexpected BSS transition response: " + ev)
+        ev = dev[0].wait_connected(timeout=15)
+        if bssid2 not in ev:
+            raise Exception("Unexpected BSS after transition: " + ev)
+        hapd2.wait_sta()
+        if dev[0].get_status_field("freq") != "5975":
+            raise Exception("Unexpected frequency after transition")
+    finally:
+        dev[0].request("DISCONNECT")
+        dev[0].set("sae_pwe", "0")
+        if hapd2:
+            hapd2.request("DISABLE")
+        clear_regdom(hapd, dev)
