@@ -1190,6 +1190,8 @@ static void ap_sta_deauth_cb_timeout(void *eloop_ctx, void *timeout_ctx)
 		   hapd->conf->iface, MAC2STR(sta->addr));
 	ap_sta_remove(hapd, sta);
 	mlme_deauthenticate_indication(hapd, sta, sta->deauth_reason);
+	if (!(sta->flags & WLAN_STA_AUTH))
+		ap_free_assoc_sta(hapd, sta);
 }
 
 
