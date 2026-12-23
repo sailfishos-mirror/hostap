@@ -826,6 +826,15 @@ static void radius_client_acct_failover(struct radius_client_data *radius)
 	if (next > &conf->acct_servers[conf->num_acct_servers - 1])
 		next = conf->acct_servers;
 	conf->acct_server = next;
+
+#ifdef CONFIG_RADIUS_TLS
+	if (radius->acct_tls_reconnect.pending) {
+		/* TLS reconnection attempt is already scheduled, avoid
+		 * triggering immediate fail over to next server. */
+		return;
+	}
+#endif /* CONFIG_RADIUS_TLS */
+
 	radius_change_server(radius, next, old, 0);
 }
 
@@ -2040,6 +2049,14 @@ static int radius_client_init_auth(struct radius_client_data *radius)
 
 static int radius_client_init_acct(struct radius_client_data *radius)
 {
+#ifdef CONFIG_RADIUS_TLS
+	if (radius->acct_tls_reconnect.pending) {
+		wpa_printf(MSG_DEBUG,
+			   "RADIUS: TLS reconnect pending, skip packet-triggered reconnect");
+		return 0;
+	}
+#endif /* CONFIG_RADIUS_TLS */
+
 	radius_close_acct_socket(radius);
 	return radius_change_server(radius, radius->conf->acct_server, NULL, 0);
 }
