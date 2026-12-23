@@ -306,6 +306,66 @@ def test_eap_teap_eap_mschapv2_user_and_eap_tls_machine(dev, apdev):
                 machine_client_cert="auth_serv/user.pem",
                 machine_private_key="auth_serv/user.key")
 
+def run_inner_eap_tls_server_match(dev, apdev, prefix, suffix):
+    # Constraints for the server certificate in the inner EAP-TLS. The
+    # server certificate of the tunnel is the same and it is accepted.
+    good = [("altsubject_match", "DNS:server.w1.fi"),
+            ("domain_match", "server.w1.fi"),
+            ("domain_suffix_match", "w1.fi"),
+            ("check_cert_subject", "/C=FI/O=w1.fi/CN=server.w1.fi")]
+    bad = [("altsubject_match", "DNS:server.example.com"),
+           ("domain_match", "w1.fi"),
+           ("domain_suffix_match", "example.com"),
+           ("check_cert_subject", "/C=FI/O=w1.fi/CN=example.com")]
+
+    check_eap_capa(dev[0], "TLS")
+    if prefix:
+        check_eap_capa(dev[0], "TEAP")
+        check_eap_capa(dev[0], "MSCHAPV2")
+        params = int_teap_server_params(eap_teap_id="5")
+    else:
+        params = int_eap_server_params()
+    tls = dev[0].request("GET tls_library")
+    if not tls.startswith("OpenSSL"):
+        raise HwsimSkip("check_cert_subject not supported with this TLS library: " + tls)
+    hapd = hostapd.add_ap(apdev[0], params)
+
+    for tests, expect_failure in [(good, False), (bad, True)]:
+        for field, value in tests:
+            logger.info("%s%s%s=%s" % (prefix, field, suffix, value))
+            args = {prefix + field + suffix: value}
+            if prefix:
+                eap_connect(dev[0], hapd, "TEAP", "user", password="password",
+                            anonymous_identity="TEAP",
+                            machine_identity="cert user",
+                            ca_cert="auth_serv/ca.pem", phase2="auth=MSCHAPV2",
+                            machine_phase2="auth=TLS",
+                            machine_ca_cert="auth_serv/ca.pem",
+                            machine_client_cert="auth_serv/user.pem",
+                            machine_private_key="auth_serv/user.key",
+                            expect_failure=expect_failure, **args)
+            else:
+                eap_connect(dev[0], hapd, "PEAP", "cert user",
+                            ca_cert="auth_serv/ca.pem", phase2="auth=TLS",
+                            ca_cert2="auth_serv/ca.pem",
+                            client_cert2="auth_serv/user.pem",
+                            private_key2="auth_serv/user.key",
+                            expect_failure=expect_failure, **args)
+            dev[0].request("REMOVE_NETWORK all")
+            if not expect_failure:
+                dev[0].wait_disconnected()
+                hapd.wait_sta_disconnect()
+            dev[0].dump_monitor()
+            hapd.dump_monitor()
+
+def test_eap_teap_machine_eap_tls_server_match(dev, apdev):
+    """EAP-TEAP machine credential with EAP-TLS and server certificate constraints"""
+    run_inner_eap_tls_server_match(dev, apdev, "machine_", "")
+
+def test_eap_peap_eap_tls_server_match(dev, apdev):
+    """EAP-PEAP with inner EAP-TLS and Phase 2 server certificate constraints"""
+    run_inner_eap_tls_server_match(dev, apdev, "", "2")
+
 def test_eap_teap_fragmentation(dev, apdev):
     """EAP-TEAP with fragmentation"""
     check_eap_capa(dev[0], "TEAP")
