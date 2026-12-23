@@ -4022,7 +4022,7 @@ def test_ap_wps_and_non_wps(dev, apdev):
     if "FAIL" in hapd.request("WPS_CANCEL"):
         raise Exception("WPS_CANCEL failed")
 
-def test_ap_wps_init_oom(dev, apdev):
+def test_ap_wps_init_psk_oom(dev, apdev):
     """Initial AP configuration and OOM during PSK generation"""
     ssid = "test-wps"
     params = {"ssid": ssid, "eap_server": "1", "wps_state": "1"}
@@ -4992,8 +4992,8 @@ def test_ap_wps_er_http_proto_subscribe_invalid_response(dev, apdev):
             self.wfile.write((hdr + payload).encode())
     run_wps_er_proto_test(dev[0], WPSAPHTTPServer_subscribe_invalid_response)
 
-def test_ap_wps_er_http_proto_subscribe_invalid_response(dev, apdev):
-    """WPS ER HTTP protocol testing - SUBSCRIBE and invalid response"""
+def test_ap_wps_er_http_proto_invalid_m1_device_info(dev, apdev):
+    """WPS ER HTTP protocol testing - invalid M1 in GetDeviceInfo response"""
     class WPSAPHTTPServer_invalid_m1(WPSAPHTTPServer):
         def handle_wps_control(self):
             payload = '''<?xml version="1.0"?>

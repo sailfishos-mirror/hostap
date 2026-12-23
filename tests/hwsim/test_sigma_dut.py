@@ -1720,8 +1720,8 @@ def test_sigma_dut_dpp_qr_init_enrollee_configurator(dev, apdev):
         if "BootstrapResult,OK,AuthResult,OK,ConfResult,OK" not in res:
             raise Exception("Unexpected result: " + res)
 
-def test_sigma_dut_dpp_qr_mutual_init_enrollee(dev, apdev):
-    """sigma_dut DPP/QR (mutual) initiator as Enrollee"""
+def test_sigma_dut_dpp_qr_mutual_init_enrollee_no_auth_dir(dev, apdev):
+    """sigma_dut DPP/QR (mutual) initiator as Enrollee (no DPPAuthDirection)"""
     run_sigma_dut_dpp_qr_mutual_init_enrollee_check(dev, apdev)
 
 def test_sigma_dut_dpp_qr_mutual_init_enrollee_check(dev, apdev):

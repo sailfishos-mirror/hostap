@@ -521,7 +521,7 @@ def test_ap_wpa2_gtk_rekey_failure(dev, apdev):
         raise Exception("GTK rekey timed out")
     dev[0].wait_disconnected()
 
-def test_ap_wpa2_gtk_rekey_request(dev, apdev):
+def test_ap_wpa2_gtk_rekey_request_multi_sta(dev, apdev):
     """WPA2-PSK AP and GTK rekey request from multiple stations"""
     ssid = "test-wpa2-psk"
     passphrase = 'qwertyuiop'
