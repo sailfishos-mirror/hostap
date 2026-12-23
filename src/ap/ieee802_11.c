@@ -12174,7 +12174,7 @@ static u8 hostapd_rnr_6ghz_psd(struct hostapd_data *bss)
 {
 #ifdef CONFIG_IEEE80211AX
 	struct hostapd_iface *iface = bss->iface;
-	int psd, eirp;
+	int psd = 0, eirp = 0;
 
 	if (hostap_afc_get_chan_max_eirp_power(iface, true, &psd) < 0) {
 		psd = hostapd_reg_def_cli_eirp_psd(iface->conf);
