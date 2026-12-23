@@ -472,6 +472,7 @@ static struct wpabuf * eap_teap_process_basic_auth_req(
 {
 	const u8 *identity, *password;
 	size_t identity_len, password_len, plen;
+	int pwhash = 0;
 	struct wpabuf *resp;
 
 	wpa_hexdump_ascii(MSG_DEBUG, "EAP-TEAP: Basic-Password-Auth-Req prompt",
@@ -485,8 +486,8 @@ static struct wpabuf * eap_teap_process_basic_auth_req(
 	}
 
 	identity = eap_get_config_identity(sm, &identity_len);
-	password = eap_get_config_password(sm, &password_len);
-	if (!identity || !password ||
+	password = eap_get_config_password2(sm, &password_len, &pwhash);
+	if (!identity || !password || pwhash ||
 	    identity_len > 255 || password_len > 255) {
 		wpa_printf(MSG_DEBUG,
 			   "EAP-TEAP: No username/password suitable for Basic-Password-Auth");
