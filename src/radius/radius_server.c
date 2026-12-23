@@ -64,6 +64,29 @@ struct radius_server_counters {
 };
 
 /**
+ * struct radius_server_src - Source of a received RADIUS message
+ *
+ * This includes the information that is needed to protect and send a response.
+ */
+struct radius_server_src {
+	struct radius_client *client;
+	const u8 *shared_secret;
+	size_t shared_secret_len;
+
+	int sock; /* Socket for sending the response */
+	union {
+		struct sockaddr_storage ss;
+		struct sockaddr_in sin;
+#ifdef CONFIG_IPV6
+		struct sockaddr_in6 sin6;
+#endif /* CONFIG_IPV6 */
+	} addr;
+	socklen_t addrlen;
+	char addr_txt[50];
+	int port;
+};
+
+/**
  * struct radius_session - Internal RADIUS server data for a session
  */
 struct radius_session {
@@ -78,10 +101,8 @@ struct radius_session {
 	u8 mac_addr[ETH_ALEN]; /* from Calling-Station-Id attribute */
 
 	struct radius_msg *last_msg;
-	char *last_from_addr;
+	struct radius_server_src last_msg_src; /* valid if last_msg is set */
 	int last_from_port;
-	struct sockaddr_storage last_from;
-	socklen_t last_fromlen;
 	u8 last_identifier;
 	struct radius_msg *last_reply;
 	u8 last_authenticator[16];
@@ -369,7 +390,6 @@ static void radius_server_session_free(struct radius_server_data *data,
 	eloop_cancel_timeout(radius_server_session_remove_timeout, data, sess);
 	eap_server_sm_deinit(sess->eap);
 	radius_msg_free(sess->last_msg);
-	os_free(sess->last_from_addr);
 	radius_msg_free(sess->last_reply);
 	os_free(sess->username);
 	os_free(sess->nas_ip);
@@ -762,7 +782,7 @@ static void db_update_last_msk(struct radius_session *sess, const char *msk)
 
 static struct radius_msg *
 radius_server_encapsulate_eap(struct radius_server_data *data,
-			      struct radius_client *client,
+			      const struct radius_server_src *src,
 			      struct radius_session *sess,
 			      struct radius_msg *request)
 {
@@ -844,8 +864,8 @@ radius_server_encapsulate_eap(struct radius_server_data *data,
 			len = sess->eap_if->eapKeyDataLen / 2;
 		}
 		if (!radius_msg_add_mppe_keys(msg, hdr->authenticator,
-					      (u8 *) client->shared_secret,
-					      client->shared_secret_len,
+					      src->shared_secret,
+					      src->shared_secret_len,
 					      sess->eap_if->eapKeyData + len,
 					      len, sess->eap_if->eapKeyData,
 					      len)) {
@@ -945,8 +965,8 @@ radius_server_encapsulate_eap(struct radius_server_data *data,
 		}
 	}
 
-	if (radius_msg_finish_srv(msg, (u8 *) client->shared_secret,
-				  client->shared_secret_len,
+	if (radius_msg_finish_srv(msg, src->shared_secret,
+				  src->shared_secret_len,
 				  hdr->authenticator) < 0) {
 		RADIUS_DEBUG("Failed to add Message-Authenticator attribute");
 		radius_msg_free(msg);
@@ -962,7 +982,7 @@ radius_server_encapsulate_eap(struct radius_server_data *data,
 
 static struct radius_msg *
 radius_server_macacl(struct radius_server_data *data,
-		     struct radius_client *client,
+		     const struct radius_server_src *src,
 		     struct radius_session *sess,
 		     struct radius_msg *request)
 {
@@ -993,8 +1013,7 @@ radius_server_macacl(struct radius_server_data *data,
 			u8 buf[128];
 			res = radius_user_password_hide(
 				request, tmp.password, tmp.password_len,
-				(u8 *) client->shared_secret,
-				client->shared_secret_len,
+				src->shared_secret, src->shared_secret_len,
 				buf, sizeof(buf));
 			bin_clear_free(tmp.password, tmp.password_len);
 
@@ -1036,8 +1055,8 @@ radius_server_macacl(struct radius_server_data *data,
 		}
 	}
 
-	if (radius_msg_finish_srv(msg, (u8 *) client->shared_secret,
-				  client->shared_secret_len,
+	if (radius_msg_finish_srv(msg, src->shared_secret,
+				  src->shared_secret_len,
 				  hdr->authenticator) < 0) {
 		RADIUS_DEBUG("Failed to add Message-Authenticator attribute");
 		radius_msg_free(msg);
@@ -1049,10 +1068,8 @@ radius_server_macacl(struct radius_server_data *data,
 
 
 static int radius_server_reject(struct radius_server_data *data,
-				struct radius_client *client,
-				struct radius_msg *request,
-				struct sockaddr *from, socklen_t fromlen,
-				const char *from_addr, int from_port)
+				const struct radius_server_src *src,
+				struct radius_msg *request)
 {
 	struct radius_msg *msg;
 	int ret = 0;
@@ -1061,7 +1078,7 @@ static int radius_server_reject(struct radius_server_data *data,
 	struct radius_hdr *hdr = radius_msg_get_hdr(request);
 
 	RADIUS_DEBUG("Reject invalid request from %s:%d",
-		     from_addr, from_port);
+		     src->addr_txt, src->port);
 
 	msg = radius_msg_new(RADIUS_CODE_ACCESS_REJECT, hdr->identifier);
 	if (msg == NULL) {
@@ -1088,8 +1105,8 @@ static int radius_server_reject(struct radius_server_data *data,
 		return -1;
 	}
 
-	if (radius_msg_finish_srv(msg, (u8 *) client->shared_secret,
-				  client->shared_secret_len,
+	if (radius_msg_finish_srv(msg, src->shared_secret,
+				  src->shared_secret_len,
 				  hdr->authenticator) <
 	    0) {
 		RADIUS_DEBUG("Failed to add Message-Authenticator attribute");
@@ -1102,10 +1119,10 @@ static int radius_server_reject(struct radius_server_data *data,
 	}
 
 	data->counters.access_rejects++;
-	client->counters.access_rejects++;
+	src->client->counters.access_rejects++;
 	buf = radius_msg_get_buf(msg);
-	if (sendto(data->auth_sock, wpabuf_head(buf), wpabuf_len(buf), 0,
-		   (struct sockaddr *) from, fromlen) < 0) {
+	if (sendto(src->sock, wpabuf_head(buf), wpabuf_len(buf), 0,
+		   (const struct sockaddr *) &src->addr, src->addrlen) < 0) {
 		wpa_printf(MSG_INFO, "sendto[RADIUS SRV]: %s", strerror(errno));
 		ret = -1;
 	}
@@ -1163,11 +1180,10 @@ static void radius_server_hs20_t_c_check(struct radius_session *sess,
 
 static int radius_server_request(struct radius_server_data *data,
 				 struct radius_msg *msg,
-				 struct sockaddr *from, socklen_t fromlen,
-				 struct radius_client *client,
-				 const char *from_addr, int from_port,
+				 const struct radius_server_src *src,
 				 struct radius_session *force_sess)
 {
+	struct radius_client *client = src->client;
 	struct wpabuf *eap = NULL;
 	int res, state_included = 0;
 	u8 statebuf[4];
@@ -1194,34 +1210,33 @@ static int radius_server_request(struct radius_server_data *data,
 		RADIUS_DEBUG("Request for session 0x%x", sess->sess_id);
 	} else if (state_included) {
 		RADIUS_DEBUG("State attribute included but no session found");
-		radius_server_reject(data, client, msg, from, fromlen,
-				     from_addr, from_port);
+		radius_server_reject(data, src, msg);
 		return -1;
 	} else {
 		sess = radius_server_get_new_session(data, client, msg,
-						     from_addr);
+						     src->addr_txt);
 		if (sess == NULL) {
 			RADIUS_DEBUG("Could not create a new session");
-			radius_server_reject(data, client, msg, from, fromlen,
-					     from_addr, from_port);
+			radius_server_reject(data, src, msg);
 			return -1;
 		}
 	}
 
-	if (sess->last_from_port == from_port &&
+	if (sess->last_from_port == src->port &&
 	    sess->last_identifier == radius_msg_get_hdr(msg)->identifier &&
 	    os_memcmp(sess->last_authenticator,
 		      radius_msg_get_hdr(msg)->authenticator, 16) == 0) {
-		RADIUS_DEBUG("Duplicate message from %s", from_addr);
+		RADIUS_DEBUG("Duplicate message from %s", src->addr_txt);
 		data->counters.dup_access_requests++;
 		client->counters.dup_access_requests++;
 
 		if (sess->last_reply) {
 			struct wpabuf *buf;
 			buf = radius_msg_get_buf(sess->last_reply);
-			res = sendto(data->auth_sock, wpabuf_head(buf),
+			res = sendto(src->sock, wpabuf_head(buf),
 				     wpabuf_len(buf), 0,
-				     (struct sockaddr *) from, fromlen);
+				     (const struct sockaddr *) &src->addr,
+				     src->addrlen);
 			if (res < 0) {
 				wpa_printf(MSG_INFO, "sendto[RADIUS SRV]: %s",
 					   strerror(errno));
@@ -1236,14 +1251,14 @@ static int radius_server_request(struct radius_server_data *data,
 
 	eap = radius_msg_get_eap(msg);
 	if (eap == NULL && sess->macacl) {
-		reply = radius_server_macacl(data, client, sess, msg);
+		reply = radius_server_macacl(data, src, sess, msg);
 		if (reply == NULL)
 			return -1;
 		goto send_reply;
 	}
 	if (eap == NULL) {
 		RADIUS_DEBUG("No EAP-Message in RADIUS packet from %s",
-			     from_addr);
+			     src->addr_txt);
 		data->counters.packets_dropped++;
 		client->counters.packets_dropped++;
 		return -1;
@@ -1276,17 +1291,13 @@ static int radius_server_request(struct radius_server_data *data,
 		sess->last_msg = msg;
 		if (force_sess == sess) {
 			/* This is the case where radius_server_eap_pending_cb()
-			 * request a message to be processed again. The from*
-			 * arguments are already from the sess, so do not try to
-			 * make a new copy of them since they point to the same
-			 * values. */
+			 * request a message to be processed again. The src
+			 * argument is already from the sess, so do not try to
+			 * make a new copy of it. */
 			return -2;
 		}
-		sess->last_from_port = from_port;
-		os_free(sess->last_from_addr);
-		sess->last_from_addr = os_strdup(from_addr);
-		sess->last_fromlen = fromlen;
-		os_memcpy(&sess->last_from, from, fromlen);
+		sess->last_from_port = src->port;
+		sess->last_msg_src = *src;
 		return -2;
 	} else {
 		RADIUS_DEBUG("No EAP data from the state machine - ignore this"
@@ -1309,14 +1320,14 @@ static int radius_server_request(struct radius_server_data *data,
 	if (sess->eap_if->eapSuccess)
 		radius_server_hs20_t_c_check(sess, msg);
 
-	reply = radius_server_encapsulate_eap(data, client, sess, msg);
+	reply = radius_server_encapsulate_eap(data, src, sess, msg);
 
 send_reply:
 	if (reply) {
 		struct wpabuf *buf;
 		struct radius_hdr *hdr;
 
-		RADIUS_DEBUG("Reply to %s:%d", from_addr, from_port);
+		RADIUS_DEBUG("Reply to %s:%d", src->addr_txt, src->port);
 		if (wpa_debug_level <= MSG_MSGDUMP) {
 			radius_msg_dump(reply);
 		}
@@ -1338,16 +1349,16 @@ send_reply:
 			break;
 		}
 		buf = radius_msg_get_buf(reply);
-		res = sendto(data->auth_sock, wpabuf_head(buf),
-			     wpabuf_len(buf), 0,
-			     (struct sockaddr *) from, fromlen);
+		res = sendto(src->sock, wpabuf_head(buf), wpabuf_len(buf), 0,
+			     (const struct sockaddr *) &src->addr,
+			     src->addrlen);
 		if (res < 0) {
 			wpa_printf(MSG_INFO, "sendto[RADIUS SRV]: %s",
 				   strerror(errno));
 		}
 		radius_msg_free(sess->last_reply);
 		sess->last_reply = reply;
-		sess->last_from_port = from_port;
+		sess->last_from_port = src->port;
 		hdr = radius_msg_get_hdr(msg);
 		sess->last_identifier = hdr->identifier;
 		os_memcpy(sess->last_authenticator, hdr->authenticator, 16);
@@ -1480,67 +1491,88 @@ static void radius_server_receive_coa_resp(struct radius_server_data *data,
 }
 
 
+static void radius_server_set_src(struct radius_server_data *data,
+				  struct radius_server_src *src)
+{
+	struct radius_client *client = NULL;
+
+#ifdef CONFIG_IPV6
+	if (data->ipv6) {
+		if (inet_ntop(AF_INET6, &src->addr.sin6.sin6_addr,
+			      src->addr_txt, sizeof(src->addr_txt)) == NULL)
+			src->addr_txt[0] = '\0';
+		src->port = ntohs(src->addr.sin6.sin6_port);
+		client = radius_server_get_client(
+			data, (struct in_addr *) &src->addr.sin6.sin6_addr, 1);
+	}
+#endif /* CONFIG_IPV6 */
+
+	if (!data->ipv6) {
+		os_strlcpy(src->addr_txt, inet_ntoa(src->addr.sin.sin_addr),
+			   sizeof(src->addr_txt));
+		src->port = ntohs(src->addr.sin.sin_port);
+		client = radius_server_get_client(data, &src->addr.sin.sin_addr,
+						  0);
+	}
+
+	src->client = client;
+	if (client) {
+		src->shared_secret = (const u8 *) client->shared_secret;
+		src->shared_secret_len = client->shared_secret_len;
+	}
+}
+
+
+static int radius_server_receive_udp(struct radius_server_data *data, int sock,
+				     u8 *buf, size_t buflen,
+				     struct radius_server_src *src)
+{
+	int len;
+
+	os_memset(src, 0, sizeof(*src));
+	src->sock = sock;
+	src->addrlen = sizeof(src->addr);
+	len = recvfrom(sock, buf, buflen, 0, (struct sockaddr *) &src->addr,
+		       &src->addrlen);
+	if (len < 0) {
+		wpa_printf(MSG_INFO, "recvfrom[radius_server]: %s",
+			   strerror(errno));
+		return -1;
+	}
+
+	radius_server_set_src(data, src);
+	RADIUS_DEBUG("Received %d bytes from %s:%d",
+		     len, src->addr_txt, src->port);
+	RADIUS_DUMP("Received data", buf, len);
+
+	return len;
+}
+
+
 static void radius_server_receive_auth(int sock, void *eloop_ctx,
 				       void *sock_ctx)
 {
 	struct radius_server_data *data = eloop_ctx;
 	u8 *buf = NULL;
-	union {
-		struct sockaddr_storage ss;
-		struct sockaddr_in sin;
-#ifdef CONFIG_IPV6
-		struct sockaddr_in6 sin6;
-#endif /* CONFIG_IPV6 */
-	} from;
-	socklen_t fromlen;
+	struct radius_server_src src;
 	int len;
 	struct radius_client *client = NULL;
 	struct radius_msg *msg = NULL;
-	char abuf[50];
-	int from_port = 0;
 
 	buf = os_malloc(RADIUS_MAX_MSG_LEN);
 	if (buf == NULL) {
 		goto fail;
 	}
 
-	fromlen = sizeof(from);
-	len = recvfrom(sock, buf, RADIUS_MAX_MSG_LEN, 0,
-		       (struct sockaddr *) &from.ss, &fromlen);
-	if (len < 0) {
-		wpa_printf(MSG_INFO, "recvfrom[radius_server]: %s",
-			   strerror(errno));
+	len = radius_server_receive_udp(data, sock, buf, RADIUS_MAX_MSG_LEN,
+					&src);
+	if (len < 0)
 		goto fail;
-	}
-
-#ifdef CONFIG_IPV6
-	if (data->ipv6) {
-		if (inet_ntop(AF_INET6, &from.sin6.sin6_addr, abuf,
-			      sizeof(abuf)) == NULL)
-			abuf[0] = '\0';
-		from_port = ntohs(from.sin6.sin6_port);
-		RADIUS_DEBUG("Received %d bytes from %s:%d",
-			     len, abuf, from_port);
-
-		client = radius_server_get_client(data,
-						  (struct in_addr *)
-						  &from.sin6.sin6_addr, 1);
-	}
-#endif /* CONFIG_IPV6 */
-
-	if (!data->ipv6) {
-		os_strlcpy(abuf, inet_ntoa(from.sin.sin_addr), sizeof(abuf));
-		from_port = ntohs(from.sin.sin_port);
-		RADIUS_DEBUG("Received %d bytes from %s:%d",
-			     len, abuf, from_port);
-
-		client = radius_server_get_client(data, &from.sin.sin_addr, 0);
-	}
-
-	RADIUS_DUMP("Received data", buf, len);
+	client = src.client;
 
 	if (client == NULL) {
-		RADIUS_DEBUG("Unknown client %s - packet ignored", abuf);
+		RADIUS_DEBUG("Unknown client %s - packet ignored",
+			     src.addr_txt);
 		data->counters.invalid_requests++;
 		goto fail;
 	}
@@ -1591,17 +1623,16 @@ static void radius_server_receive_auth(int sock, void *eloop_ctx,
 	data->counters.access_requests++;
 	client->counters.access_requests++;
 
-	if (radius_msg_verify_msg_auth(msg, (u8 *) client->shared_secret,
-				       client->shared_secret_len, NULL)) {
-		RADIUS_DEBUG("Invalid Message-Authenticator from %s", abuf);
+	if (radius_msg_verify_msg_auth(msg, src.shared_secret,
+				       src.shared_secret_len, NULL)) {
+		RADIUS_DEBUG("Invalid Message-Authenticator from %s",
+			     src.addr_txt);
 		data->counters.bad_authenticators++;
 		client->counters.bad_authenticators++;
 		goto fail;
 	}
 
-	if (radius_server_request(data, msg, (struct sockaddr *) &from,
-				  fromlen, client, abuf, from_port, NULL) ==
-	    -2)
+	if (radius_server_request(data, msg, &src, NULL) == -2)
 		return; /* msg was stored with the session */
 
 fail:
@@ -1615,19 +1646,10 @@ static void radius_server_receive_acct(int sock, void *eloop_ctx,
 {
 	struct radius_server_data *data = eloop_ctx;
 	u8 *buf = NULL;
-	union {
-		struct sockaddr_storage ss;
-		struct sockaddr_in sin;
-#ifdef CONFIG_IPV6
-		struct sockaddr_in6 sin6;
-#endif /* CONFIG_IPV6 */
-	} from;
-	socklen_t fromlen;
+	struct radius_server_src src;
 	int len, res;
 	struct radius_client *client = NULL;
 	struct radius_msg *msg = NULL, *resp = NULL;
-	char abuf[50];
-	int from_port = 0;
 	struct radius_hdr *hdr;
 	struct wpabuf *rbuf;
 	u32 status_type;
@@ -1637,43 +1659,15 @@ static void radius_server_receive_acct(int sock, void *eloop_ctx,
 		goto fail;
 	}
 
-	fromlen = sizeof(from);
-	len = recvfrom(sock, buf, RADIUS_MAX_MSG_LEN, 0,
-		       (struct sockaddr *) &from.ss, &fromlen);
-	if (len < 0) {
-		wpa_printf(MSG_INFO, "recvfrom[radius_server]: %s",
-			   strerror(errno));
+	len = radius_server_receive_udp(data, sock, buf, RADIUS_MAX_MSG_LEN,
+					&src);
+	if (len < 0)
 		goto fail;
-	}
-
-#ifdef CONFIG_IPV6
-	if (data->ipv6) {
-		if (inet_ntop(AF_INET6, &from.sin6.sin6_addr, abuf,
-			      sizeof(abuf)) == NULL)
-			abuf[0] = '\0';
-		from_port = ntohs(from.sin6.sin6_port);
-		RADIUS_DEBUG("Received %d bytes from %s:%d",
-			     len, abuf, from_port);
-
-		client = radius_server_get_client(data,
-						  (struct in_addr *)
-						  &from.sin6.sin6_addr, 1);
-	}
-#endif /* CONFIG_IPV6 */
-
-	if (!data->ipv6) {
-		os_strlcpy(abuf, inet_ntoa(from.sin.sin_addr), sizeof(abuf));
-		from_port = ntohs(from.sin.sin_port);
-		RADIUS_DEBUG("Received %d bytes from %s:%d",
-			     len, abuf, from_port);
-
-		client = radius_server_get_client(data, &from.sin.sin_addr, 0);
-	}
-
-	RADIUS_DUMP("Received data", buf, len);
+	client = src.client;
 
 	if (client == NULL) {
-		RADIUS_DEBUG("Unknown client %s - packet ignored", abuf);
+		RADIUS_DEBUG("Unknown client %s - packet ignored",
+			     src.addr_txt);
 		data->counters.invalid_acct_requests++;
 		goto fail;
 	}
@@ -1704,9 +1698,10 @@ static void radius_server_receive_acct(int sock, void *eloop_ctx,
 	data->counters.acct_requests++;
 	client->counters.acct_requests++;
 
-	if (radius_msg_verify_acct_req(msg, (u8 *) client->shared_secret,
-				       client->shared_secret_len)) {
-		RADIUS_DEBUG("Invalid Authenticator from %s", abuf);
+	if (radius_msg_verify_acct_req(msg, src.shared_secret,
+				       src.shared_secret_len)) {
+		RADIUS_DEBUG("Invalid Authenticator from %s",
+			     src.addr_txt);
 		data->counters.acct_bad_authenticators++;
 		client->counters.acct_bad_authenticators++;
 		goto fail;
@@ -1715,7 +1710,8 @@ static void radius_server_receive_acct(int sock, void *eloop_ctx,
 	/* Parse Acct-Status-Type from Accounting-Request */
 	if (radius_msg_get_attr_int32(msg, RADIUS_ATTR_ACCT_STATUS_TYPE,
 				      &status_type) != 0) {
-		RADIUS_DEBUG("Unable to parse Acct-Status-Type from %s", abuf);
+		RADIUS_DEBUG("Unable to parse Acct-Status-Type from %s",
+			     src.addr_txt);
 		goto fail;
 	}
 
@@ -1723,7 +1719,7 @@ static void radius_server_receive_acct(int sock, void *eloop_ctx,
 	if (data->acct_req_cb &&
 	    data->acct_req_cb(data->conf_ctx, msg, status_type) != 0) {
 		RADIUS_DEBUG("Accounting request callback returned non-zero code indicating processing failure (from %s)",
-			     abuf);
+			     src.addr_txt);
 		goto fail;
 	}
 
@@ -1733,22 +1729,22 @@ static void radius_server_receive_acct(int sock, void *eloop_ctx,
 	if (resp == NULL)
 		goto fail;
 
-	if (radius_msg_finish_acct_resp(resp, (u8 *) client->shared_secret,
-					client->shared_secret_len,
+	if (radius_msg_finish_acct_resp(resp, src.shared_secret,
+					src.shared_secret_len,
 					hdr->authenticator) < 0) {
 		RADIUS_ERROR("Failed to add Message-Authenticator attribute");
 		goto fail;
 	}
 
-	RADIUS_DEBUG("Reply to %s:%d", abuf, from_port);
+	RADIUS_DEBUG("Reply to %s:%d", src.addr_txt, src.port);
 	if (wpa_debug_level <= MSG_MSGDUMP) {
 		radius_msg_dump(resp);
 	}
 	rbuf = radius_msg_get_buf(resp);
 	data->counters.acct_responses++;
 	client->counters.acct_responses++;
-	res = sendto(data->acct_sock, wpabuf_head(rbuf), wpabuf_len(rbuf), 0,
-		     (struct sockaddr *) &from.ss, fromlen);
+	res = sendto(src.sock, wpabuf_head(rbuf), wpabuf_len(rbuf), 0,
+		     (struct sockaddr *) &src.addr, src.addrlen);
 	if (res < 0) {
 		wpa_printf(MSG_INFO, "sendto[RADIUS SRV]: %s",
 			   strerror(errno));
@@ -2457,11 +2453,7 @@ void radius_server_eap_pending_cb(struct radius_server_data *data, void *ctx)
 	msg = sess->last_msg;
 	sess->last_msg = NULL;
 	eap_sm_pending_cb(sess->eap);
-	if (radius_server_request(data, msg,
-				  (struct sockaddr *) &sess->last_from,
-				  sess->last_fromlen, cli,
-				  sess->last_from_addr,
-				  sess->last_from_port, sess) == -2)
+	if (radius_server_request(data, msg, &sess->last_msg_src, sess) == -2)
 		return; /* msg was stored with the session */
 
 	radius_msg_free(msg);
