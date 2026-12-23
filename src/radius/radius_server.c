@@ -1639,50 +1639,15 @@ out:
 }
 
 
-static void radius_server_receive_acct(int sock, void *eloop_ctx,
-				       void *sock_ctx)
+/* Process a received message and free it */
+static void radius_server_process_acct(struct radius_server_data *data,
+				       const struct radius_server_src *src,
+				       struct radius_msg *msg)
 {
-	struct radius_server_data *data = eloop_ctx;
-	u8 *buf = NULL;
-	struct radius_server_src src;
-	int len;
-	struct radius_client *client = NULL;
-	struct radius_msg *msg = NULL, *resp = NULL;
+	struct radius_client *client = src->client;
+	struct radius_msg *resp = NULL;
 	struct radius_hdr *hdr;
 	u32 status_type;
-
-	buf = os_malloc(RADIUS_MAX_MSG_LEN);
-	if (buf == NULL) {
-		goto fail;
-	}
-
-	len = radius_server_receive_udp(data, sock, buf, RADIUS_MAX_MSG_LEN,
-					&src);
-	if (len < 0)
-		goto fail;
-	client = src.client;
-
-	if (client == NULL) {
-		RADIUS_DEBUG("Unknown client %s - packet ignored",
-			     src.addr_txt);
-		data->counters.invalid_acct_requests++;
-		goto fail;
-	}
-
-	msg = radius_msg_parse(buf, len);
-	if (msg == NULL) {
-		RADIUS_DEBUG("Parsing incoming RADIUS frame failed");
-		data->counters.malformed_acct_requests++;
-		client->counters.malformed_acct_requests++;
-		goto fail;
-	}
-
-	os_free(buf);
-	buf = NULL;
-
-	if (wpa_debug_level <= MSG_MSGDUMP) {
-		radius_msg_dump(msg);
-	}
 
 	if (radius_msg_get_hdr(msg)->code != RADIUS_CODE_ACCOUNTING_REQUEST) {
 		RADIUS_DEBUG("Unexpected RADIUS code %d",
@@ -1695,10 +1660,10 @@ static void radius_server_receive_acct(int sock, void *eloop_ctx,
 	data->counters.acct_requests++;
 	client->counters.acct_requests++;
 
-	if (radius_msg_verify_acct_req(msg, src.shared_secret,
-				       src.shared_secret_len)) {
+	if (radius_msg_verify_acct_req(msg, src->shared_secret,
+				       src->shared_secret_len)) {
 		RADIUS_DEBUG("Invalid Authenticator from %s",
-			     src.addr_txt);
+			     src->addr_txt);
 		data->counters.acct_bad_authenticators++;
 		client->counters.acct_bad_authenticators++;
 		goto fail;
@@ -1708,7 +1673,7 @@ static void radius_server_receive_acct(int sock, void *eloop_ctx,
 	if (radius_msg_get_attr_int32(msg, RADIUS_ATTR_ACCT_STATUS_TYPE,
 				      &status_type) != 0) {
 		RADIUS_DEBUG("Unable to parse Acct-Status-Type from %s",
-			     src.addr_txt);
+			     src->addr_txt);
 		goto fail;
 	}
 
@@ -1716,7 +1681,7 @@ static void radius_server_receive_acct(int sock, void *eloop_ctx,
 	if (data->acct_req_cb &&
 	    data->acct_req_cb(data->conf_ctx, msg, status_type) != 0) {
 		RADIUS_DEBUG("Accounting request callback returned non-zero code indicating processing failure (from %s)",
-			     src.addr_txt);
+			     src->addr_txt);
 		goto fail;
 	}
 
@@ -1726,24 +1691,66 @@ static void radius_server_receive_acct(int sock, void *eloop_ctx,
 	if (resp == NULL)
 		goto fail;
 
-	if (radius_msg_finish_acct_resp(resp, src.shared_secret,
-					src.shared_secret_len,
+	if (radius_msg_finish_acct_resp(resp, src->shared_secret,
+					src->shared_secret_len,
 					hdr->authenticator) < 0) {
 		RADIUS_ERROR("Failed to add Message-Authenticator attribute");
 		goto fail;
 	}
 
-	RADIUS_DEBUG("Reply to %s:%d", src.addr_txt, src.port);
+	RADIUS_DEBUG("Reply to %s:%d", src->addr_txt, src->port);
 	if (wpa_debug_level <= MSG_MSGDUMP) {
 		radius_msg_dump(resp);
 	}
 	data->counters.acct_responses++;
 	client->counters.acct_responses++;
-	radius_server_send(&src, resp);
+	radius_server_send(src, resp);
 
 fail:
 	radius_msg_free(resp);
 	radius_msg_free(msg);
+}
+
+
+static void radius_server_receive_acct(int sock, void *eloop_ctx,
+				       void *sock_ctx)
+{
+	struct radius_server_data *data = eloop_ctx;
+	u8 *buf;
+	struct radius_server_src src;
+	int len;
+	struct radius_msg *msg;
+
+	buf = os_malloc(RADIUS_MAX_MSG_LEN);
+	if (!buf)
+		return;
+
+	len = radius_server_receive_udp(data, sock, buf, RADIUS_MAX_MSG_LEN,
+					&src);
+	if (len < 0)
+		goto out;
+
+	if (!src.client) {
+		RADIUS_DEBUG("Unknown client %s - packet ignored",
+			     src.addr_txt);
+		data->counters.invalid_acct_requests++;
+		goto out;
+	}
+
+	msg = radius_msg_parse(buf, len);
+	if (!msg) {
+		RADIUS_DEBUG("Parsing incoming RADIUS frame failed");
+		data->counters.malformed_acct_requests++;
+		src.client->counters.malformed_acct_requests++;
+		goto out;
+	}
+
+	if (wpa_debug_level <= MSG_MSGDUMP)
+		radius_msg_dump(msg);
+
+	radius_server_process_acct(data, &src, msg);
+
+out:
 	os_free(buf);
 }
 
