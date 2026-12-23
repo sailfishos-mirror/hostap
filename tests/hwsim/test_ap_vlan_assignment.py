@@ -348,3 +348,28 @@ def test_ap_vlan_accept_mac_sae(dev, apdev, test_params):
 def test_ap_vlan_accept_mac_owe(dev, apdev, test_params):
     """AP VLAN based on accept_mac_file and PMKSA caching (OWE)"""
     run_vlan_accept_mac(dev, apdev, test_params, "owe")
+
+def run_vlan_psk_mac(dev, apdev, test_params, key_mgmt, pmf):
+    psk_file = test_params['prefix'] + '.wpa_psk'
+    with open(psk_file, 'w') as f:
+        # The last matching entry is used
+        f.write('00:00:00:00:00:00 same passphrase\n')
+        f.write('vlanid=1 %s same passphrase\n' % dev[0].own_addr())
+        f.write('vlanid=2 %s same passphrase\n' % dev[1].own_addr())
+    params = hostapd.wpa2_params(ssid="test-vlan")
+    params['dynamic_vlan'] = "1"
+    params['wpa_psk_file'] = psk_file
+    params['wpa_key_mgmt'] = key_mgmt
+    params['ieee80211w'] = pmf
+    hapd = hostapd.add_ap(apdev[0], params)
+    run_vlan_stas(dev, hapd, [(1, []), (2, []), (None, [])],
+                  {"psk": "same passphrase", "key_mgmt": key_mgmt,
+                   "ieee80211w": pmf}, False)
+
+def test_ap_vlan_psk_mac(dev, apdev, test_params):
+    """AP VLAN based on STA specific entries in wpa_psk_file"""
+    run_vlan_psk_mac(dev, apdev, test_params, "WPA-PSK", "0")
+
+def test_ap_vlan_psk_mac_sha256(dev, apdev, test_params):
+    """AP VLAN based on STA specific entries in wpa_psk_file (SHA256 and PMF)"""
+    run_vlan_psk_mac(dev, apdev, test_params, "WPA-PSK-SHA256", "2")
