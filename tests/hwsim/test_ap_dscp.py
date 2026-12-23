@@ -386,6 +386,57 @@ def test_ap_dscp_query_port_range(dev, apdev):
     send_dscp_query(dev[0], hapd, elems)
     expect_dscp_policies(dev[0], [2, 1], "two elements")
 
+def test_ap_dscp_query_tclas_ipv4(dev, apdev):
+    """AP DSCP: STA query with an IPv4 classifier"""
+    hapd = dscp_query_connect(dev, apdev)
+    sta = dev[0].own_addr()
+
+    set_ap_dscp_policy(hapd, sta,
+                       "policy_id=1 dscp=10 classifier_mask=0x55 ip_version=4 "
+                       "dst_ip=192.168.1.1 dst_port=5002 protocol=17")
+    set_ap_dscp_policy(hapd, sta,
+                       "policy_id=2 dscp=20 classifier_mask=0x5f ip_version=4 "
+                       "src_ip=192.168.1.2 dst_ip=192.168.1.1 "
+                       "src_port=7003 dst_port=5003 protocol=17")
+
+    tests = [({"dst_ip": "192.168.1.1", "dst_port": 5002, "protocol": 17}, [1]),
+             ({"dst_ip": "192.168.1.3", "dst_port": 5002, "protocol": 17}, []),
+             ({"dst_ip": "192.168.1.1", "dst_port": 5003, "protocol": 17}, []),
+             ({"dst_ip": "192.168.1.1", "dst_port": 5002, "protocol": 6}, []),
+             ({"src_ip": "192.168.1.2", "dst_ip": "192.168.1.1",
+               "src_port": 7003, "dst_port": 5003, "protocol": 17}, [2]),
+             ({"src_ip": "192.168.1.4", "dst_ip": "192.168.1.1",
+               "src_port": 7003, "dst_port": 5003, "protocol": 17}, []),
+             ({"src_ip": "192.168.1.2", "dst_ip": "192.168.1.1",
+               "src_port": 7004, "dst_port": 5003, "protocol": 17}, [])]
+    for params, policies in tests:
+        send_dscp_query(dev[0], hapd, [dscp_tclas(4, **params)])
+        expect_dscp_policies(dev[0], policies, str(params))
+
+def test_ap_dscp_query_tclas_ipv6(dev, apdev):
+    """AP DSCP: STA query with an IPv6 classifier"""
+    hapd = dscp_query_connect(dev, apdev)
+    sta = dev[0].own_addr()
+
+    set_ap_dscp_policy(hapd, sta,
+                       "policy_id=1 dscp=10 classifier_mask=0x5f ip_version=6 "
+                       "src_ip=2001:db8::2 dst_ip=2001:db8::1 "
+                       "src_port=7001 dst_port=5001 protocol=17")
+
+    match = {"src_ip": "2001:db8::2", "dst_ip": "2001:db8::1",
+             "src_port": 7001, "dst_port": 5001, "protocol": 17}
+    tests = [({}, [1]),
+             ({"src_ip": "2001:db8::3"}, []),
+             ({"dst_ip": "2001:db8::3"}, []),
+             ({"src_port": 7002}, []),
+             ({"dst_port": 5002}, []),
+             ({"protocol": 6}, [])]
+    for change, policies in tests:
+        params = dict(match)
+        params.update(change)
+        send_dscp_query(dev[0], hapd, [dscp_tclas(6, **params)])
+        expect_dscp_policies(dev[0], policies, str(params))
+
 def test_ap_dscp_query_invalid(dev, apdev):
     """AP DSCP: invalid STA queries are ignored"""
     hapd = dscp_query_connect(dev, apdev)
