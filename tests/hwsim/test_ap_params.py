@@ -5,6 +5,7 @@
 # See README for more details.
 
 from remotehost import remote_compatible
+import binascii
 import logging
 logger = logging.getLogger()
 import os
@@ -983,3 +984,81 @@ def test_ap_airtime_policy_per_bss_limit_invalid(dev, apdev):
     dev[0].connect(ssid, psk=passphrase, scan_freq="2412")
     dev[1].connect(ssid, psk=passphrase, scan_freq="2412")
     time.sleep(1)
+
+def get_phy_capab_elems(dev, bssid):
+    """Return the set of PHY types for which the BSS advertises capabilities"""
+    ie = binascii.unhexlify(dev.get_bss(bssid)['ie'])
+    phys = set()
+    while len(ie) >= 2:
+        eid, elen = struct.unpack("BB", ie[0:2])
+        data = ie[2:2 + elen]
+        if eid == 45:
+            phys.add("n")
+        elif eid == 191:
+            phys.add("ac")
+        elif eid == 255 and data[0] == 35:
+            phys.add("ax")
+        elif eid == 255 and data[0] == 108:
+            phys.add("be")
+        ie = ie[2 + elen:]
+    return phys
+
+def test_ap_disable_phy_per_bss(dev, apdev):
+    """HT/VHT/HE/EHT disabled for a specific BSS"""
+    tests = [({}, {"n", "ac", "ax", "be"}, "7"),
+             ({"disable_11be": "1"}, {"n", "ac", "ax"}, "6"),
+             # Disabling HE implies disabling EHT
+             ({"disable_11ax": "1"}, {"n", "ac"}, "5"),
+             ({"disable_11ax": "1", "disable_11ac": "1"}, {"n"}, "4"),
+             ({"disable_11ax": "1", "disable_11ac": "1", "disable_11n": "1"},
+              set(), None)]
+    try:
+        hapd = None
+        for disable, phys, gen in tests:
+            logger.info("Disabled: " + str(disable))
+            params = hostapd.wpa2_params(ssid="phy-disable",
+                                         passphrase="12345678")
+            params.update({"country_code": "FI", "hw_mode": "a",
+                           "channel": "36", "ieee80211n": "1",
+                           "ieee80211ac": "1", "ieee80211ax": "1",
+                           "ieee80211be": "1"})
+            params.update(disable)
+            hapd = hostapd.add_ap(apdev[0], params)
+            bssid = hapd.own_addr()
+            dev[0].flush_scan_cache()
+            dev[0].scan_for_bss(bssid, freq=5180)
+            res = get_phy_capab_elems(dev[0], bssid)
+            if res != phys:
+                raise Exception("Unexpected capability elements with %s: %s" %
+                                (str(disable), str(res)))
+            dev[0].connect("phy-disable", psk="12345678", scan_freq="5180")
+            hapd.wait_sta()
+            res = dev[0].get_status_field("wifi_generation")
+            if res != gen:
+                raise Exception("Unexpected wifi_generation with %s: %s" %
+                                (str(disable), str(res)))
+            dev[0].request("REMOVE_NETWORK all")
+            dev[0].wait_disconnected()
+            dev[0].dump_monitor()
+            hapd.disable()
+    finally:
+        dev[0].request("DISCONNECT")
+        clear_regdom(hapd, dev)
+
+def test_ap_rssi_ignore_probe_request(dev, apdev):
+    """Probe Request frames ignored based on RSSI"""
+    # A hidden SSID can be discovered only with Probe Request/Response frames
+    params = {"ssid": "rssi-probe", "ignore_broadcast_ssid": "1",
+              "rssi_ignore_probe_request": "-20"}
+    hapd = hostapd.add_ap(apdev[0], params)
+    # The signal level for frames sent during a scan with mac80211_hwsim is
+    # either -50 or -30 dBm depending on what has been done with the radio
+    # earlier.
+    dev[0].flush_scan_cache()
+    dev[0].connect("rssi-probe", key_mgmt="NONE", scan_ssid="1",
+                   scan_freq="2412", wait_connect=False)
+    ev = dev[0].wait_event(["CTRL-EVENT-CONNECTED"], timeout=6)
+    if ev is not None:
+        raise Exception("Weak Probe Request frame was not ignored")
+    hapd.set("rssi_ignore_probe_request", "-60")
+    dev[0].wait_connected()
