@@ -5958,6 +5958,23 @@ static void handle_auth(struct hostapd_data *hapd,
 
 	sta = ap_get_sta(hapd, sa);
 	if (sta) {
+#if defined(CONFIG_ENC_ASSOC) || defined(CONFIG_IEEE8021X_AUTH)
+		/* Reject any attempt to change from an EPP STA to a non-EPP
+		 * STA to avoid conflicting sta->epp_sta information between the
+		 * existing STA entry and the new authentication attempt. If
+		 * there is a valid use case for this type of change, that can
+		 * be performed only after the previous EPP STA entry has been
+		 * removed (e.g., based on a timeout). */
+		if (ap_sta_is_epp(sta) &&
+		    auth_alg != WLAN_AUTH_EPPKE &&
+		    auth_alg != WLAN_AUTH_802_1X) {
+			wpa_printf(MSG_DEBUG, "STA " MACSTR
+				   " tries to use non-EPP auth_alg %d when the current entry is marked EPP - reject",
+				   MAC2STR(sa), auth_alg);
+			resp = WLAN_STATUS_UNSPECIFIED_FAILURE;
+			goto fail;
+		}
+#endif /* CONFIG_ENC_ASSOC || CONFIG_IEEE8021X_AUTH */
 		sta->flags &= ~WLAN_STA_PENDING_FILS_ERP;
 		sta->ft_over_ds = 0;
 		if ((fc & WLAN_FC_RETRY) &&
