@@ -1103,6 +1103,10 @@ class WpaSupplicant:
                   "sae_password_id", "check_cert_subject",
                   "machine_ca_cert", "machine_client_cert",
                   "machine_private_key", "machine_phase2",
+                  "altsubject_match2", "domain_match2", "domain_suffix_match2",
+                  "check_cert_subject2",
+                  "machine_altsubject_match", "machine_domain_match",
+                  "machine_domain_suffix_match", "machine_check_cert_subject",
                   "imsi_identity", "imsi_privacy_cert", "imsi_privacy_attr"]
         for field in quoted:
             if field in kwargs and kwargs[field]:
@@ -1127,7 +1131,7 @@ class WpaSupplicant:
                       "owe_ptk_workaround",
                       "transition_disable", "sae_pk",
                       "roaming_consortium_selection", "ocv",
-                      "multi_ap_backhaul_sta", "rx_stbc", "tx_stbc",
+                      "multi_ap_backhaul_sta", "multi_ap_profile", "rx_stbc", "tx_stbc",
                       "ft_eap_pmksa_caching", "beacon_prot",
                       "mac_value",
                       "wpa_deny_ptk0_rekey",
