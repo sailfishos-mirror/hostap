@@ -373,3 +373,49 @@ def test_ap_vlan_psk_mac(dev, apdev, test_params):
 def test_ap_vlan_psk_mac_sha256(dev, apdev, test_params):
     """AP VLAN based on STA specific entries in wpa_psk_file (SHA256 and PMF)"""
     run_vlan_psk_mac(dev, apdev, test_params, "WPA-PSK-SHA256", "2")
+
+def run_vlan_sae_mac(dev, apdev, sae_pwe, key_mgmt="SAE", password_file=None):
+    for i in range(3):
+        check_sae_capab(dev[i])
+        if key_mgmt not in dev[i].get_capability("key_mgmt"):
+            raise HwsimSkip(key_mgmt + " not supported")
+    # STA specific entries with the same password and an entry for other STAs;
+    # the last matching entry is used
+    passwords = ['same password',
+                 'same password|mac=%s|vlanid=1' % dev[0].own_addr(),
+                 'same password|mac=%s|vlanid=2' % dev[1].own_addr()]
+    params = hostapd.wpa2_params(ssid="test-vlan")
+    params['wpa_key_mgmt'] = key_mgmt
+    params['ieee80211w'] = "2"
+    params['dynamic_vlan'] = "1"
+    params['sae_pwe'] = sae_pwe
+    if password_file:
+        with open(password_file, 'w') as f:
+            f.write('\n'.join(passwords) + '\n')
+        params['sae_password_file'] = password_file
+    else:
+        params['sae_password'] = passwords
+    hapd = hostapd.add_ap(apdev[0], params)
+    try:
+        for i in range(3):
+            dev[i].set("sae_groups", "")
+            dev[i].set("sae_pwe", sae_pwe)
+        run_vlan_stas(dev, hapd, [(1, []), (2, []), (None, [])],
+                      {"sae_password": "same password", "key_mgmt": key_mgmt,
+                       "ieee80211w": "2"}, True)
+    finally:
+        for i in range(3):
+            dev[i].set("sae_pwe", "0")
+
+def test_ap_vlan_sae_mac_pmksa(dev, apdev):
+    """AP VLAN based on STA specific SAE passwords and PMKSA caching"""
+    run_vlan_sae_mac(dev, apdev, "0")
+
+def test_ap_vlan_sae_mac_pmksa_h2e(dev, apdev, test_params):
+    """AP VLAN based on STA specific sae_password_file entries and PMKSA caching (H2E)"""
+    run_vlan_sae_mac(dev, apdev, "1",
+                     password_file=test_params['prefix'] + '.sae')
+
+def test_ap_vlan_sae_mac_pmksa_ext_key(dev, apdev):
+    """AP VLAN based on STA specific SAE passwords and PMKSA caching (SAE-EXT-KEY)"""
+    run_vlan_sae_mac(dev, apdev, "1", key_mgmt="SAE-EXT-KEY")
