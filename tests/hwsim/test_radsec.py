@@ -18,7 +18,7 @@ import time
 import hostapd
 import hwsim_utils
 from utils import *
-from test_ap_eap import check_check_cert_subject_support
+from test_ap_eap import check_check_cert_subject_support, check_hlr_auc_gw_support
 
 RADSEC_PORT = 2083
 
@@ -621,3 +621,63 @@ def test_radsec_server_ipv6_unknown_user(dev, apdev, test_params):
 def test_radius_server_ipv6_unknown_user(dev, apdev, test_params):
     """RADIUS/UDP server, IPv6, and Access-Reject for an unknown user"""
     run_radius_server_unknown_user(dev, apdev, test_params, False)
+
+def radsec_connect_aka(dev, wait_connect=True):
+    dev.connect("radsec", key_mgmt="WPA-EAP", eap="AKA",
+                identity="0232010000000000",
+                password="90dca4eda45b53cf0f12d7c9c3bc6a89:cb9cccc4b9258e6dca4760379fb82581:000000000123",
+                scan_freq="2412", wait_connect=wait_connect)
+
+def test_radsec_server_eap_pending(dev, apdev):
+    """RADIUS/TLS server and pending EAP processing"""
+    check_hlr_auc_gw_support()
+    params = radsec_server_params()
+    params["eap_sim_db"] = "unix:/tmp/hlr_auc_gw.sock"
+    hostapd.add_ap(apdev[1], params)
+    radsec_ap(apdev[0])
+    radsec_connect_aka(dev[0])
+
+def test_radsec_server_eap_pending_close(dev, apdev, test_params):
+    """RADIUS/TLS connection closed during pending EAP processing"""
+    fname = "/tmp/radsec-hlr.sock"
+    if os.path.exists(fname):
+        os.unlink(fname)
+    with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as hlr:
+        hlr.bind(fname)
+        hlr.settimeout(10)
+        try:
+            run_radsec_server_eap_pending_close(dev, apdev, hlr, fname)
+        finally:
+            os.unlink(fname)
+
+def run_radsec_server_eap_pending_close(dev, apdev, hlr, fname):
+    params = radsec_server_params()
+    params["eap_sim_db"] = "unix:" + fname
+    params["eap_sim_db_timeout"] = "10"
+    srv = hostapd.add_ap(apdev[1], params)
+    hapd = radsec_ap(apdev[0])
+    radsec_connect_aka(dev[0], wait_connect=False)
+    req, addr = hlr.recvfrom(1000)
+    logger.info("HLR request: " + str(req))
+    if not req.startswith(b"AKA-REQ-AUTH "):
+        raise Exception("Unexpected HLR/AuC request")
+    challenges = int(server_mib(srv)["radiusAuthServTotalAccessChallenges"])
+
+    # Close the RADIUS/TLS connection before replying
+    hapd.disable()
+    dev[0].request("REMOVE_NETWORK all")
+    time.sleep(0.1)
+    imsi = req.split(b' ')[1]
+    hlr.sendto(b"AKA-RESP-AUTH " + imsi + b" " + 32 * b"1" + b" " +
+               32 * b"2" + b" " + 32 * b"3" + b" " + 32 * b"4" + b" " +
+               16 * b"5", addr)
+    time.sleep(0.1)
+    mib = server_mib(srv)
+    if int(mib["radiusAuthServTotalAccessChallenges"]) != challenges:
+        raise Exception("Pending request processed after connection was closed")
+
+    # The server is still operational
+    with RadSecClient() as c:
+        c.tls.write(c.acct_req())
+        c.flush()
+        c.wait_responses(1)
