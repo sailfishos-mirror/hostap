@@ -735,3 +735,49 @@ def test_nan_usd_followup_hostapd_publisher(dev, apdev):
     hapd = hostapd.add_ap(apdev[0], {"ssid": "open",
                                      "channel": "6"})
     run_nan_usd_followup(dev[1], hapd)
+
+def test_nan_usd_solicited_publisher_hostapd(dev, apdev):
+    """NAN USD solicited-only Publisher in hostapd and SSI update"""
+    check_nan_usd_capab(dev[0])
+    hapd = hostapd.add_ap(apdev[0], {"ssid": "open", "channel": "6"})
+
+    id1 = hapd.request("NAN_PUBLISH service_name=_test unsolicited=0 srv_proto_type=2 ssi=6677")
+    if "FAIL" in id1:
+        raise Exception("NAN_PUBLISH failed")
+    if "OK" not in hapd.request("NAN_UPDATE_PUBLISH publish_id=" + id1 +
+                                " ssi=8899"):
+        raise Exception("NAN_UPDATE_PUBLISH failed")
+
+    # A passive subscriber does not trigger a solicited Publish message
+    id0 = dev[0].request("NAN_SUBSCRIBE service_name=_test srv_proto_type=2 ttl=3")
+    if "FAIL" in id0:
+        raise Exception("NAN_SUBSCRIBE failed")
+    ev = dev[0].wait_event(["NAN-DISCOVERY-RESULT",
+                            "NAN-SUBSCRIBE-TERMINATED"], timeout=10)
+    if ev is None or "NAN-SUBSCRIBE-TERMINATED" not in ev:
+        raise Exception("Passive subscriber did not time out: " + str(ev))
+
+    id0 = dev[0].request("NAN_SUBSCRIBE service_name=_test active=1 srv_proto_type=2 ssi=1122334455")
+    if "FAIL" in id0:
+        raise Exception("NAN_SUBSCRIBE failed (2)")
+    ev = dev[0].wait_event(["NAN-DISCOVERY-RESULT"], timeout=5)
+    if ev is None:
+        raise Exception("DiscoveryResult event not seen")
+    vals = split_nan_event(ev)
+    if vals['ssi'] != "8899":
+        raise Exception("Updated ssi not used: " + ev)
+    if vals['publish_id'] != id1 or vals['address'] != hapd.own_addr():
+        raise Exception("Unexpected publisher: " + ev)
+
+    ev = hapd.wait_event(["NAN-REPLIED"], timeout=5)
+    if ev is None:
+        raise Exception("Replied event not seen")
+    vals = split_nan_event(ev)
+    if vals['publish_id'] != id1 or vals['subscribe_id'] != id0 or \
+       vals['address'] != dev[0].own_addr() or vals['ssi'] != "1122334455":
+        raise Exception("Unexpected Replied event: " + ev)
+
+    if "OK" not in dev[0].request("NAN_CANCEL_SUBSCRIBE subscribe_id=" + id0):
+        raise Exception("NAN_CANCEL_SUBSCRIBE failed")
+    if "OK" not in hapd.request("NAN_CANCEL_PUBLISH publish_id=" + id1):
+        raise Exception("NAN_CANCEL_PUBLISH failed")
