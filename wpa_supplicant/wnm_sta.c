@@ -1500,7 +1500,7 @@ static void wnm_set_scan_freqs(struct wpa_supplicant *wpa_s)
 		now.sec += 5;
 
 		if (os_reltime_initialized(&wpa_s->wnm_cand_valid_until) &&
-		    !os_reltime_before(&wpa_s->wnm_cand_valid_until, &now)) {
+		    os_reltime_before(&wpa_s->wnm_cand_valid_until, &now)) {
 			wpa_printf(MSG_DEBUG,
 				   "WNM: Scan: 6 GHz: update validity time");
 
