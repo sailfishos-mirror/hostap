@@ -210,6 +210,29 @@ def run_vlan_eap_users(dev, apdev, test_params, users, ap_params={},
                   for identity, attrs, untagged, tagged in users],
                  ap_params=params, **kwargs)
 
+def run_vlan_fils(dev, apdev, test_params, users):
+    if "FILS" not in dev.get_capability("fils"):
+        raise HwsimSkip("FILS not supported")
+    if "ERP" not in dev.get_capability("erp"):
+        raise HwsimSkip("ERP not supported")
+    dev.request("ERP_FLUSH")
+    run_vlan_eap_users(dev, apdev, test_params, users, as_erp=True,
+                       ap_params={"wpa_key_mgmt": "FILS-SHA256",
+                                  "erp_send_reauth_start": "1",
+                                  "erp_domain": "example.com",
+                                  "fils_realm": "example.com"},
+                       key_mgmt="FILS-SHA256", erp="1")
+
+def test_ap_vlan_fils_pmksa(dev, apdev, test_params):
+    """AP VLAN with FILS and PMKSA caching (untagged)"""
+    run_vlan_fils(dev[0], apdev, test_params,
+                  [("sta1@example.com", tunnel_attrs(1), 1, [])])
+
+def test_ap_vlan_fils_pmksa_tagged(dev, apdev, test_params):
+    """AP VLAN with FILS and PMKSA caching (tagged+untagged)"""
+    run_vlan_fils(dev[0], apdev, test_params,
+                  [("sta2@example.com", egress_attrs(2, [1]), 2, [1])])
+
 def test_ap_vlan_radius_attributes(dev, apdev, test_params):
     """AP VLAN with different RADIUS attribute combinations"""
     run_vlan_eap_users(dev[0], apdev, test_params, [
