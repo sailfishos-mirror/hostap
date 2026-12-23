@@ -4,8 +4,14 @@
 # This software may be distributed under the terms of the BSD license.
 # See README for more details.
 
-import hostapd
+import binascii
+import logging
+logger = logging.getLogger()
+import socket
+import struct
 import time
+
+import hostapd
 from utils import *
 
 
@@ -270,3 +276,238 @@ def test_ap_dscp_rejected_policy_then_query(dev, apdev):
     expect_dscp_event_contains(dev[0], "request_end")
     if "PONG" not in hapd.request("PING"):
         raise Exception("hostapd did not survive the query")
+
+QM_ATTR_PORT_RANGE = 1
+QM_ATTR_DSCP_POLICY = 2
+QM_ATTR_TCLAS = 3
+QM_ATTR_DOMAIN_NAME = 4
+
+def dscp_query_connect(dev, apdev):
+    hapd = ap_client_connect(dev, apdev, enable_dscp=True)
+    # Queries are not allowed while waiting for the initial request
+    ev = dev[0].wait_event(["CTRL-EVENT-DSCP-POLICY request_wait end"],
+                           timeout=10)
+    if ev is None:
+        raise Exception("DSCP policy request wait did not end")
+    return hapd
+
+def dscp_attr(attr_id, value):
+    return struct.pack("BB", attr_id, len(value)) + value
+
+def dscp_tclas(ip_version, src_ip=None, dst_ip=None, src_port=None,
+               dst_port=None, protocol=None):
+    family = socket.AF_INET if ip_version == 4 else socket.AF_INET6
+    any_addr = "0.0.0.0" if ip_version == 4 else "::"
+    mask = 0x01
+    if src_ip:
+        mask |= 0x02
+    if dst_ip:
+        mask |= 0x04
+    if src_port:
+        mask |= 0x08
+    if dst_port:
+        mask |= 0x10
+    if protocol:
+        mask |= 0x40
+    val = struct.pack("BBB", 4, mask, ip_version)
+    val += socket.inet_pton(family, src_ip if src_ip else any_addr)
+    val += socket.inet_pton(family, dst_ip if dst_ip else any_addr)
+    val += struct.pack(">HHBB", src_port if src_port else 0,
+                       dst_port if dst_port else 0, 0,
+                       protocol if protocol else 0)
+    # Reserved (IPv4) or Flow Label (IPv6)
+    val += b'\x00' * (1 if ip_version == 4 else 3)
+    return dscp_attr(QM_ATTR_TCLAS, val)
+
+def send_dscp_query(dev, hapd, elems, dialog_token=1):
+    """Send a DSCP Policy Query with one QoS Management element for each entry
+    of elems"""
+    payload = struct.pack(">BLBB", 126, 0x506f9a1a, 0, dialog_token)
+    for attrs in elems:
+        payload += struct.pack(">BBL", 221, 4 + len(attrs), 0x506f9a22) + attrs
+    bssid = hapd.own_addr()
+    if "OK" not in dev.request("MGMT_TX %s %s freq=2412 action=%s" %
+                               (bssid, bssid,
+                                binascii.hexlify(payload).decode())):
+        raise Exception("Could not send DSCP Policy Query")
+
+def expect_dscp_policies(dev, policy_ids, desc):
+    expect_dscp_event_contains(dev, "request_start")
+    received = []
+    while True:
+        ev = dev.wait_event(["CTRL-EVENT-DSCP-POLICY"], timeout=5)
+        if ev is None:
+            raise Exception("DSCP Policy Request not completed (%s)" % desc)
+        if "request_end" in ev:
+            break
+        received.append(int(ev.split("policy_id=")[1].split(' ')[0]))
+    if received != policy_ids:
+        raise Exception("Unexpected policies in response to a query (%s): %s (expected: %s)" %
+                        (desc, str(received), str(policy_ids)))
+
+def test_ap_dscp_query_domain_name(dev, apdev):
+    """AP DSCP: STA query for a specific domain name"""
+    hapd = dscp_query_connect(dev, apdev)
+    sta = dev[0].own_addr()
+
+    set_ap_dscp_policy(hapd, sta, "policy_id=1 dscp=10 domain_name=example.com")
+    set_ap_dscp_policy(hapd, sta, "policy_id=2 dscp=20 domain_name=example.org")
+    set_ap_dscp_policy(hapd, sta, "policy_id=3 dscp=30 start_port=1 end_port=2")
+
+    for name, policies in [("example.org", [2]), ("example.net", []),
+                           ("example.co", []), ("example.com", [1])]:
+        if "OK" not in dev[0].request("DSCP_QUERY domain_name=" + name):
+            raise Exception("STA failed to send DSCP Query")
+        expect_dscp_policies(dev[0], policies, name)
+
+def test_ap_dscp_query_port_range(dev, apdev):
+    """AP DSCP: STA query for a port range"""
+    hapd = dscp_query_connect(dev, apdev)
+    sta = dev[0].own_addr()
+
+    set_ap_dscp_policy(hapd, sta,
+                       "policy_id=1 dscp=10 start_port=1000 end_port=2000")
+    set_ap_dscp_policy(hapd, sta,
+                       "policy_id=2 dscp=20 start_port=3000 end_port=4000")
+
+    tests = [(1500, 1600, [1]),
+             (2000, 2999, [1]),
+             (2001, 2999, []),
+             (2500, 3000, [2]),
+             (1, 65535, [1, 2])]
+    for start, end, policies in tests:
+        attr = dscp_attr(QM_ATTR_PORT_RANGE, struct.pack(">HH", start, end))
+        send_dscp_query(dev[0], hapd, [attr])
+        expect_dscp_policies(dev[0], policies, "%d-%d" % (start, end))
+
+    # One query with multiple QoS Management elements
+    elems = [dscp_attr(QM_ATTR_PORT_RANGE, struct.pack(">HH", 3500, 3500)),
+             dscp_attr(QM_ATTR_PORT_RANGE, struct.pack(">HH", 1000, 1000))]
+    send_dscp_query(dev[0], hapd, elems)
+    expect_dscp_policies(dev[0], [2, 1], "two elements")
+
+def test_ap_dscp_query_invalid(dev, apdev):
+    """AP DSCP: invalid STA queries are ignored"""
+    hapd = dscp_query_connect(dev, apdev)
+    sta = dev[0].own_addr()
+    set_ap_dscp_policy(hapd, sta,
+                       "policy_id=1 dscp=10 start_port=1000 end_port=2000")
+
+    ports = dscp_attr(QM_ATTR_PORT_RANGE, struct.pack(">HH", 1000, 2000))
+    name = dscp_attr(QM_ATTR_DOMAIN_NAME, b"example.com")
+    tclas = dscp_tclas(4, dst_ip="192.168.1.1")
+    tests = [("DSCP Policy attribute", dscp_attr(QM_ATTR_DSCP_POLICY,
+                                                 b'\x01\x00\x0a')),
+             ("short Port Range", dscp_attr(QM_ATTR_PORT_RANGE, b'\x00\x01')),
+             ("duplicate Port Range", ports + ports),
+             ("empty Domain Name", dscp_attr(QM_ATTR_DOMAIN_NAME, b'')),
+             ("duplicate Domain Name", name + name),
+             ("empty TCLAS", dscp_attr(QM_ATTR_TCLAS, b'')),
+             ("short TCLAS", dscp_attr(QM_ATTR_TCLAS, b'\x04\x01')),
+             ("duplicate TCLAS", tclas + tclas),
+             ("classifier type", dscp_attr(QM_ATTR_TCLAS, b'\x05\x01\x04')),
+             ("no IP version", dscp_attr(QM_ATTR_TCLAS, b'\x04\x00\x04')),
+             ("unknown IP version", dscp_attr(QM_ATTR_TCLAS, b'\x04\x01\x05')),
+             ("short IPv4", dscp_attr(QM_ATTR_TCLAS, b'\x04\x01\x04')),
+             ("short IPv6", dscp_attr(QM_ATTR_TCLAS, b'\x04\x01\x06')),
+             ("Domain Name and IPv4 destination", name + tclas),
+             ("Domain Name and IPv6 destination",
+              name + dscp_tclas(6, dst_ip="2001:db8::1")),
+             ("Port Range and IPv4 destination port",
+              ports + dscp_tclas(4, dst_port=1000)),
+             ("Port Range and IPv6 destination port",
+              ports + dscp_tclas(6, dst_port=1000))]
+    for desc, attrs in tests:
+        logger.info("Invalid query: " + desc)
+        send_dscp_query(dev[0], hapd, [attrs])
+        ev = dev[0].wait_event(["CTRL-EVENT-DSCP-POLICY"], timeout=0.1)
+        if ev is not None:
+            raise Exception("Response to an invalid query (%s): %s" %
+                            (desc, ev))
+        # The first element is valid; the whole query is still dropped
+        send_dscp_query(dev[0], hapd, [ports, attrs])
+        ev = dev[0].wait_event(["CTRL-EVENT-DSCP-POLICY"], timeout=0.1)
+        if ev is not None:
+            raise Exception("Response to an invalid query (2; %s): %s" %
+                            (desc, ev))
+
+    logger.info("Dialog Token 0")
+    send_dscp_query(dev[0], hapd, [ports], dialog_token=0)
+    ev = dev[0].wait_event(["CTRL-EVENT-DSCP-POLICY"], timeout=0.1)
+    if ev is not None:
+        raise Exception("Response to a query with Dialog Token 0: " + ev)
+
+    send_dscp_query(dev[0], hapd, [ports])
+    expect_dscp_policies(dev[0], [1], "valid query")
+
+def test_ap_dscp_query_multiple_requests(dev, apdev):
+    """AP DSCP: policies that do not fit into a single request"""
+    hapd = dscp_query_connect(dev, apdev)
+    sta = dev[0].own_addr()
+
+    count = 15
+    for i in range(1, count + 1):
+        name = "policy-%d." % i + 3 * (60 * "a" + ".") + "example.com"
+        set_ap_dscp_policy(hapd, sta,
+                           "policy_id=%d dscp=10 domain_name=%s" % (i, name))
+
+    if "OK" not in dev[0].request("DSCP_QUERY wildcard"):
+        raise Exception("STA failed to send DSCP Query")
+
+    received = []
+    requests = 0
+    more = True
+    while more:
+        ev = dev[0].wait_event(["CTRL-EVENT-DSCP-POLICY"], timeout=5)
+        if ev is None or "request_start" not in ev:
+            raise Exception("DSCP Policy Request not received: " + str(ev))
+        requests += 1
+        more = " more" in ev
+        ids = []
+        while True:
+            ev = dev[0].wait_event(["CTRL-EVENT-DSCP-POLICY"], timeout=5)
+            if ev is None:
+                raise Exception("DSCP Policy Request not completed")
+            if "request_end" in ev:
+                break
+            ids.append(int(ev.split("policy_id=")[1].split(' ')[0]))
+        received += ids
+        resp = "solicited " + " ".join(["policy_id=%d status=0" % i
+                                        for i in ids])
+        if more:
+            resp += " more"
+        if "OK" not in dev[0].request("DSCP_RESP " + resp):
+            raise Exception("DSCP_RESP failed")
+        if requests > count:
+            raise Exception("Too many requests")
+
+    if requests < 3:
+        raise Exception("Policies were not split into enough requests: %d" %
+                        requests)
+    if received != list(range(1, count + 1)):
+        raise Exception("Unexpected policies received: " + str(received))
+
+    ev = dev[0].wait_event(["CTRL-EVENT-DSCP-POLICY"], timeout=0.5)
+    if ev is not None:
+        raise Exception("Unexpected DSCP event: " + ev)
+
+def test_ap_dscp_sta_reset(dev, apdev):
+    """AP DSCP: unsolicited reset from the STA removes its policies"""
+    hapd = dscp_query_connect(dev, apdev)
+    sta = dev[0].own_addr()
+
+    set_ap_dscp_policy(hapd, sta, "policy_id=1 dscp=10 domain_name=example.com")
+    if "OK" not in dev[0].request("DSCP_QUERY wildcard"):
+        raise Exception("STA failed to send DSCP Query")
+    expect_dscp_policies(dev[0], [1], "before reset")
+
+    if "OK" not in dev[0].request("DSCP_RESP reset"):
+        raise Exception("DSCP_RESP reset failed")
+    if "OK" not in dev[0].request("DSCP_QUERY wildcard"):
+        raise Exception("STA failed to send DSCP Query (2)")
+    expect_dscp_policies(dev[0], [], "after reset")
+
+    set_ap_dscp_policy(hapd, sta, "policy_id=2 dscp=20 domain_name=example.org")
+    if "OK" not in dev[0].request("DSCP_QUERY wildcard"):
+        raise Exception("STA failed to send DSCP Query (3)")
+    expect_dscp_policies(dev[0], [2], "new policy after reset")
