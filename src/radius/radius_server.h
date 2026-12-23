@@ -56,6 +56,14 @@ struct radius_server_conf {
 	const char *tls_private_key_passwd;
 
 	/**
+	 * tls_check_cert_subject - RADIUS/TLS client certificate subject match
+	 *
+	 * See check_cert_subject in struct tls_connection_params. %NULL = do
+	 * not check the subject.
+	 */
+	const char *tls_check_cert_subject;
+
+	/**
 	 * client_file - RADIUS client configuration file
 	 *
 	 * This file contains the RADIUS clients and the shared secret to be

@@ -3353,6 +3353,18 @@ static int hostapd_config_fill(struct hostapd_config *conf,
 		   0) {
 		str_clear_free(bss->radius_server_tls_private_key_passwd);
 		bss->radius_server_tls_private_key_passwd = os_strdup(pos);
+	} else if (os_strcmp(buf, "radius_server_tls_check_cert_subject") ==
+		   0) {
+		if (!pos[0]) {
+			wpa_printf(MSG_ERROR,
+				   "Line %d: empty radius_server_tls_check_cert_subject",
+				   line);
+			return 1;
+		}
+		os_free(bss->radius_server_tls_check_cert_subject);
+		bss->radius_server_tls_check_cert_subject = os_strdup(pos);
+		if (!bss->radius_server_tls_check_cert_subject)
+			return 1;
 #endif /* CONFIG_RADIUS_TLS */
 #endif /* RADIUS_SERVER */
 	} else if (os_strcmp(buf, "use_pae_group_addr") == 0) {

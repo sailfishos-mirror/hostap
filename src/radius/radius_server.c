@@ -2452,6 +2452,7 @@ static int radius_server_tls_init(struct radius_server_data *data,
 	params.client_cert = conf->tls_server_cert;
 	params.private_key = conf->tls_private_key;
 	params.private_key_passwd = conf->tls_private_key_passwd;
+	params.check_cert_subject = conf->tls_check_cert_subject;
 	params.flags = TLS_CONN_DISABLE_TLSv1_0 | TLS_CONN_DISABLE_TLSv1_1;
 	if (tls_global_set_params(data->tls_ctx, &params)) {
 		wpa_printf(MSG_ERROR,

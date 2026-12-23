@@ -239,6 +239,7 @@ static int hostapd_setup_radius_srv(struct hostapd_data *hapd)
 	srv.tls_server_cert = conf->radius_server_tls_server_cert;
 	srv.tls_private_key = conf->radius_server_tls_private_key;
 	srv.tls_private_key_passwd = conf->radius_server_tls_private_key_passwd;
+	srv.tls_check_cert_subject = conf->radius_server_tls_check_cert_subject;
 	srv.conf_ctx = hapd;
 	srv.ipv6 = conf->radius_server_ipv6;
 	srv.get_eap_user = hostapd_radius_get_eap_user;

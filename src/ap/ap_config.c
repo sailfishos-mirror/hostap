@@ -899,6 +899,7 @@ void hostapd_config_free_bss(struct hostapd_bss_config *conf)
 	os_free(conf->radius_server_tls_server_cert);
 	os_free(conf->radius_server_tls_private_key);
 	str_clear_free(conf->radius_server_tls_private_key_passwd);
+	os_free(conf->radius_server_tls_check_cert_subject);
 	os_free(conf->radius);
 	os_free(conf->radius_das_shared_secret);
 	hostapd_config_free_vlan(conf);

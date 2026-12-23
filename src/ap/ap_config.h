@@ -483,6 +483,7 @@ struct hostapd_bss_config {
 	char *radius_server_tls_server_cert;
 	char *radius_server_tls_private_key;
 	char *radius_server_tls_private_key_passwd;
+	char *radius_server_tls_check_cert_subject;
 
 	int use_pae_group_addr; /* Whether to send EAPOL frames to PAE group
 				 * address instead of individual address
