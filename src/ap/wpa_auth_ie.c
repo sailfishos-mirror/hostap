@@ -1141,7 +1141,7 @@ wpa_validate_wpa_ie(struct wpa_authenticator *wpa_auth,
 #ifdef CONFIG_IEEE80211R_AP
 	else if (key_mgmt & WPA_KEY_MGMT_FT_FILS_SHA384)
 		sm->wpa_key_mgmt = WPA_KEY_MGMT_FT_FILS_SHA384;
-	else if (data.key_mgmt & WPA_KEY_MGMT_FT_FILS_SHA256)
+	else if (key_mgmt & WPA_KEY_MGMT_FT_FILS_SHA256)
 		sm->wpa_key_mgmt = WPA_KEY_MGMT_FT_FILS_SHA256;
 #endif /* CONFIG_IEEE80211R_AP */
 	else if (key_mgmt & WPA_KEY_MGMT_FILS_SHA384)
