@@ -714,8 +714,16 @@ static void radius_tls_reconnect(void *eloop_ctx, void *timeout_ctx)
 		   state->attempts, auth ? "auth" : "acct");
 
 	state->pending = false;
-	if (!old)
+	if (!old || !old->tls) {
+		/* The server may have been changed after the reconnection
+		 * attempt was scheduled. */
+		wpa_printf(MSG_DEBUG,
+			   "RADIUS: Current server does not use TLS - stop TLS reconnection attempts");
+		state->attempts = 0;
+		if (old && (auth ? radius->auth_sock : radius->acct_sock) < 0)
+			radius_change_server(radius, old, NULL, auth);
 		return;
+	}
 
 	/* Until maximum reconnect attempts are reached, retry connection to
 	 * the same server. */
@@ -733,6 +741,8 @@ static void radius_tls_reconnect(void *eloop_ctx, void *timeout_ctx)
 		/* Reset attempts if trying a different server */
 		state->attempts = 0;
 		radius_change_server(radius, next, old, auth);
+		if (!next->tls)
+			return;
 	} else {
 		radius_change_server(radius, old, NULL, auth);
 		state->attempts++;
