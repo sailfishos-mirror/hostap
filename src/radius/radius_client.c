@@ -16,6 +16,11 @@
 #include "radius.h"
 #include "radius_client.h"
 
+/* Avoid SIGPIPE when the server has closed a RADIUS/TLS connection */
+#ifndef MSG_NOSIGNAL
+#define MSG_NOSIGNAL 0
+#endif /* MSG_NOSIGNAL */
+
 /* Defaults for RADIUS retransmit values (exponential backoff) */
 
 /**
@@ -563,7 +568,7 @@ static int radius_client_retransmit(struct radius_client_data *radius,
 
 	wpa_printf(MSG_DEBUG, "RADIUS: Send %zu bytes to the server",
 		   wpabuf_len(buf));
-	if (send(s, wpabuf_head(buf), wpabuf_len(buf), 0) < 0) {
+	if (send(s, wpabuf_head(buf), wpabuf_len(buf), MSG_NOSIGNAL) < 0) {
 		if (radius_client_handle_send_error(radius, s, entry->msg_type)
 		    > 0) {
 #ifdef CONFIG_RADIUS_TLS
@@ -1123,7 +1128,7 @@ int radius_client_send(struct radius_client_data *radius,
 #endif /* CONFIG_RADIUS_TLS */
 	wpa_printf(MSG_DEBUG, "RADIUS: Send %zu bytes to the server",
 		   wpabuf_len(buf));
-	res = send(s, wpabuf_head(buf), wpabuf_len(buf), 0);
+	res = send(s, wpabuf_head(buf), wpabuf_len(buf), MSG_NOSIGNAL);
 #ifdef CONFIG_RADIUS_TLS
 	wpabuf_free(out);
 #endif /* CONFIG_RADIUS_TLS */
@@ -1214,7 +1219,7 @@ radius_client_process_tls_handshake(struct radius_client_data *radius,
 
 	wpa_printf(MSG_DEBUG, "RADIUS: Sending %zu bytes of TLS handshake",
 		   wpabuf_len(out));
-	res = send(sock, wpabuf_head(out), wpabuf_len(out), 0);
+	res = send(sock, wpabuf_head(out), wpabuf_len(out), MSG_NOSIGNAL);
 	if (res < 0) {
 		wpa_printf(MSG_INFO, "RADIUS: send: %s", strerror(errno));
 		goto fail;
@@ -1631,7 +1636,7 @@ static void radius_client_write_ready(int sock, void *eloop_ctx, void *sock_ctx)
 
 	wpa_printf(MSG_DEBUG, "RADIUS: Sending %zu bytes of TLS handshake",
 		   wpabuf_len(out));
-	res = send(sock, wpabuf_head(out), wpabuf_len(out), 0);
+	res = send(sock, wpabuf_head(out), wpabuf_len(out), MSG_NOSIGNAL);
 	if (res < 0) {
 		wpa_printf(MSG_INFO, "RADIUS: send: %s", strerror(errno));
 		goto fail;
