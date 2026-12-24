@@ -129,12 +129,17 @@ fail:
 
 static struct wpabuf * dpp_reconfig_build_req(struct dpp_authentication *auth)
 {
+	const struct dpp_configurator_connector *conn;
 	struct wpabuf *msg;
 	size_t attr_len;
 	u8 ver = DPP_VERSION;
 
+	conn = dpp_configurator_get_connector(auth->conf, auth->curve);
+	if (!conn)
+		return NULL;
+
 	/* Build DPP Reconfig Authentication Request frame attributes */
-	attr_len = 4 + 1 + 4 + 1 + 4 + os_strlen(auth->conf->connector) +
+	attr_len = 4 + 1 + 4 + 1 + 4 + os_strlen(conn->connector) +
 		4 + auth->curve->nonce_len;
 	msg = dpp_alloc_msg(DPP_PA_RECONFIG_AUTH_REQ, attr_len);
 	if (!msg)
@@ -167,8 +172,8 @@ skip_proto_ver:
 
 	/* DPP Connector */
 	wpabuf_put_le16(msg, DPP_ATTR_CONNECTOR);
-	wpabuf_put_le16(msg, os_strlen(auth->conf->connector));
-	wpabuf_put_str(msg, auth->conf->connector);
+	wpabuf_put_le16(msg, os_strlen(conn->connector));
+	wpabuf_put_str(msg, conn->connector);
 
 	/* C-nonce */
 	wpabuf_put_le16(msg, DPP_ATTR_CONFIGURATOR_NONCE);
@@ -187,17 +192,22 @@ static int
 dpp_configurator_build_own_connector(struct dpp_configurator *conf,
 				     const struct dpp_curve_params *curve)
 {
+	struct dpp_configurator_connector *conn;
 	struct wpabuf *dppcon = NULL;
 	int ret = -1;
 
-	if (conf->connector)
+	if (dpp_configurator_get_connector(conf, curve))
 		return 0; /* already generated */
 
 	wpa_printf(MSG_DEBUG,
-		   "DPP: Sign own Configurator Connector for reconfiguration with curve %s",
-		   conf->curve->name);
-	conf->connector_key = dpp_gen_keypair(curve);
-	if (!conf->connector_key)
+		   "DPP: Sign own Configurator Connector for reconfiguration with curve %s (netAccessKey curve %s)",
+		   conf->curve->name, curve->name);
+	conn = os_zalloc(sizeof(*conn));
+	if (!conn)
+		return -1;
+	conn->curve = curve;
+	conn->key = dpp_gen_keypair(curve);
+	if (!conn->key)
 		goto fail;
 
 	/* Connector (JSON dppCon object) */
@@ -213,7 +223,7 @@ dpp_configurator_build_own_connector(struct dpp_configurator *conf,
 	json_end_object(dppcon);
 	json_end_array(dppcon);
 	json_value_sep(dppcon);
-	if (dpp_build_jwk(dppcon, "netAccessKey", conf->connector_key, NULL,
+	if (dpp_build_jwk(dppcon, "netAccessKey", conn->key, NULL,
 			  curve) < 0) {
 		wpa_printf(MSG_DEBUG, "DPP: Failed to build netAccessKey JWK");
 		goto fail;
@@ -222,13 +232,17 @@ dpp_configurator_build_own_connector(struct dpp_configurator *conf,
 	wpa_printf(MSG_DEBUG, "DPP: dppCon: %s",
 		   (const char *) wpabuf_head(dppcon));
 
-	conf->connector = dpp_sign_connector(conf, dppcon);
-	if (!conf->connector)
+	conn->connector = dpp_sign_connector(conf, dppcon);
+	if (!conn->connector)
 		goto fail;
-	wpa_printf(MSG_DEBUG, "DPP: signedConnector: %s", conf->connector);
+	wpa_printf(MSG_DEBUG, "DPP: signedConnector: %s", conn->connector);
 
+	conn->next = conf->connectors;
+	conf->connectors = conn;
+	conn = NULL;
 	ret = 0;
 fail:
+	dpp_configurator_connector_free(conn);
 	wpabuf_free(dppcon);
 	return ret;
 }

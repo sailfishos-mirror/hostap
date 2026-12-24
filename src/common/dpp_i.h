@@ -42,6 +42,10 @@ struct dpp_global {
 void dpp_build_attr_status(struct wpabuf *msg, enum dpp_status_error status);
 void dpp_build_attr_r_bootstrap_key_hash(struct wpabuf *msg, const u8 *hash);
 unsigned int dpp_next_id(struct dpp_global *dpp);
+const struct dpp_configurator_connector *
+dpp_configurator_get_connector(const struct dpp_configurator *conf,
+			       const struct dpp_curve_params *curve);
+void dpp_configurator_connector_free(struct dpp_configurator_connector *conn);
 struct wpabuf * dpp_build_conn_status(enum dpp_status_error result,
 				      const u8 *ssid, size_t ssid_len,
 				      const char *channel_list);
