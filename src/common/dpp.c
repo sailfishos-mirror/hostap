@@ -2009,6 +2009,9 @@ static int dpp_get_peer_bi_id(struct dpp_authentication *auth)
 	bi = os_zalloc(sizeof(*bi));
 	if (!bi)
 		return -1;
+	/* This entry is used only to reserve an identifier for the peer. It
+	 * does not have a bootstrapping key and as such, must not be used as
+	 * bootstrapping information. */
 	bi->id = dpp_next_id(auth->global);
 	dl_list_add(&auth->global->bootstrap, &bi->list);
 	auth->tmp_peer_bi = bi;
@@ -4419,6 +4422,8 @@ static int dpp_bootstrap_del(struct dpp_global *dpp, unsigned int id)
 			      struct dpp_bootstrap_info, list) {
 		if (id && bi->id != id)
 			continue;
+		if (!bi->pubkey)
+			continue; /* owned by struct dpp_authentication */
 		found = 1;
 #ifdef CONFIG_DPP2
 		if (dpp->remove_bi)
@@ -4585,7 +4590,7 @@ dpp_bootstrap_get_id(struct dpp_global *dpp, unsigned int id)
 		return NULL;
 
 	dl_list_for_each(bi, &dpp->bootstrap, struct dpp_bootstrap_info, list) {
-		if (bi->id == id)
+		if (bi->id == id && bi->pubkey)
 			return bi;
 	}
 	return NULL;
@@ -4727,6 +4732,8 @@ void dpp_bootstrap_find_pair(struct dpp_global *dpp, const u8 *i_bootstrap,
 		return;
 
 	dl_list_for_each(bi, &dpp->bootstrap, struct dpp_bootstrap_info, list) {
+		if (!bi->pubkey)
+			continue; /* temporary entry without a key */
 		if (!*own_bi && bi->own &&
 		    os_memcmp(bi->pubkey_hash, r_bootstrap,
 			      SHA256_MAC_LEN) == 0) {
@@ -4759,8 +4766,9 @@ struct dpp_bootstrap_info * dpp_bootstrap_find_chirp(struct dpp_global *dpp,
 		return NULL;
 
 	dl_list_for_each(bi, &dpp->bootstrap, struct dpp_bootstrap_info, list) {
-		if (!bi->own && os_memcmp(bi->pubkey_hash_chirp, hash,
-					  SHA256_MAC_LEN) == 0)
+		if (!bi->own && bi->pubkey &&
+		    os_memcmp(bi->pubkey_hash_chirp, hash,
+			      SHA256_MAC_LEN) == 0)
 			return bi;
 	}
 
