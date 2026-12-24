@@ -1001,6 +1001,7 @@ static struct tnc_if_imv * tncs_parse_imv(int id, char *start, char *end,
 	if (pos >= end || *pos != ' ') {
 		wpa_printf(MSG_ERROR, "TNC: Ignoring invalid IMV line '%s' "
 			   "(no space after name)", start);
+		os_free(imv->name);
 		os_free(imv);
 		return NULL;
 	}
@@ -1049,8 +1050,10 @@ static int tncs_read_config(struct tncs_global *global)
 			int error = 0;
 
 			imv = tncs_parse_imv(id++, pos + 4, line_end, &error);
-			if (error)
+			if (error) {
+				os_free(config);
 				return -1;
+			}
 			if (imv) {
 				if (last == NULL)
 					global->imv = imv;
