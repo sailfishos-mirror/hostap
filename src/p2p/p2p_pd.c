@@ -1010,6 +1010,7 @@ static void p2p_process_prov_disc_req(struct p2p_data *p2p,
 	u8 remote_conncap;
 	u16 method;
 	bool follow_on = false, ignore = false;
+	struct p2ps_provision *pending_prov = NULL;
 
 	p2p_dbg(p2p, "Received Provision Discovery Request from " MACSTR
 		" with config methods 0x%x (freq=%d)",
@@ -1271,6 +1272,16 @@ static void p2p_process_prov_disc_req(struct p2p_data *p2p,
 		if (auto_accept || reject != P2P_SC_SUCCESS) {
 			struct p2ps_provision *tmp;
 
+			if (reject != P2P_SC_SUCCESS) {
+				/*
+				 * A rejected request must not replace a pending
+				 * session. Use a temporary entry for building
+				 * the response.
+				 */
+				pending_prov = p2p->p2ps_prov;
+				p2p->p2ps_prov = NULL;
+			}
+
 			if (p2ps_setup_p2ps_prov(p2p, adv_id, session_id,
 						 msg->wps_config_methods,
 						 session_mac, adv_mac) < 0) {
@@ -1430,6 +1441,14 @@ out:
 				msg->persistent_ssid, msg->persistent_ssid_len,
 				(const u8 *) &resp_fcap, sizeof(resp_fcap));
 		}
+
+		if (pending_prov) {
+			/* Restore the session that was pending before this
+			 * rejected request. */
+			p2ps_prov_free(p2p);
+			p2p->p2ps_prov = pending_prov;
+		}
+
 		if (!resp)
 			return;
 
@@ -1624,7 +1643,16 @@ out:
 					msg->group_id, msg->group_id_len);
 	}
 
-	if (reject != P2P_SC_FAIL_INFO_CURRENTLY_UNAVAILABLE)
+	/*
+	 * Do not drop a pending P2PS session based on a request that is not
+	 * for that session.
+	 */
+	if (reject != P2P_SC_FAIL_INFO_CURRENTLY_UNAVAILABLE &&
+	    msg->adv_id && p2p->p2ps_prov &&
+	    p2p->p2ps_prov->adv_id == adv_id &&
+	    p2p->p2ps_prov->session_id == session_id &&
+	    ether_addr_equal(p2p->p2ps_prov->adv_mac, adv_mac) &&
+	    ether_addr_equal(p2p->p2ps_prov->session_mac, session_mac))
 		p2ps_prov_free(p2p);
 
 	if (reject == P2P_SC_SUCCESS) {
