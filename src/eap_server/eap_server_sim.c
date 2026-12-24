@@ -524,10 +524,17 @@ skip_id_attr:
 			return;
 		}
 
-		if (counter > sm->cfg->eap_sim_aka_fast_reauth_limit &&
-		    (sm->cfg->eap_sim_id & 0x04)) {
+		if (counter > sm->cfg->eap_sim_aka_fast_reauth_limit) {
 			wpa_printf(MSG_DEBUG,
 				   "EAP-SIM: Too many fast re-authentication attemps - fall back to full authentication");
+			if (!(sm->cfg->eap_sim_id & 0x04)) {
+				/* Remain in START state for another round to
+				 * request full auth identity */
+				data->reauth = false;
+				os_free(permanent);
+				forced_memzero(mk, sizeof(mk));
+				return;
+			}
 			wpa_printf(MSG_DEBUG,
 				   "EAP-SIM: Permanent identity recognized - skip new Identity query");
 			os_strlcpy(data->permanent, permanent,
