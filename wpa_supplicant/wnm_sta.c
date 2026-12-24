@@ -1686,9 +1686,10 @@ static void ieee802_11_rx_bss_trans_mgmt_req(struct wpa_supplicant *wpa_s,
 		url[url_len] = '\0';
 		pos += url_len;
 
-		wpa_msg(wpa_s, MSG_INFO, ESS_DISASSOC_IMMINENT "%d %u %s",
+		wpa_msg(wpa_s, MSG_INFO, ESS_DISASSOC_IMMINENT "%d %llu %s",
 			wpa_sm_pmf_enabled(wpa_s->wpa),
-			wpa_s->wnm_disassoc_timer * beacon_int * 128 / 125,
+			(unsigned long long) wpa_s->wnm_disassoc_timer *
+			beacon_int * 128 / 125,
 			url);
 	}
 
