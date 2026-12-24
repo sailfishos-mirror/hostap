@@ -857,6 +857,8 @@ eap_pwd_process_confirm_resp(struct eap_sm *sm, struct eap_pwd_data *data,
 		eap_pwd_state(data, SUCCESS);
 
 fin:
+	if (data->state != SUCCESS && data->state != FAILURE)
+		eap_pwd_state(data, FAILURE);
 	bin_clear_free(cruft, prime_len * 2);
 	eap_pwd_h_final(hash, NULL);
 }
