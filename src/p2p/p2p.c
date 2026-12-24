@@ -3876,7 +3876,7 @@ void p2p_scan_ie(struct p2p_data *p2p, struct wpabuf *ies, const u8 *dev_id,
 
 size_t p2p_scan_ie_buf_len(struct p2p_data *p2p)
 {
-	size_t len = 100;
+	size_t len = 200;
 
 #ifdef CONFIG_WIFI_DISPLAY
 	if (p2p && p2p->wfd_ie_probe_req)
