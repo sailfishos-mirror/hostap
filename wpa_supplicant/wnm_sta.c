@@ -894,7 +894,7 @@ static int wpa_bss_ies_eq(struct wpa_bss *a, struct wpa_bss *b, u8 eid)
 	if (!ie_a || !ie_b || ie_a[1] != ie_b[1])
 		return 0;
 
-	return os_memcmp(ie_a, ie_b, ie_a[1]) == 0;
+	return os_memcmp(ie_a, ie_b, 2 + ie_a[1]) == 0;
 }
 
 
