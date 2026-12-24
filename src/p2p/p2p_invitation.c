@@ -183,14 +183,8 @@ static struct wpabuf * p2p_build_invitation_resp(struct p2p_data *p2p,
 		p2p_buf_add_group_bssid(elems, group_bssid);
 
 	if (ssid_len && ssid) {
-		const u8 *dev_addr;
-
-		if (p2p->inv_role == P2P_INVITE_ROLE_CLIENT)
-			dev_addr = peer->info.p2p_device_addr;
-		else
-			dev_addr = p2p->cfg->dev_addr;
-
-		p2p_buf_add_group_id(elems, dev_addr, ssid, ssid_len);
+		/* A new SSID is assigned only when the local device is the GO */
+		p2p_buf_add_group_id(elems, p2p->cfg->dev_addr, ssid, ssid_len);
 	}
 
 	if (channels) {
