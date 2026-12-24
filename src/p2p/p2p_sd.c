@@ -311,6 +311,11 @@ int p2p_start_sd(struct p2p_data *p2p, struct p2p_device *dev)
 	if (req == NULL)
 		return -1;
 
+	/* Drop a partial response from an earlier query, if any */
+	wpabuf_free(p2p->sd_rx_resp);
+	p2p->sd_rx_resp = NULL;
+	p2p->sd_rx_frag_id = 0;
+
 	dev->sd_reqs++;
 	p2p->sd_peer = dev;
 	p2p->sd_query = query;
@@ -598,6 +603,7 @@ void p2p_rx_gas_initial_resp(struct p2p_data *p2p, const u8 *sa,
 			wpabuf_free(p2p->sd_rx_resp);
 			p2p->sd_rx_resp = NULL;
 		}
+		p2p->sd_rx_frag_id = 0;
 		p2p_send_gas_comeback_req(p2p, sa, dialog_token, rx_freq);
 		return;
 	}
@@ -750,6 +756,15 @@ void p2p_rx_gas_comeback_resp(struct p2p_data *p2p, const u8 *sa,
 			MACSTR, MAC2STR(sa));
 		return;
 	}
+	if (len >= 4 && p2p->sd_rx_resp &&
+	    WPA_GET_LE16(&data[1]) == WLAN_STATUS_SUCCESS &&
+	    (data[3] & 0x7f) == ((p2p->sd_rx_frag_id - 1) & 0x7f)) {
+		p2p_dbg(p2p,
+			"Drop GAS Comeback Response from " MACSTR
+			" as a possible retry of the previous fragment",
+			MAC2STR(sa));
+		return;
+	}
 	p2p->cfg->send_action_done(p2p->cfg->cb_ctx);
 	p2p_clear_timeout(p2p);
 
@@ -774,12 +789,17 @@ void p2p_rx_gas_comeback_resp(struct p2p_data *p2p, const u8 *sa,
 		"comeback_delay=%u",
 		dialog_token, status_code, frag_id, more_frags,
 		comeback_delay);
-	/* TODO: check frag_id match */
 	if (status_code) {
 		p2p_dbg(p2p, "Service Discovery failed: status code %u",
 			status_code);
 		goto fail;
 	}
+	if (frag_id != p2p->sd_rx_frag_id) {
+		p2p_dbg(p2p, "Unexpected fragment ID %u (expected %u)",
+			frag_id, p2p->sd_rx_frag_id);
+		goto fail;
+	}
+	p2p->sd_rx_frag_id = (p2p->sd_rx_frag_id + 1) & 0x7f;
 
 	if (*pos != WLAN_EID_ADV_PROTO) {
 		p2p_dbg(p2p, "Unexpected IE in GAS Comeback Response: %u",
