@@ -350,3 +350,42 @@ def test_eap_tunnel_fast_interactive_password(dev, apdev):
 def test_eap_tunnel_teap_interactive_password(dev, apdev):
     """EAP-TEAP with inner method requesting password"""
     run_interactive_password(dev, apdev, "TEAP", int_teap_server_params())
+
+def test_eap_tunnel_fast_unknown_identity(dev, apdev, params):
+    """EAP-FAST and unknown identity in PAC-Opaque"""
+    check_eap_capa(dev[0], "FAST")
+    hparams = int_fast_server_params()
+    hapd = hostapd.add_ap(apdev[0], hparams)
+    eap_connect(dev[0], hapd, "FAST", "user", password="password",
+                anonymous_identity="FAST", ca_cert="auth_serv/ca.pem",
+                phase1="fast_provisioning=2", phase2="auth=GTC",
+                pac_file="blob://fast_pac_unknown_id")
+    dev[0].request("DISCONNECT")
+    dev[0].wait_disconnected()
+    hapd.disable()
+    dev[0].flush_scan_cache()
+    dev[0].dump_monitor()
+
+    hparams = int_fast_server_params()
+    hparams["eap_user_file"] = write_user_file(params, 'eap_user',
+                                               '"FAST"\tFAST\n"other"\tGTC\t"password"\t[2]\n')
+    hapd = hostapd.add_ap(apdev[1], hparams)
+    dev[0].scan_for_bss(hapd.own_addr(), freq=2412)
+    dev[0].request("RECONNECT")
+    ev = dev[0].wait_event(["CTRL-EVENT-EAP-METHOD"], timeout=15)
+    if ev is None:
+        raise Exception("EAP method not started")
+    wait_eap_result(dev[0], False, timeout=5)
+
+def test_eap_tunnel_teap_unknown_client_cert(dev, apdev, params):
+    """EAP-TEAP and unknown client certificate requiring inner authentication"""
+    check_eap_capa(dev[0], "TEAP")
+    check_eap_capa(dev[0], "MSCHAPV2")
+    hparams = int_teap_server_params(eap_teap_auth="2")
+    hparams["eap_user_file"] = write_user_file(params, 'eap_user',
+                                               '"TEAP"\tTEAP\n"user"\tMSCHAPV2\t"password"\t[2]\n')
+    hapd = hostapd.add_ap(apdev[0], hparams)
+    eap_connect(dev[0], hapd, "TEAP", "user", password="password",
+                anonymous_identity="TEAP", ca_cert="auth_serv/ca.pem",
+                client_cert="auth_serv/user.pem",
+                private_key="auth_serv/user.key", phase2="auth=MSCHAPV2")
