@@ -1858,8 +1858,6 @@ int dpp_auth_conf_rx(struct dpp_authentication *auth, const u8 *hdr,
 		return -1;
 	}
 
-	auth->waiting_auth_conf = 0;
-
 	wrapped_data = dpp_get_attr(attr_start, attr_len, DPP_ATTR_WRAPPED_DATA,
 				    &wrapped_data_len);
 	if (!wrapped_data || wrapped_data_len < AES_BLOCK_SIZE) {
@@ -1984,6 +1982,7 @@ int dpp_auth_conf_rx(struct dpp_authentication *auth, const u8 *hdr,
 	}
 
 	bin_clear_free(unwrapped, unwrapped_len);
+	auth->waiting_auth_conf = 0;
 	dpp_auth_success(auth);
 	return 0;
 fail:
