@@ -1394,9 +1394,13 @@ static int dpp_configuration_parse(struct dpp_authentication *auth,
 	return 0;
 fail:
 	dpp_configuration_free(auth->conf_sta);
+	auth->conf_sta = NULL;
 	dpp_configuration_free(auth->conf2_sta);
+	auth->conf2_sta = NULL;
 	dpp_configuration_free(auth->conf_ap);
+	auth->conf_ap = NULL;
 	dpp_configuration_free(auth->conf2_ap);
+	auth->conf2_ap = NULL;
 	return -1;
 }
 
