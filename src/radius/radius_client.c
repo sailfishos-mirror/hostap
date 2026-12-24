@@ -300,6 +300,8 @@ radius_change_server(struct radius_client_data *radius,
 		     int auth);
 static int radius_client_init_acct(struct radius_client_data *radius);
 static int radius_client_init_auth(struct radius_client_data *radius);
+static void radius_close_auth_socket(struct radius_client_data *radius);
+static void radius_close_acct_socket(struct radius_client_data *radius);
 static void radius_client_update_msgs(struct radius_client_data *radius,
 				      struct hostapd_radius_server *nserv,
 				      struct hostapd_radius_server *oserv,
@@ -860,7 +862,11 @@ static void radius_client_auth_failover(struct radius_client_data *radius)
 	}
 #endif /* CONFIG_RADIUS_TLS */
 
-	radius_change_server(radius, next, old, 1);
+	if (radius_change_server(radius, next, old, 1) < 0 && next != old) {
+		/* Do not use the connection to the previous server with the
+		 * parameters of the new server. */
+		radius_close_auth_socket(radius);
+	}
 }
 
 
@@ -901,7 +907,11 @@ static void radius_client_acct_failover(struct radius_client_data *radius)
 	}
 #endif /* CONFIG_RADIUS_TLS */
 
-	radius_change_server(radius, next, old, 0);
+	if (radius_change_server(radius, next, old, 0) < 0 && next != old) {
+		/* Do not use the connection to the previous server with the
+		 * parameters of the new server. */
+		radius_close_acct_socket(radius);
+	}
 }
 
 
@@ -1019,6 +1029,7 @@ static void radius_close_auth_socket(struct radius_client_data *radius)
 		close(radius->auth_sock);
 		radius->auth_sock = -1;
 	}
+	radius->auth_tls_ready = false;
 	wpabuf_free(radius->auth_tls_rx);
 	radius->auth_tls_rx = NULL;
 }
@@ -1036,6 +1047,7 @@ static void radius_close_acct_socket(struct radius_client_data *radius)
 		close(radius->acct_sock);
 		radius->acct_sock = -1;
 	}
+	radius->acct_tls_ready = false;
 	wpabuf_free(radius->acct_tls_rx);
 	radius->acct_tls_rx = NULL;
 }
@@ -1214,13 +1226,10 @@ static void radius_client_close_tcp(struct radius_client_data *radius,
 {
 	wpa_printf(MSG_DEBUG, "RADIUS: Closing TCP connection (sock %d)",
 		   sock);
-	if (msg_type == RADIUS_ACCT) {
-		radius->acct_tls_ready = false;
+	if (msg_type == RADIUS_ACCT)
 		radius_close_acct_socket(radius);
-	} else {
-		radius->auth_tls_ready = false;
+	else
 		radius_close_auth_socket(radius);
-	}
 }
 
 
@@ -2172,8 +2181,8 @@ static void radius_retry_primary_timer(void *eloop_ctx, void *timeout_ctx)
 		if (radius_change_server(radius, conf->auth_server, oserv,
 					 1) < 0) {
 			conf->auth_server = oserv;
-			radius_change_server(radius, oserv, conf->auth_server,
-					     1);
+			radius_change_server(radius, oserv,
+					     conf->auth_servers, 1);
 		}
 	}
 
@@ -2184,8 +2193,8 @@ static void radius_retry_primary_timer(void *eloop_ctx, void *timeout_ctx)
 		if (radius_change_server(radius, conf->acct_server, oserv,
 					 0) < 0) {
 			conf->acct_server = oserv;
-			radius_change_server(radius, oserv, conf->acct_server,
-					     0);
+			radius_change_server(radius, oserv,
+					     conf->acct_servers, 0);
 		}
 	}
 
