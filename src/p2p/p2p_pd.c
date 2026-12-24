@@ -1271,15 +1271,24 @@ static void p2p_process_prov_disc_req(struct p2p_data *p2p,
 		}
 	}
 
-	if (!msg->status && !auto_accept &&
-	    (!p2p->p2ps_prov || p2p->p2ps_prov->adv_id != adv_id)) {
-		struct p2ps_provision *tmp;
+	if (!msg->status && !auto_accept) {
+		struct p2ps_provision *tmp = p2p->p2ps_prov;
 
 		if (!conncap) {
 			reject = P2P_SC_FAIL_INCOMPATIBLE_PARAMS;
 			goto out;
 		}
 
+		if (tmp && !tmp->pd_seeker &&
+		    tmp->status == P2P_SC_SUCCESS_DEFERRED &&
+		    tmp->adv_id == adv_id && tmp->session_id == session_id &&
+		    ether_addr_equal(tmp->session_mac, session_mac)) {
+			p2p_dbg(p2p,
+				"Follow-on PD already pending for this P2PS session");
+			reject = P2P_SC_FAIL_INFO_CURRENTLY_UNAVAILABLE;
+			ignore = true;
+			goto out;
+		}
 		if (p2ps_setup_p2ps_prov(p2p, adv_id, session_id,
 					 msg->wps_config_methods,
 					 session_mac, adv_mac) < 0) {
@@ -1383,7 +1392,7 @@ out:
 	 * PD Request with P2P_SC_SUCCESS_DEFERRED status.
 	 */
 	if (!msg->status || *msg->status == P2P_SC_SUCCESS_DEFERRED) {
-		if (ignore && *msg->status == P2P_SC_SUCCESS_DEFERRED &&
+		if (ignore && msg->status &&
 		    p2ps_follow_on_req_retry(p2p, msg, sa)) {
 			p2p_dbg(p2p,
 				"Retry of an already processed P2PS Follow-on PD Request");
