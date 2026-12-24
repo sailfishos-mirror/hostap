@@ -423,8 +423,7 @@ static int radius_client_handle_send_error(struct radius_client_data *radius,
 			       HOSTAPD_LEVEL_INFO,
 			       "Send failed - maybe interface status changed -"
 			       " try to connect again");
-		if (msg_type == RADIUS_ACCT ||
-		    msg_type == RADIUS_ACCT_INTERIM) {
+		if (radius_msg_type_acct(msg_type)) {
 			radius_client_init_acct(radius);
 			return 0;
 		} else {
@@ -497,8 +496,7 @@ static int radius_client_retransmit(struct radius_client_data *radius,
 #endif /* CONFIG_RADIUS_TLS */
 
 	reconnect = radius_client_reconnect_pending(radius, entry->msg_type);
-	if (entry->msg_type == RADIUS_ACCT ||
-	    entry->msg_type == RADIUS_ACCT_INTERIM) {
+	if (radius_msg_type_acct(entry->msg_type)) {
 #ifdef CONFIG_RADIUS_TLS
 		acct = true;
 #endif /* CONFIG_RADIUS_TLS */
@@ -694,8 +692,7 @@ static void radius_client_timer(void *eloop_ctx, void *timeout_ctx)
 				radius->acct_sock;
 			if (entry->attempts >= RADIUS_CLIENT_NUM_FAILOVER ||
 			    (s < 0 && entry->attempts > 0)) {
-				if (entry->msg_type == RADIUS_ACCT ||
-				    entry->msg_type == RADIUS_ACCT_INTERIM)
+				if (radius_msg_type_acct(entry->msg_type))
 					acct_failover++;
 				else
 					auth_failover++;
@@ -919,8 +916,7 @@ static void radius_client_acct_failover(struct radius_client_data *radius)
 		       old->port);
 
 	for (entry = radius->msgs; entry; entry = entry->next) {
-		if (entry->msg_type == RADIUS_ACCT ||
-		    entry->msg_type == RADIUS_ACCT_INTERIM)
+		if (radius_msg_type_acct(entry->msg_type))
 			old->timeouts++;
 	}
 
@@ -1136,7 +1132,7 @@ int radius_client_send(struct radius_client_data *radius,
 #endif /* CONFIG_RADIUS_TLS */
 
 	reconnect = radius_client_reconnect_pending(radius, msg_type);
-	if (msg_type == RADIUS_ACCT || msg_type == RADIUS_ACCT_INTERIM) {
+	if (radius_msg_type_acct(msg_type)) {
 #ifdef CONFIG_RADIUS_TLS
 		acct = true;
 #endif /* CONFIG_RADIUS_TLS */
@@ -1528,8 +1524,7 @@ static void radius_client_handle_msg(struct radius_client_data *radius,
 		/* TODO: also match by src addr:port of the packet when using
 		 * alternative RADIUS servers (?) */
 		if ((req->msg_type == msg_type ||
-		     (req->msg_type == RADIUS_ACCT_INTERIM &&
-		      msg_type == RADIUS_ACCT)) &&
+		     radius_msg_type_acct(req->msg_type)) &&
 		    radius_msg_get_hdr(req->msg)->identifier ==
 		    hdr->identifier)
 			break;
@@ -2510,8 +2505,7 @@ static int radius_client_dump_acct_server(char *buf, size_t buflen,
 
 	if (cli) {
 		for (msg = cli->msgs; msg; msg = msg->next) {
-			if (msg->msg_type == RADIUS_ACCT ||
-			    msg->msg_type == RADIUS_ACCT_INTERIM)
+			if (radius_msg_type_acct(msg->msg_type))
 				pending++;
 		}
 	}
