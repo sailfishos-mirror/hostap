@@ -421,6 +421,48 @@ def test_eap_tunnel_teap_separate_result_user_and_machine(dev, apdev):
             dev[i].flush_scan_cache()
             dev[i].dump_monitor()
 
+def run_phase2_user_db(dev, apdev, params, method, key):
+    check_eap_capa(dev[0], method)
+    hparams = int_eap_server_params()
+    users = '"inner"\t%s\t%s\n' % (method, 32 * "f")
+    users += '"inner"\t%s\t%s\t[2]\n' % (method, key)
+    users += '*\tTTLS\n'
+    hparams["eap_user_file"] = write_user_file(params, 'eap_user', users)
+    hapd = hostapd.add_ap(apdev[0], hparams)
+    eap_connect(dev[0], hapd, "TTLS", "inner", password_hex=key,
+                anonymous_identity="ttls", ca_cert="auth_serv/ca.pem",
+                phase2="autheap=" + method)
+    logger.info("Phase 1 credential must not be accepted in Phase 2")
+    eap_connect(dev[1], hapd, "TTLS", "inner", password_hex=32 * "f",
+                anonymous_identity="ttls", ca_cert="auth_serv/ca.pem",
+                phase2="autheap=" + method, expect_failure=True,
+                local_error_report=True)
+
+def test_eap_tunnel_ttls_eap_pax_user_db(dev, apdev, params):
+    """EAP-TTLS/EAP-PAX and separate Phase 1/2 credentials"""
+    run_phase2_user_db(dev, apdev, params, "PAX",
+                       "0123456789abcdef0123456789abcdef")
+
+def test_eap_tunnel_ttls_eap_psk_user_db(dev, apdev, params):
+    """EAP-TTLS/EAP-PSK and separate Phase 1/2 credentials"""
+    run_phase2_user_db(dev, apdev, params, "PSK",
+                       "0123456789abcdef0123456789abcdef")
+
+def test_eap_tunnel_ttls_eap_ikev2_user_db(dev, apdev, params):
+    """EAP-TTLS/EAP-IKEv2 and separate Phase 1/2 credentials"""
+    run_phase2_user_db(dev, apdev, params, "IKEV2",
+                       "0123456789abcdef0123456789abcdef")
+
+def test_eap_tunnel_ikev2_not_allowed_user(dev, apdev):
+    """EAP-IKEv2 with IDr for a user that is not allowed to use EAP-IKEv2"""
+    check_eap_capa(dev[0], "IKEV2")
+    params = hostapd.wpa2_eap_params(ssid="test-wpa2-eap")
+    hapd = hostapd.add_ap(apdev[0], params)
+    eap_connect(dev[0], hapd, "IKEV2", "gpsk user",
+                anonymous_identity="ikev2 user",
+                password="abcdefghijklmnop0123456789abcdef",
+                expect_failure=True, local_error_report=True)
+
 def parse_teap_tlvs(data):
     tlvs = {}
     while len(data) >= 4:
