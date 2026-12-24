@@ -9,8 +9,8 @@ logger = logging.getLogger()
 
 import hostapd
 from utils import *
-from test_ap_eap import check_eap_capa, eap_connect, int_eap_server_params, \
-    check_tls13_support
+from test_ap_eap import check_eap_capa, eap_connect, eap_reauth, \
+    int_eap_server_params, check_tls13_support
 from test_eap import int_teap_server_params
 from eap_emulated import *
 from eap_utils import *
@@ -257,6 +257,25 @@ def test_eap_tunnel_teap_eap_tls13(dev, apdev):
     """EAP-TEAP with inner EAP-TLS using TLS 1.3"""
     run_inner_eap_tls13(dev, apdev, "TEAP", int_teap_server_params(),
                         phase2="auth=TLS " + ONLY_TLS13)
+
+def test_eap_tunnel_ttls_tls13_resumption_fragmentation(dev, apdev):
+    """EAP-TTLS session resumption with TLS 1.3 and fragmentation"""
+    check_tls13_support(dev[0])
+    params = int_eap_server_params()
+    params["tls_flags"] = "[ENABLE-TLSv1.3]"
+    params["tls_session_lifetime"] = "60"
+    params["fragment_size"] = "100"
+    hapd = hostapd.add_ap(apdev[0], params)
+    check_tls13_support(hapd)
+    eap_connect(dev[0], hapd, "TTLS", "pap user",
+                anonymous_identity="ttls", password="password",
+                ca_cert="auth_serv/ca.pem", phase1=ONLY_TLS13,
+                phase2="auth=PAP")
+    if dev[0].get_status_field("tls_session_reused") != '0':
+        raise Exception("Unexpected session resumption on the first connection")
+    eap_reauth(dev[0], "TTLS")
+    if dev[0].get_status_field("tls_session_reused") != '1':
+        raise Exception("Session resumption not used on the second connection")
 
 def write_user_file(params, name, users):
     fname = params['prefix'] + '.' + name
@@ -565,5 +584,45 @@ def test_eap_tunnel_ttls_nak_tnc(dev, apdev):
             raise Exception("Server accepted authentication without TNC")
         if peer.code != RADIUS_ACCESS_REJECT:
             raise Exception("Authentication not rejected")
+    finally:
+        peer.close()
+
+def test_eap_tunnel_ttls_tls13_resumption_success_ind(dev, apdev):
+    """EAP-TTLS server and fragmented protected success indication"""
+    check_openssl()
+    params = int_eap_server_params()
+    params["tls_flags"] = "[ENABLE-TLSv1.3]"
+    params["tls_session_lifetime"] = "60"
+    params["fragment_size"] = "100"
+    hapd = start_radius_eap_server(apdev[0], params)
+    check_tls13_support(hapd)
+    tls13 = OpenSSL.SSL.TLS1_3_VERSION
+
+    peer = EmulatedPeer("ttls")
+    try:
+        peer.tls_connect(EAP_TYPE_TTLS, 0, max_version=tls13)
+        peer.tunnel(ttls_avp(1, b'pap user') +
+                    ttls_avp(2, b'password' + 8 * b'\x00'))
+        if peer.code != RADIUS_ACCESS_ACCEPT:
+            raise Exception("Full authentication failed")
+        session = peer.conn.get_session()
+        # Prevent OpenSSL from marking the session not resumable when freeing
+        # the connection
+        peer.conn.set_shutdown(OpenSSL.SSL.SENT_SHUTDOWN)
+    finally:
+        peer.close()
+
+    peer = EmulatedPeer("ttls")
+    try:
+        data = peer.tls_connect(EAP_TYPE_TTLS, 0, max_version=tls13,
+                                session=session)
+        if peer.code != RADIUS_ACCESS_CHALLENGE:
+            raise Exception("Authentication completed before all fragments were sent")
+        # This is sent only if the TLS session was resumed.
+        if data != b'\x00':
+            raise Exception("Protected success indication not received")
+        peer.tls_send(EAP_TYPE_TTLS, 0, b'')
+        if peer.code != RADIUS_ACCESS_ACCEPT:
+            raise Exception("Session resumption failed")
     finally:
         peer.close()
