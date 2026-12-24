@@ -1215,6 +1215,17 @@ static int dpp_controller_rx_pkex_commit_reveal_req(struct dpp_connection *conn,
 	if (!bi)
 		return -1;
 	conn->pkex = NULL;
+
+	if (conn->ctrl) {
+		/* Delete PKEX code and identifier on successful completion of
+		 * PKEX. We are not supposed to reuse these without being
+		 * explicitly requested to perform PKEX again. */
+		str_clear_free(conn->ctrl->pkex_code);
+		conn->ctrl->pkex_code = NULL;
+		os_free(conn->ctrl->pkex_identifier);
+		conn->ctrl->pkex_identifier = NULL;
+	}
+
 	return 0;
 }
 
