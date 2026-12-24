@@ -56,6 +56,24 @@ def dpp_msg(frame_type, attrs):
     # OUI, OUI type, Crypto Suite, DPP frame type
     return struct.pack('BBBBBB', 0x50, 0x6f, 0x9a, 0x1a, 1, frame_type) + attrs
 
+def mac(addr):
+    return binascii.unhexlify(addr.replace(':', ''))
+
+def dpp_inject(dev, src, frame_type, attrs, freq=2412, ext=False):
+    """Make dev process a DPP Public Action frame from src
+
+    ext=True if the caller has already enabled ext_mgmt_frame_handling and
+    wants to leave it enabled.
+    """
+    frame = struct.pack('<HH', 0x00d0, 0) + mac(dev.own_addr()) + mac(src)
+    frame += b'\xff' * 6 + struct.pack('<H', 0)
+    frame += struct.pack('BB', 4, 9) + dpp_msg(frame_type, attrs)
+    if not ext:
+        dev.set("ext_mgmt_frame_handling", "1")
+    process_frame(dev, frame, freq)
+    if not ext:
+        dev.set("ext_mgmt_frame_handling", "0")
+
 def process_frame(dev, frame, freq=2412):
     cmd = "MGMT_RX_PROCESS freq=%d datarate=0 ssi_signal=-30 frame=%s" % (freq, binascii.hexlify(frame).decode())
     if "OK" not in dev.request(cmd):
@@ -78,9 +96,30 @@ def dpp_wait_frame(dev, frame_type, freq=2412):
         process_frame(dev, msg['frame'], int(msg.get('freq', freq)))
     raise Exception("DPP frame type %d not received" % frame_type)
 
+def dpp_bootstrap_info(dev, id, field):
+    for line in dev.request("DPP_BOOTSTRAP_INFO %d" % id).splitlines():
+        name, value = line.split('=', 1)
+        if name == field:
+            return value
+    raise Exception("Bootstrap info %s not found" % field)
+
+def dpp_pkhash(dev, id):
+    return binascii.unhexlify(dpp_bootstrap_info(dev, id, "pkhash"))
+
 def check_alive(dev):
     if "PONG" not in dev.request("PING"):
         raise Exception("Process not responding")
+
+def dpp_invalid_attrs(r_hash, i_hash=None):
+    """Attributes that look valid without knowing any of the keys"""
+    attrs = dpp_attr(ATTR_STATUS, b'\x00')
+    attrs += dpp_attr(ATTR_R_BOOTSTRAP_KEY_HASH, r_hash)
+    if i_hash:
+        attrs += dpp_attr(ATTR_I_BOOTSTRAP_KEY_HASH, i_hash)
+    attrs += dpp_attr(ATTR_PROTOCOL_VERSION, b'\x02')
+    attrs += dpp_attr(ATTR_R_PROTOCOL_KEY, P256_G)
+    attrs += dpp_attr(ATTR_WRAPPED_DATA, 80 * b'\x11')
+    return attrs
 
 def dpp_tcp_connect(port=8908):
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -322,6 +361,27 @@ def dpp_start(dev, initiator, own=False, mutual=False, **kwargs):
 def ext_mgmt(dev, val):
     dev.request("SET ext_mgmt_frame_handling " + ("1" if val else "0"))
 
+def process_until(dev, events, timeout=5, freq=2412):
+    """Process Management frames and TX status until one of the events
+
+    This is for the case where ext_mgmt_frame_handling is enabled.
+    """
+    for i in range(100):
+        ev = dev.wait_event(events + ["MGMT-RX", "MGMT-TX-STATUS"],
+                            timeout=timeout)
+        if ev is None:
+            return None
+        if "MGMT-TX-STATUS" in ev:
+            dev.request("MGMT_TX_STATUS_PROCESS " + ev.split(' ', 1)[1])
+        elif "MGMT-RX" in ev:
+            vals = ev.split(' ')
+            if vals[1].startswith("freq="):
+                freq = int(vals[1].split('=')[1])
+            process_frame(dev, binascii.unhexlify(vals[-1]), freq)
+        else:
+            return ev
+    raise Exception("Too many frames")
+
 def test_dpp_bootstrap_remove_during_auth(dev, apdev):
     """DPP bootstrapping information removed during authentication"""
     check_dpp_capab(dev[0], min_ver=2)
@@ -395,6 +455,247 @@ def test_dpp_invalid_second_conf(dev, apdev):
     extra = "conf=sta-psk pass=%s ssid=%s @CONF-OBJ-SEP@ conf=sta-psk pass=%s ssid=foo" % (ssid * 2, ssid, ssid * 2)
     dev[1].dpp_auth_init(uri=uri0, extra=extra, expect_fail=True)
     check_alive(dev[1])
+
+def test_dpp_qr_code_mutual_repeated_scan(dev, apdev):
+    """DPP mutual authentication and QR Code scanned twice"""
+    check_dpp_capab(dev[0])
+    check_dpp_capab(dev[1])
+    id0 = dev[0].dpp_bootstrap_gen(chan="81/1", mac=True)
+    uri0 = dev[0].request("DPP_BOOTSTRAP_GET_URI %d" % id0)
+    id1 = dev[1].dpp_bootstrap_gen(chan="81/1", mac=True)
+    uri1 = dev[1].request("DPP_BOOTSTRAP_GET_URI %d" % id1)
+    dev[0].dpp_listen(2412, qr="mutual")
+    dev[1].dpp_auth_init(uri=uri0, own=id1)
+    ev = dev[1].wait_event(["DPP-RESPONSE-PENDING"], timeout=5)
+    if ev is None:
+        raise Exception("Pending response not reported")
+    ev = dev[0].wait_event(["DPP-TX-STATUS"], timeout=1)
+    if ev is None:
+        raise Exception("No TX status reported for response")
+    time.sleep(0.1)
+    try:
+        ext_mgmt(dev[1], True)
+        dev[0].dpp_qr_code(uri1)
+        msg = dpp_wait_frame(dev[1], DPP_PA_AUTHENTICATION_RESP)
+        dev[0].dpp_qr_code(uri1)
+        time.sleep(0.1)
+        process_frame(dev[1], msg['frame'])
+    finally:
+        ext_mgmt(dev[1], False)
+    wait_auth_success(dev[0], dev[1], stop_responder=True)
+
+def test_dpp_auth_resp_after_success(dev, apdev):
+    """DPP Authentication Response after completed authentication"""
+    check_dpp_capab(dev[0], min_ver=2)
+    check_dpp_capab(dev[1], min_ver=2)
+    try:
+        ext_mgmt(dev[1], True)
+        id0, peer = dpp_start(dev, dev[1], conf="sta-dpp",
+                              configurator=dev[1].dpp_configurator_add())
+        msg = dpp_wait_frame(dev[1], DPP_PA_AUTHENTICATION_RESP)
+        process_frame(dev[1], msg['frame'])
+        ev = dev[1].wait_event(["DPP-AUTH-SUCCESS"], timeout=1)
+        if ev is None:
+            raise Exception("Authentication not completed")
+        gas = dev[1].mgmt_rx()
+        if gas is None:
+            raise Exception("Configuration Request not received")
+
+        # Replayed frame
+        process_frame(dev[1], msg['frame'])
+        ev = dev[1].wait_event(["DPP-AUTH-DIRECTION", "DPP-AUTH-SUCCESS"],
+                               timeout=0.1)
+        replayed = ev is not None
+
+        # Forged frame with another protocol key
+        dpp_inject(dev[1], dev[0].own_addr(), DPP_PA_AUTHENTICATION_RESP,
+                   dpp_invalid_attrs(dpp_pkhash(dev[0], id0)), ext=True)
+
+        process_frame(dev[1], gas['frame'])
+        ev = process_until(dev[1], ["DPP-CONF-SENT", "DPP-CONF-FAILED"])
+        if ev is None or "DPP-CONF-SENT" not in ev:
+            raise Exception("Configuration failed after forged Authentication Response")
+        if replayed:
+            raise Exception("Replayed Authentication Response processed")
+    finally:
+        ext_mgmt(dev[1], False)
+
+def test_dpp_auth_resp_forged(dev, apdev):
+    """DPP Authentication Response forged before the valid one"""
+    check_dpp_capab(dev[0], min_ver=2)
+    check_dpp_capab(dev[1], min_ver=2)
+    run_dpp_auth_resp_forged(dev, dev[1])
+
+def test_dpp_auth_resp_forged_hostapd(dev, apdev):
+    """DPP Authentication Response forged before the valid one (hostapd)"""
+    check_dpp_capab(dev[0], min_ver=2)
+    hapd = hostapd.add_ap(apdev[0], {"ssid": "unconfigured", "channel": "1"})
+    check_dpp_capab(hapd, min_ver=2)
+    run_dpp_auth_resp_forged(dev, hapd)
+
+def run_dpp_auth_resp_forged(dev, initiator):
+    try:
+        ext_mgmt(initiator, True)
+        id0, peer = dpp_start(dev, initiator, mutual=True, conf="sta-dpp",
+                              configurator=initiator.dpp_configurator_add())
+        for i in range(20):
+            ev = initiator.wait_event(["MGMT-RX", "MGMT-TX-STATUS"], timeout=5)
+            if ev is None:
+                raise Exception("Authentication Response not received")
+            if "MGMT-TX-STATUS" in ev:
+                initiator.request("MGMT_TX_STATUS_PROCESS " + ev.split(' ', 1)[1])
+                continue
+            frame = binascii.unhexlify(ev.split(' ')[-1])
+            if dpp_frame_type({'payload': frame[24:]}) == DPP_PA_AUTHENTICATION_RESP:
+                break
+        dpp_inject(initiator, dev[0].own_addr(), DPP_PA_AUTHENTICATION_RESP,
+                   dpp_invalid_attrs(dpp_pkhash(dev[0], id0)), ext=True)
+        process_frame(initiator, frame)
+        ev = process_until(initiator, ["DPP-AUTH-SUCCESS"], timeout=2)
+        if ev is None:
+            raise Exception("Valid Authentication Response not accepted")
+        ev = process_until(initiator, ["DPP-CONF-SENT", "DPP-CONF-FAILED"])
+        if ev is None or "DPP-CONF-SENT" not in ev:
+            raise Exception("Configuration not completed")
+    finally:
+        ext_mgmt(initiator, False)
+
+def test_dpp_auth_conf_forged(dev, apdev):
+    """DPP Authentication Confirm forged before the valid one"""
+    check_dpp_capab(dev[0], min_ver=2)
+    check_dpp_capab(dev[1], min_ver=2)
+    try:
+        ext_mgmt(dev[0], True)
+        id0, peer = dpp_start(dev, dev[1], conf="sta-dpp",
+                              configurator=dev[1].dpp_configurator_add())
+        msg = dpp_wait_frame(dev[0], DPP_PA_AUTHENTICATION_CONF)
+        dpp_inject(dev[0], dev[1].own_addr(), DPP_PA_AUTHENTICATION_CONF,
+                   dpp_invalid_attrs(dpp_pkhash(dev[0], id0)), ext=True)
+        process_frame(dev[0], msg['frame'])
+        ev = process_until(dev[0], ["DPP-CONF-RECEIVED", "DPP-CONF-FAILED"])
+        if ev is None or "DPP-CONF-RECEIVED" not in ev:
+            raise Exception("Valid Authentication Confirm not accepted")
+    finally:
+        ext_mgmt(dev[0], False)
+
+def test_dpp_chirp_forged_auth_req(dev, apdev):
+    """DPP chirping not stopped by an invalid Authentication Request"""
+    check_dpp_capab(dev[0], min_ver=2)
+    id0 = dev[0].dpp_bootstrap_gen(chan="81/1", mac=True)
+    if "OK" not in dev[0].request("DPP_CHIRP own=%d iter=5" % id0):
+        raise Exception("DPP_CHIRP failed")
+    ev = dev[0].wait_event(["DPP-TX "], timeout=10)
+    if ev is None or "type=13" not in ev:
+        raise Exception("Presence Announcement not sent")
+    dpp_inject(dev[0], "02:11:22:33:44:55", DPP_PA_AUTHENTICATION_REQ,
+               dpp_invalid_attrs(32 * b'\x11', 32 * b'\x22'))
+    dev[0].dump_monitor()
+    ev = dev[0].wait_event(["DPP-TX ", "DPP-CHIRP-STOPPED"], timeout=40)
+    if ev is None or "type=13" not in ev:
+        raise Exception("Presence Announcements stopped")
+    dev[0].request("DPP_STOP_CHIRP")
+
+def test_dpp_no_config_request(dev, apdev):
+    """DPP Configurator and no Configuration Request"""
+    check_dpp_capab(dev[0], min_ver=2)
+    check_dpp_capab(dev[1], min_ver=2)
+    run_dpp_no_config_request(dev, dev[1])
+
+def test_dpp_no_config_request_hostapd(dev, apdev):
+    """DPP Configurator and no Configuration Request (hostapd)"""
+    check_dpp_capab(dev[0], min_ver=2)
+    hapd = hostapd.add_ap(apdev[0], {"ssid": "unconfigured", "channel": "1"})
+    check_dpp_capab(hapd, min_ver=2)
+    run_dpp_no_config_request(dev, hapd, inject=True)
+
+def run_dpp_no_config_request(dev, configurator, inject=False):
+    try:
+        ext_mgmt(dev[0], True)
+        dpp_start(dev, configurator, conf="sta-dpp",
+                  configurator=configurator.dpp_configurator_add())
+        dpp_wait_frame(dev[0], DPP_PA_AUTHENTICATION_CONF)
+        ev = configurator.wait_event(["DPP-AUTH-SUCCESS"], timeout=2)
+        if ev is None:
+            raise Exception("Authentication not completed")
+        if inject:
+            # GAS Initial Request from another device
+            frame = struct.pack('<HH', 0x00d0, 0) + mac(configurator.own_addr())
+            frame += mac("02:11:22:33:44:55") + mac(configurator.own_addr())
+            frame += struct.pack('<H', 0) + struct.pack('BBB', 4, 10, 1)
+            frame += binascii.unhexlify("6c087fdd05506f9a1a01")
+            data = dpp_attr(ATTR_WRAPPED_DATA, 60 * b'\x11')
+            frame += struct.pack('<H', len(data)) + data
+            ext_mgmt(configurator, True)
+            process_frame(configurator, frame)
+            ext_mgmt(configurator, False)
+        ev = configurator.wait_event(["DPP-CONF-FAILED"], timeout=12)
+        if ev is None:
+            raise Exception("Configuration failure not reported")
+    finally:
+        ext_mgmt(dev[0], False)
+
+def test_dpp_conf_result_forged(dev, apdev):
+    """DPP Configuration Result forged before the valid one"""
+    check_dpp_capab(dev[0], min_ver=2)
+    check_dpp_capab(dev[1], min_ver=2)
+    try:
+        ext_mgmt(dev[1], True)
+        dpp_start(dev, dev[1], conf="sta-dpp",
+                  configurator=dev[1].dpp_configurator_add())
+        msg = dpp_wait_frame(dev[1], DPP_PA_CONFIGURATION_RESULT)
+        dpp_inject(dev[1], dev[0].own_addr(), DPP_PA_CONFIGURATION_RESULT,
+                   dpp_attr(ATTR_WRAPPED_DATA, 60 * b'\x11'), ext=True)
+        process_frame(dev[1], msg['frame'])
+    finally:
+        ext_mgmt(dev[1], False)
+    ev = dev[1].wait_event(["DPP-CONF-SENT", "DPP-CONF-FAILED"], timeout=2)
+    if ev is None or "DPP-CONF-SENT" not in ev:
+        raise Exception("Valid Configuration Result not accepted: " + str(ev))
+
+def test_dpp_conn_status_result_forged(dev, apdev):
+    """DPP Connection Status Result forged before the valid one"""
+    check_dpp_capab(dev[0], min_ver=2)
+    check_dpp_capab(dev[1], min_ver=2)
+    passphrase = "secret passphrase"
+    params = hostapd.wpa2_params(ssid="dpp-status", passphrase=passphrase)
+    hostapd.add_ap(apdev[0], params)
+    try:
+        dev[0].set("dpp_config_processing", "2")
+        ext_mgmt(dev[1], True)
+        dpp_start(dev, dev[1], conf="sta-psk", ssid="dpp-status",
+                  passphrase=passphrase, conn_status=True)
+        msg = dpp_wait_frame(dev[1], DPP_PA_CONNECTION_STATUS_RESULT)
+        attrs = dpp_attr(ATTR_WRAPPED_DATA, 60 * b'\x11')
+        for addr in ["02:11:22:33:44:55", dev[0].own_addr()]:
+            dpp_inject(dev[1], addr, DPP_PA_CONNECTION_STATUS_RESULT, attrs,
+                       ext=True)
+        process_frame(dev[1], msg['frame'])
+        ev = dev[1].wait_event(["DPP-CONN-STATUS-RESULT", "DPP-CONF-FAILED"],
+                               timeout=20)
+        if ev is None or "result=0" not in ev:
+            raise Exception("Valid status not accepted: " + str(ev))
+    finally:
+        ext_mgmt(dev[1], False)
+        dev[0].set("dpp_config_processing", "0", allow_fail=True)
+
+def test_dpp_pkex_responder_timeout(dev, apdev):
+    """DPP PKEX Responder timeout for Commit-Reveal Request"""
+    check_dpp_capab(dev[0], min_ver=3)
+    check_dpp_capab(dev[1], min_ver=3)
+    check_dpp_capab(dev[2], min_ver=3)
+    try:
+        ext_mgmt(dev[1], True)
+        dev[0].dpp_pkex_resp(2437, identifier="test", code="secret")
+        dev[1].dpp_pkex_init(identifier="test", code="secret")
+        if dev[1].mgmt_rx() is None:
+            raise Exception("PKEX Exchange Response not received")
+        dev[1].request("DPP_PKEX_REMOVE *")
+        time.sleep(6)
+        dev[0].dump_monitor()
+        dev[2].dpp_pkex_init(identifier="test", code="secret")
+        wait_auth_success(dev[0], dev[2])
+    finally:
+        ext_mgmt(dev[1], False)
 
 def test_dpp_configurator_ppkey_curve_mismatch(dev, apdev):
     """DPP Configurator with ppKey using different curve"""
