@@ -884,7 +884,7 @@ static void p2p_process_prov_disc_bootstrap_req(struct p2p_data *p2p,
 	else
 		status = P2P_SC_FAIL_INVALID_PARAMS;
 
-	wpa_printf(MSG_ERROR, "Bootstrap received %d", bootstrap);
+	p2p_dbg(p2p, "Bootstrap method 0x%x received", bootstrap);
 
 	if (status == P2P_SC_SUCCESS) {
 		dev->role = P2P_ROLE_PAIRING_RESPONDER;
