@@ -1953,6 +1953,17 @@ void p2p_go_complete(struct p2p_data *p2p, struct p2p_device *peer)
 	p2p_dbg(p2p, "GO Negotiation with " MACSTR " completed (%s will be GO)",
 		MAC2STR(peer->info.p2p_device_addr), go ? "local end" : "peer");
 
+#ifdef CONFIG_PASN
+	if (!go && peer->p2p2 && peer->pasn &&
+	    peer->pasn->akmp == WPA_KEY_MGMT_PASN &&
+	    !p2p->peer_sae_password[0]) {
+		p2p_dbg(p2p,
+			"No password from peer GO for P2P2 group formation");
+		p2p_go_neg_failed(p2p, P2P_SC_FAIL_INVALID_PARAMS);
+		return;
+	}
+#endif /* CONFIG_PASN */
+
 	os_memset(&res, 0, sizeof(res));
 	res.role_go = go;
 	os_memcpy(res.peer_device_addr, peer->info.p2p_device_addr, ETH_ALEN);
@@ -2017,10 +2028,6 @@ void p2p_go_complete(struct p2p_data *p2p, struct p2p_device *peer)
 					   p2p->dev_sae_password,
 					   sizeof(res.sae_password));
 			} else {
-				if (!os_strlen(p2p->peer_sae_password)) {
-					p2p_dbg(p2p, "No password from peer GO for P2P2 group formation");
-					return;
-				}
 				os_strlcpy(res.sae_password,
 					   p2p->peer_sae_password,
 					   sizeof(res.sae_password));
