@@ -1674,6 +1674,19 @@ int p2p_authorize(struct p2p_data *p2p, const u8 *peer_addr,
 		  const char *password);
 
 /**
+ * p2p_get_pairing_password - Get the P2P2 pairing password for a peer
+ * @p2p: P2P module context from p2p_init()
+ * @peer_addr: P2P Device Address of the peer
+ * Returns: Pointer to the password or %NULL if no password has been set
+ *
+ * The returned pointer is valid only until the next call to a P2P module
+ * function that can modify or remove the peer entry. In particular, the data
+ * needs to be copied before using it with p2p_connect() or p2p_authorize().
+ */
+const char * p2p_get_pairing_password(struct p2p_data *p2p,
+				      const u8 *peer_addr);
+
+/**
  * p2p_reject - Reject peer device (explicitly block connection attempts)
  * @p2p: P2P module context from p2p_init()
  * @peer_addr: MAC address of the peer P2P client
