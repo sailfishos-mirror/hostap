@@ -113,7 +113,7 @@ def add_peer(dev, sock, sa, freq, extra=b''):
     raise Exception("Probe Request frame did not add a peer")
 
 def p2ps_pd_attrs(sa, adv_id, adv_mac, session_id, session_mac, status=None,
-                  conncap=1):
+                  conncap=1, cpt=1):
     attrs = b''
     if status is not None:
         attrs += p2p_attr_status(status=status)
@@ -129,7 +129,7 @@ def p2ps_pd_attrs(sa, adv_id, adv_mac, session_id, session_mac, status=None,
     attrs += p2p_attr_channel_list()
     attrs += p2p_attr(P2P_ATTR_SESSION_ID,
                       struct.pack('<L', session_id) + mac(session_mac))
-    attrs += p2p_attr(P2P_ATTR_FEATURE_CAPABILITY, struct.pack('BB', 1, 0))
+    attrs += p2p_attr(P2P_ATTR_FEATURE_CAPABILITY, struct.pack('BB', cpt, 0))
     if conncap in [1, 4]:
         attrs += p2p_attr_group_id(sa, "DIRECT-xx")
         attrs += p2p_attr_intended_interface_addr(sa)
@@ -212,6 +212,57 @@ def test_p2ps_follow_on_pd_mismatch(dev, apdev):
     ev = dev[1].wait_global_event(["P2PS-PROV-DONE"], timeout=0.5)
     if ev is not None:
         raise Exception("Unexpected provisioning result: " + ev)
+    hapd.disable()
+
+    p2ps_deferred_complete(dev, adv_id)
+
+def test_p2ps_pending_session_unrelated_pd(dev, apdev):
+    """P2PS pending session and unrelated PD Request"""
+    addr1 = dev[1].p2p_dev_addr()
+    adv_id = p2ps_deferred_start(dev)
+
+    hapd = start_hapd(apdev[0], dev[0].get_peer(addr1)['listen_freq'])
+    bssid = hapd.own_addr()
+
+    logger.info("PD Request without P2PS")
+    msg = p2p_hdr(addr1, bssid, type=P2P_PROV_DISC_REQ, dialog_token=1)
+    attrs = p2p_attr_capability()
+    attrs += p2p_attr_device_info(bssid, config_methods=0x0108)
+    msg['payload'] += ie_p2p(attrs)
+    msg['payload'] += ie_wsc(wsc_attr_config_methods(0x0080))
+    pd_exchange(hapd, dev[1], msg)
+
+    logger.info("Malformed P2PS PD Request with failure status")
+    msg = p2p_hdr(addr1, bssid, type=P2P_PROV_DISC_REQ, dialog_token=2)
+    attrs = p2p_attr_status(status=P2P_SC_FAIL_REJECTED_BY_USER)
+    attrs += p2p_attr(P2P_ATTR_ADVERTISEMENT_ID,
+                      struct.pack('<L', int(adv_id, 16)) + mac(addr1))
+    msg['payload'] += ie_p2p(attrs)
+    msg['payload'] += ie_wsc(wsc_attr_config_methods(WPS_CONFIG_P2PS))
+    hapd.mgmt_tx(msg)
+
+    ev = dev[1].wait_global_event(["P2PS-PROV-DONE"], timeout=0.5)
+    if ev is not None:
+        raise Exception("Unexpected provisioning result: " + ev)
+    hapd.disable()
+
+    p2ps_deferred_complete(dev, adv_id)
+
+def test_p2ps_pending_session_rejected_pd(dev, apdev):
+    """P2PS pending session and rejected PD Request for another service"""
+    addr1 = dev[1].p2p_dev_addr()
+    adv_id = p2ps_deferred_start(dev)
+    own_id = p2ps_advertise(r_dev=dev[1], r_role='0',
+                            svc_name='org.example.other', srv_info='test')
+
+    hapd = start_hapd(apdev[0], dev[0].get_peer(addr1)['listen_freq'])
+    bssid = hapd.own_addr()
+
+    # Unsupported Coordination Protocol Transport
+    req = p2ps_pd_req(addr1, bssid, int(own_id, 16), addr1, 99, bssid, cpt=0x80)
+    resp = pd_exchange(hapd, dev[1], req)
+    if resp['p2p_status'] != P2P_SC_FAIL_INCOMPATIBLE_PARAMS:
+        raise Exception("Unexpected status: %d" % resp['p2p_status'])
     hapd.disable()
 
     p2ps_deferred_complete(dev, adv_id)
@@ -324,6 +375,60 @@ def sd_check_find_continues(dev, dev_new, peer_dev):
     if ev is None:
         raise Exception("P2P_FIND did not continue after failed SD")
 
+def test_p2p_sd_invalid_response(dev):
+    """P2P find continues after an invalid service discovery response"""
+    addr1 = dev[1].p2p_dev_addr()
+    addr2 = dev[2].p2p_dev_addr()
+    try:
+        sd_discover(dev)
+        sd_start(dev)
+        dev[1].p2p_find(social=True)
+        req = sd_rx_req(dev[0], GAS_INITIAL_REQUEST)
+        # Unexpected status code
+        payload = struct.pack("<BBBHH", ACTION_CATEG_PUBLIC,
+                              GAS_INITIAL_RESPONSE, req['payload'][2], 1, 0)
+        payload += anqp_adv_proto() + struct.pack('<H', 0)
+        action_tx(dev[0], addr1, req['freq'], payload)
+        dev[0].p2p_stop_find()
+        dev[0].request("SET ext_mgmt_frame_handling 0")
+        sd_check_find_continues(dev[1], dev[2], addr2)
+    finally:
+        dev[0].request("SET ext_mgmt_frame_handling 0")
+
+def test_p2p_sd_repeated_failure(dev):
+    """P2P service discovery with a peer that always indicates failure"""
+    addr1 = dev[1].p2p_dev_addr()
+    try:
+        sd_discover(dev)
+        sd_start(dev)
+        dev[1].p2p_find(social=True)
+        count = 0
+        end = time.time() + 5
+        while time.time() < end and count < 50:
+            msg = dev[0].mgmt_rx(timeout=0.5)
+            if not msg or msg['subtype'] != MGMT_SUBTYPE_ACTION or \
+               msg['payload'][0] != ACTION_CATEG_PUBLIC or \
+               msg['payload'][1] != GAS_INITIAL_REQUEST:
+                continue
+            payload = struct.pack("<BBBHH", ACTION_CATEG_PUBLIC,
+                                  GAS_INITIAL_RESPONSE, msg['payload'][2], 1, 0)
+            payload += anqp_adv_proto() + struct.pack('<H', 0)
+            try:
+                action_tx(dev[0], addr1, msg['freq'], payload)
+            except Exception as e:
+                # The peer might have already timed out and left the channel
+                if "did not ack" not in str(e):
+                    raise
+                continue
+            count += 1
+        logger.info("Number of received queries: %d" % count)
+        if count < 2:
+            raise Exception("SD query was not retried")
+        if count >= 50:
+            raise Exception("SD query was sent continuously")
+    finally:
+        dev[0].request("SET ext_mgmt_frame_handling 0")
+
 def sd_comeback_start(dev):
     addr1 = dev[1].p2p_dev_addr()
     req = sd_rx_req(dev[0], GAS_INITIAL_REQUEST)
@@ -332,6 +437,13 @@ def sd_comeback_start(dev):
     payload += anqp_adv_proto() + struct.pack('<H', 0)
     action_tx(dev[0], addr1, req['freq'], payload)
     return sd_rx_req(dev[0], GAS_COMEBACK_REQUEST)
+
+def sd_comeback_resp(dev, req, frag_id, more, data):
+    payload = struct.pack("<BBBHBH", ACTION_CATEG_PUBLIC,
+                          GAS_COMEBACK_RESPONSE, req['payload'][2], 0,
+                          frag_id | (0x80 if more else 0), 0)
+    payload += anqp_adv_proto() + struct.pack('<H', len(data)) + data
+    action_tx(dev[0], dev[1].p2p_dev_addr(), req['freq'], payload)
 
 def test_p2p_sd_no_comeback_response(dev):
     """P2P find continues after a missing GAS Comeback Response"""
@@ -344,6 +456,55 @@ def test_p2p_sd_no_comeback_response(dev):
         dev[0].p2p_stop_find()
         dev[0].request("SET ext_mgmt_frame_handling 0")
         sd_check_find_continues(dev[1], dev[2], addr2)
+    finally:
+        dev[0].request("SET ext_mgmt_frame_handling 0")
+
+def sd_resp_frag(tlvs, total):
+    # ANQP header, OUI, P2P OUI type, Service Update Indicator, TLVs
+    return struct.pack('<HH', 56797, 4 + 2 + total) + \
+        struct.pack('>L', 0x506f9a09) + struct.pack('<H', 0) + tlvs
+
+def test_p2p_sd_fragment_order(dev):
+    """P2P service discovery response fragments in incorrect order"""
+    try:
+        sd_discover(dev)
+        sd_start(dev)
+        dev[1].p2p_find(social=True)
+
+        logger.info("Valid fragmented response")
+        tlv = struct.pack('<HBBB', 3 + 20, 2, 1, 0) + 20 * b'A'
+        req = sd_comeback_start(dev)
+        sd_comeback_resp(dev, req, 0, True, sd_resp_frag(tlv[0:10], len(tlv)))
+        req = sd_rx_req(dev[0], GAS_COMEBACK_REQUEST)
+        sd_comeback_resp(dev, req, 1, False, tlv[10:])
+        ev = dev[1].wait_global_event(["P2P-SERV-DISC-RESP"], timeout=5)
+        if ev is None:
+            raise Exception("Valid SD response not reported")
+        if binascii.hexlify(tlv).decode() not in ev:
+            raise Exception("Unexpected SD response contents: " + ev)
+
+        logger.info("Repeated fragment")
+        dev[1].global_request("P2P_SERV_DISC_REQ " + dev[0].p2p_dev_addr() + " 02000001")
+        req = sd_comeback_start(dev)
+        sd_comeback_resp(dev, req, 0, True, sd_resp_frag(tlv[0:10], len(tlv)))
+        req = sd_rx_req(dev[0], GAS_COMEBACK_REQUEST)
+        sd_comeback_resp(dev, req, 0, True, sd_resp_frag(tlv[0:10], len(tlv)))
+        sd_comeback_resp(dev, req, 1, False, tlv[10:])
+        ev = dev[1].wait_global_event(["P2P-SERV-DISC-RESP"], timeout=5)
+        if ev is None:
+            raise Exception("SD response with a repeated fragment not reported")
+        if not ev.endswith(" " + binascii.hexlify(tlv).decode()):
+            raise Exception("Unexpected SD response contents: " + ev)
+
+        logger.info("Missing fragment")
+        dev[1].global_request("P2P_SERV_DISC_REQ " + dev[0].p2p_dev_addr() + " 02000001")
+        req = sd_comeback_start(dev)
+        sd_comeback_resp(dev, req, 0, True, sd_resp_frag(tlv[0:10], len(tlv)))
+        req = sd_rx_req(dev[0], GAS_COMEBACK_REQUEST)
+        sd_comeback_resp(dev, req, 2, False, tlv[10:])
+        ev = dev[1].wait_global_event(["P2P-SERV-DISC-RESP"], timeout=1)
+        if ev is not None:
+            raise Exception("SD response with a missing fragment accepted")
     finally:
         dev[0].request("SET ext_mgmt_frame_handling 0")
 
@@ -717,3 +878,66 @@ def test_p2p2_bootstrapping_comeback_after_0(dev, apdev):
     finally:
         for i in range(2):
             dev[i].global_request("P2P_SET comeback_after 977")
+
+def p2p2_check_group_formation(dev):
+    for i in range(2):
+        ev = dev[i].wait_global_event(["P2P-GROUP-STARTED",
+                                       "P2P-GO-NEG-FAILURE"], timeout=15)
+        if ev is None:
+            raise Exception("Group formation timed out")
+        if "P2P-GROUP-STARTED" not in ev:
+            raise Exception("Group formation failed: " + ev)
+        # The password is reported only on the GO (dev[1])
+        dev[i].group_form_result(ev, no_pwd=(i == 0))
+    dev[1].wait_sta()
+    dev[1].remove_group()
+    dev[0].wait_go_ending_session()
+
+def test_p2p2_bootstrapping_comeback_password(dev, apdev):
+    """P2P2 pairing with password and bootstrapping comeback"""
+    for i in range(2):
+        check_sae_capab(dev[i])
+        check_p2p2_capab(dev[i])
+        set_p2p2_configs(dev[i])
+    addr0 = dev[0].p2p_dev_addr()
+    addr1 = dev[1].p2p_dev_addr()
+    usd_discover(dev[0], dev[1])
+
+    cmd = "P2P_CONNECT " + addr1 + " pair provdisc he go_intent=5 p2p2 bstrapmethod=32 password=975310123"
+    if "FAIL" in dev[0].global_request(cmd):
+        raise Exception("P2P_CONNECT failed")
+    ev = dev[1].wait_global_event(["P2P-BOOTSTRAP-REQUEST"], timeout=10)
+    if ev is None:
+        raise Exception("Bootstrap request event not received")
+
+    # Be available on the channel on which the peer is going to retry
+    freq = int(dev[0].get_peer(addr1)['listen_freq'])
+    dev[1].global_request("P2P_SET listen_channel %d" % ((freq - 2407) // 5))
+    cmd = "P2P_CONNECT " + addr0 + " pair provdisc he go_intent=15 p2p2 bstrapmethod=2 auth password=975310123 freq=2437"
+    if "FAIL" in dev[1].global_request(cmd):
+        raise Exception("P2P_CONNECT auth failed")
+    dev[1].p2p_listen()
+    p2p2_check_group_formation(dev)
+
+def test_p2p2_opportunistic_after_password(dev, apdev):
+    """P2P2 opportunistic pairing after a request with a password"""
+    for i in range(2):
+        check_p2p2_capab(dev[i])
+        set_p2p2_configs(dev[i])
+    addr0 = dev[0].p2p_dev_addr()
+    addr1 = dev[1].p2p_dev_addr()
+    usd_discover(dev[0], dev[1])
+
+    # Different passwords that are not to be used with the following requests
+    for i, addr in [(0, addr1), (1, addr0)]:
+        cmd = "P2P_CONNECT " + addr + " pair he p2p2 bstrapmethod=32 auth password=97531012%d freq=2437" % i
+        if "FAIL" in dev[i].global_request(cmd):
+            raise Exception("P2P_CONNECT auth with password failed")
+
+    cmd = "P2P_CONNECT " + addr0 + " pair he go_intent=15 p2p2 bstrapmethod=1 auth freq=2437"
+    if "FAIL" in dev[1].global_request(cmd):
+        raise Exception("P2P_CONNECT auth failed")
+    cmd = "P2P_CONNECT " + addr1 + " pair provdisc he go_intent=5 p2p2 bstrapmethod=1"
+    if "FAIL" in dev[0].global_request(cmd):
+        raise Exception("P2P_CONNECT failed")
+    p2p2_check_group_formation(dev)
