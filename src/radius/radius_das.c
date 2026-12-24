@@ -556,6 +556,7 @@ radius_das_init(struct radius_das_conf *conf)
 	if (das == NULL)
 		return NULL;
 
+	das->sock = -1;
 	das->time_window = conf->time_window;
 	das->require_event_timestamp = conf->require_event_timestamp;
 	das->require_message_authenticator =
