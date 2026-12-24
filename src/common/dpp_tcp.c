@@ -1189,9 +1189,16 @@ static int dpp_controller_rx_pkex_commit_reveal_req(struct dpp_connection *conn,
 		return 0;
 	}
 
+	/* Maintain the counter t with the own bootstrapping key to limit the
+	 * total number of attempts over all connections, including the ones
+	 * that are open at the same time. */
+	if (pkex->own_bi->pkex_t > pkex->t)
+		pkex->t = pkex->own_bi->pkex_t;
 	msg = dpp_pkex_rx_commit_reveal_req(pkex, hdr, buf, len);
 	if (!msg) {
 		wpa_printf(MSG_DEBUG, "DPP: Failed to process the request");
+		if (pkex->t > pkex->own_bi->pkex_t)
+			pkex->own_bi->pkex_t = pkex->t;
 		return -1;
 	}
 
