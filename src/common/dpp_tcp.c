@@ -1510,7 +1510,8 @@ static int dpp_controller_rx_gas_req(struct dpp_connection *conn, const u8 *msg,
 						   WLAN_PA_GAS_INITIAL_RESP);
 	}
 
-	if (!resp && auth->waiting_config && auth->peer_bi) {
+	if (!resp && auth->waiting_config &&
+	    (auth->peer_bi || auth->tmp_peer_bi)) {
 		char *buf = NULL, *name = "";
 		char band[200], *b_pos, *b_end;
 		int i, res, *opclass = auth->e_band_support;
@@ -1522,7 +1523,7 @@ static int dpp_controller_rx_gas_req(struct dpp_connection *conn, const u8 *msg,
 
 			buf = os_malloc(e_len * 4 + 1);
 			if (buf) {
-				printf_encode(buf, len * 4 + 1,
+				printf_encode(buf, e_len * 4 + 1,
 					      (const u8 *) auth->e_name, e_len);
 				name = buf;
 			}
@@ -1547,7 +1548,9 @@ static int dpp_controller_rx_gas_req(struct dpp_connection *conn, const u8 *msg,
 		}
 		wpa_msg(conn->msg_ctx, MSG_INFO, DPP_EVENT_CONF_NEEDED
 			"peer=%d net_role=%s name=\"%s\" opclass=%s mud_url=%s",
-			auth->peer_bi->id, dpp_netrole_str(auth->e_netrole),
+			auth->peer_bi ? auth->peer_bi->id :
+			auth->tmp_peer_bi->id,
+			dpp_netrole_str(auth->e_netrole),
 			name, band, mud_url);
 		os_free(buf);
 
