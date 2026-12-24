@@ -513,3 +513,57 @@ def test_eap_tunnel_teap_skip_user_auth(dev, apdev):
             raise Exception("User identity not requested again")
     finally:
         peer.close()
+
+def ttls_avp(code, data):
+    avp = struct.pack(">LL", code, 0x40000000 | (8 + len(data))) + data
+    while len(avp) % 4:
+        avp += b'\x00'
+    return avp
+
+def ttls_parse_eap(data):
+    if len(data) < 8:
+        return b''
+    code, length = struct.unpack(">LL", data[0:8])
+    if code != 79:
+        raise Exception("Unexpected AVP code %d" % code)
+    return data[8:length & 0xffffff]
+
+def test_eap_tunnel_ttls_nak_tnc(dev, apdev):
+    """EAP-TTLS server and peer trying to skip TNC"""
+    check_openssl()
+    if not os.path.exists("tnc/libhostap_imv.so"):
+        raise HwsimSkip("No IMV installed")
+    params = int_eap_server_params()
+    params["tnc"] = "1"
+    start_radius_eap_server(apdev[0], params)
+    peer = EmulatedPeer("ttls")
+
+    def inner(id, payload):
+        eap = struct.pack(">BBH", EAP_CODE_RESPONSE, id,
+                          4 + len(payload)) + payload
+        return ttls_parse_eap(peer.tunnel(ttls_avp(79, eap)))
+
+    try:
+        peer.tls_connect(EAP_TYPE_TTLS, 0)
+        eap = inner(0, struct.pack("B", EAP_TYPE_IDENTITY) + b'user')
+        if eap[4] != EAP_TYPE_MSCHAPV2:
+            raise Exception("Unexpected first inner method")
+        eap = inner(eap[1], struct.pack("BBB", EAP_TYPE_NAK, EAP_TYPE_MD5,
+                                        EAP_TYPE_GTC))
+        if eap[4] != EAP_TYPE_MD5:
+            raise Exception("Unexpected second inner method")
+        digest = hashlib.md5(eap[1:2] + b'password' +
+                             eap[6:6 + eap[5]]).digest()
+        eap = inner(eap[1], struct.pack("BB", EAP_TYPE_MD5, 16) + digest)
+        if eap[4] != EAP_TYPE_TNC:
+            raise Exception("TNC not started")
+        eap = inner(eap[1], struct.pack("BB", EAP_TYPE_NAK, EAP_TYPE_GTC))
+        if peer.code == RADIUS_ACCESS_CHALLENGE and len(eap) > 4 and \
+           eap[4] == EAP_TYPE_GTC:
+            eap = inner(eap[1], struct.pack("B", EAP_TYPE_GTC) + b'password')
+        if peer.code == RADIUS_ACCESS_ACCEPT:
+            raise Exception("Server accepted authentication without TNC")
+        if peer.code != RADIUS_ACCESS_REJECT:
+            raise Exception("Authentication not rejected")
+    finally:
+        peer.close()
