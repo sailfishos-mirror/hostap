@@ -1234,7 +1234,9 @@ static void eap_teap_process_phase2_tlvs(struct eap_sm *sm,
 
 		if (data->final_result)
 			eap_teap_state(data, SUCCESS);
-		else if (sm->cfg->eap_teap_separate_result)
+		else if (sm->cfg->eap_teap_separate_result &&
+			 !data->basic_auth_not_done &&
+			 !data->inner_eap_not_done && !data->phase2_method)
 			eap_teap_state(data, SUCCESS_SEND_RESULT);
 	}
 
