@@ -14,6 +14,7 @@ from utils import alloc_fail, fail_test, wait_fail_trigger, HwsimSkip
 from test_ap_eap import check_eap_capa, int_eap_server_params, eap_connect, \
     eap_reauth, check_hlr_auc_gw_support
 from eap_utils import *
+from eap_emulated import *
 
 def int_teap_server_params(eap_teap_auth=None,
                            eap_teap_separate_result=None, eap_teap_id=None,
@@ -697,3 +698,50 @@ def test_eap_sim_fast_reauth_limit(dev, apdev):
         dev[0].request("REMOVE_NETWORK all")
     finally:
         dev[0].set("external_sim", "0")
+
+def test_eap_pwd_inbuf_left(dev, apdev):
+    """EAP-pwd server rebuilding Commit when inbuf is left from ID exchange"""
+    params = int_eap_server_params()
+    start_radius_eap_server(apdev[0], params)
+    peer = EmulatedPeer("pwd user")
+    try:
+        req = peer.start()
+        idr = req[2:11] + b'pwd user'
+        # L bit set, M bit not set
+        req = peer.respond(struct.pack("BB", EAP_TYPE_PWD, 0x81) +
+                           struct.pack(">H", len(idr)) + idr)
+        if req[0] != EAP_TYPE_PWD or req[1] & 0x3f != 2:
+            raise Exception("no Commit request")
+        seen = set([req])
+        for i in range(20):
+            req = peer.respond(struct.pack("BB", EAP_TYPE_PWD, 0x82) +
+                               b'\x00\x10A')
+            logger.info("round %d code %d" % (i, peer.code))
+            if peer.code != RADIUS_ACCESS_CHALLENGE:
+                break
+            seen.add(req)
+        if len(seen) > 1:
+            raise Exception("Server generated %d different Commit requests" % len(seen))
+    finally:
+        peer.close()
+
+def test_eap_pwd_invalid_fragments(dev, apdev):
+    """EAP-pwd server and invalid fragments in Commit response"""
+    params = int_eap_server_params()
+    start_radius_eap_server(apdev[0], params)
+    # Total-Length field missing, too large Total-Length, empty first fragment
+    for exch in [b'\x82', b'\xc2\xff\xffA', b'\xc2\x00\x10']:
+        logger.info("Commit: " + str(exch))
+        peer = EmulatedPeer("pwd user")
+        try:
+            req = peer.start()
+            if req[0] != EAP_TYPE_PWD or req[1] != 1:
+                raise Exception("EAP-pwd ID request not received")
+            req = peer.respond(req[0:11] + b'pwd user')
+            if req[0] != EAP_TYPE_PWD or req[1] & 0x3f != 2:
+                raise Exception("EAP-pwd Commit request not received")
+            peer.respond(struct.pack("B", EAP_TYPE_PWD) + exch)
+            if peer.code != RADIUS_ACCESS_REJECT:
+                raise Exception("Invalid fragment not rejected")
+        finally:
+            peer.close()
