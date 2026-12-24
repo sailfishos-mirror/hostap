@@ -1424,8 +1424,10 @@ int radius_msg_add_mppe_keys(struct radius_msg *msg,
 	WPA_PUT_BE16(pos, salt);
 	pos += 2;
 	if (encrypt_ms_key(send_key, send_key_len, salt, req_authenticator,
-			   secret, secret_len, pos, &elen) < 0)
+			   secret, secret_len, pos, &elen) < 0) {
+		bin_clear_free(buf, hlen + send_key_len + 16);
 		return 0;
+	}
 	vhdr->vendor_length = hlen + elen - sizeof(vendor_id);
 
 	attr = radius_msg_add_attr(msg, RADIUS_ATTR_VENDOR_SPECIFIC,
@@ -1450,8 +1452,10 @@ int radius_msg_add_mppe_keys(struct radius_msg *msg,
 	WPA_PUT_BE16(pos, salt);
 	pos += 2;
 	if (encrypt_ms_key(recv_key, recv_key_len, salt, req_authenticator,
-			   secret, secret_len, pos, &elen) < 0)
+			   secret, secret_len, pos, &elen) < 0) {
+		bin_clear_free(buf, hlen + recv_key_len + 16);
 		return 0;
+	}
 	vhdr->vendor_length = hlen + elen - sizeof(vendor_id);
 
 	attr = radius_msg_add_attr(msg, RADIUS_ATTR_VENDOR_SPECIFIC,
