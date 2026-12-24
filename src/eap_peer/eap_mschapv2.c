@@ -307,10 +307,13 @@ static void eap_mschapv2_password_changed(struct eap_sm *sm,
 			WPA_EVENT_PASSWORD_CHANGED
 			"EAP-MSCHAPV2: Password changed successfully");
 		data->prev_error = 0;
-		bin_clear_free(config->password, config->password_len);
 		if (config->flags & EAP_CONFIG_FLAGS_EXT_PASSWORD) {
-			/* TODO: update external storage */
+			/* TODO: update external storage; config->password is
+			 * the reference to that and needs to be maintained */
+			bin_clear_free(config->new_password,
+				       config->new_password_len);
 		} else if (config->flags & EAP_CONFIG_FLAGS_PASSWORD_NTHASH) {
+			bin_clear_free(config->password, config->password_len);
 			config->password = os_malloc(16);
 			config->password_len = 16;
 			if (config->password &&
@@ -325,6 +328,7 @@ static void eap_mschapv2_password_changed(struct eap_sm *sm,
 			bin_clear_free(config->new_password,
 				       config->new_password_len);
 		} else {
+			bin_clear_free(config->password, config->password_len);
 			config->password = config->new_password;
 			config->password_len = config->new_password_len;
 		}
