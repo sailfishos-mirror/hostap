@@ -1607,7 +1607,8 @@ static int eap_ttls_process_handshake(struct eap_sm *sm,
 	if (tls_connection_established(sm->ssl_ctx, data->ssl.conn)) {
 		wpa_printf(MSG_DEBUG, "EAP-TTLS: TLS done, proceed to "
 			   "Phase 2");
-		if (data->resuming) {
+		if (data->resuming &&
+		    tls_connection_resumed(sm->ssl_ctx, data->ssl.conn)) {
 			wpa_printf(MSG_DEBUG, "EAP-TTLS: fast reauth - may "
 				   "skip Phase 2");
 			ret->decision = DECISION_COND_SUCC;
