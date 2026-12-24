@@ -687,6 +687,12 @@ static struct wpabuf * eap_fast_build_pac(struct eap_sm *sm,
 	if (random_get_bytes(pac_key, EAP_FAST_PAC_KEY_LEN) < 0 ||
 	    os_get_time(&now) < 0)
 		return NULL;
+	if (sm->identity && sm->identity_len > 255) {
+		/* PAC-Opaque uses a one octet length field for the identity */
+		wpa_printf(MSG_INFO,
+			   "EAP-FAST: Too long identity for PAC-Opaque");
+		return NULL;
+	}
 	wpa_hexdump_key(MSG_DEBUG, "EAP-FAST: Generated PAC-Key",
 			pac_key, EAP_FAST_PAC_KEY_LEN);
 
