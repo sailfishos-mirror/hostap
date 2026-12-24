@@ -1325,8 +1325,6 @@ struct wpabuf * p2p_process_go_neg_resp(struct p2p_data *p2p, const u8 *sa,
 		p2p_parse_free(&msg);
 		return NULL;
 	}
-	dev->flags &= ~P2P_DEV_WAIT_GO_NEG_RESPONSE;
-	p2p_update_peer_6ghz_capab(dev, &msg);
 
 	if (msg.dialog_token != dev->dialog_token) {
 		p2p_dbg(p2p, "Unexpected Dialog Token %u (expected %u)",
@@ -1334,6 +1332,9 @@ struct wpabuf * p2p_process_go_neg_resp(struct p2p_data *p2p, const u8 *sa,
 		p2p_parse_free(&msg);
 		return NULL;
 	}
+
+	dev->flags &= ~P2P_DEV_WAIT_GO_NEG_RESPONSE;
+	p2p_update_peer_6ghz_capab(dev, &msg);
 
 	if (!msg.status) {
 		p2p_dbg(p2p, "No Status attribute received");
@@ -1635,11 +1636,6 @@ void p2p_handle_go_neg_conf(struct p2p_data *p2p, const u8 *sa,
 		return;
 	}
 
-	if (p2p->pending_action_state == P2P_PENDING_GO_NEG_RESPONSE) {
-		p2p_dbg(p2p, "Stopped waiting for TX status on GO Negotiation Response since we already received Confirmation");
-		p2p->pending_action_state = P2P_NO_PENDING_ACTION;
-	}
-
 	if (p2p_parse(data, len, &msg))
 		return;
 
@@ -1648,8 +1644,6 @@ void p2p_handle_go_neg_conf(struct p2p_data *p2p, const u8 *sa,
 		p2p_parse_free(&msg);
 		return;
 	}
-	dev->flags &= ~P2P_DEV_WAIT_GO_NEG_CONFIRM;
-	p2p->cfg->send_action_done(p2p->cfg->cb_ctx);
 
 	if (msg.dialog_token != dev->dialog_token) {
 		p2p_dbg(p2p, "Unexpected Dialog Token %u (expected %u)",
@@ -1657,6 +1651,13 @@ void p2p_handle_go_neg_conf(struct p2p_data *p2p, const u8 *sa,
 		p2p_parse_free(&msg);
 		return;
 	}
+
+	if (p2p->pending_action_state == P2P_PENDING_GO_NEG_RESPONSE) {
+		p2p_dbg(p2p, "Stopped waiting for TX status on GO Negotiation Response since we already received Confirmation");
+		p2p->pending_action_state = P2P_NO_PENDING_ACTION;
+	}
+	dev->flags &= ~P2P_DEV_WAIT_GO_NEG_CONFIRM;
+	p2p->cfg->send_action_done(p2p->cfg->cb_ctx);
 
 	if (!msg.status) {
 		p2p_dbg(p2p, "No Status attribute received");
