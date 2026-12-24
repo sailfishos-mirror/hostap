@@ -1404,9 +1404,11 @@ static int eap_teap_process_phase2_start(struct eap_sm *sm,
 			wpa_hexdump_ascii(MSG_DEBUG,
 					  "EAP-TEAP: Phase 2 Identity not found in the user database",
 					  sm->identity, sm->identity_len);
+			/* Request inner authentication since the client
+			 * certificate is not sufficient for authorization. */
 			next_vendor = EAP_VENDOR_IETF;
-			next_type = EAP_TYPE_NONE;
-			eap_teap_state(data, PHASE2_METHOD);
+			next_type = EAP_TYPE_IDENTITY;
+			eap_teap_state(data, PHASE2_ID);
 		} else if (sm->cfg->eap_teap_auth == 2) {
 			wpa_printf(MSG_DEBUG,
 				   "EAP-TEAP: Used client certificate and identity already known - skip inner auth");
