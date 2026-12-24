@@ -131,9 +131,9 @@ void wpas_mbo_check_pmf(struct wpa_supplicant *wpa_s, struct wpa_bss *bss,
 
 static void wpas_mbo_non_pref_chan_attr_body(struct wpa_supplicant *wpa_s,
 					     struct wpabuf *mbo,
-					     u8 start, u8 end)
+					     size_t start, size_t end)
 {
-	u8 i;
+	size_t i;
 
 	wpabuf_put_u8(mbo, wpa_s->non_pref_chan[start].oper_class);
 
@@ -153,12 +153,16 @@ static void wpas_mbo_non_pref_chan_attr_hdr(struct wpabuf *mbo, size_t size)
 
 
 static void wpas_mbo_non_pref_chan_attr(struct wpa_supplicant *wpa_s,
-					struct wpabuf *mbo, u8 start, u8 end)
+					struct wpabuf *mbo, size_t start,
+					size_t end)
 {
 	size_t size = end - start + 3;
 
-	if (size + 2 > wpabuf_tailroom(mbo))
+	if (size > 255 || size + 2 > wpabuf_tailroom(mbo)) {
+		wpa_printf(MSG_DEBUG,
+			   "MBO: No room for all non-preferred channels");
 		return;
+	}
 
 	wpas_mbo_non_pref_chan_attr_hdr(mbo, size);
 	wpas_mbo_non_pref_chan_attr_body(wpa_s, mbo, start, end);
@@ -175,13 +179,16 @@ static void wpas_mbo_non_pref_chan_subelem_hdr(struct wpabuf *mbo, u8 len)
 
 
 static void wpas_mbo_non_pref_chan_subelement(struct wpa_supplicant *wpa_s,
-					      struct wpabuf *mbo, u8 start,
-					      u8 end)
+					      struct wpabuf *mbo, size_t start,
+					      size_t end)
 {
 	size_t size = end - start + 7;
 
-	if (size + 2 > wpabuf_tailroom(mbo))
+	if (size > 255 || size + 2 > wpabuf_tailroom(mbo)) {
+		wpa_printf(MSG_DEBUG,
+			   "MBO: No room for all non-preferred channels");
 		return;
+	}
 
 	wpas_mbo_non_pref_chan_subelem_hdr(mbo, size);
 	wpas_mbo_non_pref_chan_attr_body(wpa_s, mbo, start, end);
@@ -191,7 +198,7 @@ static void wpas_mbo_non_pref_chan_subelement(struct wpa_supplicant *wpa_s,
 static void wpas_mbo_non_pref_chan_attrs(struct wpa_supplicant *wpa_s,
 					 struct wpabuf *mbo, int subelement)
 {
-	u8 i, start = 0;
+	size_t i, start = 0;
 	struct wpa_mbo_non_pref_channel *start_pref;
 
 	if (!wpa_s->non_pref_chan || !wpa_s->non_pref_chan_num) {
@@ -234,18 +241,28 @@ int wpas_mbo_ie(struct wpa_supplicant *wpa_s, u8 *buf, size_t len,
 {
 	struct wpabuf *mbo;
 	int res;
+	/* Cellular data capabilities and OCE capability indication */
+	const size_t capab_len = 3 + 3;
 
 	if (len < MBO_IE_HEADER + 3 + 7 +
 	    ((wpa_s->enable_oce & OCE_STA) ? 3 : 0))
 		return 0;
 
-	/* Leave room for the MBO IE header */
-	mbo = wpabuf_alloc(len - MBO_IE_HEADER);
+	/* Leave room for the MBO IE header and the capability attributes and
+	 * limit the total length to fit into a single element. */
+	if (len > 2 + 255)
+		len = 2 + 255;
+	mbo = wpabuf_alloc(len - MBO_IE_HEADER - capab_len);
 	if (!mbo)
 		return 0;
 
 	/* Add non-preferred channels attribute */
 	wpas_mbo_non_pref_chan_attrs(wpa_s, mbo, 0);
+
+	if (wpabuf_resize(&mbo, capab_len) < 0) {
+		wpabuf_free(mbo);
+		return 0;
+	}
 
 	/*
 	 * Send cellular capabilities attribute even if AP does not advertise
