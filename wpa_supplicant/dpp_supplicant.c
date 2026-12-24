@@ -338,7 +338,8 @@ static char * wpas_dpp_scan_channel_list(struct wpa_supplicant *wpa_s)
 	if (!len)
 		return NULL;
 
-	str = os_zalloc(len * 8);
+	len = len * 8 + 1; /* "NNN/NNN," for each entry */
+	str = os_zalloc(len);
 	if (!str)
 		return NULL;
 	end = str + len;
