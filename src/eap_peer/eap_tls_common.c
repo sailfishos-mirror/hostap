@@ -752,6 +752,18 @@ int eap_peer_tls_process_helper(struct eap_sm *sm, struct eap_ssl_data *data,
 		int res = eap_tls_process_input(sm, data, in_data, out_data);
 		char buf[20];
 
+		if (res == 2 && sm->waiting_ext_cert_check) {
+			/* The callers store the output as the pending response
+			 * to be sent out once the server certificate has been
+			 * validated, so application data cannot be accepted
+			 * before that. */
+			wpa_printf(MSG_INFO,
+				   "SSL: Application data received before external server certificate validation");
+			wpabuf_clear_free(*out_data);
+			*out_data = NULL;
+			return -1;
+		}
+
 		if (res) {
 			/*
 			 * Input processing failed (res = -1) or more data is
