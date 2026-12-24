@@ -1497,8 +1497,8 @@ static int eap_fast_process_phase2_start(struct eap_sm *sm,
 					  "Phase2 Identity not found "
 					  "in the user database",
 					  sm->identity, sm->identity_len);
-			next_vendor = EAP_VENDOR_IETF;
-			next_type = eap_fast_req_failure(sm, data);
+			eap_fast_req_failure(sm, data);
+			return -1;
 		} else {
 			wpa_printf(MSG_DEBUG, "EAP-FAST: Identity already "
 				   "known - skip Phase 2 Identity Request");
