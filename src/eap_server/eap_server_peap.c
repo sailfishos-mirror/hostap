@@ -205,7 +205,7 @@ static void eap_peap_reset(struct eap_sm *sm, void *priv)
 		data->phase2_method->reset(sm, data->phase2_priv);
 	eap_server_tls_ssl_deinit(sm, &data->ssl);
 	wpabuf_free(data->pending_phase2_resp);
-	os_free(data->phase2_key);
+	bin_clear_free(data->phase2_key, data->phase2_key_len);
 	wpabuf_free(data->soh_response);
 	bin_clear_free(data, sizeof(*data));
 }
@@ -1043,7 +1043,9 @@ static void eap_peap_process_phase2_response(struct eap_sm *sm,
 		return;
 	}
 
-	os_free(data->phase2_key);
+	bin_clear_free(data->phase2_key, data->phase2_key_len);
+	data->phase2_key = NULL;
+	data->phase2_key_len = 0;
 	if (data->phase2_method->getKey) {
 		data->phase2_key = data->phase2_method->getKey(
 			sm, data->phase2_priv, &data->phase2_key_len);
