@@ -852,8 +852,7 @@ static void wpas_sd_p2ps_serv_response(struct wpa_supplicant *wpa_s,
 
 		/* Service Name */
 		pos++; /* svc_len */
-		os_memcpy(svc_str, pos, svc_len);
-		svc_str[svc_len] = '\0';
+		p2p_copy_filter_devname(svc_str, sizeof(svc_str), pos, svc_len);
 		pos += svc_len;
 
 		/* Service Status */
