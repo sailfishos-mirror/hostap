@@ -3271,7 +3271,12 @@ int radius_server_dac_request(struct radius_server_data *data, const char *req)
 	int t_c_clear = 0;
 	struct db_session_fields fields;
 	struct sockaddr_in das;
-	struct radius_client *client;
+#ifdef CONFIG_IPV6
+	struct sockaddr_in6 das6;
+#endif /* CONFIG_IPV6 */
+	struct sockaddr *das_addr = NULL;
+	socklen_t das_addr_len = 0;
+	struct radius_client *client = NULL;
 	struct radius_msg *msg;
 	struct wpabuf *buf;
 	u8 identifier;
@@ -3338,14 +3343,37 @@ int radius_server_dac_request(struct radius_server_data *data, const char *req)
 		return -1;
 	}
 
-	os_memset(&das, 0, sizeof(das));
-	das.sin_family = AF_INET;
-	das.sin_addr.s_addr = inet_addr(fields.nas);
-	das.sin_port = htons(3799);
+	if (data->ipv6) {
+#ifdef CONFIG_IPV6
+		os_memset(&das6, 0, sizeof(das6));
+		das6.sin6_family = AF_INET6;
+		das6.sin6_port = htons(3799);
+		if (inet_pton(AF_INET6, fields.nas, &das6.sin6_addr) == 1) {
+			das_addr = (struct sockaddr *) &das6;
+			das_addr_len = sizeof(das6);
+			client = radius_server_get_client(
+				data, (struct in_addr *) &das6.sin6_addr, 1);
+		}
+#endif /* CONFIG_IPV6 */
+	} else {
+		os_memset(&das, 0, sizeof(das));
+		das.sin_family = AF_INET;
+		das.sin_port = htons(3799);
+		if (inet_aton(fields.nas, &das.sin_addr)) {
+			das_addr = (struct sockaddr *) &das;
+			das_addr_len = sizeof(das);
+			client = radius_server_get_client(data, &das.sin_addr,
+							  0);
+		}
+	}
 
+	if (!das_addr)
+		RADIUS_ERROR("Invalid NAS address in current_sessions: %s",
+			     fields.nas);
 	free_db_session_fields(&fields);
+	if (!das_addr)
+		return -1;
 
-	client = radius_server_get_client(data, &das.sin_addr, 0);
 	if (!client) {
 		RADIUS_ERROR("No NAS information available to protect the packet");
 		return -1;
@@ -3399,7 +3427,7 @@ int radius_server_dac_request(struct radius_server_data *data, const char *req)
 
 	buf = radius_msg_get_buf(msg);
 	if (sendto(data->auth_sock, wpabuf_head(buf), wpabuf_len(buf), 0,
-		   (struct sockaddr *) &das, sizeof(das)) < 0) {
+		   das_addr, das_addr_len) < 0) {
 		RADIUS_ERROR("Failed to send packet - sendto: %s",
 			     strerror(errno));
 		radius_msg_free(msg);
