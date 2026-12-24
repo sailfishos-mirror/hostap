@@ -296,7 +296,6 @@ dpp_reconfig_init(struct dpp_global *dpp, void *msg_ctx,
 	auth->conf = conf;
 	auth->reconfig = 1;
 	auth->initiator = 1;
-	auth->waiting_auth_resp = 1;
 	auth->allowed_roles = DPP_CAPAB_CONFIGURATOR;
 	auth->configurator = 1;
 	auth->curve = curve;
