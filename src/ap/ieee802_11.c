@@ -8667,6 +8667,9 @@ static void ieee80211_ml_link_sta_assoc_cb(struct hostapd_data *hapd,
 
 	sta->flags |= WLAN_STA_ASSOC;
 	sta->flags &= ~WLAN_STA_WNM_SLEEP_MODE;
+#ifdef CONFIG_WNM_AP
+	wpa_set_wnmsleep(sta->wpa_sm, 0);
+#endif /* CONFIG_WNM_AP */
 
 	if (!hapd->conf->ieee802_1x && !hapd->conf->wpa)
 		updated = ap_sta_set_authorized_flag(hapd, sta, 1);
@@ -8792,6 +8795,9 @@ static void handle_assoc_cb(struct hostapd_data *hapd,
 		new_assoc = 0;
 	sta->flags |= WLAN_STA_ASSOC;
 	sta->flags &= ~WLAN_STA_WNM_SLEEP_MODE;
+#ifdef CONFIG_WNM_AP
+	wpa_set_wnmsleep(sta->wpa_sm, 0);
+#endif /* CONFIG_WNM_AP */
 	if ((!hapd->conf->ieee802_1x && !hapd->conf->wpa) ||
 	    sta->auth_alg == WLAN_AUTH_FILS_SK ||
 	    sta->auth_alg == WLAN_AUTH_FILS_SK_PFS ||
