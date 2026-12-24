@@ -1137,6 +1137,21 @@ fail:
 #endif /* CONFIG_RADIUS_TLS */
 
 
+/* Return a removed entry into the list; the newest message is the first one */
+static void radius_client_list_restore(struct radius_client_data *radius,
+				       struct radius_msg_list *req)
+{
+	struct radius_msg_list **pos = &radius->msgs;
+
+	while (*pos && (*pos)->first_try > req->first_try)
+		pos = &(*pos)->next;
+	req->next = *pos;
+	*pos = req;
+	radius->num_msgs++;
+	radius_client_update_timeout(radius);
+}
+
+
 static void radius_client_handle_msg(struct radius_client_data *radius,
 				     RadiusType msg_type, const u8 *buf,
 				     size_t len)
@@ -1145,7 +1160,7 @@ static void radius_client_handle_msg(struct radius_client_data *radius,
 	struct radius_hdr *hdr;
 	struct radius_rx_handler *handlers;
 	size_t num_handlers, i;
-	struct radius_msg_list *req, *prev_req, *r;
+	struct radius_msg_list *req, *prev_req;
 	struct os_reltime now;
 	struct hostapd_radius_server *rconf;
 	int invalid_authenticator = 0;
@@ -1193,6 +1208,7 @@ static void radius_client_handle_msg(struct radius_client_data *radius,
 		break;
 	}
 
+	prev_req = NULL;
 	req = radius->msgs;
 	while (req) {
 		/* TODO: also match by src addr:port of the packet when using
@@ -1204,6 +1220,7 @@ static void radius_client_handle_msg(struct radius_client_data *radius,
 		    hdr->identifier)
 			break;
 
+		prev_req = req;
 		req = req->next;
 	}
 
@@ -1226,6 +1243,19 @@ static void radius_client_handle_msg(struct radius_client_data *radius,
 		       roundtrip / 100, roundtrip % 100);
 	rconf->round_trip_time = roundtrip;
 
+	/*
+	 * The handler functions can add and remove pending messages, e.g., when
+	 * a station is removed or when starting accounting. Remove the matching
+	 * request from the list for the duration of those calls to make sure it
+	 * does not get freed while still being used here.
+	 */
+	if (prev_req)
+		prev_req->next = req->next;
+	else
+		radius->msgs = req->next;
+	req->next = NULL;
+	radius->num_msgs--;
+
 	for (i = 0; i < num_handlers; i++) {
 		RadiusRxResult res;
 		res = handlers[i].handler(msg, req->msg, req->shared_secret,
@@ -1236,19 +1266,8 @@ static void radius_client_handle_msg(struct radius_client_data *radius,
 			radius_msg_free(msg);
 			/* fall through */
 		case RADIUS_RX_QUEUED:
-			/* Remove ACKed RADIUS packet from retransmit list */
-			prev_req = NULL;
-			for (r = radius->msgs; r; r = r->next) {
-				if (r == req)
-					break;
-				prev_req = r;
-			}
-			if (prev_req)
-				prev_req->next = req->next;
-			else
-				radius->msgs = req->next;
-			radius->num_msgs--;
-
+			/* ACKed RADIUS packet does not need to be retransmitted
+			 */
 			radius_client_msg_free(req);
 			return;
 		case RADIUS_RX_INVALID_AUTHENTICATOR:
@@ -1270,6 +1289,8 @@ static void radius_client_handle_msg(struct radius_client_data *radius,
 		       msg_type, hdr->code, hdr->identifier,
 		       invalid_authenticator ? " [INVALID AUTHENTICATOR]" :
 		       "");
+	/* Continue waiting for a valid response */
+	radius_client_list_restore(radius, req);
 
  fail:
 	radius_msg_free(msg);
