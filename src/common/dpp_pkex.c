@@ -1093,6 +1093,7 @@ struct wpabuf * dpp_pkex_rx_commit_reveal_req(struct dpp_pkex *pkex,
 		dpp_pkex_fail(pkex, "No valid peer bootstrapping key found");
 		goto fail;
 	}
+	crypto_ec_key_deinit(pkex->peer_bootstrap_key);
 	pkex->peer_bootstrap_key = dpp_set_pubkey_point(pkex->x, b_key,
 							b_key_len);
 	if (!pkex->peer_bootstrap_key) {
@@ -1272,6 +1273,7 @@ int dpp_pkex_rx_commit_reveal_resp(struct dpp_pkex *pkex, const u8 *hdr,
 		dpp_pkex_fail(pkex, "No valid peer bootstrapping key found");
 		goto fail;
 	}
+	crypto_ec_key_deinit(pkex->peer_bootstrap_key);
 	pkex->peer_bootstrap_key = dpp_set_pubkey_point(pkex->x, b_key,
 							b_key_len);
 	if (!pkex->peer_bootstrap_key) {
