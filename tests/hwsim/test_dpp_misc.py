@@ -626,6 +626,91 @@ def test_dpp_push_button_restart_timeout(dev, apdev):
     if ev is None or "failed" not in ev:
         raise Exception("Push button timeout not reported: " + str(ev))
 
+def test_dpp_relay_controller_bss_removed(dev, apdev):
+    """DPP Relay Controller entry removed with the BSS"""
+    check_dpp_capab(dev[0], min_ver=2)
+    pkhash = 32 * b'\x22'
+    params = {"ssid": "unconfigured",
+              "channel": "1",
+              "dpp_controller": "ipaddr=127.0.0.1 pkhash=" + binascii.hexlify(pkhash).decode()}
+    hapd2 = hostapd.add_ap(apdev[1], {"ssid": "another", "channel": "1"})
+    check_dpp_capab(hapd2, min_ver=2)
+    hapd = hostapd.add_ap(apdev[0], params)
+
+    server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    server.settimeout(2)
+    server.bind(("127.0.0.1", 8908))
+    server.listen(5)
+    conn = None
+    try:
+        attrs = dpp_attr(ATTR_R_BOOTSTRAP_KEY_HASH, pkhash)
+        attrs += dpp_attr(ATTR_I_BOOTSTRAP_KEY_HASH, 32 * b'\x33')
+        attrs += dpp_attr(ATTR_I_PROTOCOL_KEY, P256_G)
+        attrs += dpp_attr(ATTR_PROTOCOL_VERSION, b'\x02')
+        attrs += dpp_attr(ATTR_WRAPPED_DATA, 80 * b'\x11')
+        dpp_inject(hapd, "02:11:22:33:44:55", DPP_PA_AUTHENTICATION_REQ, attrs)
+        conn, addr = server.accept()
+        if dpp_tcp_recv(conn) is None:
+            raise Exception("Relayed message not received")
+        conn.close()
+        conn = None
+
+        hostapd.remove_bss(apdev[0])
+        dpp_inject(hapd2, "02:11:22:33:44:66", DPP_PA_AUTHENTICATION_REQ, attrs)
+        try:
+            conn, addr = server.accept()
+        except socket.timeout:
+            pass
+        if conn:
+            # Reply to make the Relay use the removed BSS
+            dpp_tcp_recv(conn)
+            dpp_tcp_send(conn, b'\x09' + dpp_msg(DPP_PA_AUTHENTICATION_RESP,
+                                                 dpp_attr(ATTR_STATUS, b'\x00')))
+            time.sleep(0.5)
+        check_alive(hapd2)
+        if conn:
+            raise Exception("Controller of a removed BSS used")
+    finally:
+        if conn:
+            conn.close()
+        server.close()
+
+def test_dpp_intro_peer_connector_expiry(dev, apdev):
+    """DPP network introduction and PMKSA expiration based on peer Connector"""
+    check_dpp_capab(dev[0], min_ver=2)
+    params = {"ssid": "dpp",
+              "wpa": "2",
+              "wpa_key_mgmt": "DPP",
+              "ieee80211w": "2",
+              "rsn_pairwise": "CCMP"}
+    hapd = hostapd.add_ap(apdev[0], params)
+    check_dpp_capab(hapd, min_ver=2)
+    conf_id = hapd.dpp_configurator_add()
+    cmd = "DPP_CONFIGURATOR_SIGN conf=ap-dpp configurator=%d" % conf_id
+    if "FAIL" in hapd.request(cmd):
+        raise Exception("Failed to generate own configuration")
+    update_hapd_config(hapd)
+    try:
+        dev[0].set("dpp_config_processing", "2")
+        expiry = int(time.time()) + 1000
+        dpp_start(dev, hapd, conf="sta-dpp", configurator=conf_id,
+                  extra="expiry=%d" % expiry)
+        wait_auth_success(dev[0], hapd, configurator=hapd, enrollee=dev[0])
+        dev[0].wait_connected()
+        found = False
+        for line in hapd.request("PMKSA").splitlines():
+            if dev[0].own_addr() not in line:
+                continue
+            logger.info("PMKSA: " + line)
+            found = True
+            if int(line.split(' ')[3]) > 1000:
+                raise Exception("PMKSA lifetime longer than Connector lifetime")
+        if not found:
+            raise Exception("PMKSA cache entry not found")
+    finally:
+        dev[0].set("dpp_config_processing", "0", allow_fail=True)
+
 def test_dpp_auth_resp_after_success(dev, apdev):
     """DPP Authentication Response after completed authentication"""
     check_dpp_capab(dev[0], min_ver=2)
@@ -820,6 +905,25 @@ def test_dpp_conn_status_result_forged(dev, apdev):
         ext_mgmt(dev[1], False)
         dev[0].set("dpp_config_processing", "0", allow_fail=True)
 
+def test_dpp_conn_status_channel_list(dev, apdev):
+    """DPP Connection Status Result and full channel list"""
+    check_dpp_capab(dev[0], min_ver=2)
+    check_dpp_capab(dev[1], min_ver=2)
+    try:
+        dev[0].set("dpp_config_processing", "2")
+        dpp_start(dev, dev[1], conf="sta-psk", ssid="dpp-status",
+                  passphrase="secret passphrase", conn_status=True)
+        wait_auth_success(dev[0], dev[1], configurator=dev[1], enrollee=dev[0])
+        ev = dev[1].wait_event(["DPP-CONN-STATUS-RESULT"], timeout=20)
+        if ev is None or "result=10" not in ev:
+            raise Exception("Unexpected connection status: " + str(ev))
+        channels = ev.split("channel_list=")[1].split(' ')[0]
+        for ch in ["81/1", "115/", "125/"]:
+            if ch not in channels:
+                raise Exception("Channel missing from the list: " + ev)
+    finally:
+        dev[0].set("dpp_config_processing", "0", allow_fail=True)
+
 def test_dpp_pkex_responder_timeout(dev, apdev):
     """DPP PKEX Responder timeout for Commit-Reveal Request"""
     check_dpp_capab(dev[0], min_ver=3)
@@ -852,6 +956,26 @@ def test_dpp_configurator_ppkey_curve_mismatch(dev, apdev):
     if "FAIL" not in dev[0].request(cmd % (key1, key2)):
         raise Exception("ppKey with mismatching curve accepted")
 
+def test_dpp_mud_url_control_char(dev, apdev):
+    """DPP MUD URL with control characters"""
+    check_dpp_capab(dev[0], min_ver=2)
+    check_dpp_capab(dev[1], min_ver=2)
+    try:
+        # The value is used without escaping, so this results in a JSON escape
+        dev[0].set("dpp_mud_url", "https://example.com/\\nFOO")
+        dpp_start(dev, dev[1], conf="sta-dpp",
+                  configurator=dev[1].dpp_configurator_add())
+        while True:
+            ev = dev[1].wait_event(["DPP-MUD-URL", "DPP-CONF-SENT"], timeout=5)
+            if ev is None:
+                raise Exception("Configuration not completed")
+            if "DPP-CONF-SENT" in ev:
+                break
+            if "\n" in ev or "FOO" not in ev:
+                raise Exception("MUD URL with a newline indicated")
+    finally:
+        dev[0].set("dpp_mud_url", "")
+
 def test_dpp_pb_result_only_for_pb(dev, apdev):
     """DPP push button result not indicated for QR Code"""
     check_dpp_capab(dev[0], min_ver=3)
@@ -862,6 +986,66 @@ def test_dpp_pb_result_only_for_pb(dev, apdev):
     ev = dev[0].wait_event(["DPP-PB-RESULT"], timeout=0.5)
     if ev is not None:
         raise Exception("Unexpected push button result: " + ev)
+
+def dpp_intro_ap(apdev):
+    params = {"ssid": "dpp",
+              "wpa": "2",
+              "wpa_key_mgmt": "DPP",
+              "ieee80211w": "2",
+              "rsn_pairwise": "CCMP",
+              "dpp_connector": params1_ap_connector,
+              "dpp_csign": params1_csign,
+              "dpp_netaccesskey": params1_ap_netaccesskey}
+    return hostapd.add_ap(apdev, params)
+
+def dpp_intro_connect(dev, **kwargs):
+    dev.connect("dpp", key_mgmt="DPP", scan_freq="2412", ieee80211w="2",
+                dpp_csign=params1_csign, dpp_connector=params1_sta_connector,
+                dpp_netaccesskey=params1_sta_netaccesskey, **kwargs)
+
+def test_dpp_peer_discovery_resp_replay(dev, apdev):
+    """DPP Peer Discovery Response replayed after introduction"""
+    check_dpp_capab(dev[0])
+    dpp_intro_ap(apdev[0])
+    try:
+        ext_mgmt(dev[0], True)
+        dpp_intro_connect(dev[0], wait_connect=False)
+        msg = dpp_wait_frame(dev[0], DPP_PA_PEER_DISCOVERY_RESP)
+        process_frame(dev[0], msg['frame'])
+        dev[0].wait_connected()
+        dev[0].dump_monitor()
+        process_frame(dev[0], msg['frame'])
+        ev = dev[0].wait_event(["DPP-INTRO", "CTRL-EVENT-DISCONNECTED",
+                                "Trying to associate",
+                                "Trying to authenticate"], timeout=1)
+        if ev is not None:
+            raise Exception("Replayed frame processed: " + ev)
+    finally:
+        ext_mgmt(dev[0], False)
+
+def test_dpp_private_peer_introduction_events(dev, apdev):
+    """DPP private peer introduction events"""
+    check_dpp_capab(dev[0], min_ver=3)
+    dpp_intro_ap(apdev[0])
+    dpp_intro_connect(dev[0], dpp_connector_privacy="1", wait_connect=False)
+    ev = dev[0].wait_event(["DPP-TX "], timeout=10)
+    if ev is None or "type=21" not in ev:
+        raise Exception("Query not sent: " + str(ev))
+    seen_intro = False
+    seen_update = False
+    while not (seen_intro and seen_update):
+        ev = dev[0].wait_event(["DPP-INTRO", "DPP-TX "], timeout=5)
+        if ev is None:
+            raise Exception("Private introduction events not seen")
+        if "DPP-INTRO" in ev:
+            if "peer=" + apdev[0]['bssid'] not in ev:
+                raise Exception("Unexpected peer address: " + ev)
+            seen_intro = True
+        else:
+            if "type=23" not in ev:
+                raise Exception("Unexpected TX type: " + ev)
+            seen_update = True
+    dev[0].wait_connected()
 
 def dpp_reconfig_start(dev, apdev):
     """Provision dev[0] with dev[1] and start sending Reconfig Announcements"""
