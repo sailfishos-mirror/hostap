@@ -2068,6 +2068,7 @@ void eap_server_clear_identity(struct eap_sm *sm)
 {
 	os_free(sm->identity);
 	sm->identity = NULL;
+	sm->identity_len = 0;
 }
 
 
