@@ -2414,7 +2414,7 @@ dpp_conf_req_rx(struct dpp_authentication *auth, const u8 *attr_start,
 		goto fail;
 	}
 	if (i_proto) {
-		struct crypto_ec_key *pe;
+		struct crypto_ec_key *pe, *old_pe;
 		u8 auth_i[DPP_MAX_HASH_LEN];
 		const u8 *rx_auth_i;
 		u16 rx_auth_i_len;
@@ -2430,21 +2430,26 @@ dpp_conf_req_rx(struct dpp_authentication *auth, const u8 *attr_start,
 			goto fail;
 		}
 		dpp_debug_print_key("New Peer Protocol Key (Pe)", pe);
-		crypto_ec_key_deinit(auth->peer_protocol_key);
-		auth->peer_protocol_key = pe;
-		auth->new_key_received = true;
-		auth->waiting_new_key = false;
-
-		if (dpp_derive_auth_i(auth, auth_i) < 0)
-			goto fail;
 
 		rx_auth_i = dpp_get_attr(unwrapped, unwrapped_len,
 					 DPP_ATTR_I_AUTH_TAG, &rx_auth_i_len);
 		if (!rx_auth_i) {
 			dpp_auth_fail(auth,
 				      "Missing Initiator Authentication Tag");
+			crypto_ec_key_deinit(pe);
 			goto fail;
 		}
+
+		/* Start using the new key only if the peer has proven
+		 * possession of it. */
+		old_pe = auth->peer_protocol_key;
+		auth->peer_protocol_key = pe;
+		if (dpp_derive_auth_i(auth, auth_i) < 0) {
+			auth->peer_protocol_key = old_pe;
+			crypto_ec_key_deinit(pe);
+			goto fail;
+		}
+
 		if (rx_auth_i_len != auth->curve->hash_len ||
 		    os_memcmp(rx_auth_i, auth_i, auth->curve->hash_len) != 0) {
 			dpp_auth_fail(auth,
@@ -2453,8 +2458,14 @@ dpp_conf_req_rx(struct dpp_authentication *auth, const u8 *attr_start,
 				    rx_auth_i, rx_auth_i_len);
 			wpa_hexdump(MSG_DEBUG, "DPP: Derived Auth-I'",
 				    auth_i, auth->curve->hash_len);
+			auth->peer_protocol_key = old_pe;
+			crypto_ec_key_deinit(pe);
 			goto fail;
 		}
+
+		crypto_ec_key_deinit(old_pe);
+		auth->new_key_received = true;
+		auth->waiting_new_key = false;
 	}
 #endif /* CONFIG_DPP3 */
 
