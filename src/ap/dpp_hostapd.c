@@ -1936,6 +1936,8 @@ hostapd_dpp_rx_reconfig_auth_resp(struct hostapd_data *hapd, const u8 *src,
 		return;
 	}
 	wpabuf_free(conf);
+
+	hostapd_dpp_start_gas_req_wait(hapd);
 }
 
 #endif /* CONFIG_DPP2 */
