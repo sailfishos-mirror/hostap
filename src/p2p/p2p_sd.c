@@ -52,7 +52,7 @@ struct p2p_sd_query * p2p_pending_sd_req(struct p2p_data *p2p,
 {
 	struct p2p_sd_query *q;
 	int wsd = 0;
-	int count = 0;
+	int count;
 
 	if (!(dev->info.dev_capab & P2P_DEV_CAPAB_SERVICE_DISCOVERY))
 		return NULL; /* peer does not support SD */
@@ -61,26 +61,32 @@ struct p2p_sd_query * p2p_pending_sd_req(struct p2p_data *p2p,
 		wsd = 1;
 #endif /* CONFIG_WIFI_DISPLAY */
 
+next_bcast:
+	count = 0;
 	for (q = p2p->sd_queries; q; q = q->next) {
-		/* Use WSD only if the peer indicates support or it */
-		if (q->wsd && !wsd)
-			continue;
-		/* if the query is a broadcast query */
-		if (q->for_all_peers) {
-			/*
-			 * check if there are any broadcast queries pending for
-			 * this device
-			 */
-			if (dev->sd_pending_bcast_queries <= 0)
-				return NULL;
-			/* query number that needs to be send to the device */
-			if (count == dev->sd_pending_bcast_queries - 1)
+		if (!q->for_all_peers) {
+			/* Use WSD only if the peer indicates support for it */
+			if ((!q->wsd || wsd) &&
+			    ether_addr_equal(q->peer,
+					     dev->info.p2p_device_addr))
 				goto found;
-			count++;
+			continue;
 		}
-		if (!q->for_all_peers &&
-		    ether_addr_equal(q->peer, dev->info.p2p_device_addr))
+
+		/*
+		 * Check whether this is the next broadcast query that needs to
+		 * be sent to this device.
+		 */
+		if (count++ != dev->sd_pending_bcast_queries - 1)
+			continue;
+		if (!q->wsd || wsd)
 			goto found;
+
+		/* Skip a WSD broadcast query that the peer does not support */
+		dev->sd_pending_bcast_queries--;
+		if (dev->sd_pending_bcast_queries == 0)
+			dev->sd_pending_bcast_queries = -1;
+		goto next_bcast;
 	}
 
 	return NULL;
