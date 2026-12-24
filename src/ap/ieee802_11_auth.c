@@ -119,6 +119,12 @@ static int hostapd_radius_acl_query(struct hostapd_data *hapd, const u8 *addr,
 	struct radius_msg *msg;
 	char buf[128];
 
+	if (!hapd->conf->radius->auth_server) {
+		wpa_printf(MSG_DEBUG,
+			   "No RADIUS authentication server configured");
+		return -1;
+	}
+
 	query->radius_id = radius_client_get_id(hapd->radius);
 	msg = radius_msg_new(RADIUS_CODE_ACCESS_REQUEST, query->radius_id);
 	if (!msg)
