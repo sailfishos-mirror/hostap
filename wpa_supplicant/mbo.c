@@ -426,7 +426,7 @@ int wpas_mbo_update_non_pref_chan(struct wpa_supplicant *wpa_s,
 			     &_chan, &_preference, &_reason);
 		if (ret != 4 ||
 		    _oper_class > 255 || _chan > 255 ||
-		    _preference > 255 || _reason > 65535 ) {
+		    _preference > 255 || _reason > 255) {
 			wpa_printf(MSG_ERROR, "Invalid non-pref chan input %s",
 				   token);
 			goto fail;
