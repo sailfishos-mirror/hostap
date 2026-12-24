@@ -416,6 +416,14 @@ struct dpp_authentication {
 #endif /* CONFIG_TESTING_OPTIONS */
 };
 
+/* Own Connector for reconfiguration using a specific netAccessKey curve */
+struct dpp_configurator_connector {
+	struct dpp_configurator_connector *next;
+	const struct dpp_curve_params *curve;
+	char *connector;
+	struct crypto_ec_key *key;
+};
+
 struct dpp_configurator {
 	struct dl_list list;
 	unsigned int id;
@@ -425,8 +433,7 @@ struct dpp_configurator {
 	char *kid;
 	const struct dpp_curve_params *curve;
 	const struct dpp_curve_params *net_access_key_curve;
-	char *connector; /* own Connector for reconfiguration */
-	struct crypto_ec_key *connector_key;
+	struct dpp_configurator_connector *connectors; /* one for each curve */
 	struct crypto_ec_key *pp_key;
 };
 

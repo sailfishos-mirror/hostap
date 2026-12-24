@@ -3976,14 +3976,44 @@ fail:
 #endif /* CONFIG_DPP2 */
 
 
+const struct dpp_configurator_connector *
+dpp_configurator_get_connector(const struct dpp_configurator *conf,
+			       const struct dpp_curve_params *curve)
+{
+	const struct dpp_configurator_connector *conn;
+
+	for (conn = conf->connectors; conn; conn = conn->next) {
+		if (conn->curve == curve)
+			return conn;
+	}
+
+	return NULL;
+}
+
+
+void dpp_configurator_connector_free(struct dpp_configurator_connector *conn)
+{
+	if (!conn)
+		return;
+	os_free(conn->connector);
+	crypto_ec_key_deinit(conn->key);
+	os_free(conn);
+}
+
+
 void dpp_configurator_free(struct dpp_configurator *conf)
 {
+	struct dpp_configurator_connector *conn;
+
 	if (!conf)
 		return;
 	crypto_ec_key_deinit(conf->csign);
 	os_free(conf->kid);
-	os_free(conf->connector);
-	crypto_ec_key_deinit(conf->connector_key);
+	while (conf->connectors) {
+		conn = conf->connectors;
+		conf->connectors = conn->next;
+		dpp_configurator_connector_free(conn);
+	}
 	crypto_ec_key_deinit(conf->pp_key);
 	os_free(conf);
 }

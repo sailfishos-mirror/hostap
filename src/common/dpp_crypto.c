@@ -1797,9 +1797,13 @@ int dpp_reconfig_derive_ke_initiator(struct dpp_authentication *auth,
 	int res = -1;
 	const struct dpp_curve_params *curve;
 	u8 nonces[2 * DPP_MAX_NONCE_LEN];
+	const struct dpp_configurator_connector *conn;
 
-	pr = dpp_set_pubkey_point(auth->conf->connector_key,
-				  r_proto, r_proto_len);
+	conn = dpp_configurator_get_connector(auth->conf, auth->curve);
+	if (!conn)
+		goto fail;
+
+	pr = dpp_set_pubkey_point(conn->key, r_proto, r_proto_len);
 	if (!pr) {
 		dpp_auth_fail(auth, "Invalid Responder Protocol Key");
 		goto fail;
@@ -1825,7 +1829,7 @@ int dpp_reconfig_derive_ke_initiator(struct dpp_authentication *auth,
 	if (!ec)
 		goto fail;
 
-	cI = crypto_ec_key_get_private_key(auth->conf->connector_key);
+	cI = crypto_ec_key_get_private_key(conn->key);
 	sum = crypto_ec_point_init(ec);
 	M = crypto_ec_point_init(ec);
 	CR = crypto_ec_key_get_public_key(peer_key);
