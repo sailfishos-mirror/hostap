@@ -433,8 +433,6 @@ static int radius_client_retransmit(struct radius_client_data *radius,
 	    entry->msg_type == RADIUS_ACCT_INTERIM) {
 #ifdef CONFIG_RADIUS_TLS
 		acct = true;
-		if (radius->acct_tls)
-			conn = radius->acct_tls_conn;
 #endif /* CONFIG_RADIUS_TLS */
 		num_servers = conf->num_acct_servers;
 		if (radius->acct_sock < 0)
@@ -447,11 +445,11 @@ static int radius_client_retransmit(struct radius_client_data *radius,
 		}
 		s = radius->acct_sock;
 		server = conf->acct_server;
-	} else {
 #ifdef CONFIG_RADIUS_TLS
-		if (radius->auth_tls)
-			conn = radius->auth_tls_conn;
+		if (radius->acct_tls)
+			conn = radius->acct_tls_conn;
 #endif /* CONFIG_RADIUS_TLS */
+	} else {
 		num_servers = conf->num_auth_servers;
 		if (radius->auth_sock < 0)
 			radius_client_init_auth(radius);
@@ -463,6 +461,10 @@ static int radius_client_retransmit(struct radius_client_data *radius,
 		}
 		s = radius->auth_sock;
 		server = conf->auth_server;
+#ifdef CONFIG_RADIUS_TLS
+		if (radius->auth_tls)
+			conn = radius->auth_tls_conn;
+#endif /* CONFIG_RADIUS_TLS */
 	}
 
 #ifdef CONFIG_RADIUS_TLS
@@ -1036,8 +1038,6 @@ int radius_client_send(struct radius_client_data *radius,
 	if (msg_type == RADIUS_ACCT || msg_type == RADIUS_ACCT_INTERIM) {
 #ifdef CONFIG_RADIUS_TLS
 		acct = true;
-		if (radius->acct_tls)
-			conn = radius->acct_tls_conn;
 #endif /* CONFIG_RADIUS_TLS */
 		if (conf->acct_server && radius->acct_sock < 0)
 			radius_client_init_acct(radius);
@@ -1063,11 +1063,11 @@ int radius_client_send(struct radius_client_data *radius,
 		name = "accounting";
 		s = radius->acct_sock;
 		server = conf->acct_server;
-	} else {
 #ifdef CONFIG_RADIUS_TLS
-		if (radius->auth_tls)
-			conn = radius->auth_tls_conn;
+		if (radius->acct_tls)
+			conn = radius->acct_tls_conn;
 #endif /* CONFIG_RADIUS_TLS */
+	} else {
 		if (conf->auth_server && radius->auth_sock < 0)
 			radius_client_init_auth(radius);
 
@@ -1092,6 +1092,10 @@ int radius_client_send(struct radius_client_data *radius,
 		name = "authentication";
 		s = radius->auth_sock;
 		server = conf->auth_server;
+#ifdef CONFIG_RADIUS_TLS
+		if (radius->auth_tls)
+			conn = radius->auth_tls_conn;
+#endif /* CONFIG_RADIUS_TLS */
 	}
 
 	hostapd_logger(radius->ctx, NULL, HOSTAPD_MODULE_RADIUS,
