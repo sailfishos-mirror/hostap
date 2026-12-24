@@ -1206,6 +1206,15 @@ struct wpa_supplicant {
 	char p2p_pin[10];
 	int p2p_wps_method;
 	u8 p2p_auth_invite[ETH_ALEN];
+
+	/* Pending P2P2 re-invocation of a persistent group by a peer */
+	struct {
+		bool valid;
+		int id;
+		u8 peer[ETH_ALEN];
+		u8 ssid[SSID_MAX_LEN];
+		size_t ssid_len;
+	} p2p2_reinvoke;
 	int p2p_sd_over_ctrl_iface;
 	int p2p_in_provisioning;
 	int p2p_in_invitation;
