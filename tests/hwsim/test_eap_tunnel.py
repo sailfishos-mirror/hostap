@@ -257,3 +257,70 @@ def test_eap_tunnel_teap_eap_tls13(dev, apdev):
     """EAP-TEAP with inner EAP-TLS using TLS 1.3"""
     run_inner_eap_tls13(dev, apdev, "TEAP", int_teap_server_params(),
                         phase2="auth=TLS " + ONLY_TLS13)
+
+def write_user_file(params, name, users):
+    fname = params['prefix'] + '.' + name
+    with open(fname, "w") as f:
+        f.write(users)
+    return fname
+
+def run_inner_tnc_only(dev, apdev, params, method, hparams, **kwargs):
+    if not os.path.exists("tnc/libhostap_imc.so"):
+        raise HwsimSkip("No IMC installed")
+    check_eap_capa(dev[0], method)
+    check_eap_capa(dev[0], "TNC")
+    hparams["eap_user_file"] = write_user_file(params, 'eap_user',
+                                               '"tnc-only"\tTNC\t[2]\n*\t%s\n' % method)
+    hparams["tnc"] = "1"
+    hapd = hostapd.add_ap(apdev[0], hparams)
+    # Leave the IMVs loaded, but do not start TNC again after the inner EAP-TNC
+    hapd.disable()
+    hapd.set("tnc", "0")
+    hapd.enable()
+
+    logger.info("EAP-TNC as the only inner method when explicitly allowed")
+    eap_connect(dev[0], hapd, method, "tnc-only", password="password",
+                anonymous_identity=method, ca_cert="auth_serv/ca.pem",
+                phase2="auth=TNC", **kwargs)
+
+    logger.info("EAP-TNC as the only inner method when not allowed")
+    eap_connect(dev[1], hapd, method, "tnc-only", password="password",
+                anonymous_identity=method, ca_cert="auth_serv/ca.pem",
+                phase2="auth=MSCHAPV2", expect_failure=True,
+                local_error_report=True, **kwargs)
+
+def int_fast_server_params():
+    params = int_eap_server_params()
+    params["pac_opaque_encr_key"] = "000102030405060708090a0b0c0d0e00"
+    params["eap_fast_a_id"] = "101112131415161718191a1b1c1d1e00"
+    params["eap_fast_a_id_info"] = "test server"
+    return params
+
+def test_eap_tunnel_fast_tnc_only(dev, apdev, params):
+    """EAP-FAST peer and server using only TNC in Phase 2"""
+    run_inner_tnc_only(dev, apdev, params, "FAST", int_fast_server_params(),
+                       phase1="fast_provisioning=2",
+                       pac_file="blob://fast_pac_tnc_only")
+
+def test_eap_tunnel_teap_tnc_only(dev, apdev, params):
+    """EAP-TEAP peer and server using only TNC in Phase 2"""
+    run_inner_tnc_only(dev, apdev, params, "TEAP", int_teap_server_params())
+
+def test_eap_tunnel_teap_tnc(dev, apdev):
+    """EAP-TEAP with TNC after inner EAP-MSCHAPv2"""
+    if not os.path.exists("tnc/libhostap_imc.so"):
+        raise HwsimSkip("No IMC installed")
+    check_eap_capa(dev[0], "TEAP")
+    check_eap_capa(dev[0], "MSCHAPV2")
+    for separate in [None, "1"]:
+        params = int_teap_server_params(eap_teap_separate_result=separate)
+        params["tnc"] = "1"
+        hapd = hostapd.add_ap(apdev[0], params)
+        eap_connect(dev[0], hapd, "TEAP", "user", password="password",
+                    anonymous_identity="TEAP", ca_cert="auth_serv/ca.pem",
+                    phase2="auth=MSCHAPV2")
+        dev[0].request("REMOVE_NETWORK all")
+        dev[0].wait_disconnected()
+        hapd.disable()
+        dev[0].flush_scan_cache()
+        dev[0].dump_monitor()
