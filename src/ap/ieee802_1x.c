@@ -1661,7 +1661,8 @@ static void ieee802_1x_get_keys(struct hostapd_data *hapd,
 		wpa_hexdump_key(MSG_DEBUG, "MS-MPPE-Recv-Key",
 				keys->recv, keys->recv_len);
 
-		os_free(sm->eap_if->aaaEapKeyData);
+		bin_clear_free(sm->eap_if->aaaEapKeyData,
+			       sm->eap_if->aaaEapKeyDataLen);
 		sm->eap_if->aaaEapKeyData = os_malloc(len);
 		if (sm->eap_if->aaaEapKeyData) {
 			os_memcpy(sm->eap_if->aaaEapKeyData, keys->recv,
@@ -1679,8 +1680,8 @@ static void ieee802_1x_get_keys(struct hostapd_data *hapd,
 	}
 
 	if (keys) {
-		os_free(keys->send);
-		os_free(keys->recv);
+		bin_clear_free(keys->send, keys->send_len);
+		bin_clear_free(keys->recv, keys->recv_len);
 		os_free(keys);
 	}
 

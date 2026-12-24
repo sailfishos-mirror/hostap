@@ -1228,7 +1228,7 @@ static u8 * decrypt_ms_key(const u8 *key, size_t len,
 		}
 		if (md5_vector(first ? 3 : 2, addr, elen, hash) < 0) {
 			wpa_printf(MSG_INFO, "RADIUS: MD5 not available");
-			os_free(plain);
+			bin_clear_free(plain, plen);
 			return NULL;
 		}
 		first = 0;
@@ -1240,18 +1240,18 @@ static u8 * decrypt_ms_key(const u8 *key, size_t len,
 
 	if (plain[0] == 0 || plain[0] > plen - 1) {
 		wpa_printf(MSG_INFO, "RADIUS: Failed to decrypt MPPE key");
-		os_free(plain);
+		bin_clear_free(plain, plen);
 		return NULL;
 	}
 
 	res = os_memdup(plain + 1, plain[0]);
 	if (res == NULL) {
-		os_free(plain);
+		bin_clear_free(plain, plen);
 		return NULL;
 	}
 	if (reslen)
 		*reslen = plain[0];
-	os_free(plain);
+	bin_clear_free(plain, plen);
 	return res;
 }
 
@@ -1796,7 +1796,7 @@ char * radius_msg_get_tunnel_password(struct radius_msg *msg, int *keylen,
 				      struct radius_msg *sent_msg, size_t n)
 {
 	u8 *buf = NULL;
-	size_t buflen;
+	size_t buflen = 0;
 	const u8 *salt;
 	u8 *str;
 	const u8 *addr[3];
@@ -1898,7 +1898,7 @@ char * radius_msg_get_tunnel_password(struct radius_msg *msg, int *keylen,
 
 out:
 	/* return new buffer */
-	os_free(buf);
+	bin_clear_free(buf, buflen);
 	return ret;
 }
 

@@ -475,9 +475,9 @@ static void decode_tunnel_passwords(struct hostapd_data *hapd,
 			psk = NULL;
 		}
 skip:
-		os_free(psk);
+		bin_clear_free(psk, sizeof(*psk));
 free_pass:
-		os_free(passphrase);
+		bin_clear_free(passphrase, passphraselen);
 	}
 }
 
