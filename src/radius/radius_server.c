@@ -1575,6 +1575,34 @@ static void radius_server_receive_coa_resp(struct radius_server_data *data,
 }
 
 
+static void
+radius_server_receive_access_req(struct radius_server_data *data,
+				 const struct radius_server_src *src,
+				 struct radius_msg *msg)
+{
+	struct radius_client *client = src->client;
+
+	data->counters.access_requests++;
+	client->counters.access_requests++;
+
+	if (radius_msg_verify_msg_auth(msg, src->shared_secret,
+				       src->shared_secret_len, NULL)) {
+		RADIUS_DEBUG("Invalid Message-Authenticator from %s",
+			     src->addr_txt);
+		data->counters.bad_authenticators++;
+		client->counters.bad_authenticators++;
+		radius_server_invalid_msg(src);
+		goto fail;
+	}
+
+	if (radius_server_request(data, msg, src, NULL) == -2)
+		return; /* msg was stored with the session */
+
+fail:
+	radius_msg_free(msg);
+}
+
+
 static void radius_server_set_src(struct radius_server_data *data,
 				  struct radius_server_src *src)
 {
@@ -1640,52 +1668,30 @@ static void radius_server_process_auth(struct radius_server_data *data,
 {
 	struct radius_client *client = src->client;
 
-	if (radius_msg_get_hdr(msg)->code == RADIUS_CODE_DISCONNECT_ACK) {
+	switch (radius_msg_get_hdr(msg)->code) {
+	case RADIUS_CODE_ACCESS_REQUEST:
+		radius_server_receive_access_req(data, src, msg);
+		break;
+	case RADIUS_CODE_DISCONNECT_ACK:
 		radius_server_receive_disconnect_resp(data, client, msg, 1);
-		return;
-	}
-
-	if (radius_msg_get_hdr(msg)->code == RADIUS_CODE_DISCONNECT_NAK) {
+		break;
+	case RADIUS_CODE_DISCONNECT_NAK:
 		radius_server_receive_disconnect_resp(data, client, msg, 0);
-		return;
-	}
-
-	if (radius_msg_get_hdr(msg)->code == RADIUS_CODE_COA_ACK) {
+		break;
+	case RADIUS_CODE_COA_ACK:
 		radius_server_receive_coa_resp(data, client, msg, 1);
-		return;
-	}
-
-	if (radius_msg_get_hdr(msg)->code == RADIUS_CODE_COA_NAK) {
+		break;
+	case RADIUS_CODE_COA_NAK:
 		radius_server_receive_coa_resp(data, client, msg, 0);
-		return;
-	}
-
-	if (radius_msg_get_hdr(msg)->code != RADIUS_CODE_ACCESS_REQUEST) {
+		break;
+	default:
 		RADIUS_DEBUG("Unexpected RADIUS code %d",
 			     radius_msg_get_hdr(msg)->code);
 		data->counters.unknown_types++;
 		client->counters.unknown_types++;
-		goto fail;
+		radius_msg_free(msg);
+		break;
 	}
-
-	data->counters.access_requests++;
-	client->counters.access_requests++;
-
-	if (radius_msg_verify_msg_auth(msg, src->shared_secret,
-				       src->shared_secret_len, NULL)) {
-		RADIUS_DEBUG("Invalid Message-Authenticator from %s",
-			     src->addr_txt);
-		data->counters.bad_authenticators++;
-		client->counters.bad_authenticators++;
-		radius_server_invalid_msg(src);
-		goto fail;
-	}
-
-	if (radius_server_request(data, msg, src, NULL) == -2)
-		return; /* msg was stored with the session */
-
-fail:
-	radius_msg_free(msg);
 }
 
 
