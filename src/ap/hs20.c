@@ -54,6 +54,12 @@ int hs20_send_wnm_notification_deauth_req(struct hostapd_data *hapd,
 	/* TODO: should refuse to send notification if the STA is not associated
 	 * or if the STA did not indicate support for WNM-Notification */
 
+	if (4 + wpabuf_len(payload) > 255) {
+		wpa_printf(MSG_INFO,
+			   "HS 2.0: Too long deauthentication request for WNM-Notification");
+		return -1;
+	}
+
 	buf = wpabuf_alloc(4 + 6 + wpabuf_len(payload));
 	if (buf == NULL)
 		return -1;
