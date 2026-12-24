@@ -194,12 +194,6 @@ struct hostapd_eap_user {
 	u32 t_c_timestamp;
 };
 
-struct hostapd_radius_attr {
-	u8 type;
-	struct wpabuf *val;
-	struct hostapd_radius_attr *next;
-};
-
 
 #define NUM_TX_QUEUES 4
 #define MAX_ROAMING_CONSORTIUM_LEN 15

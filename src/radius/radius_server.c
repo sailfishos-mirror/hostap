@@ -17,10 +17,10 @@
 #endif /* CONFIG_SQLITE */
 
 #include "common.h"
+#include "common/ieee802_11_defs.h"
 #include "radius.h"
 #include "eloop.h"
 #include "eap_server/eap.h"
-#include "ap/ap_config.h"
 #include "crypto/tls.h"
 #include "radius_server.h"
 
