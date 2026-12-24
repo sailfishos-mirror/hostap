@@ -324,3 +324,29 @@ def test_eap_tunnel_teap_tnc(dev, apdev):
         hapd.disable()
         dev[0].flush_scan_cache()
         dev[0].dump_monitor()
+
+def run_interactive_password(dev, apdev, method, params, **kwargs):
+    check_eap_capa(dev[0], method)
+    check_eap_capa(dev[0], "MSCHAPV2")
+    hapd = hostapd.add_ap(apdev[0], params)
+    dev[0].connect("test-wpa2-eap", key_mgmt="WPA-EAP", scan_freq="2412",
+                   eap=method, anonymous_identity=method, identity="user",
+                   ca_cert="auth_serv/ca.pem", phase2="auth=MSCHAPV2",
+                   wait_connect=False, **kwargs)
+    ev = dev[0].wait_event(["CTRL-REQ-PASSWORD", "CTRL-EVENT-EAP-FAILURE"],
+                           timeout=10)
+    if ev is None or "CTRL-REQ-PASSWORD" not in ev:
+        raise Exception("Password not requested")
+    id = ev.split(':')[0].split('-')[-1]
+    dev[0].request("CTRL-RSP-PASSWORD-" + id + ":password")
+    dev[0].wait_connected(timeout=10)
+
+def test_eap_tunnel_fast_interactive_password(dev, apdev):
+    """EAP-FAST with inner method requesting password"""
+    run_interactive_password(dev, apdev, "FAST", int_fast_server_params(),
+                             phase1="fast_provisioning=2",
+                             pac_file="blob://fast_pac_interactive")
+
+def test_eap_tunnel_teap_interactive_password(dev, apdev):
+    """EAP-TEAP with inner method requesting password"""
+    run_interactive_password(dev, apdev, "TEAP", int_teap_server_params())
