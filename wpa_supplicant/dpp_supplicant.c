@@ -1395,6 +1395,23 @@ void wpas_dpp_tx_wait_expire(struct wpa_supplicant *wpa_s)
 }
 
 
+static void wpas_dpp_gas_req_wait(void *eloop_ctx, void *timeout_ctx)
+{
+	struct wpa_supplicant *wpa_s = eloop_ctx;
+	struct dpp_authentication *auth = wpa_s->dpp_auth;
+
+	if (!auth || !auth->waiting_conf_req)
+		return;
+
+	wpa_printf(MSG_DEBUG, "DPP: Timeout while waiting for Config Request");
+	wpa_msg(wpa_s, MSG_INFO, DPP_EVENT_CONF_FAILED);
+	offchannel_send_action_done(wpa_s);
+	wpas_dpp_listen_stop(wpa_s);
+	dpp_auth_deinit(auth);
+	wpa_s->dpp_auth = NULL;
+}
+
+
 static void wpas_dpp_start_gas_server(struct wpa_supplicant *wpa_s)
 {
 	struct dpp_authentication *auth = wpa_s->dpp_auth;
@@ -1404,6 +1421,9 @@ static void wpas_dpp_start_gas_server(struct wpa_supplicant *wpa_s)
 		   auth->curr_freq, auth->neg_freq, wpa_s->dpp_listen_freq,
 		   !!wpa_s->dpp_listen_work);
 	wpa_s->dpp_gas_server = 1;
+	auth->waiting_conf_req = true;
+	eloop_cancel_timeout(wpas_dpp_gas_req_wait, wpa_s, NULL);
+	eloop_register_timeout(10, 0, wpas_dpp_gas_req_wait, wpa_s, NULL);
 }
 
 
@@ -4316,6 +4336,8 @@ wpas_dpp_gas_req_handler(void *ctx, void *resp_ctx, const u8 *sa,
 	wpa_msg(wpa_s, MSG_INFO, DPP_EVENT_CONF_REQ_RX "src=" MACSTR,
 		MAC2STR(sa));
 	resp = dpp_conf_req_rx(auth, query, query_len);
+	auth->waiting_conf_req = false;
+	eloop_cancel_timeout(wpas_dpp_gas_req_wait, wpa_s, NULL);
 
 	auth->gas_server_ctx = resp_ctx;
 
@@ -4965,6 +4987,7 @@ void wpas_dpp_deinit(struct wpa_supplicant *wpa_s)
 	eloop_cancel_timeout(wpas_dpp_init_timeout, wpa_s, NULL);
 	eloop_cancel_timeout(wpas_dpp_auth_resp_retry_timeout, wpa_s, NULL);
 	eloop_cancel_timeout(wpas_dpp_gas_initial_resp_timeout, wpa_s, NULL);
+	eloop_cancel_timeout(wpas_dpp_gas_req_wait, wpa_s, NULL);
 	eloop_cancel_timeout(wpas_dpp_gas_client_timeout, wpa_s, NULL);
 	eloop_cancel_timeout(wpas_dpp_drv_wait_timeout, wpa_s, NULL);
 	eloop_cancel_timeout(wpas_dpp_tx_auth_resp_roc_timeout, wpa_s, NULL);
