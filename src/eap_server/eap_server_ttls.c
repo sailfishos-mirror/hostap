@@ -1262,6 +1262,11 @@ static void eap_ttls_process(struct eap_sm *sm, void *priv,
 		return;
 
 	if (data->state == PROTECTED_SUCCESS) {
+		if (data->ssl.state == WAIT_FRAG_ACK) {
+			wpa_printf(MSG_DEBUG,
+				   "EAP-TTLS: Send remaining fragments before completing authentication");
+			return;
+		}
 		eap_ttls_state(data, SUCCESS);
 		return;
 	}
