@@ -976,10 +976,8 @@ static int wnm_nei_rep_add_bss(struct wpa_supplicant *wpa_s,
 		return -2;
 
 	chanwidth = get_operation_channel_width(&elems);
-	if (chanwidth == CHAN_WIDTH_UNKNOWN) {
-		wpa_printf(MSG_DEBUG, "Cannot determine channel width");
-		return -2;
-	}
+	if (chanwidth == CHAN_WIDTH_UNKNOWN)
+		chanwidth = CHAN_WIDTH_20_NOHT; /* No HT/VHT/HE/EHT */
 	ht_oper = (struct ieee80211_ht_operation *) elems.ht_operation;
 	if (ht_oper) {
 		u8 sec_chan_offset = ht_oper->ht_param &
