@@ -1093,6 +1093,9 @@ radius_client_process_tls_handshake(struct radius_client_data *radius,
 	appl = NULL;
 	out = tls_connection_handshake(radius->tls_ctx, conn, in, &appl);
 	wpabuf_free(in);
+	/* No request has been sent yet, so there cannot be any valid response
+	 * from the server. */
+	wpabuf_free(appl);
 	if (!out) {
 		wpa_printf(MSG_DEBUG,
 			   "RADIUS: Could not generate TLS handshake data");
