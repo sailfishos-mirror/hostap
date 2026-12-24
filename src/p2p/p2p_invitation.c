@@ -504,7 +504,7 @@ void p2p_handle_invitation_req(struct p2p_data *p2p, const u8 *sa,
 
 
 void p2p_process_invitation_resp(struct p2p_data *p2p, const u8 *sa,
-				 const u8 *data, size_t len)
+				 const u8 *data, size_t len, bool p2p2)
 {
 	struct p2p_device *dev;
 	struct p2p_message msg;
@@ -527,6 +527,12 @@ void p2p_process_invitation_resp(struct p2p_data *p2p, const u8 *sa,
 		p2p_dbg(p2p, "Ignore unexpected Invitation Response from peer "
 			MACSTR, MAC2STR(sa));
 		p2p->cfg->send_action_done(p2p->cfg->cb_ctx);
+		return;
+	}
+
+	if (p2p2 != p2p->inv_p2p2) {
+		p2p_dbg(p2p, "Ignore Invitation Response %s PASN from " MACSTR,
+			p2p2 ? "with" : "without", MAC2STR(sa));
 		return;
 	}
 
@@ -563,7 +569,7 @@ void p2p_process_invitation_resp(struct p2p_data *p2p, const u8 *sa,
 	}
 
 	if (*msg.status == P2P_SC_FAIL_NO_COMMON_CHANNELS &&
-	    p2p->retry_invite_req &&
+	    p2p->retry_invite_req && !p2p2 &&
 	    p2p_channel_random_social(&p2p->cfg->channels, &p2p->op_reg_class,
 				      &p2p->op_channel, NULL, NULL) == 0) {
 		p2p->retry_invite_req = 0;
@@ -636,7 +642,8 @@ void p2p_process_invitation_resp(struct p2p_data *p2p, const u8 *sa,
 		 */
 		p2p_check_pref_chan(p2p, 0, dev, &msg);
 
-		if (dev->p2p2) {
+		if (p2p2) {
+			dev->inv_reject = false;
 			dev->inv_freq = freq;
 			dev->inv_status = *msg.status;
 			dev->inv_all_channels = all_channels;
@@ -644,6 +651,8 @@ void p2p_process_invitation_resp(struct p2p_data *p2p, const u8 *sa,
 			if (msg.group_bssid)
 				os_memcpy(dev->inv_bssid, msg.group_bssid,
 					  ETH_ALEN);
+			else
+				os_memset(dev->inv_bssid, 0, ETH_ALEN);
 			if (msg.group_id) {
 				dev->inv_ssid_len = msg.group_id_len - ETH_ALEN;
 				os_memcpy(dev->inv_ssid,
@@ -684,9 +693,22 @@ void p2p_start_invitation_connect(struct p2p_data *p2p, struct p2p_device *dev)
 	struct p2p_channels intersection;
 	const struct p2p_channels *inv_channels;
 
-	if (!p2p || !dev || dev->inv_reject || !dev->pasn)
+	if (!p2p || !dev || !dev->pasn)
 		return;
 
+	if (dev->inv_reject) {
+		p2p_dbg(p2p, "No acceptable Invitation Response received");
+		wpa_pasn_reset(dev->pasn);
+		p2p_clear_timeout(p2p);
+		p2p_set_state(p2p, P2P_IDLE);
+		p2p->invite_peer = NULL;
+		if (p2p->cfg->invitation_result)
+			p2p->cfg->invitation_result(
+				p2p->cfg->cb_ctx, -1, NULL, 0, NULL, NULL,
+				dev->info.p2p_device_addr, 0, 0, NULL, NULL, 0,
+				p2p->invite_go_dev_addr);
+		return;
+	}
 	if (dev->inv_all_channels) {
 		inv_channels = &p2p->channels;
 	} else {
@@ -939,6 +961,9 @@ int p2p_invite(struct p2p_data *p2p, const u8 *peer, enum p2p_invite_role role,
 	os_memcpy(p2p->inv_ssid, ssid, ssid_len);
 	p2p->inv_ssid_len = ssid_len;
 	p2p->inv_persistent = persistent_group;
+	p2p->inv_p2p2 = p2p2;
+	/* Cleared once a valid response is received */
+	dev->inv_reject = p2p2;
 	if (p2p2)
 		return 0;
 
