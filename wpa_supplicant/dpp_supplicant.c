@@ -2968,6 +2968,7 @@ static void wpas_dpp_rx_peer_disc_resp(struct wpa_supplicant *wpa_s,
 			   "DPP: Protocol version mismatch (Connector: %d Attribute: %d",
 			   intro.peer_version, peer_version);
 		wpas_dpp_send_conn_status_result(wpa_s, DPP_STATUS_NO_MATCH);
+		os_free(entry);
 		goto fail;
 	}
 #endif /* CONFIG_DPP3 */
