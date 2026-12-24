@@ -449,6 +449,40 @@ radius_server_get_session(struct radius_client *client, unsigned int sess_id)
 }
 
 
+static void radius_server_free_attr(struct hostapd_radius_attr *attr)
+{
+	struct hostapd_radius_attr *prev;
+
+	while (attr) {
+		prev = attr;
+		attr = attr->next;
+		wpabuf_free(prev->val);
+		os_free(prev);
+	}
+}
+
+
+static int radius_server_copy_attr(struct hostapd_radius_attr **dst,
+				   const struct hostapd_radius_attr *src)
+{
+	struct hostapd_radius_attr *attr;
+
+	for (; src; src = src->next) {
+		attr = os_zalloc(sizeof(*attr));
+		if (!attr)
+			return -1;
+		*dst = attr;
+		dst = &attr->next;
+		attr->type = src->type;
+		attr->val = wpabuf_dup(src->val);
+		if (!attr->val)
+			return -1;
+	}
+
+	return 0;
+}
+
+
 static void radius_server_session_free(struct radius_server_data *data,
 				       struct radius_session *sess)
 {
@@ -459,6 +493,7 @@ static void radius_server_session_free(struct radius_server_data *data,
 	radius_msg_free(sess->last_reply);
 	os_free(sess->username);
 	os_free(sess->nas_ip);
+	radius_server_free_attr(sess->accept_attr);
 	os_free(sess);
 	if (data)
 		data->num_sess--;
@@ -673,9 +708,15 @@ radius_server_get_new_session(struct radius_server_data *data,
 		eap_user_free(tmp);
 		return NULL;
 	}
-	sess->accept_attr = tmp->accept_attr;
+	/* The user entry is freed on configuration reload, so need to have a
+	 * copy of the attributes for the duration of the session. */
+	res = radius_server_copy_attr(&sess->accept_attr, tmp->accept_attr);
 	sess->macacl = tmp->macacl;
 	eap_user_free(tmp);
+	if (res < 0) {
+		radius_server_session_remove(data, sess);
+		return NULL;
+	}
 
 	sess->username = os_malloc(user_len * 4 + 1);
 	if (sess->username == NULL) {
@@ -3042,7 +3083,11 @@ static int radius_server_get_eap_user(void *ctx, const u8 *identity,
 	ret = data->get_eap_user(data->conf_ctx, identity, identity_len,
 				 phase2, user);
 	if (ret == 0 && user) {
-		sess->accept_attr = user->accept_attr;
+		radius_server_free_attr(sess->accept_attr);
+		sess->accept_attr = NULL;
+		if (radius_server_copy_attr(&sess->accept_attr,
+					    user->accept_attr) < 0)
+			return -1;
 		sess->macacl = user->macacl;
 		sess->t_c_timestamp = user->t_c_timestamp;
 	}
