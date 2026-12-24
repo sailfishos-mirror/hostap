@@ -1985,7 +1985,7 @@ void eap_peer_finish(struct eap_sm *sm, const struct eap_hdr *hdr, size_t len)
 	if (hmac_sha256(erp->rIK, erp->rIK_len, (const u8 *) hdr,
 			end - ((const u8 *) hdr) - hash_len, hash) < 0)
 		return;
-	if (os_memcmp(end - hash_len, hash, hash_len) != 0) {
+	if (os_memcmp_const(end - hash_len, hash, hash_len) != 0) {
 		wpa_printf(MSG_DEBUG,
 			   "EAP: Authentication Tag mismatch");
 		return;
