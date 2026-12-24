@@ -300,6 +300,10 @@ radius_change_server(struct radius_client_data *radius,
 		     int auth);
 static int radius_client_init_acct(struct radius_client_data *radius);
 static int radius_client_init_auth(struct radius_client_data *radius);
+static void radius_client_update_msgs(struct radius_client_data *radius,
+				      struct hostapd_radius_server *nserv,
+				      struct hostapd_radius_server *oserv,
+				      int auth);
 static void radius_client_auth_failover(struct radius_client_data *radius);
 static void radius_client_acct_failover(struct radius_client_data *radius);
 #ifdef CONFIG_RADIUS_TLS
@@ -848,6 +852,10 @@ static void radius_client_auth_failover(struct radius_client_data *radius)
 	if (radius->auth_tls_reconnect.pending) {
 		/* TLS reconnection attempt is already scheduled, avoid
 		 * triggering immediate fail over to next server. */
+		if (next != old) {
+			radius->auth_tls_reconnect.attempts = 0;
+			radius_client_update_msgs(radius, next, old, 1);
+		}
 		return;
 	}
 #endif /* CONFIG_RADIUS_TLS */
@@ -885,6 +893,10 @@ static void radius_client_acct_failover(struct radius_client_data *radius)
 	if (radius->acct_tls_reconnect.pending) {
 		/* TLS reconnection attempt is already scheduled, avoid
 		 * triggering immediate fail over to next server. */
+		if (next != old) {
+			radius->acct_tls_reconnect.attempts = 0;
+			radius_client_update_msgs(radius, next, old, 0);
+		}
 		return;
 	}
 #endif /* CONFIG_RADIUS_TLS */
@@ -1881,6 +1893,50 @@ static int radius_client_init_tls(struct radius_client_data *radius, int auth)
 #endif /* CONFIG_RADIUS_TLS */
 
 
+static void radius_client_update_msgs(struct radius_client_data *radius,
+				      struct hostapd_radius_server *nserv,
+				      struct hostapd_radius_server *oserv,
+				      int auth)
+{
+	struct radius_msg_list *entry;
+
+	if (oserv == nserv) {
+		/* Reconnect to same server, flush */
+		if (auth)
+			radius_client_flush(radius, 1);
+	}
+
+	if (oserv != nserv &&
+	    (nserv->shared_secret_len != oserv->shared_secret_len ||
+	     os_memcmp(nserv->shared_secret, oserv->shared_secret,
+		       nserv->shared_secret_len) != 0)) {
+		/* Pending RADIUS packets used different shared secret, so
+		 * they need to be modified. Update accounting message
+		 * authenticators here. Authentication messages are removed
+		 * since they would require more changes and the new RADIUS
+		 * server may not be prepared to receive them anyway due to
+		 * missing state information. Client will likely retry
+		 * authentication, so this should not be an issue. */
+		if (auth)
+			radius_client_flush(radius, 1);
+		else
+			radius_client_update_acct_msgs(
+				radius, nserv->shared_secret,
+				nserv->shared_secret_len);
+	}
+
+	/* Reset retry counters */
+	for (entry = radius->msgs; entry; entry = entry->next) {
+		if ((auth && entry->msg_type != RADIUS_AUTH) ||
+		    (!auth && entry->msg_type != RADIUS_ACCT))
+			continue;
+		entry->next_try = entry->first_try + RADIUS_CLIENT_FIRST_WAIT;
+		entry->attempts = 0;
+		entry->next_wait = RADIUS_CLIENT_FIRST_WAIT * 2;
+	}
+}
+
+
 static int
 radius_change_server(struct radius_client_data *radius,
 		     struct hostapd_radius_server *nserv,
@@ -1895,7 +1951,6 @@ radius_change_server(struct radius_client_data *radius,
 	socklen_t addrlen, claddrlen;
 	char abuf[50];
 	int sel_sock;
-	struct radius_msg_list *entry;
 	struct hostapd_radius_servers *conf = radius->conf;
 	int type = SOCK_DGRAM;
 	bool tls = nserv->tls;
@@ -1918,41 +1973,8 @@ radius_change_server(struct radius_client_data *radius,
 		       hostapd_ip_txt(&nserv->addr, abuf, sizeof(abuf)),
 		       nserv->port);
 
-	if (oserv && oserv == nserv) {
-		/* Reconnect to same server, flush */
-		if (auth)
-			radius_client_flush(radius, 1);
-	}
-
-	if (oserv && oserv != nserv &&
-	    (nserv->shared_secret_len != oserv->shared_secret_len ||
-	     os_memcmp(nserv->shared_secret, oserv->shared_secret,
-		       nserv->shared_secret_len) != 0)) {
-		/* Pending RADIUS packets used different shared secret, so
-		 * they need to be modified. Update accounting message
-		 * authenticators here. Authentication messages are removed
-		 * since they would require more changes and the new RADIUS
-		 * server may not be prepared to receive them anyway due to
-		 * missing state information. Client will likely retry
-		 * authentication, so this should not be an issue. */
-		if (auth)
-			radius_client_flush(radius, 1);
-		else {
-			radius_client_update_acct_msgs(
-				radius, nserv->shared_secret,
-				nserv->shared_secret_len);
-		}
-	}
-
-	/* Reset retry counters */
-	for (entry = radius->msgs; oserv && entry; entry = entry->next) {
-		if ((auth && entry->msg_type != RADIUS_AUTH) ||
-		    (!auth && entry->msg_type != RADIUS_ACCT))
-			continue;
-		entry->next_try = entry->first_try + RADIUS_CLIENT_FIRST_WAIT;
-		entry->attempts = 0;
-		entry->next_wait = RADIUS_CLIENT_FIRST_WAIT * 2;
-	}
+	if (oserv)
+		radius_client_update_msgs(radius, nserv, oserv, auth);
 
 	if (radius->msgs) {
 		eloop_cancel_timeout(radius_client_timer, radius, NULL);
