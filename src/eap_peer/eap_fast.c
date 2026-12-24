@@ -38,6 +38,8 @@ struct eap_fast_data {
 	const struct eap_method *phase2_method;
 	void *phase2_priv;
 	int phase2_success;
+	bool phase2_verified; /* Phase 2 authentication completed and verified
+			       * with cryptobinding */
 
 	struct eap_method_type phase2_type;
 	struct eap_method_type *phase2_types;
@@ -1049,6 +1051,14 @@ static struct wpabuf * eap_fast_process_pac(struct eap_sm *sm,
 	    eap_fast_process_pac_info(&entry))
 		return NULL;
 
+	if (!data->phase2_verified) {
+		wpa_printf(MSG_INFO,
+			   "EAP-FAST: Reject PAC before completion of Phase 2 authentication");
+		ret->methodState = METHOD_DONE;
+		ret->decision = DECISION_FAIL;
+		return NULL;
+	}
+
 	eap_fast_add_pac(&data->pac, &data->current_pac, &entry);
 	eap_fast_pac_list_truncate(data->pac, data->max_pac_list_len);
 	if (data->use_pac_binary_format)
@@ -1221,6 +1231,8 @@ static int eap_fast_process_decrypted(struct eap_sm *sm,
 			failed = 1;
 		else
 			resp = wpabuf_concat(resp, tmp);
+		if (tmp && data->phase2_success)
+			data->phase2_verified = true;
 	}
 
 	if (tlv.iresult == EAP_TLV_RESULT_SUCCESS) {
@@ -1243,6 +1255,8 @@ static int eap_fast_process_decrypted(struct eap_sm *sm,
 	} else if (tlv.pac && tlv.result == EAP_TLV_RESULT_SUCCESS) {
 		tmp = eap_fast_process_pac(sm, data, ret, tlv.pac,
 					   tlv.pac_len);
+		if (!tmp && !data->phase2_verified)
+			failed = 1;
 		resp = wpabuf_concat(resp, tmp);
 	}
 
@@ -1716,6 +1730,7 @@ static void * eap_fast_init_for_reauth(struct eap_sm *sm, void *priv)
 	    data->phase2_method->init_for_reauth)
 		data->phase2_method->init_for_reauth(sm, data->phase2_priv);
 	data->phase2_success = 0;
+	data->phase2_verified = false;
 	data->resuming = 1;
 	data->provisioning = 0;
 	data->anon_provisioning = 0;
