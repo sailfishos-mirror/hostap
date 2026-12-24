@@ -745,3 +745,71 @@ def test_eap_pwd_invalid_fragments(dev, apdev):
                 raise Exception("Invalid fragment not rejected")
         finally:
             peer.close()
+
+def md4(data):
+    return hashlib.new('md4', data).digest()
+
+def mschapv2_auth_response(password, nt_response, peer_challenge,
+                           auth_challenge, username):
+    hash_hash = md4(md4(password.encode("utf-16-le")))
+    digest = hashlib.sha1(hash_hash + nt_response +
+                          b"Magic server to client signing constant").digest()
+    challenge = hashlib.sha1(peer_challenge + auth_challenge +
+                             username).digest()[0:8]
+    digest = hashlib.sha1(digest + challenge +
+                          b"Pad to make it do more than one iteration").digest()
+    return binascii.hexlify(digest).upper()
+
+def test_eap_mschapv2_ext_password_change(dev, apdev):
+    """EAP-MSCHAPv2 password change with external password storage"""
+    check_eap_capa(dev[0], "MSCHAPV2")
+    challenge = 16 * b'\x11'
+    completed = []
+
+    def msg(op, id, data):
+        return struct.pack(">BBBH", EAP_TYPE_MSCHAPV2, op, id,
+                           4 + len(data)) + data
+
+    def flow():
+        resp = yield msg(1, 1, b'\x10' + 16 * b'\x22' + b'server')
+        completed.append("challenge")
+        resp = yield msg(4, 1, b"E=648 R=1 C=" +
+                         binascii.hexlify(challenge).upper() +
+                         b" V=3 M=Password expired")
+        if len(resp) < 5 + 516 + 16 + 16 + 8 + 24 or resp[1] != 7:
+            raise Exception("Change-Password packet not received")
+        pos = 5 + 516 + 16
+        peer_challenge = resp[pos:pos + 16]
+        nt_response = resp[pos + 24:pos + 48]
+        auth_resp = mschapv2_auth_response("new-password", nt_response,
+                                           peer_challenge, challenge, b"user")
+        yield msg(3, resp[2], b"S=" + auth_resp + b" M=OK")
+        completed.append("changed")
+        yield EAP_CODE_SUCCESS
+
+    dev[0].set("ext_password_backend", "test:pw1=password")
+    try:
+        with EmulatedServer(apdev[0], flow):
+            dev[0].connect("test-wpa2-eap", key_mgmt="WPA-EAP",
+                           scan_freq="2412", eap="MSCHAPV2", identity="user",
+                           password_hex="ext:pw1", wait_connect=False)
+            ev = dev[0].wait_event(["CTRL-REQ-NEW_PASSWORD"], timeout=10)
+            if ev is None:
+                raise Exception("New password not requested")
+            id = ev.split(':')[0].split('-')[-1]
+            dev[0].request("CTRL-RSP-NEW_PASSWORD-" + id + ":new-password")
+            ev = dev[0].wait_event(["CTRL-EVENT-PASSWORD-CHANGED"], timeout=10)
+            if ev is None:
+                raise Exception("Password change not reported")
+            wait_eap_result(dev[0], True)
+
+            logger.info("Verify that the external password can still be used")
+            dev[0].request("REAUTHENTICATE")
+            ev = dev[0].wait_event(["CTRL-REQ-NEW_PASSWORD"], timeout=10)
+            if ev is None:
+                raise Exception("New password not requested again")
+            if completed != ["challenge", "changed", "challenge"]:
+                raise Exception("Unexpected exchange: " + str(completed))
+            dev[0].request("REMOVE_NETWORK all")
+    finally:
+        dev[0].set("ext_password_backend", "")
