@@ -657,6 +657,43 @@ do { \
 }
 
 
+static bool p2ps_follow_on_req_match(struct p2p_data *p2p,
+				     const struct p2p_message *msg,
+				     const u8 *sa)
+{
+	const struct p2ps_provision *prov = p2p->p2ps_prov;
+
+	/* The Follow-on PD Request is sent by the advertiser to the seeker */
+	return prov && prov->pd_seeker && msg->adv_id &&
+		prov->adv_id == WPA_GET_LE32(msg->adv_id) &&
+		msg->session_id &&
+		prov->session_id == WPA_GET_LE32(msg->session_id) &&
+		msg->adv_mac &&
+		ether_addr_equal(prov->adv_mac, msg->adv_mac) &&
+		ether_addr_equal(prov->adv_mac, sa) &&
+		msg->session_mac &&
+		ether_addr_equal(prov->session_mac, msg->session_mac);
+}
+
+
+static bool p2ps_follow_on_req_retry(struct p2p_data *p2p,
+				     const struct p2p_message *msg,
+				     const u8 *sa)
+{
+	return p2p->p2ps_follow_on.resp && msg->adv_id &&
+		p2p->p2ps_follow_on.adv_id == WPA_GET_LE32(msg->adv_id) &&
+		msg->session_id &&
+		p2p->p2ps_follow_on.session_id ==
+		WPA_GET_LE32(msg->session_id) &&
+		msg->adv_mac &&
+		ether_addr_equal(p2p->p2ps_follow_on.adv_mac, msg->adv_mac) &&
+		ether_addr_equal(p2p->p2ps_follow_on.adv_mac, sa) &&
+		msg->session_mac &&
+		ether_addr_equal(p2p->p2ps_follow_on.session_mac,
+				 msg->session_mac);
+}
+
+
 void p2p_process_pcea(struct p2p_data *p2p, struct p2p_message *msg,
 		      struct p2p_device *dev)
 {
@@ -949,6 +986,7 @@ static void p2p_process_prov_disc_req(struct p2p_data *p2p,
 	struct p2ps_feature_capab *req_fcap = NULL;
 	u8 remote_conncap;
 	u16 method;
+	bool follow_on = false, ignore = false;
 
 	p2p_dbg(p2p, "Received Provision Discovery Request from " MACSTR
 		" with config methods 0x%x (freq=%d)",
@@ -1014,6 +1052,18 @@ static void p2p_process_prov_disc_req(struct p2p_data *p2p,
 		adv_id = WPA_GET_LE32(msg->adv_id);
 		if (p2ps_validate_pd_req(p2p, msg, sa) < 0) {
 			reject = P2P_SC_FAIL_INVALID_PARAMS;
+			ignore = true;
+			goto out;
+		}
+
+		if (msg->status && !p2ps_follow_on_req_match(p2p, msg, sa)) {
+			/*
+			 * This does not match the pending P2PS session, so do
+			 * not change any local state based on this frame.
+			 */
+			p2p_dbg(p2p,
+				"P2PS Follow-on PD Request does not match a pending session");
+			ignore = true;
 			goto out;
 		}
 
@@ -1250,21 +1300,8 @@ static void p2p_process_prov_disc_req(struct p2p_data *p2p,
 		goto out;
 	}
 
-	if (*msg->status != P2P_SC_SUCCESS_DEFERRED || !p2p->p2ps_prov)
+	if (*msg->status != P2P_SC_SUCCESS_DEFERRED)
 		goto out;
-
-	if (p2p->p2ps_prov->adv_id != adv_id ||
-	    !ether_addr_equal(p2p->p2ps_prov->adv_mac, msg->adv_mac)) {
-		p2p_dbg(p2p,
-			"P2PS Follow-on PD with mismatch Advertisement ID/MAC");
-		goto out;
-	}
-
-	if (p2p->p2ps_prov->session_id != session_id ||
-	    !ether_addr_equal(p2p->p2ps_prov->session_mac, msg->session_mac)) {
-		p2p_dbg(p2p, "P2PS Follow-on PD with mismatch Session ID/MAC");
-		goto out;
-	}
 
 	method = p2p->p2ps_prov->method;
 
@@ -1332,6 +1369,8 @@ static void p2p_process_prov_disc_req(struct p2p_data *p2p,
 	p2p->p2ps_prov->status = reject;
 	p2p->p2ps_prov->conncap = conncap;
 
+	follow_on = true;
+
 out:
 	if (reject == P2P_SC_SUCCESS ||
 	    reject == P2P_SC_FAIL_INFO_CURRENTLY_UNAVAILABLE)
@@ -1344,16 +1383,34 @@ out:
 	 * PD Request with P2P_SC_SUCCESS_DEFERRED status.
 	 */
 	if (!msg->status || *msg->status == P2P_SC_SUCCESS_DEFERRED) {
-		resp = p2p_build_prov_disc_resp(p2p, dev, msg->dialog_token,
-						reject, config_methods, adv_id,
-						msg->group_id,
-						msg->group_id_len,
-						msg->persistent_ssid,
-						msg->persistent_ssid_len,
-						(const u8 *) &resp_fcap,
-						sizeof(resp_fcap));
+		if (ignore && *msg->status == P2P_SC_SUCCESS_DEFERRED &&
+		    p2ps_follow_on_req_retry(p2p, msg, sa)) {
+			p2p_dbg(p2p,
+				"Retry of an already processed P2PS Follow-on PD Request");
+			resp = wpabuf_dup(p2p->p2ps_follow_on.resp);
+			if (resp)
+				wpabuf_mhead_u8(resp)[7] = msg->dialog_token;
+		} else {
+			resp = p2p_build_prov_disc_resp(
+				p2p, dev, msg->dialog_token,
+				reject, config_methods, adv_id,
+				msg->group_id, msg->group_id_len,
+				msg->persistent_ssid, msg->persistent_ssid_len,
+				(const u8 *) &resp_fcap, sizeof(resp_fcap));
+		}
 		if (!resp)
 			return;
+
+		if (follow_on) {
+			wpabuf_free(p2p->p2ps_follow_on.resp);
+			p2p->p2ps_follow_on.resp = wpabuf_dup(resp);
+			p2p->p2ps_follow_on.adv_id = adv_id;
+			p2p->p2ps_follow_on.session_id = session_id;
+			os_memcpy(p2p->p2ps_follow_on.adv_mac, adv_mac,
+				  ETH_ALEN);
+			os_memcpy(p2p->p2ps_follow_on.session_mac, session_mac,
+				  ETH_ALEN);
+		}
 
 		p2p_dbg(p2p, "Sending Provision Discovery Response");
 		if (rx_freq > 0)
@@ -1378,7 +1435,7 @@ out:
 		wpabuf_free(resp);
 	}
 
-	if (!dev)
+	if (!dev || ignore)
 		return;
 
 	freq = 0;

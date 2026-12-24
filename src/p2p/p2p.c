@@ -3299,6 +3299,7 @@ void p2p_deinit(struct p2p_data *p2p)
 	os_free(p2p->cfg->pref_chan);
 	os_free(p2p->groups);
 	p2ps_prov_free(p2p);
+	wpabuf_free(p2p->p2ps_follow_on.resp);
 	wpabuf_free(p2p->sd_resp);
 	wpabuf_free(p2p->sd_rx_resp);
 	p2p_remove_wps_vendor_extensions(p2p);
@@ -3324,6 +3325,8 @@ void p2p_flush(struct p2p_data *p2p)
 	p2p_free_sd_queries(p2p);
 	p2p->ssid_set = 0;
 	p2ps_prov_free(p2p);
+	wpabuf_free(p2p->p2ps_follow_on.resp);
+	p2p->p2ps_follow_on.resp = NULL;
 	p2p_reset_pending_pd(p2p);
 	p2p->override_pref_op_class = 0;
 	p2p->override_pref_channel = 0;
