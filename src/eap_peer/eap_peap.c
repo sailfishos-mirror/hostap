@@ -665,7 +665,7 @@ static int eap_peap_phase2_request(struct eap_sm *sm,
 		    iret.methodState == METHOD_MAY_CONT) {
 			ret->methodState = iret.methodState;
 			ret->decision = iret.decision;
-			data->phase2_success = 1;
+			data->phase2_success = iret.decision != DECISION_FAIL;
 		}
 		break;
 	case EAP_TYPE_EXPANDED:
