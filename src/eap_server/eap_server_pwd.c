@@ -905,22 +905,27 @@ static void eap_pwd_process(struct eap_sm *sm, void *priv,
 		if (len < 2) {
 			wpa_printf(MSG_DEBUG,
 				   "EAP-pwd: Frame too short to contain Total-Length field");
+			eap_pwd_state(data, FAILURE);
 			return;
 		}
 		tot_len = WPA_GET_BE16(pos);
 		wpa_printf(MSG_DEBUG, "EAP-pwd: Incoming fragments, total "
 			   "length = %d", tot_len);
-		if (tot_len > 15000)
+		if (tot_len > 15000) {
+			eap_pwd_state(data, FAILURE);
 			return;
+		}
 		if (data->inbuf) {
 			wpa_printf(MSG_DEBUG,
 				   "EAP-pwd: Unexpected new fragment start when previous fragment is still in use");
+			eap_pwd_state(data, FAILURE);
 			return;
 		}
 		data->inbuf = wpabuf_alloc(tot_len);
 		if (data->inbuf == NULL) {
 			wpa_printf(MSG_INFO, "EAP-pwd: Out of memory to "
 				   "buffer fragments!");
+			eap_pwd_state(data, FAILURE);
 			return;
 		}
 		data->in_frag_pos = 0;
@@ -930,6 +935,11 @@ static void eap_pwd_process(struct eap_sm *sm, void *priv,
 	/*
 	 * the first and all intermediate fragments have the M bit set
 	 */
+	if (EAP_PWD_GET_MORE_BIT(lm_exch) && len == 0) {
+		wpa_printf(MSG_DEBUG, "EAP-pwd: Empty fragment");
+		eap_pwd_state(data, FAILURE);
+		return;
+	}
 	if (EAP_PWD_GET_MORE_BIT(lm_exch) || data->in_frag_pos) {
 		if (!data->inbuf) {
 			wpa_printf(MSG_DEBUG,
