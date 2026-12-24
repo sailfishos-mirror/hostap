@@ -332,6 +332,13 @@ static void ieee802_11_rx_wnmsleep_req(struct hostapd_data *hapd,
 		return;
 	}
 
+	if (wnmsleep_ie->action_type != WNM_SLEEP_MODE_ENTER &&
+	    wnmsleep_ie->action_type != WNM_SLEEP_MODE_EXIT) {
+		wpa_printf(MSG_DEBUG,
+			   "WNM: Ignore WNM-Sleep Mode Request with unknown Action Type %u from "
+			   MACSTR, wnmsleep_ie->action_type, MAC2STR(addr));
+		return;
+	}
 #ifdef CONFIG_OCV
 	sta = ap_get_sta(hapd, addr);
 	if (wnmsleep_ie->action_type == WNM_SLEEP_MODE_EXIT &&
