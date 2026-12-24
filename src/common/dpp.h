@@ -116,6 +116,10 @@ enum dpp_status_error {
 	DPP_STATUS_CSR_NEEDED = 12,
 	DPP_STATUS_CSR_BAD = 13,
 	DPP_STATUS_NEW_KEY_NEEDED = 14,
+
+	/* Internal value (cannot be used in the one octet DPP Status) for
+	 * indicating that a received frame could not be verified */
+	DPP_STATUS_INVALID_FRAME = 256,
 };
 
 /* DPP Reconfig Flags object - connectorKey values */

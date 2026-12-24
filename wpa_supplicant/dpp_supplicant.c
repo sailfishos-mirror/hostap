@@ -2362,6 +2362,11 @@ static void wpas_dpp_rx_conf_result(struct wpa_supplicant *wpa_s, const u8 *src,
 	}
 
 	status = dpp_conf_result_rx(auth, hdr, buf, len);
+	if (status == DPP_STATUS_INVALID_FRAME) {
+		wpa_printf(MSG_DEBUG,
+			   "DPP: Ignore invalid Configuration Result");
+		return;
+	}
 
 	if (status == DPP_STATUS_OK && auth->send_conn_status) {
 		int freq;
@@ -2430,8 +2435,20 @@ static void wpas_dpp_rx_conn_status_result(struct wpa_supplicant *wpa_s,
 		return;
 	}
 
+	if (!ether_addr_equal(src, auth->peer_mac_addr)) {
+		wpa_printf(MSG_DEBUG, "DPP: MAC address mismatch (expected "
+			   MACSTR ") - drop", MAC2STR(auth->peer_mac_addr));
+		return;
+	}
+
 	status = dpp_conn_status_result_rx(auth, hdr, buf, len,
 					   ssid, &ssid_len, &channel_list);
+	if (status == DPP_STATUS_INVALID_FRAME) {
+		wpa_printf(MSG_DEBUG,
+			   "DPP: Ignore invalid Connection Status Result");
+		os_free(channel_list);
+		return;
+	}
 	wpa_msg(wpa_s, MSG_INFO, DPP_EVENT_CONN_STATUS_RESULT
 		"result=%d ssid=%s channel_list=%s",
 		status, wpa_ssid_txt(ssid, ssid_len),
