@@ -466,6 +466,7 @@ static int ikev2_process_sa_init_encr(struct ikev2_initiator_data *data,
 				 decrypted + decrypted_len) < 0) {
 		wpa_printf(MSG_INFO, "IKEV2: Failed to parse decrypted "
 			   "payloads");
+		os_free(decrypted);
 		return -1;
 	}
 
