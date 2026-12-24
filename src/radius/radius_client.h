@@ -70,6 +70,15 @@ struct hostapd_radius_server {
 	 */
 	char *private_key_passwd;
 
+	/**
+	 * domain_match - Constraint for server domain name for RADIUS/TLS
+	 *
+	 * If set, the server certificate is required to have this FQDN (or one
+	 * from a semicolon separated list) in a dNSName subjectAltName or in
+	 * SubjectName CN if no dNSName is included.
+	 */
+	char *domain_match;
+
 	/* Dynamic (not from configuration file) MIB data */
 
 	/**
