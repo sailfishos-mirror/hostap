@@ -499,6 +499,7 @@ static void radius_das_receive(int sock, void *eloop_ctx, void *sock_ctx)
 		    0) {
 			wpa_printf(MSG_DEBUG, "DAS: Failed to add "
 				   "Message-Authenticator attribute");
+			goto fail;
 		}
 
 		if (wpa_debug_level <= MSG_MSGDUMP)
