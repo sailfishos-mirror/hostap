@@ -800,10 +800,24 @@ int ieee802_11_rx_wnm_action_ap(struct hostapd_data *hapd,
 	u8 action;
 	const u8 *payload;
 	size_t plen;
+	struct sta_info *sta;
 
 	if (len < IEEE80211_HDRLEN + 2)
 		return -1;
 
+	/*
+	 * WNM Action frames can be used to request the current group keys and
+	 * to change the state of the BSS, so do not process them before the STA
+	 * has been authorized.
+	 */
+	sta = ap_get_sta(hapd, mgmt->sa);
+	if (!sta || !(sta->flags & WLAN_STA_ASSOC) ||
+	    !(sta->flags & WLAN_STA_AUTHORIZED)) {
+		wpa_printf(MSG_DEBUG,
+			   "WNM: Ignore WNM Action frame from not authorized STA "
+			   MACSTR, MAC2STR(mgmt->sa));
+		return -1;
+	}
 	payload = ((const u8 *) mgmt) + IEEE80211_HDRLEN + 1;
 	action = *payload++;
 	plen = len - IEEE80211_HDRLEN - 2;
