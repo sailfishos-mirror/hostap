@@ -302,6 +302,10 @@ static int radius_client_init_acct(struct radius_client_data *radius);
 static int radius_client_init_auth(struct radius_client_data *radius);
 static void radius_client_auth_failover(struct radius_client_data *radius);
 static void radius_client_acct_failover(struct radius_client_data *radius);
+#ifdef CONFIG_RADIUS_TLS
+static void radius_client_close_tcp(struct radius_client_data *radius,
+				    int sock, RadiusType msg_type);
+#endif /* CONFIG_RADIUS_TLS */
 
 
 static void radius_client_msg_free(struct radius_msg_list *req)
@@ -411,12 +415,38 @@ static int radius_client_handle_send_error(struct radius_client_data *radius,
 }
 
 
+#ifdef CONFIG_RADIUS_TLS
+static void radius_client_tls_send_failed(struct radius_client_data *radius,
+					  int s, bool acct, int res, size_t len)
+{
+	if (res < 0)
+		wpa_printf(MSG_INFO, "RADIUS: send[TLS,s=%d]: %s",
+			   s, strerror(errno));
+	else
+		wpa_printf(MSG_INFO,
+			   "RADIUS: Could not send all TLS data (s=%d): only %d/%zu bytes sent",
+			   s, res, len);
+
+	/* The server cannot process any following TLS record after a missing or
+	 * a partial one, so a new connection is needed. The pending messages
+	 * are sent once that connection is ready. */
+	if (acct) {
+		radius_client_close_tcp(radius, s, RADIUS_ACCT);
+		radius_client_init_acct(radius);
+	} else {
+		radius_client_close_tcp(radius, s, RADIUS_AUTH);
+		radius_client_init_auth(radius);
+	}
+}
+#endif /* CONFIG_RADIUS_TLS */
+
+
 static int radius_client_retransmit(struct radius_client_data *radius,
 				    struct radius_msg_list *entry,
 				    os_time_t now)
 {
 	struct hostapd_radius_servers *conf = radius->conf;
-	int s;
+	int s, res;
 	struct wpabuf *buf;
 	size_t prev_num_msgs;
 	u8 *acct_delay_time;
@@ -572,18 +602,24 @@ static int radius_client_retransmit(struct radius_client_data *radius,
 
 	wpa_printf(MSG_DEBUG, "RADIUS: Send %zu bytes to the server",
 		   wpabuf_len(buf));
-	if (send(s, wpabuf_head(buf), wpabuf_len(buf), MSG_NOSIGNAL) < 0) {
-		if (radius_client_handle_send_error(radius, s, entry->msg_type)
-		    > 0) {
+	res = send(s, wpabuf_head(buf), wpabuf_len(buf), MSG_NOSIGNAL);
 #ifdef CONFIG_RADIUS_TLS
-			wpabuf_free(out);
-#endif /* CONFIG_RADIUS_TLS */
-			return 0;
-		}
-	}
-#ifdef CONFIG_RADIUS_TLS
-	wpabuf_free(out);
+	if (out) {
+		size_t len = wpabuf_len(out);
 
+		if (res < 0 || (size_t) res != len)
+			radius_client_tls_send_failed(radius, s, acct, res,
+						      len);
+		wpabuf_free(out);
+		goto sent;
+	}
+#endif /* CONFIG_RADIUS_TLS */
+	if (res < 0 &&
+	    radius_client_handle_send_error(radius, s, entry->msg_type) > 0)
+		return 0;
+
+#ifdef CONFIG_RADIUS_TLS
+sent:
 not_ready:
 #endif /* CONFIG_RADIUS_TLS */
 
@@ -1137,7 +1173,15 @@ int radius_client_send(struct radius_client_data *radius,
 		   wpabuf_len(buf));
 	res = send(s, wpabuf_head(buf), wpabuf_len(buf), MSG_NOSIGNAL);
 #ifdef CONFIG_RADIUS_TLS
-	wpabuf_free(out);
+	if (out) {
+		size_t len = wpabuf_len(out);
+
+		if (res < 0 || (size_t) res != len)
+			radius_client_tls_send_failed(radius, s, acct, res,
+						      len);
+		wpabuf_free(out);
+		goto skip_send;
+	}
 #endif /* CONFIG_RADIUS_TLS */
 	if (res < 0)
 		radius_client_handle_send_error(radius, s, msg_type);
