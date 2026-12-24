@@ -562,3 +562,158 @@ def test_p2p_peer_strings_ctrl_char(dev, apdev):
     for i in range(1, 5):
         if "injected%d" % i in peer:
             raise Exception("Peer was able to add a line to P2P_PEER output")
+
+def pasn_auth1(attrs):
+    # Authentication algorithm 7 (PASN), transaction 1, status 0
+    p2p2 = struct.pack('>L', 0x506f9a28)
+    ies = b''
+    while attrs:
+        ies += struct.pack('BB', 221, 4 + len(attrs[0:251])) + p2p2
+        ies += attrs[0:251]
+        attrs = attrs[251:]
+    return struct.pack('<HHH', 7, 1, 0) + ies
+
+def invitation_wrapper(da, sa, ssid):
+    msg = p2p_hdr(da, sa, type=P2P_INVITATION_REQ, dialog_token=1)
+    attrs = p2p_attr_config_timeout()
+    attrs += p2p_attr_invitation_flags(bitmap=1)
+    attrs += p2p_attr_operating_channel()
+    attrs += p2p_attr_channel_list()
+    attrs += p2p_attr_group_id(sa, ssid)
+    attrs += p2p_attr_device_info(sa)
+    return p2p_attr(P2P_ATTR_ACTION_FRAME_WRAPPER,
+                    msg['payload'] + ie_p2p(attrs))
+
+def test_p2p2_unauth_invitation_unknown_peer(dev, apdev):
+    """P2P2 invitation from an unknown device and existing persistent group"""
+    check_p2p2_capab(dev[0])
+    set_p2p2_configs(dev[0])
+    addr0 = dev[0].p2p_dev_addr()
+    go_neg_pin_authorized_persistent(i_dev=dev[0], i_intent=0,
+                                     r_dev=dev[1], r_intent=15)
+    dev[1].remove_group()
+    dev[0].wait_go_ending_session()
+    networks = dev[0].list_networks(p2p=True)
+    dev[0].p2p_listen()
+    if not dev[2].discover_peer(addr0):
+        raise Exception("Peer not found")
+    dev[2].p2p_stop_find()
+    freq = dev[2].get_peer(addr0)['listen_freq']
+
+    sa = "02:00:00:00:00:01"
+    sock = start_monitor(apdev[1]["ifname"], freq=freq)
+    try:
+        dev[0].global_request("SET persistent_reconnect 1")
+        dev[0].p2p_listen()
+        add_peer(dev[0], sock, sa, freq)
+        for i in range(5):
+            inject(sock, 11 << 4, addr0, sa,
+                   pasn_auth1(invitation_wrapper(addr0, sa, "DIRECT-evil")))
+            time.sleep(0.05)
+        networks2 = dev[0].list_networks(p2p=True)
+        logger.info("Networks before: " + str(networks))
+        logger.info("Networks after: " + str(networks2))
+        if networks != networks2:
+            raise Exception("Unauthenticated device modified a persistent group")
+    finally:
+        dev[0].global_request("SET persistent_reconnect 0")
+        stop_monitor(apdev[1]["ifname"])
+
+def usd_discover(dev0, dev1):
+    cmd = "NAN_SUBSCRIBE service_name=_test active=1 srv_proto_type=2 ssi=1122334455 ttl=10 p2p=1"
+    id0 = dev0.global_request(cmd)
+    cmd = "NAN_PUBLISH service_name=_test unsolicited=0 srv_proto_type=2 ssi=6677 ttl=10 p2p=1"
+    id1 = dev1.global_request(cmd)
+    if "FAIL" in id0 or "FAIL" in id1:
+        raise Exception("Could not start USD")
+    ev = dev0.wait_global_event(["NAN-DISCOVERY-RESULT"], timeout=5)
+    if ev is None:
+        raise Exception("DiscoveryResult event not seen")
+    dev0.global_request("NAN_CANCEL_SUBSCRIBE subscribe_id=" + id0)
+    dev1.global_request("NAN_CANCEL_PUBLISH publish_id=" + id1)
+
+def p2p2_persistent_group(dev, go, cli):
+    check_p2p2_capab(go)
+    check_p2p2_capab(cli)
+    set_p2p2_configs(go)
+    set_p2p2_configs(cli)
+    usd_discover(cli, go)
+    cmd = "P2P_CONNECT " + cli.p2p_dev_addr() + " pair provdisc he go_intent=15 p2p2 bstrapmethod=2 auth password=975310123 freq=2437 persistent"
+    if "FAIL" in go.global_request(cmd):
+        raise Exception("P2P_CONNECT auth failed")
+    cmd = "P2P_CONNECT " + go.p2p_dev_addr() + " pair provdisc he go_intent=5 p2p2 bstrapmethod=32 password=975310123 persistent"
+    if "FAIL" in cli.global_request(cmd):
+        raise Exception("P2P_CONNECT failed")
+    for d in [go, cli]:
+        ev = d.wait_global_event(["P2P-GROUP-STARTED"], timeout=30)
+        if ev is None:
+            raise Exception("Group formation timed out")
+        d.group_form_result(ev, no_pwd="passphrase=" not in ev)
+
+def test_p2p2_unauth_invitation_known_peer(dev, apdev):
+    """P2P2 invitation using a replayed DIRA"""
+    addr0 = dev[0].p2p_dev_addr()
+    addr1 = dev[1].p2p_dev_addr()
+    p2p2_persistent_group(dev, dev[1], dev[0])
+    dira_addr, nonce, tag = dev[1].group_request("P2P_GET_DIRA").split()
+    dev[1].remove_group()
+    dev[0].wait_go_ending_session()
+    networks = dev[0].list_networks(p2p=True)
+    if len(networks) != 1:
+        raise Exception("Persistent group not stored")
+
+    # Update the DIK ID for the peer
+    usd_discover(dev[0], dev[1])
+
+    dev[0].p2p_listen()
+    if not dev[2].discover_peer(addr0):
+        raise Exception("Peer not found")
+    dev[2].p2p_stop_find()
+    freq = dev[2].get_peer(addr0)['listen_freq']
+    dira = struct.pack('B', 0) + binascii.unhexlify(nonce + tag)
+
+    sock = start_monitor(apdev[1]["ifname"], freq=freq)
+    try:
+        dev[0].global_request("SET persistent_reconnect 1")
+        dev[0].p2p_listen()
+        # Verify that the device is on its Listen channel
+        add_peer(dev[0], sock, "02:00:00:00:00:01", freq)
+        attrs = p2p_attr(P2P_ATTR_DEVICE_IDENTITY_RESOLUTION, dira)
+        attrs += invitation_wrapper(addr0, addr1, "DIRECT-evil")
+        for i in range(5):
+            inject(sock, 11 << 4, addr0, addr1, pasn_auth1(attrs))
+            time.sleep(0.05)
+        networks2 = dev[0].list_networks(p2p=True)
+        logger.info("Networks before: " + str(networks))
+        logger.info("Networks after: " + str(networks2))
+        if networks != networks2:
+            raise Exception("Unauthenticated device modified a persistent group")
+    finally:
+        dev[0].global_request("SET persistent_reconnect 0")
+        stop_monitor(apdev[1]["ifname"])
+
+def test_p2p2_remove_identity(dev):
+    """P2P2 and P2P_REMOVE_IDENTITY"""
+    p2p2_persistent_group(dev, dev[1], dev[0])
+    dira_addr, nonce, tag = dev[1].group_request("P2P_GET_DIRA").split()
+    cmd = "P2P_VALIDATE_DIRA " + dira_addr + " nonce=" + nonce + " tag=" + tag
+    if "FAIL" in dev[0].request(cmd):
+        raise Exception("DIRA validation failed")
+    dev[1].remove_group()
+    dev[0].wait_go_ending_session()
+    if "OK" not in dev[0].request("P2P_REMOVE_IDENTITY"):
+        raise Exception("P2P_REMOVE_IDENTITY failed")
+    if "FAIL" not in dev[0].request(cmd):
+        raise Exception("DIRA validation succeeded without identity")
+    if "OK" not in dev[0].request("P2P_REMOVE_IDENTITY"):
+        raise Exception("P2P_REMOVE_IDENTITY without identities failed")
+
+def test_p2p2_bootstrapping_comeback_after_0(dev, apdev):
+    """P2P2 bootstrapping with comeback after value 0"""
+    try:
+        for i in range(2):
+            dev[i].global_request("P2P_SET comeback_after 0")
+        comeback_pairing(dev, apdev)
+    finally:
+        for i in range(2):
+            dev[i].global_request("P2P_SET comeback_after 977")
