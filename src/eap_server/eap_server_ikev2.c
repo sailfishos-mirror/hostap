@@ -24,6 +24,8 @@ struct eap_ikev2_data {
 	int keys_ready;
 	u8 keymat[EAP_MSK_LEN + EAP_EMSK_LEN];
 	int keymat_ok;
+	struct eap_sm *sm;
+	int phase2;
 };
 
 
@@ -31,7 +33,9 @@ static const u8 * eap_ikev2_get_shared_secret(void *ctx, const u8 *IDr,
 					      size_t IDr_len,
 					      size_t *secret_len)
 {
-	struct eap_sm *sm = ctx;
+	struct eap_ikev2_data *data = ctx;
+	struct eap_sm *sm = data->sm;
+	int i;
 
 	if (IDr == NULL) {
 		wpa_printf(MSG_DEBUG, "EAP-IKEV2: No IDr received - default "
@@ -40,9 +44,21 @@ static const u8 * eap_ikev2_get_shared_secret(void *ctx, const u8 *IDr,
 		IDr_len = sm->identity_len;
 	}
 
-	if (eap_user_get(sm, IDr, IDr_len, 0) < 0 || sm->user == NULL ||
-	    sm->user->password == NULL) {
+	if (eap_user_get(sm, IDr, IDr_len, data->phase2) < 0 ||
+	    sm->user == NULL || sm->user->password == NULL) {
 		wpa_printf(MSG_DEBUG, "EAP-IKEV2: No user entry found");
+		return NULL;
+	}
+
+	for (i = 0; i < EAP_MAX_METHODS; i++) {
+		if (sm->user->methods[i].vendor == EAP_VENDOR_IETF &&
+		    sm->user->methods[i].method == EAP_TYPE_IKEV2)
+			break;
+	}
+	if (i == EAP_MAX_METHODS) {
+		wpa_hexdump_ascii(MSG_DEBUG,
+				  "EAP-IKEV2: EAP-IKEv2 not enabled for IDr",
+				  IDr, IDr_len);
 		return NULL;
 	}
 
@@ -109,7 +125,9 @@ static void * eap_ikev2_init(struct eap_sm *sm)
 	data->ikev2.IDi_len = sm->cfg->server_id_len;
 
 	data->ikev2.get_shared_secret = eap_ikev2_get_shared_secret;
-	data->ikev2.cb_ctx = sm;
+	data->ikev2.cb_ctx = data;
+	data->sm = sm;
+	data->phase2 = sm->init_phase2;
 
 	return data;
 
