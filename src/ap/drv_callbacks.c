@@ -743,6 +743,9 @@ skip_wpa_check:
 	new_assoc = (sta->flags & WLAN_STA_ASSOC) == 0;
 	sta->flags |= WLAN_STA_AUTH | WLAN_STA_ASSOC;
 	sta->flags &= ~WLAN_STA_WNM_SLEEP_MODE;
+#ifdef CONFIG_WNM_AP
+	wpa_set_wnmsleep(sta->wpa_sm, 0);
+#endif /* CONFIG_WNM_AP */
 
 	hostapd_set_sta_flags(hapd, sta);
 
