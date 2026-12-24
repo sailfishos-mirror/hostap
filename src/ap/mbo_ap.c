@@ -86,6 +86,10 @@ void mbo_ap_check_sta_assoc(struct hostapd_data *hapd, struct sta_info *sta,
 	const u8 *pos, *attr, *end;
 	size_t len;
 
+	/* Do not use information from a previous association */
+	sta->cell_capa = 0;
+	mbo_ap_sta_free(sta);
+
 	if (!hapd->conf->mbo_enabled || !elems->mbo)
 		return;
 
@@ -97,7 +101,6 @@ void mbo_ap_check_sta_assoc(struct hostapd_data *hapd, struct sta_info *sta,
 	if (attr && attr[1] >= 1)
 		sta->cell_capa = attr[2];
 
-	mbo_ap_sta_free(sta);
 	end = pos + len;
 	while (end - pos > 1) {
 		u8 ie_len = pos[1];
