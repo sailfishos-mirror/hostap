@@ -552,6 +552,12 @@ radius_das_init(struct radius_das_conf *conf)
 	    conf->client_addr == NULL)
 		return NULL;
 
+	if (conf->client_addr->af != AF_INET) {
+		wpa_printf(MSG_ERROR,
+			   "RADIUS DAS: Only IPv4 client address is supported");
+		return NULL;
+	}
+
 	das = os_zalloc(sizeof(*das));
 	if (das == NULL)
 		return NULL;
