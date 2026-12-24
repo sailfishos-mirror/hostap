@@ -706,6 +706,10 @@ struct p2p_data {
 	u8 peer_key_addr[ETH_ALEN];
 	/* Peer whose PASN Authentication frame is being processed */
 	const u8 *pasn_rx_addr;
+	/* PASN Auth2 whose contents is processed after having been validated */
+	const struct ieee80211_mgmt *pasn_auth2;
+	size_t pasn_auth2_len;
+	int pasn_auth2_freq;
 	u8 peer_dik_data[DEVICE_IDENTITY_KEY_MAX_LEN];
 	size_t peer_dik_len;
 	unsigned int peer_dik_lifetime;

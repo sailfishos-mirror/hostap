@@ -5964,6 +5964,14 @@ static int wpas_p2p_parse_data_element(void *ctx, const u8 *data, size_t len)
 }
 
 
+static int wpas_p2p_pasn_verify_auth2(void *ctx, const u8 *peer_addr)
+{
+	struct wpa_supplicant *wpa_s = ctx;
+
+	return p2p_pasn_verify_auth2(wpa_s->global->p2p, peer_addr);
+}
+
+
 static int wpas_p2p_pasn_validate_pmkid(void *ctx, const u8 *addr,
 					const u8 *rsn_pmkid)
 {
@@ -6121,6 +6129,7 @@ int wpas_p2p_init(struct wpa_global *global, struct wpa_supplicant *wpa_s)
 	p2p.prepare_data_element = wpas_p2p_prepare_data_element;
 	p2p.parse_data_element = wpas_p2p_parse_data_element;
 	p2p.pasn_validate_pmkid = wpas_p2p_pasn_validate_pmkid;
+	p2p.pasn_verify_auth2 = wpas_p2p_pasn_verify_auth2;
 #endif /* CONFIG_PASN */
 	p2p.is_p2p_dfs_chan = wpas_p2p_dfs_chan;
 

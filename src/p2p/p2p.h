@@ -1428,6 +1428,16 @@ struct p2p_config {
 	int (*parse_data_element)(void *ctx, const u8 *data, size_t len);
 
 	/**
+	 * pasn_verify_auth2 - Function handler to process validated PASN Auth2
+	 * @ctx: Callback context from cb_ctx
+	 * @peer_addr: Peer MAC address
+	 * Returns: 0 on success, -1 on failure
+	 *
+	 * This callback is used to call p2p_pasn_verify_auth2().
+	 */
+	int (*pasn_verify_auth2)(void *ctx, const u8 *peer_addr);
+
+	/**
 	 * pasn_validate_pmkid - Function handler to validate RSN PMKID
 	 * @ctx: Callback context from cb_ctx
 	 * @addr: Peer MAC address
@@ -2833,6 +2843,7 @@ int p2p_initiate_pasn_verify(struct p2p_data *p2p, const u8 *peer_addr,
 			     unsigned int pref_freq);
 int p2p_pasn_auth_rx(struct p2p_data *p2p, const struct ieee80211_mgmt *mgmt,
 		     size_t len, int freq);
+int p2p_pasn_verify_auth2(struct p2p_data *p2p, const u8 *peer_addr);
 int p2p_prepare_data_element(struct p2p_data *p2p, const u8 *peer_addr);
 int p2p_parse_data_element(struct p2p_data *p2p, const u8 *data, size_t len);
 int p2p_pasn_validate_and_update_pmkid(struct p2p_data *p2p, const u8 *addr,
