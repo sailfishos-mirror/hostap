@@ -239,12 +239,36 @@ static struct wpabuf * p2p_build_prov_disc_bootstrap_req(struct p2p_data *p2p,
 }
 
 
+/* Allocate a PD frame and add the attributes in as many P2P IEs as needed */
+static struct wpabuf * p2p_pd_alloc_frame(u8 subtype, u8 dialog_token,
+					  const struct wpabuf *elems,
+					  size_t extra)
+{
+	struct wpabuf *buf, *ie = NULL;
+
+	if (wpabuf_len(elems)) {
+		ie = p2p_encaps_ie(elems, P2P_IE_VENDOR_TYPE);
+		if (!ie)
+			return NULL;
+	}
+
+	buf = wpabuf_alloc(500 + (ie ? wpabuf_len(ie) : 0) + extra);
+	if (buf) {
+		p2p_buf_add_public_action_hdr(buf, subtype, dialog_token);
+		if (ie)
+			wpabuf_put_buf(buf, ie);
+	}
+	wpabuf_free(ie);
+
+	return buf;
+}
+
+
 static struct wpabuf * p2p_build_prov_disc_req(struct p2p_data *p2p,
 					       struct p2p_device *dev,
 					       int join)
 {
-	struct wpabuf *buf;
-	u8 *len;
+	struct wpabuf *buf, *elems;
 	size_t extra = 0;
 	u8 dialog_token = dev->dialog_token;
 	u16 config_methods = dev->req_config_methods;
@@ -263,13 +287,9 @@ static struct wpabuf * p2p_build_prov_disc_req(struct p2p_data *p2p,
 		extra += os_strlen(p2p->p2ps_prov->info) + 1 +
 			sizeof(struct p2ps_provision);
 
-	buf = wpabuf_alloc(1000 + extra);
-	if (buf == NULL)
+	elems = wpabuf_alloc(1000 + extra);
+	if (!elems)
 		return NULL;
-
-	p2p_buf_add_public_action_hdr(buf, P2P_PROV_DISC_REQ, dialog_token);
-
-	len = p2p_buf_add_ie_hdr(buf);
 
 	group_capab = 0;
 	if (p2p->p2ps_prov) {
@@ -280,17 +300,21 @@ static struct wpabuf * p2p_build_prov_disc_req(struct p2p_data *p2p,
 		if (p2p->cfg->p2p_intra_bss)
 			group_capab |= P2P_GROUP_CAPAB_INTRA_BSS_DIST;
 	}
-	p2p_buf_add_capability(buf, p2p->dev_capab &
+	p2p_buf_add_capability(elems, p2p->dev_capab &
 			       ~P2P_DEV_CAPAB_CLIENT_DISCOVERABILITY,
 			       group_capab);
-	p2p_buf_add_device_info(buf, p2p, NULL);
+	p2p_buf_add_device_info(elems, p2p, NULL);
 	if (p2p->p2ps_prov) {
-		p2ps_add_pd_req_attrs(p2p, dev, buf, config_methods);
+		p2ps_add_pd_req_attrs(p2p, dev, elems, config_methods);
 	} else if (go) {
-		p2p_buf_add_group_id(buf, go->info.p2p_device_addr,
+		p2p_buf_add_group_id(elems, go->info.p2p_device_addr,
 				     go->oper_ssid, go->oper_ssid_len);
 	}
-	p2p_buf_update_ie_hdr(buf, len);
+
+	buf = p2p_pd_alloc_frame(P2P_PROV_DISC_REQ, dialog_token, elems, extra);
+	wpabuf_free(elems);
+	if (!buf)
+		return NULL;
 
 	/* WPS IE with Config Methods attribute */
 	p2p_build_wps_ie_config_methods(buf, config_methods);
@@ -356,7 +380,7 @@ static struct wpabuf * p2p_build_prov_disc_resp(struct p2p_data *p2p,
 						const u8 *fcap,
 						u16 fcap_len)
 {
-	struct wpabuf *buf;
+	struct wpabuf *buf, *elems;
 	size_t extra = 0;
 	int persist = 0;
 
@@ -384,15 +408,12 @@ static struct wpabuf * p2p_build_prov_disc_resp(struct p2p_data *p2p,
 	if (p2p->vendor_elem && p2p->vendor_elem[VENDOR_ELEM_P2P_PD_RESP])
 		extra += wpabuf_len(p2p->vendor_elem[VENDOR_ELEM_P2P_PD_RESP]);
 
-	buf = wpabuf_alloc(1000 + extra);
-	if (buf == NULL)
+	elems = wpabuf_alloc(1000);
+	if (!elems)
 		return NULL;
-
-	p2p_buf_add_public_action_hdr(buf, P2P_PROV_DISC_RESP, dialog_token);
 
 	/* Add P2P IE for P2PS */
 	if (p2p->p2ps_prov && p2p->p2ps_prov->adv_id == adv_id) {
-		u8 *len = p2p_buf_add_ie_hdr(buf);
 		struct p2ps_provision *prov = p2p->p2ps_prov;
 		u8 group_capab;
 		u8 conncap = 0;
@@ -404,17 +425,17 @@ static struct wpabuf * p2p_build_prov_disc_resp(struct p2p_data *p2p,
 		if (!status && prov->status != -1)
 			status = prov->status;
 
-		p2p_buf_add_status(buf, status);
+		p2p_buf_add_status(elems, status);
 		group_capab = P2P_GROUP_CAPAB_PERSISTENT_GROUP |
 			P2P_GROUP_CAPAB_PERSISTENT_RECONN;
 		if (p2p->cross_connect)
 			group_capab |= P2P_GROUP_CAPAB_CROSS_CONN;
 		if (p2p->cfg->p2p_intra_bss)
 			group_capab |= P2P_GROUP_CAPAB_INTRA_BSS_DIST;
-		p2p_buf_add_capability(buf, p2p->dev_capab &
+		p2p_buf_add_capability(elems, p2p->dev_capab &
 				       ~P2P_DEV_CAPAB_CLIENT_DISCOVERABILITY,
 				       group_capab);
-		p2p_buf_add_device_info(buf, p2p, NULL);
+		p2p_buf_add_device_info(elems, p2p, NULL);
 
 		if (persist_ssid && p2p->cfg->get_persistent_group && dev &&
 		    (status == P2P_SC_SUCCESS ||
@@ -431,26 +452,26 @@ static struct wpabuf * p2p_build_prov_disc_resp(struct p2p_data *p2p,
 				ssid, &ssid_len, intended_addr);
 			if (persist) {
 				p2p_buf_add_persistent_group_info(
-					buf, go_dev_addr, ssid, ssid_len);
+					elems, go_dev_addr, ssid, ssid_len);
 				if (!is_zero_ether_addr(intended_addr))
 					p2p_buf_add_intended_addr(
-						buf, intended_addr);
+						elems, intended_addr);
 			}
 		}
 
 		if (!persist && (conncap & P2PS_SETUP_GROUP_OWNER))
-			p2ps_add_new_group_info(p2p, dev, buf);
+			p2ps_add_new_group_info(p2p, dev, elems);
 
 		/* Add Operating Channel if conncap indicates GO */
 		if (persist || (conncap & P2PS_SETUP_GROUP_OWNER)) {
 			if (p2p->op_reg_class && p2p->op_channel)
 				p2p_buf_add_operating_channel(
-					buf, p2p->cfg->country,
+					elems, p2p->cfg->country,
 					p2p->op_reg_class,
 					p2p->op_channel);
 			else
 				p2p_buf_add_operating_channel(
-					buf, p2p->cfg->country,
+					elems, p2p->cfg->country,
 					p2p->cfg->op_reg_class,
 					p2p->cfg->op_channel);
 		}
@@ -462,36 +483,37 @@ static struct wpabuf * p2p_build_prov_disc_resp(struct p2p_data *p2p,
 			is_6ghz_capab = is_p2p_6ghz_capable(p2p) && dev &&
 				p2p_is_peer_6ghz_capab(
 					p2p, dev->info.p2p_device_addr);
-			p2p_buf_add_channel_list(buf, p2p->cfg->country,
+			p2p_buf_add_channel_list(elems, p2p->cfg->country,
 						 &p2p->channels, is_6ghz_capab);
 		}
 
 		if (!persist && conncap)
-			p2p_buf_add_connection_capability(buf, conncap);
+			p2p_buf_add_connection_capability(elems, conncap);
 
-		p2p_buf_add_advertisement_id(buf, adv_id, prov->adv_mac);
+		p2p_buf_add_advertisement_id(elems, adv_id, prov->adv_mac);
 
 		if (persist ||
 		    (conncap & (P2PS_SETUP_CLIENT | P2PS_SETUP_GROUP_OWNER)))
-			p2p_buf_add_config_timeout(buf, p2p->go_timeout,
+			p2p_buf_add_config_timeout(elems, p2p->go_timeout,
 						   p2p->client_timeout);
 
-		p2p_buf_add_session_id(buf, prov->session_id,
+		p2p_buf_add_session_id(elems, prov->session_id,
 				       prov->session_mac);
 
-		p2p_buf_add_feature_capability(buf, fcap_len, fcap);
-		p2p_buf_update_ie_hdr(buf, len);
+		p2p_buf_add_feature_capability(elems, fcap_len, fcap);
 	} else if (status != P2P_SC_SUCCESS || adv_id) {
-		u8 *len = p2p_buf_add_ie_hdr(buf);
-
-		p2p_buf_add_status(buf, status);
+		p2p_buf_add_status(elems, status);
 
 		if (p2p->p2ps_prov)
-			p2p_buf_add_advertisement_id(buf, adv_id,
+			p2p_buf_add_advertisement_id(elems, adv_id,
 						     p2p->p2ps_prov->adv_mac);
-
-		p2p_buf_update_ie_hdr(buf, len);
 	}
+
+	buf = p2p_pd_alloc_frame(P2P_PROV_DISC_RESP, dialog_token, elems,
+				 extra);
+	wpabuf_free(elems);
+	if (!buf)
+		return NULL;
 
 	/* WPS IE with Config Methods attribute */
 	p2p_build_wps_ie_config_methods(buf, config_methods);
