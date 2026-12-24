@@ -2169,7 +2169,9 @@ static void hostapd_dpp_rx_peer_disc_req(struct hostapd_data *hapd,
 	}
 #endif /* CONFIG_DPP3 */
 
-	if (!expire || (os_time_t) hapd->conf->dpp_netaccesskey_expiry < expire)
+	if (hapd->conf->dpp_netaccesskey_expiry &&
+	    (!expire ||
+	     (os_time_t) hapd->conf->dpp_netaccesskey_expiry < expire))
 		expire = hapd->conf->dpp_netaccesskey_expiry;
 	if (expire)
 		expiration = expire - now.sec;
@@ -2959,7 +2961,9 @@ hostapd_dpp_rx_priv_peer_intro_update(struct hostapd_data *hapd, const u8 *src,
 		}
 	}
 
-	if (!expire || (os_time_t) hapd->conf->dpp_netaccesskey_expiry < expire)
+	if (hapd->conf->dpp_netaccesskey_expiry &&
+	    (!expire ||
+	     (os_time_t) hapd->conf->dpp_netaccesskey_expiry < expire))
 		expire = hapd->conf->dpp_netaccesskey_expiry;
 	if (expire)
 		expiration = expire - now.sec;
