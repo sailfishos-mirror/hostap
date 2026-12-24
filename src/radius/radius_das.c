@@ -391,7 +391,7 @@ fail:
 static void radius_das_receive(int sock, void *eloop_ctx, void *sock_ctx)
 {
 	struct radius_das_data *das = eloop_ctx;
-	u8 buf[1500];
+	u8 buf[RADIUS_MAX_MSG_LEN];
 	union {
 		struct sockaddr_storage ss;
 		struct sockaddr_in sin;
