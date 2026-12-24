@@ -1293,6 +1293,7 @@ static int radius_server_request(struct radius_server_data *data,
 	struct radius_session *sess;
 	struct radius_msg *reply;
 	int is_complete = 0;
+	bool new_sess = false;
 
 	if (force_sess)
 		sess = force_sess;
@@ -1322,6 +1323,7 @@ static int radius_server_request(struct radius_server_data *data,
 			radius_server_reject(data, src, msg);
 			return -1;
 		}
+		new_sess = true;
 	}
 
 	if (sess->last_from_port == src->port &&
@@ -1345,8 +1347,11 @@ static int radius_server_request(struct radius_server_data *data,
 	eap = radius_msg_get_eap(msg);
 	if (eap == NULL && sess->macacl) {
 		reply = radius_server_macacl(data, src, sess, msg);
-		if (reply == NULL)
+		if (!reply) {
+			if (new_sess)
+				radius_server_session_remove(data, sess);
 			return -1;
+		}
 		goto send_reply;
 	}
 	if (eap == NULL) {
@@ -1354,6 +1359,8 @@ static int radius_server_request(struct radius_server_data *data,
 			     src->addr_txt);
 		data->counters.packets_dropped++;
 		client->counters.packets_dropped++;
+		if (new_sess)
+			radius_server_session_remove(data, sess);
 		return -1;
 	}
 
@@ -1450,6 +1457,13 @@ send_reply:
 	} else {
 		data->counters.packets_dropped++;
 		client->counters.packets_dropped++;
+	}
+
+	if (new_sess && !eap) {
+		/* MAC ACL uses a single message exchange without the State
+		 * attribute, so there is no use for this session anymore. */
+		radius_server_session_remove(data, sess);
+		return 0;
 	}
 
 	if (is_complete) {
