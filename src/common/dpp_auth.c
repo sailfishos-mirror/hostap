@@ -948,6 +948,7 @@ int dpp_notify_new_qr_code(struct dpp_authentication *auth,
 
 	if (dpp_auth_build_resp_ok(auth) < 0)
 		return -1;
+	auth->response_pending = 0;
 
 	return 1;
 }
