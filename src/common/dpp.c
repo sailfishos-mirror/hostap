@@ -4996,6 +4996,7 @@ int dpp_configurator_set(struct dpp_global *dpp, const char *cmd)
 static int dpp_configurator_del(struct dpp_global *dpp, unsigned int id)
 {
 	struct dpp_configurator *conf, *tmp;
+	struct dpp_authentication *auth;
 	int found = 0;
 
 	if (!dpp)
@@ -5006,6 +5007,11 @@ static int dpp_configurator_del(struct dpp_global *dpp, unsigned int id)
 		if (id && conf->id != id)
 			continue;
 		found = 1;
+		dl_list_for_each(auth, &dpp->auth, struct dpp_authentication,
+				 list) {
+			if (auth->conf == conf)
+				auth->conf = NULL;
+		}
 		dl_list_del(&conf->list);
 		dpp_configurator_free(conf);
 	}
