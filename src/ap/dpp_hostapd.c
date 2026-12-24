@@ -1404,13 +1404,21 @@ static void hostapd_gas_req_wait(void *eloop_ctx, void *timeout_ctx)
 	struct hostapd_data *hapd = eloop_ctx;
 	struct dpp_authentication *auth = hapd->dpp_auth;
 
-	if (!auth)
+	if (!auth || !auth->waiting_conf_req)
 		return;
 
 	wpa_printf(MSG_DEBUG, "DPP: Timeout while waiting for Config Request");
 	wpa_msg(hapd->msg_ctx, MSG_INFO, DPP_EVENT_CONF_FAILED);
 	dpp_auth_deinit(auth);
 	hapd->dpp_auth = NULL;
+}
+
+
+static void hostapd_dpp_start_gas_req_wait(struct hostapd_data *hapd)
+{
+	hapd->dpp_auth->waiting_conf_req = true;
+	eloop_cancel_timeout(hostapd_gas_req_wait, hapd, NULL);
+	eloop_register_timeout(10, 0, hostapd_gas_req_wait, hapd, NULL);
 }
 
 
@@ -1433,8 +1441,7 @@ static void hostapd_dpp_auth_success(struct hostapd_data *hapd, int initiator)
 	if (!hapd->dpp_auth->configurator)
 		hostapd_dpp_start_gas_client(hapd);
 	else
-		eloop_register_timeout(10, 0, hostapd_gas_req_wait,
-				       hapd, NULL);
+		hostapd_dpp_start_gas_req_wait(hapd);
 }
 
 
@@ -3160,7 +3167,6 @@ hostapd_dpp_gas_req_handler(struct hostapd_data *hapd, const u8 *sa,
 	struct wpabuf *resp;
 
 	wpa_printf(MSG_DEBUG, "DPP: GAS request from " MACSTR, MAC2STR(sa));
-	eloop_cancel_timeout(hostapd_gas_req_wait, hapd, NULL);
 	if (!auth || (!auth->auth_success && !auth->reconfig_success) ||
 	    !ether_addr_equal(sa, auth->peer_mac_addr)) {
 #ifdef CONFIG_DPP2
@@ -3193,6 +3199,7 @@ hostapd_dpp_gas_req_handler(struct hostapd_data *hapd, const u8 *sa,
 			return NULL;
 		}
 #endif /* CONFIG_TESTING_OPTIONS */
+		hostapd_dpp_start_gas_req_wait(hapd);
 	}
 
 	wpa_hexdump(MSG_DEBUG,
@@ -3201,8 +3208,12 @@ hostapd_dpp_gas_req_handler(struct hostapd_data *hapd, const u8 *sa,
 	wpa_msg(hapd->msg_ctx, MSG_INFO, DPP_EVENT_CONF_REQ_RX "src=" MACSTR,
 		MAC2STR(sa));
 	resp = dpp_conf_req_rx(auth, query, query_len);
-	if (!resp)
+	if (!resp) {
 		wpa_msg(hapd->msg_ctx, MSG_INFO, DPP_EVENT_CONF_FAILED);
+		return NULL;
+	}
+	auth->waiting_conf_req = false;
+	eloop_cancel_timeout(hostapd_gas_req_wait, hapd, NULL);
 	return resp;
 }
 
