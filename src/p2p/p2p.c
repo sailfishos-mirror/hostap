@@ -6567,6 +6567,7 @@ void p2p_pasn_initialize(struct p2p_data *p2p, struct p2p_device *dev,
 	pasn->prepare_data_element = p2p->cfg->prepare_data_element;
 	pasn->parse_data_element = p2p->cfg->parse_data_element;
 	pasn->validate_custom_pmkid = p2p->cfg->pasn_validate_pmkid;
+	pasn->verify_auth2 = p2p->cfg->pasn_verify_auth2;
 
 	pasn->freq = freq;
 }
@@ -7329,6 +7330,39 @@ static int p2p_handle_pasn_auth(struct p2p_data *p2p, struct p2p_device *dev,
 }
 
 
+int p2p_pasn_verify_auth2(struct p2p_data *p2p, const u8 *peer_addr)
+{
+	struct p2p_device *dev;
+	bool go_neg;
+
+	if (!p2p || !p2p->pasn_auth2)
+		return -1;
+
+	dev = p2p_get_device(p2p, peer_addr);
+	if (!dev)
+		return -1;
+
+	go_neg = p2p->go_neg_peer == dev;
+	if (p2p_pasn_handle_action_wrapper(p2p, dev, p2p->pasn_auth2,
+					   p2p->pasn_auth2_len,
+					   p2p->pasn_auth2_freq,
+					   WLAN_AUTH_TR_SEQ_PASN_AUTH2)) {
+		p2p_dbg(p2p,
+			"PASN Initiator: Handle Auth 2 action wrapper failed");
+		return -1;
+	}
+
+	if (go_neg && p2p->go_neg_peer != dev) {
+		/* PASN state has already been cleared */
+		p2p_dbg(p2p,
+			"PASN Initiator: GO Negotiation failed - do not continue PASN");
+		return -1;
+	}
+
+	return 0;
+}
+
+
 int p2p_pasn_auth_rx(struct p2p_data *p2p, const struct ieee80211_mgmt *mgmt,
 		     size_t len, int freq)
 {
@@ -7367,15 +7401,16 @@ int p2p_pasn_auth_rx(struct p2p_data *p2p, const struct ieee80211_mgmt *mgmt,
 
 	if (dev->role == P2P_ROLE_PAIRING_INITIATOR &&
 	    auth_transaction == WLAN_AUTH_TR_SEQ_PASN_AUTH2) {
-		if (p2p_pasn_handle_action_wrapper(p2p, dev, mgmt, len, freq,
-						   auth_transaction)) {
-			p2p_dbg(p2p,
-				"PASN Initiator: Handle Auth 2 action wrapper failed");
-			p2p->pasn_rx_addr = NULL;
-			return -1;
-		}
+		/*
+		 * The contents of the frame is processed from
+		 * p2p_pasn_verify_auth2() once the frame has been validated.
+		 */
+		p2p->pasn_auth2 = mgmt;
+		p2p->pasn_auth2_len = len;
+		p2p->pasn_auth2_freq = freq;
 		ret = wpa_pasn_auth_rx(pasn, (const u8 *) mgmt, len,
 				       &pasn_data);
+		p2p->pasn_auth2 = NULL;
 		if (ret < 0) {
 			p2p_dbg(p2p, "PASN: wpa_pasn_auth_rx() failed");
 			dev->role = P2P_ROLE_IDLE;
