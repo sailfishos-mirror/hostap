@@ -679,7 +679,8 @@ dpp_reconfig_auth_resp_rx(struct dpp_authentication *auth, const u8 *hdr,
 
 	os_memset(&info, 0, sizeof(info));
 
-	if (!auth->reconfig || !auth->configurator || !auth->conf)
+	if (!auth->reconfig || !auth->configurator || !auth->conf ||
+	    auth->reconfig_success)
 		goto fail;
 
 	wrapped_data = dpp_get_attr(attr_start, attr_len, DPP_ATTR_WRAPPED_DATA,
@@ -859,7 +860,7 @@ int dpp_reconfig_auth_conf_rx(struct dpp_authentication *auth, const u8 *hdr,
 	int res = -1;
 	u8 flags;
 
-	if (!auth->reconfig || auth->configurator)
+	if (!auth->reconfig || auth->configurator || auth->reconfig_success)
 		goto fail;
 
 	wrapped_data = dpp_get_attr(attr_start, attr_len, DPP_ATTR_WRAPPED_DATA,
