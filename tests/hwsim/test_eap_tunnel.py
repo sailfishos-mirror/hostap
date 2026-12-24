@@ -9,7 +9,9 @@ logger = logging.getLogger()
 
 import hostapd
 from utils import *
-from test_ap_eap import check_eap_capa, eap_connect, int_eap_server_params
+from test_ap_eap import check_eap_capa, eap_connect, int_eap_server_params, \
+    check_tls13_support
+from test_eap import int_teap_server_params
 from eap_emulated import *
 from eap_utils import *
 
@@ -227,3 +229,31 @@ def test_eap_tunnel_peap_tls_unexpected_appl_data(dev, apdev):
     if len(responses) != 1 or responses[0] != struct.pack("BB", EAP_TYPE_TLS,
                                                           0):
         raise Exception("Unexpected response from the peer: " + str(responses))
+
+def run_inner_eap_tls13(dev, apdev, method, params, **kwargs):
+    check_tls13_support(dev[0])
+    check_eap_capa(dev[0], method)
+    params["tls_flags"] = "[ENABLE-TLSv1.3]"
+    hapd = hostapd.add_ap(apdev[0], params)
+    check_tls13_support(hapd)
+    eap_connect(dev[0], hapd, method, "cert user",
+                anonymous_identity=method,
+                ca_cert="auth_serv/ca.pem", phase1=NO_TLS13,
+                ca_cert2="auth_serv/ca.pem",
+                client_cert2="auth_serv/user.pem",
+                private_key2="auth_serv/user.key", **kwargs)
+
+def test_eap_tunnel_peap_eap_tls13(dev, apdev):
+    """EAP-PEAP with inner EAP-TLS using TLS 1.3"""
+    run_inner_eap_tls13(dev, apdev, "PEAP", int_eap_server_params(),
+                        phase2="auth=TLS " + ONLY_TLS13)
+
+def test_eap_tunnel_ttls_eap_tls13(dev, apdev):
+    """EAP-TTLS with inner EAP-TLS using TLS 1.3"""
+    run_inner_eap_tls13(dev, apdev, "TTLS", int_eap_server_params(),
+                        phase2="autheap=TLS " + ONLY_TLS13)
+
+def test_eap_tunnel_teap_eap_tls13(dev, apdev):
+    """EAP-TEAP with inner EAP-TLS using TLS 1.3"""
+    run_inner_eap_tls13(dev, apdev, "TEAP", int_teap_server_params(),
+                        phase2="auth=TLS " + ONLY_TLS13)
