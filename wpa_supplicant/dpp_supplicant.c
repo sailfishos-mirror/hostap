@@ -2982,6 +2982,8 @@ static void wpas_dpp_rx_peer_disc_resp(struct wpa_supplicant *wpa_s,
 	entry->reauth_time = rnow.sec + seconds;
 	entry->network_ctx = ssid;
 	wpa_sm_pmksa_cache_add_entry(wpa_s->wpa, entry);
+	/* Do not process duplicated or replayed frames */
+	os_memset(wpa_s->dpp_intro_bssid, 0, ETH_ALEN);
 
 	wpa_msg(wpa_s, MSG_INFO, DPP_EVENT_INTRO "peer=" MACSTR
 		" status=%u version=%u", MAC2STR(src), status[0], peer_version);
@@ -4165,6 +4167,8 @@ wpas_dpp_rx_priv_peer_intro_notify(struct wpa_supplicant *wpa_s,
 	entry->reauth_time = rnow.sec + seconds;
 	entry->network_ctx = ssid;
 	wpa_sm_pmksa_cache_add_entry(wpa_s->wpa, entry);
+	/* Do not process duplicated or replayed frames */
+	os_memset(wpa_s->dpp_intro_bssid, 0, ETH_ALEN);
 
 	/* Association will be initiated from TX status handler for the Private
 	 * Peer Intro Update: wpas_dpp_tx_priv_intro_status() */
