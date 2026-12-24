@@ -113,6 +113,17 @@ static void eap_peap_parse_phase1(struct eap_peap_data *data,
 	} else if (os_strstr(phase1, "crypto_binding=2")) {
 		data->crypto_binding = REQUIRE_BINDING;
 		wpa_printf(MSG_DEBUG, "EAP-PEAP: Require cryptobinding");
+		if (data->force_peap_version < 0) {
+			/* Cryptobinding is defined only for PEAPv0, so do not
+			 * allow the server to avoid it by selecting PEAPv1. */
+			wpa_printf(MSG_DEBUG,
+				   "EAP-PEAP: Use PEAPv0 for cryptobinding");
+			data->peap_version = 0;
+		} else if (data->force_peap_version > 0) {
+			wpa_printf(MSG_INFO,
+				   "EAP-PEAP: Cryptobinding cannot be used with the forced PEAP version %d",
+				   data->force_peap_version);
+		}
 	}
 
 	if (os_strstr(phase1, "phase2_auth=0")) {
