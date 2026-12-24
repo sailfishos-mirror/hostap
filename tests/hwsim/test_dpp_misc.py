@@ -540,6 +540,92 @@ def test_dpp_qr_code_mutual_repeated_scan(dev, apdev):
         ext_mgmt(dev[1], False)
     wait_auth_success(dev[0], dev[1], stop_responder=True)
 
+def test_dpp_push_button_overlap_during_auth(dev, apdev):
+    """DPP push button session overlap during authentication"""
+    check_dpp_capab(dev[0], min_ver=3)
+    check_sae_capab(dev[0])
+    hapd = dpp_pb_ap(apdev[0])
+    try:
+        ext_mgmt(dev[0], True)
+        if "OK" not in hapd.request("DPP_PUSH_BUTTON"):
+            raise Exception("Failed to press push button on the AP")
+        if "OK" not in dev[0].request("DPP_PUSH_BUTTON"):
+            raise Exception("Failed to press push button on the station")
+        msg = dpp_wait_frame(dev[0], DPP_PA_AUTHENTICATION_REQ)
+        dpp_inject(hapd, "02:11:22:33:44:55", DPP_PA_PB_PRESENCE_ANNOUNCEMENT,
+                   dpp_attr(ATTR_R_BOOTSTRAP_KEY_HASH, 32 * b'\x11'))
+        ev = hapd.wait_event(["DPP-PB-RESULT"], timeout=1)
+        if ev is None or "session-overlap" not in ev:
+            raise Exception("Session overlap not reported")
+        process_frame(dev[0], msg['frame'], int(msg['freq']))
+        ev = hapd.wait_event(["DPP-AUTH-SUCCESS"], timeout=2)
+        if ev is not None:
+            raise Exception("Authentication completed after session overlap")
+        check_alive(hapd)
+    finally:
+        ext_mgmt(dev[0], False)
+        dev[0].request("DPP_STOP_LISTEN")
+
+def test_dpp_push_button_during_pkex_responder(dev, apdev):
+    """DPP push button announcement during PKEX exchange as Responder"""
+    check_dpp_capab(dev[0], min_ver=3)
+    params = {"ssid": "sae",
+              "channel": "6",
+              "dpp_configurator_connectivity": "1",
+              "wpa": "2",
+              "wpa_key_mgmt": "SAE",
+              "ieee80211w": "2",
+              "rsn_pairwise": "CCMP",
+              "sae_password": "sae-password"}
+    check_sae_capab(dev[0])
+    hapd = hostapd.add_ap(apdev[0], params)
+    attrs = dpp_attr(ATTR_R_BOOTSTRAP_KEY_HASH, 32 * b'\x11')
+    if "OK" not in hapd.request("DPP_PUSH_BUTTON"):
+        raise Exception("Failed to press push button on the AP")
+    dpp_inject(hapd, "02:11:22:33:44:55", DPP_PA_PB_PRESENCE_ANNOUNCEMENT,
+               attrs)
+    ev = hapd.wait_event(["DPP-TX "], timeout=1)
+    if ev is None or "type=20" not in ev:
+        raise Exception("Announcement response not sent")
+    # Wait until PKEX can be initiated
+    time.sleep(16.5)
+
+    id1 = hapd.dpp_bootstrap_gen(type="pkex")
+    if "FAIL" in hapd.request("DPP_PKEX_ADD own=%d code=secret" % id1):
+        raise Exception("Failed to set PKEX data (responder)")
+    try:
+        ext_mgmt(dev[0], True)
+        dev[0].dpp_pkex_init(identifier=None, code="secret")
+        for i in range(10):
+            ev = hapd.wait_event(["DPP-RX"], timeout=5)
+            if ev is None:
+                raise Exception("PKEX Exchange Request not received")
+            if "type=18" in ev:
+                break
+        dpp_inject(hapd, "02:11:22:33:44:55", DPP_PA_PB_PRESENCE_ANNOUNCEMENT,
+                   attrs)
+        time.sleep(0.5)
+        check_alive(hapd)
+    finally:
+        ext_mgmt(dev[0], False)
+
+@long_duration_test
+def test_dpp_push_button_restart_timeout(dev, apdev):
+    """DPP push button timeout when pressing the button again"""
+    check_dpp_capab(dev[0], min_ver=3)
+    hapd = dpp_pb_ap(apdev[0])
+    if "OK" not in hapd.request("DPP_PUSH_BUTTON"):
+        raise Exception("Failed to press push button on the AP")
+    time.sleep(50)
+    if "OK" not in hapd.request("DPP_PUSH_BUTTON"):
+        raise Exception("Failed to press push button on the AP (2)")
+    ev = hapd.wait_event(["DPP-PB-RESULT"], timeout=80)
+    if ev is not None:
+        raise Exception("Push button mode stopped too early: " + ev)
+    ev = hapd.wait_event(["DPP-PB-RESULT"], timeout=30)
+    if ev is None or "failed" not in ev:
+        raise Exception("Push button timeout not reported: " + str(ev))
+
 def test_dpp_auth_resp_after_success(dev, apdev):
     """DPP Authentication Response after completed authentication"""
     check_dpp_capab(dev[0], min_ver=2)
@@ -765,6 +851,17 @@ def test_dpp_configurator_ppkey_curve_mismatch(dev, apdev):
         raise Exception("Valid ppKey rejected")
     if "FAIL" not in dev[0].request(cmd % (key1, key2)):
         raise Exception("ppKey with mismatching curve accepted")
+
+def test_dpp_pb_result_only_for_pb(dev, apdev):
+    """DPP push button result not indicated for QR Code"""
+    check_dpp_capab(dev[0], min_ver=3)
+    check_dpp_capab(dev[1], min_ver=3)
+    dpp_start(dev, dev[1], conf="sta-dpp",
+              configurator=dev[1].dpp_configurator_add())
+    wait_auth_success(dev[0], dev[1], configurator=dev[1], enrollee=dev[0])
+    ev = dev[0].wait_event(["DPP-PB-RESULT"], timeout=0.5)
+    if ev is not None:
+        raise Exception("Unexpected push button result: " + ev)
 
 def dpp_reconfig_start(dev, apdev):
     """Provision dev[0] with dev[1] and start sending Reconfig Announcements"""
