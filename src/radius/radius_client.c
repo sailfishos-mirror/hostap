@@ -1792,6 +1792,7 @@ static void radius_client_write_ready(int sock, void *eloop_ctx, void *sock_ctx)
 	params.client_cert = server->client_cert;
 	params.private_key = server->private_key;
 	params.private_key_passwd = server->private_key_passwd;
+	params.domain_match = server->domain_match;
 	params.flags = TLS_CONN_DISABLE_TLSv1_0 | TLS_CONN_DISABLE_TLSv1_1;
 	if (tls_connection_set_params(tls_ctx, conn, &params)) {
 		wpa_printf(MSG_INFO,

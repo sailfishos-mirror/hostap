@@ -2870,6 +2870,18 @@ static int hostapd_config_fill(struct hostapd_config *conf,
 		   os_strcmp(buf, "auth_server_private_key_passwd") == 0) {
 		os_free(bss->radius->auth_server->private_key_passwd);
 		bss->radius->auth_server->private_key_passwd = os_strdup(pos);
+	} else if (bss->radius->auth_server &&
+		   os_strcmp(buf, "auth_server_domain_match") == 0) {
+		if (!*pos) {
+			wpa_printf(MSG_ERROR,
+				   "Line %d: empty %s is not allowed",
+				   line, buf);
+			return 1;
+		}
+		os_free(bss->radius->auth_server->domain_match);
+		bss->radius->auth_server->domain_match = os_strdup(pos);
+		if (!bss->radius->auth_server->domain_match)
+			return 1;
 #endif /* CONFIG_RADIUS_TLS */
 	} else if (os_strcmp(buf, "acct_server_addr") == 0) {
 		if (hostapd_config_read_radius_addr(
@@ -2935,6 +2947,18 @@ static int hostapd_config_fill(struct hostapd_config *conf,
 		   os_strcmp(buf, "acct_server_private_key_passwd") == 0) {
 		os_free(bss->radius->acct_server->private_key_passwd);
 		bss->radius->acct_server->private_key_passwd = os_strdup(pos);
+	} else if (bss->radius->acct_server &&
+		   os_strcmp(buf, "acct_server_domain_match") == 0) {
+		if (!*pos) {
+			wpa_printf(MSG_ERROR,
+				   "Line %d: empty %s is not allowed",
+				   line, buf);
+			return 1;
+		}
+		os_free(bss->radius->acct_server->domain_match);
+		bss->radius->acct_server->domain_match = os_strdup(pos);
+		if (!bss->radius->acct_server->domain_match)
+			return 1;
 #endif /* CONFIG_RADIUS_TLS */
 	} else if (os_strcmp(buf, "radius_retry_primary_interval") == 0) {
 		bss->radius->retry_primary_interval = atoi(pos);
