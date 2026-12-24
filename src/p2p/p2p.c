@@ -586,32 +586,40 @@ static void p2p_copy_wps_info(struct p2p_data *p2p, struct p2p_device *dev,
 	    msg->manufacturer_len < sizeof(dev->info.manufacturer)) {
 		os_memset(dev->info.manufacturer, 0,
 			  sizeof(dev->info.manufacturer));
-		os_memcpy(dev->info.manufacturer, msg->manufacturer,
-			  msg->manufacturer_len);
+		p2p_copy_filter_devname(dev->info.manufacturer,
+					sizeof(dev->info.manufacturer),
+					msg->manufacturer,
+					msg->manufacturer_len);
 	}
 
 	if (msg->model_name &&
 	    msg->model_name_len < sizeof(dev->info.model_name)) {
 		os_memset(dev->info.model_name, 0,
 			  sizeof(dev->info.model_name));
-		os_memcpy(dev->info.model_name, msg->model_name,
-			  msg->model_name_len);
+		p2p_copy_filter_devname(dev->info.model_name,
+					sizeof(dev->info.model_name),
+					msg->model_name,
+					msg->model_name_len);
 	}
 
 	if (msg->model_number &&
 	    msg->model_number_len < sizeof(dev->info.model_number)) {
 		os_memset(dev->info.model_number, 0,
 			  sizeof(dev->info.model_number));
-		os_memcpy(dev->info.model_number, msg->model_number,
-			  msg->model_number_len);
+		p2p_copy_filter_devname(dev->info.model_number,
+					sizeof(dev->info.model_number),
+					msg->model_number,
+					msg->model_number_len);
 	}
 
 	if (msg->serial_number &&
 	    msg->serial_number_len < sizeof(dev->info.serial_number)) {
 		os_memset(dev->info.serial_number, 0,
 			  sizeof(dev->info.serial_number));
-		os_memcpy(dev->info.serial_number, msg->serial_number,
-			  msg->serial_number_len);
+		p2p_copy_filter_devname(dev->info.serial_number,
+					sizeof(dev->info.serial_number),
+					msg->serial_number,
+					msg->serial_number_len);
 	}
 
 	if (msg->pri_dev_type)
@@ -4630,8 +4638,10 @@ int p2p_get_peer_info_txt(const struct p2p_peer_info *info,
 			  p2p_go_state_text(dev->go_state),
 			  dev->dialog_token,
 			  MAC2STR(dev->intended_addr),
-			  dev->country[0] ? dev->country[0] : '_',
-			  dev->country[1] ? dev->country[1] : '_',
+			  dev->country[0] && !is_ctrl_char(dev->country[0]) ?
+			  dev->country[0] : '_',
+			  dev->country[1] && !is_ctrl_char(dev->country[1]) ?
+			  dev->country[1] : '_',
 			  dev->oper_freq,
 			  dev->req_config_methods,
 			  dev->flags & P2P_DEV_PROBE_REQ_ONLY ?

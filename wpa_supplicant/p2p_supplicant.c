@@ -3194,8 +3194,7 @@ static void wpas_dev_found(void *ctx, const u8 *addr,
 			str_len = *buf++;
 			if (str_len > len - 4 - 2 - 1)
 				break;
-			os_memcpy(str, buf, str_len);
-			str[str_len] = '\0';
+			p2p_copy_filter_devname(str, sizeof(str), buf, str_len);
 			buf += str_len;
 			len -= str_len + sizeof(u32) + sizeof(u16) + sizeof(u8);
 
