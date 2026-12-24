@@ -753,6 +753,17 @@ static int wpas_dpp_auth_init_next(struct wpa_supplicant *wpa_s)
 	if (!auth)
 		return -1;
 
+	if (auth->aborted) {
+		wpa_printf(MSG_DEBUG,
+			   "DPP: Stop initiation attempt due to removed bootstrapping information");
+		wpa_msg(wpa_s, MSG_INFO, DPP_EVENT_AUTH_INIT_FAILED);
+		eloop_cancel_timeout(wpas_dpp_reply_wait_timeout, wpa_s, NULL);
+		offchannel_send_action_done(wpa_s);
+		dpp_auth_deinit(wpa_s->dpp_auth);
+		wpa_s->dpp_auth = NULL;
+		return -1;
+	}
+
 	if (auth->freq_idx == 0)
 		os_get_reltime(&wpa_s->dpp_init_iter_start);
 
@@ -2458,15 +2469,6 @@ static bool wpas_dpp_tcp_msg_sent(void *ctx, struct dpp_authentication *auth)
 }
 
 
-static void wpas_dpp_remove_bi(void *ctx, struct dpp_bootstrap_info *bi)
-{
-	struct wpa_supplicant *wpa_s = ctx;
-
-	if (bi == wpa_s->dpp_chirp_bi)
-		wpas_dpp_chirp_stop(wpa_s);
-}
-
-
 static void
 wpas_dpp_rx_presence_announcement(struct wpa_supplicant *wpa_s, const u8 *src,
 				  const u8 *hdr, const u8 *buf, size_t len,
@@ -3544,6 +3546,9 @@ static void wpas_dpp_pb_pkex_init(struct wpa_supplicant *wpa_s,
 
 	wpa_printf(MSG_DEBUG, "DPP: Initiate PKEX for push button with "
 		   MACSTR, MAC2STR(src));
+
+	if (!wpa_s->dpp_pb_bi)
+		return;
 
 	if (!wpa_s->dpp_pb_cmd) {
 		wpa_printf(MSG_INFO,
@@ -4885,6 +4890,27 @@ void wpas_dpp_stop(struct wpa_supplicant *wpa_s)
 }
 
 
+static void wpas_dpp_remove_bi(void *ctx, struct dpp_bootstrap_info *bi)
+{
+	struct wpa_supplicant *wpa_s = ctx;
+
+#ifdef CONFIG_DPP2
+	if (bi == wpa_s->dpp_chirp_bi)
+		wpas_dpp_chirp_stop(wpa_s);
+#endif /* CONFIG_DPP2 */
+#ifdef CONFIG_DPP3
+	if (bi == wpa_s->dpp_pb_bi)
+		wpa_s->dpp_pb_bi = NULL;
+#endif /* CONFIG_DPP3 */
+	if (wpa_s->dpp_pkex && bi == wpa_s->dpp_pkex->own_bi) {
+		dpp_pkex_free(wpa_s->dpp_pkex);
+		wpa_s->dpp_pkex = NULL;
+	}
+	if (bi == wpa_s->dpp_pkex_bi)
+		wpa_s->dpp_pkex_bi = NULL;
+}
+
+
 int wpas_dpp_init(struct wpa_supplicant *wpa_s)
 {
 	struct dpp_global_config config;
@@ -4903,9 +4929,7 @@ int wpas_dpp_init(struct wpa_supplicant *wpa_s)
 
 	os_memset(&config, 0, sizeof(config));
 	config.cb_ctx = wpa_s;
-#ifdef CONFIG_DPP2
 	config.remove_bi = wpas_dpp_remove_bi;
-#endif /* CONFIG_DPP2 */
 	wpa_s->dpp = dpp_global_init(&config);
 	return wpa_s->dpp ? 0 : -1;
 }

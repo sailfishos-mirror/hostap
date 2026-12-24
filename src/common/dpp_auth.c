@@ -936,7 +936,7 @@ fail:
 int dpp_notify_new_qr_code(struct dpp_authentication *auth,
 			   struct dpp_bootstrap_info *peer_bi)
 {
-	if (!auth || !auth->response_pending ||
+	if (!auth || !auth->response_pending || auth->aborted ||
 	    os_memcmp(auth->waiting_pubkey_hash, peer_bi->pubkey_hash,
 		      SHA256_MAC_LEN) != 0)
 		return 0;
@@ -1429,7 +1429,8 @@ dpp_auth_resp_rx(struct dpp_authentication *auth, const u8 *hdr,
 	}
 #endif /* CONFIG_TESTING_OPTIONS */
 
-	if (!auth->initiator || !auth->peer_bi || auth->reconfig) {
+	if (!auth->initiator || !auth->peer_bi || auth->reconfig ||
+	    auth->aborted) {
 		dpp_auth_fail(auth, "Unexpected Authentication Response");
 		return NULL;
 	}
@@ -1832,7 +1833,7 @@ int dpp_auth_conf_rx(struct dpp_authentication *auth, const u8 *hdr,
 #endif /* CONFIG_TESTING_OPTIONS */
 
 	if (auth->initiator || !auth->own_bi || !auth->waiting_auth_conf ||
-	    auth->reconfig) {
+	    auth->reconfig || auth->aborted) {
 		wpa_printf(MSG_DEBUG,
 			   "DPP: initiator=%d own_bi=%d waiting_auth_conf=%d",
 			   auth->initiator, !!auth->own_bi,

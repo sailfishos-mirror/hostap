@@ -17,6 +17,9 @@ struct dpp_global {
 	void *msg_ctx;
 	struct dl_list bootstrap; /* struct dpp_bootstrap_info */
 	struct dl_list configurator; /* struct dpp_configurator */
+	struct dl_list auth; /* struct dpp_authentication */
+	void *cb_ctx;
+	void (*remove_bi)(void *ctx, struct dpp_bootstrap_info *bi);
 #ifdef CONFIG_DPP2
 	struct dl_list controllers; /* struct dpp_relay_controller */
 	struct dpp_relay_controller *tmp_controller;
@@ -29,10 +32,8 @@ struct dpp_global {
 			 const u8 *msg, size_t len);
 	void (*relay_gas_resp_tx)(void *ctx, const u8 *addr, u8 dialog_token,
 				  int prot, struct wpabuf *buf);
-	void *cb_ctx;
 	int (*process_conf_obj)(void *ctx, struct dpp_authentication *auth);
 	bool (*tcp_msg_sent)(void *ctx, struct dpp_authentication *auth);
-	void (*remove_bi)(void *ctx, struct dpp_bootstrap_info *bi);
 #endif /* CONFIG_DPP2 */
 };
 
@@ -163,6 +164,7 @@ void dpp_controller_conn_status_result_wait_timeout(void *eloop_ctx,
 						    void *timeout_ctx);
 void dpp_tcp_init_flush(struct dpp_global *dpp);
 void dpp_relay_flush_controllers(struct dpp_global *dpp);
+void dpp_tcp_remove_bi(struct dpp_global *dpp, struct dpp_bootstrap_info *bi);
 
 #endif /* CONFIG_DPP */
 #endif /* DPP_I_H */

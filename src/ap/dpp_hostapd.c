@@ -737,6 +737,18 @@ static int hostapd_dpp_auth_init_next(struct hostapd_data *hapd)
 	if (!auth)
 		return -1;
 
+	if (auth->aborted) {
+		wpa_printf(MSG_DEBUG,
+			   "DPP: Stop initiation attempt due to removed bootstrapping information");
+		wpa_msg(hapd->msg_ctx, MSG_INFO, DPP_EVENT_AUTH_INIT_FAILED);
+		eloop_cancel_timeout(hostapd_dpp_reply_wait_timeout,
+				     hapd, NULL);
+		hostapd_drv_send_action_cancel_wait(hapd);
+		dpp_auth_deinit(hapd->dpp_auth);
+		hapd->dpp_auth = NULL;
+		return -1;
+	}
+
 	if (auth->freq_idx == 0)
 		os_get_reltime(&hapd->dpp_init_iter_start);
 
@@ -2470,6 +2482,9 @@ static void hostapd_dpp_pb_pkex_init(struct hostapd_data *hapd,
 	wpa_printf(MSG_DEBUG, "DPP: Initiate PKEX for push button with "
 		   MACSTR, MAC2STR(src));
 
+	if (!ifaces->dpp_pb_bi)
+		return;
+
 	hapd->dpp_pkex_bi = ifaces->dpp_pb_bi;
 	os_memcpy(ifaces->dpp_pb_resp_hash, r_hash, SHA256_MAC_LEN);
 
@@ -3942,30 +3957,6 @@ void hostapd_dpp_chirp_stop(struct hostapd_data *hapd)
 	}
 }
 
-
-static int handle_dpp_remove_bi(struct hostapd_iface *iface, void *ctx)
-{
-	struct dpp_bootstrap_info *bi = ctx;
-	size_t i;
-
-	for (i = 0; i < iface->num_bss; i++) {
-		struct hostapd_data *hapd = iface->bss[i];
-
-		if (bi == hapd->dpp_chirp_bi)
-			hostapd_dpp_chirp_stop(hapd);
-	}
-
-	return 0;
-}
-
-
-void hostapd_dpp_remove_bi(void *ctx, struct dpp_bootstrap_info *bi)
-{
-	struct hapd_interfaces *interfaces = ctx;
-
-	hostapd_for_each_interface(interfaces, handle_dpp_remove_bi, bi);
-}
-
 #endif /* CONFIG_DPP2 */
 
 
@@ -4029,19 +4020,6 @@ void hostapd_dpp_push_button_stop(struct hostapd_data *hapd)
 
 	if (ifaces->dpp_pb_bi) {
 		char id[20];
-		size_t i;
-
-		for (i = 0; i < ifaces->count; i++) {
-			struct hostapd_iface *iface = ifaces->iface[i];
-			size_t j;
-
-			for (j = 0; iface && j < iface->num_bss; j++) {
-				struct hostapd_data *h = iface->bss[j];
-
-				if (h->dpp_pkex_bi == ifaces->dpp_pb_bi)
-					h->dpp_pkex_bi = NULL;
-			}
-		}
 
 		os_snprintf(id, sizeof(id), "%u", ifaces->dpp_pb_bi->id);
 		dpp_bootstrap_remove(ifaces->dpp, id);
@@ -4065,3 +4043,39 @@ bool hostapd_dpp_configurator_connectivity(struct hostapd_data *hapd)
 		 dpp_relay_controller_available(hapd->iface->interfaces->dpp));
 }
 #endif /* CONFIG_DPP2 */
+
+
+static int handle_dpp_remove_bi(struct hostapd_iface *iface, void *ctx)
+{
+	struct dpp_bootstrap_info *bi = ctx;
+	size_t i;
+
+	for (i = 0; i < iface->num_bss; i++) {
+		struct hostapd_data *hapd = iface->bss[i];
+
+#ifdef CONFIG_DPP2
+		if (bi == hapd->dpp_chirp_bi)
+			hostapd_dpp_chirp_stop(hapd);
+#endif /* CONFIG_DPP2 */
+		if (hapd->dpp_pkex && bi == hapd->dpp_pkex->own_bi) {
+			dpp_pkex_free(hapd->dpp_pkex);
+			hapd->dpp_pkex = NULL;
+		}
+		if (bi == hapd->dpp_pkex_bi)
+			hapd->dpp_pkex_bi = NULL;
+	}
+
+	return 0;
+}
+
+
+void hostapd_dpp_remove_bi(void *ctx, struct dpp_bootstrap_info *bi)
+{
+	struct hapd_interfaces *interfaces = ctx;
+
+#ifdef CONFIG_DPP3
+	if (bi == interfaces->dpp_pb_bi)
+		interfaces->dpp_pb_bi = NULL;
+#endif /* CONFIG_DPP3 */
+	hostapd_for_each_interface(interfaces, handle_dpp_remove_bi, bi);
+}

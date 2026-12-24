@@ -283,6 +283,7 @@ struct dpp_asymmetric_key {
 #define DPP_MAX_CONF_OBJ 10
 
 struct dpp_authentication {
+	struct dl_list list; /* struct dpp_global::auth */
 	struct dpp_global *global;
 	void *msg_ctx;
 	u8 peer_version;
@@ -345,6 +346,7 @@ struct dpp_authentication {
 	int waiting_conn_status_result;
 	int auth_success;
 	bool reconfig_success;
+	bool aborted; /* bootstrapping information removed */
 	struct wpabuf *conf_req;
 	const struct wpabuf *conf_resp; /* owned by GAS server */
 	struct wpabuf *conf_resp_tcp;
