@@ -332,6 +332,12 @@ static void radius_client_msg_free(struct radius_msg_list *req)
 }
 
 
+static bool radius_msg_type_acct(RadiusType type)
+{
+	return type == RADIUS_ACCT || type == RADIUS_ACCT_INTERIM;
+}
+
+
 /**
  * radius_client_register - Register a RADIUS client RX handler
  * @radius: RADIUS client context from radius_client_init()
@@ -1395,7 +1401,8 @@ radius_client_process_tls_handshake(struct radius_client_data *radius,
 		entry = radius->msgs;
 		prev = NULL;
 		while (entry) {
-			if (entry->msg_type != msg_type) {
+			if (radius_msg_type_acct(entry->msg_type) !=
+			    radius_msg_type_acct(msg_type)) {
 				prev = entry;
 				entry = entry->next;
 				continue;
