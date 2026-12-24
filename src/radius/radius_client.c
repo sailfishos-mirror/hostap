@@ -2270,6 +2270,26 @@ int radius_client_get_mib(struct radius_client_data *radius, char *buf,
 void radius_client_reconfig(struct radius_client_data *radius,
 			    struct hostapd_radius_servers *conf)
 {
-	if (radius)
-		radius->conf = conf;
+	if (!radius)
+		return;
+
+	/* The previous configuration is going to be freed, so remove everything
+	 * that depends on it and connect to the servers from the new one. */
+	radius_client_flush(radius, 0);
+	eloop_cancel_timeout(radius_retry_primary_timer, radius, NULL);
+	radius_close_auth_socket(radius);
+	radius_close_acct_socket(radius);
+
+	radius->conf = conf;
+
+	/* If these fail, a new attempt is made when sending a message. */
+	if (conf->auth_server)
+		radius_client_init_auth(radius);
+	if (conf->acct_server)
+		radius_client_init_acct(radius);
+
+	if (conf->retry_primary_interval)
+		eloop_register_timeout(conf->retry_primary_interval, 0,
+				       radius_retry_primary_timer, radius,
+				       NULL);
 }
