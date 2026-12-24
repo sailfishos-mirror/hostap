@@ -532,7 +532,7 @@ dpp_reconfig_auth_req_rx(struct dpp_global *dpp, void *msg_ctx,
 
 	auth = dpp_alloc_auth(dpp, msg_ctx);
 	if (!auth)
-		return NULL;
+		goto fail;
 
 	auth->reconfig = 1;
 	auth->allowed_roles = DPP_CAPAB_ENROLLEE;
