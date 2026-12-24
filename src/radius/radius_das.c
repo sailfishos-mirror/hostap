@@ -462,8 +462,9 @@ static void radius_das_receive(int sock, void *eloop_ctx, void *sock_ctx)
 				   abuf, from_port);
 			goto fail;
 		}
-	} else if (das->require_event_timestamp) {
-		wpa_printf(MSG_DEBUG, "DAS: Missing Event-Timestamp in packet "
+	} else if (res >= 0 || das->require_event_timestamp) {
+		wpa_printf(MSG_DEBUG,
+			   "DAS: Missing or invalid Event-Timestamp in packet "
 			   "from %s:%d - drop", abuf, from_port);
 		goto fail;
 	}
