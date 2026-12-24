@@ -532,6 +532,7 @@ struct p2p_data {
 	u8 inv_status;
 	int inv_op_freq;
 	int inv_persistent;
+	bool inv_p2p2;
 
 	enum p2p_discovery_type find_type;
 	int find_specified_freq;
@@ -1063,7 +1064,7 @@ struct wpabuf * p2p_process_invitation_req(struct p2p_data *p2p, const u8 *sa,
 					   const u8 *data, size_t len,
 					   int rx_freq, bool p2p2);
 void p2p_process_invitation_resp(struct p2p_data *p2p, const u8 *sa,
-				 const u8 *data, size_t len);
+				 const u8 *data, size_t len, bool p2p2);
 int p2p_invite_send(struct p2p_data *p2p, struct p2p_device *dev,
 		    const u8 *go_dev_addr, int dev_pw_id);
 void p2p_invitation_req_cb(struct p2p_data *p2p, int success);

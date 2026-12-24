@@ -2090,7 +2090,7 @@ static void p2p_rx_p2p_action(struct p2p_data *p2p, const u8 *sa,
 		p2p_handle_invitation_req(p2p, sa, data + 1, len - 1, rx_freq);
 		break;
 	case P2P_INVITATION_RESP:
-		p2p_process_invitation_resp(p2p, sa, data + 1, len - 1);
+		p2p_process_invitation_resp(p2p, sa, data + 1, len - 1, false);
 		break;
 	case P2P_PROV_DISC_REQ:
 		p2p_handle_prov_disc_req(p2p, sa, data + 1, len - 1, rx_freq);
@@ -6874,7 +6874,7 @@ static int p2p_pasn_handle_action_wrapper(struct p2p_data *p2p,
 	} else if (trans_seq == WLAN_AUTH_TR_SEQ_PASN_AUTH2) {
 		if (data && data_len >= 1 && data[0] == P2P_INVITATION_RESP) {
 			p2p_process_invitation_resp(p2p, mgmt->sa, data + 1,
-						    data_len - 1);
+						    data_len - 1, true);
 			wpabuf_free(dev->action_frame_wrapper);
 			dev->action_frame_wrapper = NULL;
 		} else if (data && data_len >= 1 &&
