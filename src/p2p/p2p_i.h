@@ -749,7 +749,7 @@ struct p2p_message {
 	const u8 *listen_channel;
 	const u8 *operating_channel;
 	const u8 *channel_list;
-	u8 channel_list_len;
+	size_t channel_list_len;
 	const u8 *config_timeout;
 	const u8 *intended_addr;
 	const u8 *group_bssid;
