@@ -1921,13 +1921,13 @@ int hostapd_ctrl_iface_bss_tm_req(struct hostapd_data *hapd,
 		req_mode |= WNM_BSS_TM_REQ_LINK_REMOVAL_IMMINENT;
 
 #ifdef CONFIG_MBO
-	pos = os_strstr(cmd, "mbo=");
+	pos = os_strstr(cmd, " mbo=");
 	if (pos) {
 		unsigned int mbo_reason, cell_pref = 0, reassoc_delay;
 		bool cell_pref_set;
 		u8 *mbo_pos = mbo;
 
-		ret = sscanf(pos, "mbo=%u:%u:%u", &mbo_reason,
+		ret = sscanf(pos, " mbo=%u:%u:%u", &mbo_reason,
 			     &reassoc_delay, &cell_pref);
 		if (ret != 2 && ret != 3) {
 			wpa_printf(MSG_DEBUG,
