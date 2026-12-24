@@ -286,6 +286,15 @@ static struct wpabuf * eap_tls_process(struct eap_sm *sm, void *priv,
 		ret->methodState = METHOD_DONE;
 		ret->decision = DECISION_UNCOND_SUCC;
 		data->prot_success_received = true;
+	} else if (res == 2) {
+		/* No other application data is allowed within EAP-TLS. Do not
+		 * send the decrypted data back to the server as an EAP
+		 * response. */
+		wpa_printf(MSG_INFO,
+			   "EAP-TLS: Unexpected application data (len=%zu)",
+			   wpabuf_len(resp));
+		wpabuf_clear_free(resp);
+		return eap_tls_failure(sm, data, ret, -1, NULL, id);
 	}
 
 	if (tls_connection_established(data->ssl_ctx, data->ssl.conn) &&
