@@ -3595,6 +3595,8 @@ void hostapd_dpp_deinit(struct hostapd_data *hapd)
 	hostapd_dpp_chirp_stop(hapd);
 	if (hapd->iface->interfaces) {
 		dpp_relay_stop_listen(hapd->iface->interfaces->dpp);
+		dpp_relay_flush_controllers_for_ctx(
+			hapd->iface->interfaces->dpp, hapd);
 		dpp_controller_stop_for_ctx(hapd->iface->interfaces->dpp, hapd);
 	}
 #endif /* CONFIG_DPP2 */
