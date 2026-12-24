@@ -5,7 +5,11 @@
 # See README for more details.
 
 import binascii
+import hashlib
+import hmac
 import logging
+import os
+import socket
 import struct
 
 from test_eap_proto import start_radius_server, stop_radius_server
@@ -18,6 +22,11 @@ try:
     openssl_imported = True
 except ImportError:
     openssl_imported = False
+
+RADIUS_ACCESS_REQUEST = 1
+RADIUS_ACCESS_ACCEPT = 2
+RADIUS_ACCESS_REJECT = 3
+RADIUS_ACCESS_CHALLENGE = 11
 
 EAP_CODE_REQUEST = 1
 EAP_CODE_RESPONSE = 2
@@ -183,3 +192,107 @@ class EmulatedServer:
 
     def __exit__(self, type, value, traceback):
         stop_radius_server(self.srv)
+
+# Emulated EAP peer that uses RADIUS directly with the authentication server
+class EmulatedPeer:
+    def __init__(self, identity, port=18128, secret=b'radius'):
+        self.identity = identity.encode()
+        self.secret = secret
+        self.radius_id = 0
+        self.state = None
+        self.eap_id = 0
+        self.code = None
+        self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.sock.settimeout(5)
+        self.sock.connect(("127.0.0.1", port))
+
+    def close(self):
+        self.sock.close()
+
+    def attr(self, type, data):
+        return struct.pack("BB", type, 2 + len(data)) + data
+
+    def exchange_eap(self, eap):
+        """Send an EAP packet and return the EAP packet from the server"""
+        self.radius_id = (self.radius_id + 1) % 256
+        attrs = self.attr(1, self.identity)
+        attrs += self.attr(4, b'\x7f\x00\x00\x01')
+        while eap:
+            attrs += self.attr(79, eap[0:253])
+            eap = eap[253:]
+        if self.state:
+            attrs += self.attr(24, self.state)
+        attrs += self.attr(80, 16 * b'\x00')
+        msg = struct.pack(">BBH", RADIUS_ACCESS_REQUEST, self.radius_id,
+                          20 + len(attrs)) + os.urandom(16) + attrs
+        mac = hmac.new(self.secret, msg, digestmod=hashlib.md5).digest()
+        self.sock.send(msg[0:-16] + mac)
+
+        resp = self.sock.recv(5000)
+        self.code = resp[0]
+        attrs = resp[20:]
+        eap = b''
+        self.state = None
+        while len(attrs) >= 2:
+            data = attrs[2:attrs[1]]
+            if attrs[0] == 79:
+                eap += data
+            elif attrs[0] == 24:
+                self.state = data
+            attrs = attrs[attrs[1]:]
+        logger.info("EAP peer RX (RADIUS code %d): %s" %
+                    (self.code, binascii.hexlify(eap).decode()))
+        if len(eap) >= 4:
+            self.eap_id = eap[1]
+        return eap
+
+    def start(self):
+        """Send EAP-Response/Identity and return the request payload"""
+        return self.respond(struct.pack("B", EAP_TYPE_IDENTITY) +
+                            self.identity)
+
+    def respond(self, payload):
+        """Send EAP-Response with the payload starting from the Type field"""
+        eap = self.exchange_eap(struct.pack(">BBH", EAP_CODE_RESPONSE,
+                                            self.eap_id, 4 + len(payload)) +
+                                payload)
+        return eap[4:]
+
+    def tls_send(self, eap_type, version, data):
+        req = self.respond(struct.pack("BB", eap_type, version) + data)
+        return self.tls_recv(eap_type, version, req)
+
+    def tls_recv(self, eap_type, version, req):
+        data = b''
+        while self.code == RADIUS_ACCESS_CHALLENGE:
+            if req[0] != eap_type:
+                raise Exception("Unexpected EAP type %d" % req[0])
+            pos = 2
+            if req[1] & EAP_TLS_FLAGS_LENGTH:
+                pos += 4
+            data += req[pos:]
+            if not req[1] & EAP_TLS_FLAGS_MORE:
+                break
+            req = self.respond(struct.pack("BB", eap_type, version))
+        return data
+
+    def tls_connect(self, eap_type, version, **kwargs):
+        """TLS handshake; return data following it from the last message"""
+        req = self.start()
+        if req[0] != eap_type or not req[1] & EAP_TLS_FLAGS_START:
+            raise Exception("Unexpected EAP method start")
+        self.conn = tls_connection(False, **kwargs)
+        self.eap_type = eap_type
+        self.version = version
+        done, out = tls_handshake(self.conn, b'')
+        while not done:
+            data = self.tls_send(eap_type, version, out)
+            done, out = tls_handshake(self.conn, data)
+        data = self.tls_send(eap_type, version, out) if out else b''
+        return tls_decrypt(self.conn, data)
+
+    def tunnel(self, plain):
+        """Send encrypted data and return the decrypted response"""
+        data = self.tls_send(self.eap_type, self.version,
+                             tls_encrypt(self.conn, plain) if plain else b'')
+        return tls_decrypt(self.conn, data)

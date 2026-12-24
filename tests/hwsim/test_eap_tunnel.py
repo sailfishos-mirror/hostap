@@ -389,3 +389,85 @@ def test_eap_tunnel_teap_unknown_client_cert(dev, apdev, params):
                 anonymous_identity="TEAP", ca_cert="auth_serv/ca.pem",
                 client_cert="auth_serv/user.pem",
                 private_key="auth_serv/user.key", phase2="auth=MSCHAPV2")
+
+def test_eap_tunnel_teap_separate_result_user_and_machine(dev, apdev):
+    """EAP-TEAP with separate Result TLV and both user and machine credentials"""
+    check_eap_capa(dev[0], "TEAP")
+    check_eap_capa(dev[0], "MSCHAPV2")
+    args = {"password": "password", "anonymous_identity": "TEAP",
+            "ca_cert": "auth_serv/ca.pem"}
+    machine = {"machine_identity": "machine",
+               "machine_password": "machine-password"}
+    for auth, seq in [("0", "0"), ("0", "1"), ("1", "0")]:
+        logger.info("eap_teap_auth=%s eap_teap_method_sequence=%s" %
+                    (auth, seq))
+        params = int_teap_server_params(eap_teap_auth=auth, eap_teap_id="5",
+                                        eap_teap_separate_result="1",
+                                        eap_teap_method_sequence=seq)
+        hapd = hostapd.add_ap(apdev[0], params)
+        if auth == "0":
+            args["phase2"] = "auth=MSCHAPV2"
+        elif "phase2" in args:
+            del args["phase2"]
+        eap_connect(dev[0], hapd, "TEAP", "user", **args, **machine)
+        logger.info("Machine credential not available")
+        eap_connect(dev[1], hapd, "TEAP", "user", expect_failure=True,
+                    local_error_report=True, **args)
+        for i in range(2):
+            dev[i].request("REMOVE_NETWORK all")
+        dev[0].wait_disconnected()
+        hapd.disable()
+        for i in range(2):
+            dev[i].flush_scan_cache()
+            dev[i].dump_monitor()
+
+def parse_teap_tlvs(data):
+    tlvs = {}
+    while len(data) >= 4:
+        tlv_type, tlv_len = struct.unpack(">HH", data[0:4])
+        tlvs[tlv_type & 0x3fff] = data[4:4 + tlv_len]
+        data = data[4 + tlv_len:]
+    logger.info("TEAP TLVs: " + str(tlvs))
+    return tlvs
+
+TEAP_TLV_IDENTITY_TYPE = 2
+TEAP_TLV_RESULT = 3
+TEAP_TLV_CRYPTO_BINDING = 12
+TEAP_TLV_BASIC_PASSWORD_AUTH_REQ = 13
+TEAP_TLV_BASIC_PASSWORD_AUTH_RESP = 14
+
+def test_eap_tunnel_teap_skip_user_auth(dev, apdev):
+    """EAP-TEAP server and peer trying to skip user authentication"""
+    check_openssl()
+    params = int_teap_server_params(eap_teap_auth="1", eap_teap_id="5")
+    start_radius_eap_server(apdev[0], params)
+    peer = EmulatedPeer("TEAP")
+    try:
+        plain = peer.tls_connect(EAP_TYPE_TEAP, 1)
+        if not plain:
+            plain = peer.tunnel(b'')
+        tlvs = parse_teap_tlvs(plain)
+        if TEAP_TLV_BASIC_PASSWORD_AUTH_REQ not in tlvs:
+            raise Exception("Basic-Password-Auth-Req not received")
+        if tlvs[TEAP_TLV_IDENTITY_TYPE] != b'\x00\x01':
+            raise Exception("User identity not requested")
+
+        logger.info("Do not reply to the user authentication request")
+        tlvs = parse_teap_tlvs(peer.tunnel(struct.pack(">HHH",
+                                                       TEAP_TLV_IDENTITY_TYPE,
+                                                       2, 1)))
+        id_type = tlvs.get(TEAP_TLV_IDENTITY_TYPE)
+
+        logger.info("Try to authenticate with only the machine credential")
+        cred = b'\x07machine\x10machine-password'
+        msg = struct.pack(">HH", TEAP_TLV_BASIC_PASSWORD_AUTH_RESP,
+                          len(cred)) + cred
+        msg += struct.pack(">HHH", TEAP_TLV_IDENTITY_TYPE, 2, 2)
+        tlvs = parse_teap_tlvs(peer.tunnel(msg))
+        if TEAP_TLV_CRYPTO_BINDING in tlvs or \
+           tlvs.get(TEAP_TLV_RESULT) == b'\x00\x01':
+            raise Exception("Server accepted authentication without user credential")
+        if id_type != b'\x00\x01':
+            raise Exception("User identity not requested again")
+    finally:
+        peer.close()
