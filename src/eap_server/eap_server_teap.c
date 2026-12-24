@@ -62,6 +62,8 @@ struct eap_teap_data {
 
 	enum teap_error_codes error_code;
 	enum teap_identity_types cur_id_type;
+	bool user_auth_done; /* user credential has been authenticated when both
+			      * user and machine credentials are required */
 
 	bool check_crypto_binding;
 };
@@ -357,7 +359,7 @@ static struct wpabuf * eap_teap_build_phase2_req(struct eap_sm *sm,
 			id_tlv = eap_teap_tlv_identity_type(data->cur_id_type);
 			break;
 		case EAP_TEAP_ID_REQUIRE_USER_AND_MACHINE:
-			if (data->cur_id_type == TEAP_IDENTITY_TYPE_USER)
+			if (data->user_auth_done)
 				data->cur_id_type = TEAP_IDENTITY_TYPE_MACHINE;
 			else
 				data->cur_id_type = TEAP_IDENTITY_TYPE_USER;
@@ -821,6 +823,9 @@ static void eap_teap_process_phase2_response(struct eap_sm *sm,
 		     EAP_TEAP_ID_REQUIRE_USER_AND_MACHINE ||
 		     data->cur_id_type == TEAP_IDENTITY_TYPE_MACHINE))
 			data->inner_eap_not_done = 0;
+		if (data->state == PHASE2_METHOD &&
+		    data->cur_id_type == TEAP_IDENTITY_TYPE_USER)
+			data->user_auth_done = true;
 		eap_teap_state(data, CRYPTO_BINDING);
 		data->eap_seq++;
 		next_vendor = EAP_VENDOR_IETF;
@@ -984,6 +989,8 @@ static void eap_teap_process_basic_auth_resp(struct eap_sm *sm,
 	if (sm->cfg->eap_teap_id != EAP_TEAP_ID_REQUIRE_USER_AND_MACHINE ||
 	    data->cur_id_type == TEAP_IDENTITY_TYPE_MACHINE)
 		data->basic_auth_not_done = 0;
+	if (data->cur_id_type == TEAP_IDENTITY_TYPE_USER)
+		data->user_auth_done = true;
 	eap_teap_state(data, CRYPTO_BINDING);
 	eap_teap_update_icmk(sm, data);
 }
