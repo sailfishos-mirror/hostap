@@ -1956,7 +1956,9 @@ void p2p_go_complete(struct p2p_data *p2p, struct p2p_device *peer)
 #ifdef CONFIG_PASN
 	if (!go && peer->p2p2 && peer->pasn &&
 	    peer->pasn->akmp == WPA_KEY_MGMT_PASN &&
-	    !p2p->peer_sae_password[0]) {
+	    (!p2p->peer_sae_password[0] ||
+	     !ether_addr_equal(p2p->peer_key_addr,
+			       peer->info.p2p_device_addr))) {
 		p2p_dbg(p2p,
 			"No password from peer GO for P2P2 group formation");
 		p2p_go_neg_failed(p2p, P2P_SC_FAIL_INVALID_PARAMS);
@@ -5288,7 +5290,8 @@ int p2p_get_dev_addr(struct p2p_data *p2p, const u8 *iface_addr,
 int p2p_get_dev_identity_key(struct p2p_data *p2p, const u8 *dev_addr,
 			     const u8 **dik_data, size_t *dik_len, u8 *cipher)
 {
-	if (!p2p || !p2p->peer_dik_len) {
+	if (!p2p || !p2p->peer_dik_len ||
+	    !ether_addr_equal(p2p->peer_key_addr, dev_addr)) {
 		wpa_printf(MSG_DEBUG,
 			   "P2P2: Failed to get device identity key for "
 			   MACSTR, MAC2STR(dev_addr));
@@ -6466,6 +6469,15 @@ static void p2p_pairing_set_password(struct pasn_data *pasn, u8 pasn_type,
 }
 
 
+static void p2p_clear_peer_keys(struct p2p_data *p2p)
+{
+	os_memset(p2p->peer_key_addr, 0, ETH_ALEN);
+	os_memset(p2p->peer_dik_data, 0, sizeof(p2p->peer_dik_data));
+	p2p->peer_dik_len = 0;
+	os_memset(p2p->peer_sae_password, 0, sizeof(p2p->peer_sae_password));
+}
+
+
 void p2p_pasn_initialize(struct p2p_data *p2p, struct p2p_device *dev,
 			 const u8 *addr, int freq, bool verify, bool derive_kek)
 {
@@ -6474,6 +6486,10 @@ void p2p_pasn_initialize(struct p2p_data *p2p, struct p2p_device *dev,
 
 	if (!p2p || !dev)
 		return;
+
+	/* Do not use data from an earlier exchange with this peer */
+	if (ether_addr_equal(p2p->peer_key_addr, addr))
+		p2p_clear_peer_keys(p2p);
 
 	if (dev->pasn) {
 		wpa_pasn_reset(dev->pasn);
@@ -7021,8 +7037,13 @@ int p2p_parse_data_element(struct p2p_data *p2p, const u8 *data, size_t len)
 	const u8 *pos, *next;
 	u16 rem_len, attr_len;
 
-	if (!p2p || !data || !len)
+	if (!p2p || !data || !len || !p2p->pasn_rx_addr)
 		return -1;
+
+	if (!ether_addr_equal(p2p->peer_key_addr, p2p->pasn_rx_addr)) {
+		p2p_clear_peer_keys(p2p);
+		os_memcpy(p2p->peer_key_addr, p2p->pasn_rx_addr, ETH_ALEN);
+	}
 
 	pos = data;
 	rem_len = len;
@@ -7299,10 +7320,7 @@ static int p2p_handle_pasn_auth(struct p2p_data *p2p, struct p2p_device *dev,
 			p2p_dbg(p2p,
 				"PASN Responder: Handle Auth 3 action wrapper failed");
 			/* Drop keying material from a failed pairing attempt */
-			os_memset(p2p->peer_dik_data, 0,
-				  sizeof(p2p->peer_dik_data));
-			os_memset(p2p->peer_sae_password, 0,
-				  sizeof(p2p->peer_sae_password));
+			p2p_clear_peer_keys(p2p);
 			return -1;
 		}
 		forced_memzero(pasn_get_ptk(pasn), sizeof(pasn->ptk));
@@ -7345,6 +7363,7 @@ int p2p_pasn_auth_rx(struct p2p_data *p2p, const struct ieee80211_mgmt *mgmt,
 				p2p->cfg->pasn_validate_pmkid,
 				NULL, NULL);
 	auth_transaction = le_to_host16(mgmt->u.auth.auth_transaction);
+	p2p->pasn_rx_addr = dev->info.p2p_device_addr;
 
 	if (dev->role == P2P_ROLE_PAIRING_INITIATOR &&
 	    auth_transaction == WLAN_AUTH_TR_SEQ_PASN_AUTH2) {
@@ -7352,6 +7371,7 @@ int p2p_pasn_auth_rx(struct p2p_data *p2p, const struct ieee80211_mgmt *mgmt,
 						   auth_transaction)) {
 			p2p_dbg(p2p,
 				"PASN Initiator: Handle Auth 2 action wrapper failed");
+			p2p->pasn_rx_addr = NULL;
 			return -1;
 		}
 		ret = wpa_pasn_auth_rx(pasn, (const u8 *) mgmt, len,
@@ -7367,6 +7387,7 @@ int p2p_pasn_auth_rx(struct p2p_data *p2p, const struct ieee80211_mgmt *mgmt,
 	} else {
 		ret = p2p_handle_pasn_auth(p2p, dev, mgmt, len, freq);
 	}
+	p2p->pasn_rx_addr = NULL;
 	return ret;
 }
 
