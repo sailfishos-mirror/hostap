@@ -501,7 +501,10 @@ static int eap_fast_phase2_request(struct eap_sm *sm,
 	} else if ((iret.methodState == METHOD_DONE ||
 		    iret.methodState == METHOD_MAY_CONT) &&
 		   (iret.decision == DECISION_UNCOND_SUCC ||
-		    iret.decision == DECISION_COND_SUCC)) {
+		    iret.decision == DECISION_COND_SUCC) &&
+		   eap_peer_tls_phase2_is_auth(data->phase2_types,
+					       data->num_phase2_types,
+					       vendor, method)) {
 		data->phase2_success = 1;
 	}
 
