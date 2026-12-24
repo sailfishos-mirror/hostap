@@ -1007,7 +1007,7 @@ static void p2p_device_free(struct p2p_data *p2p, struct p2p_device *dev)
 	wpabuf_free(dev->go_neg_conf);
 	wpabuf_free(dev->info.p2ps_instance);
 
-	os_free(dev);
+	bin_clear_free(dev, sizeof(*dev));
 }
 
 
