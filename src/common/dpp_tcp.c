@@ -1599,10 +1599,18 @@ static int dpp_tcp_rx_gas_resp(struct dpp_connection *conn, struct wpabuf *resp)
 	wpa_printf(MSG_DEBUG,
 		   "DPP: Configuration Response for local stack from TCP");
 
-	if (auth)
-		res = dpp_conf_resp_rx(auth, resp);
-	else
-		res = -1;
+	/* The keys used for protecting the Configuration Response are available
+	 * only after successful authentication and only the Enrollee is
+	 * expected to receive this message. */
+	if (!auth || auth->configurator ||
+	    (!auth->auth_success && !auth->reconfig_success)) {
+		wpa_printf(MSG_DEBUG,
+			   "DPP: No matching exchange in progress for Configuration Response");
+		wpabuf_free(resp);
+		return -1;
+	}
+
+	res = dpp_conf_resp_rx(auth, resp);
 	wpabuf_free(resp);
 	if (res == -2) {
 		wpa_printf(MSG_DEBUG, "DPP: CSR needed");
