@@ -495,30 +495,21 @@ void nan_stop(struct nan_data *nan)
 
 	eloop_cancel_timeout(nan_idle_period_timeout, nan, NULL);
 
-	if (nan->igtk.igtk_len) {
-		if (nan->cfg->set_group_key(nan->cfg->cb_ctx, WPA_ALG_NONE,
-					    NULL, nan->igtk_id, NULL, NULL,
-					    0, KEY_FLAG_GROUP))
-			wpa_printf(MSG_DEBUG, "NAN: Failed to clear own IGTK");
-
-		nan->igtk.igtk_len = 0;
-		nan->igtk_id = 0;
-	}
-
-	if (nan->bigtk.bigtk_len) {
-		if (nan->cfg->set_group_key(nan->cfg->cb_ctx, WPA_ALG_NONE,
-					    NULL, nan->bigtk_id, NULL, NULL,
-					    0, KEY_FLAG_GROUP))
-			wpa_printf(MSG_DEBUG, "NAN: Failed to clear own BIGTK");
-
-		nan->bigtk.bigtk_len = 0;
-		nan->bigtk_id = 0;
-	}
-
 	/* Even though NAN is stopping, flush internal state */
 	nan_flush(nan);
 	nan->nan_started = 0;
+
+	/*
+	 * The driver removes the own IGTK/BIGTK when stopping NAN. Removing
+	 * them earlier could leave Beacon frames being transmitted without
+	 * a BIGTK.
+	 */
 	nan->cfg->stop(nan->cfg->cb_ctx);
+
+	os_memset(&nan->igtk, 0, sizeof(nan->igtk));
+	nan->igtk_id = 0;
+	os_memset(&nan->bigtk, 0, sizeof(nan->bigtk));
+	nan->bigtk_id = 0;
 }
 
 
