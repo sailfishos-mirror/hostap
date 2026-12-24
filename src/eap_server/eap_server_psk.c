@@ -20,6 +20,7 @@
 
 struct eap_psk_data {
 	enum { PSK_1, PSK_3, SUCCESS, FAILURE } state;
+	int phase2;
 	u8 rand_s[EAP_PSK_RAND_LEN];
 	u8 rand_p[EAP_PSK_RAND_LEN];
 	u8 *id_p;
@@ -38,6 +39,7 @@ static void * eap_psk_init(struct eap_sm *sm)
 	if (data == NULL)
 		return NULL;
 	data->state = PSK_1;
+	data->phase2 = sm->init_phase2;
 
 	return data;
 }
@@ -246,7 +248,8 @@ static void eap_psk_process_2(struct eap_sm *sm,
 	wpa_hexdump_ascii(MSG_MSGDUMP, "EAP-PSK: ID_P",
 			  data->id_p, data->id_p_len);
 
-	if (eap_user_get(sm, data->id_p, data->id_p_len, 0) < 0) {
+	if (eap_user_get(sm, data->id_p, data->id_p_len,
+			 data->phase2) < 0) {
 		wpa_hexdump_ascii(MSG_DEBUG, "EAP-PSK: unknown ID_P",
 				  data->id_p, data->id_p_len);
 		data->state = FAILURE;

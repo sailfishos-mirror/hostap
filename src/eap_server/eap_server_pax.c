@@ -24,6 +24,7 @@
 
 struct eap_pax_data {
 	enum { PAX_STD_1, PAX_STD_3, SUCCESS, FAILURE } state;
+	int phase2;
 	u8 mac_id;
 	union {
 		u8 e[2 * EAP_PAX_RAND_LEN];
@@ -51,6 +52,7 @@ static void * eap_pax_init(struct eap_sm *sm)
 	if (data == NULL)
 		return NULL;
 	data->state = PAX_STD_1;
+	data->phase2 = sm->init_phase2;
 	/*
 	 * TODO: make this configurable once EAP_PAX_HMAC_SHA256_128 is
 	 * supported
@@ -368,7 +370,8 @@ static void eap_pax_process_std_2(struct eap_sm *sm,
 	wpa_hexdump(MSG_MSGDUMP, "EAP-PAX: MAC_CK(A, B, CID)",
 		    pos, EAP_PAX_MAC_LEN);
 
-	if (eap_user_get(sm, (u8 *) data->cid, data->cid_len, 0) < 0) {
+	if (eap_user_get(sm, (u8 *) data->cid, data->cid_len,
+			 data->phase2) < 0) {
 		wpa_hexdump_ascii(MSG_DEBUG, "EAP-PAX: unknown CID",
 				  (u8 *) data->cid, data->cid_len);
 		data->state = FAILURE;
