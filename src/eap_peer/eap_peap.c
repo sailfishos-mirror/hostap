@@ -484,6 +484,14 @@ static bool peap_phase2_sufficient(struct eap_sm *sm,
 }
 
 
+static bool peap_crypto_binding_missing(struct eap_peap_data *data)
+{
+	return data->peap_version == 0 &&
+		data->crypto_binding == REQUIRE_BINDING &&
+		!data->crypto_binding_used;
+}
+
+
 /**
  * eap_tlv_process - Process a received EAP-TLV message and generate a response
  * @sm: Pointer to EAP state machine allocated with eap_peer_sm_init()
@@ -818,6 +826,14 @@ static int eap_peap_decrypt(struct eap_sm *sm, struct eap_peap_data *data,
 
 	if (wpabuf_len(in_data) == 0 && sm->workaround &&
 	    data->phase2_success) {
+		if (peap_crypto_binding_missing(data)) {
+			wpa_printf(MSG_INFO,
+				   "EAP-PEAP: Received TLS ACK without the required cryptobinding");
+			ret->decision = DECISION_FAIL;
+			ret->methodState = METHOD_DONE;
+			return 1;
+		}
+
 		/*
 		 * Cisco ACS seems to be using TLS ACK to terminate
 		 * EAP-PEAPv0/GTC. Try to reply with TLS ACK.
@@ -1192,6 +1208,7 @@ static struct wpabuf * eap_peap_process(struct eap_sm *sm, void *priv,
 			}
 
 			if (sm->workaround && data->resuming &&
+			    !peap_crypto_binding_missing(data) &&
 			    tls_connection_resumed(sm->ssl_ctx,
 						   data->ssl.conn)) {
 				/*
