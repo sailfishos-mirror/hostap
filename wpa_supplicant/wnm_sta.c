@@ -1214,10 +1214,11 @@ int wnm_scan_process(struct wpa_supplicant *wpa_s, bool pre_scan_check)
 		 */
 		for (i = 0; i < wpa_s->wnm_num_neighbor_report; i++) {
 			struct neighbor_report *nei;
+			struct wpa_bss *nei_bss;
 
 			nei = &wpa_s->wnm_neighbor_report_elements[i];
-			bss = wpa_bss_get_bssid(wpa_s, nei->bssid);
-			if (bss && bss->level >
+			nei_bss = wpa_bss_get_bssid(wpa_s, nei->bssid);
+			if (nei_bss && nei_bss->level >
 			    wpa_s->conf->disassoc_imminent_rssi_threshold) {
 				nei->drv_mbo_reject = 0;
 				changed = true;
