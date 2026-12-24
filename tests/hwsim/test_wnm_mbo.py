@@ -230,6 +230,67 @@ def test_wnm_notification_deauth_req_long_url(dev, apdev):
     if ev is None or not ev.endswith(url):
         raise Exception("Unexpected deauthentication notice: " + str(ev))
 
+def reassoc_req(hapd, dev, elems):
+    bssid = hapd.own_addr()
+    ssid = binascii.hexlify(WNM_SSID.encode()).decode()
+    frame = mgmt_hdr(bssid, dev.own_addr(), bssid, fc="2000")
+    frame += "0104" + "0500" + mac_hex(bssid)
+    frame += "00%02x" % len(WNM_SSID) + ssid
+    frame += "010882848b960c121824" + "32043048606c"
+    rx_process(hapd, frame + elems)
+    ev = hapd.wait_event(["MGMT-TX-STATUS", "AP-STA-CONNECTED"], timeout=0.2)
+    sta = hapd.get_sta(dev.own_addr())
+    if 'flags' not in sta:
+        raise Exception("STA entry not found")
+    return sta
+
+def test_mbo_reassoc_sta_info(dev, apdev):
+    """MBO information from STA when reassociating with different elements"""
+    hapd = start_ap(apdev[0], {"mbo": "1"})
+    try:
+        dev[0].set("mbo_cell_capa", "1")
+        dev[0].set("non_pref_chan", "81:7:200:1")
+        connect_open(dev[0], hapd)
+        sta = hapd.get_sta(dev[0].own_addr())
+        if sta.get('mbo_cell_capa') != '1' or \
+           sta.get('non_pref_chan[0]') != '81:200:1:7':
+            raise Exception("Unexpected MBO information after association")
+
+        hapd.set("ext_mgmt_frame_handling", "1")
+
+        hapd.note("Non-preferred channels without cellular data capabilities")
+        sta = reassoc_req(hapd, dev[0], "dd0a506f9a16020451090102")
+        if 'mbo_cell_capa' in sta:
+            raise Exception("Old cellular data capability maintained")
+        if sta.get('non_pref_chan[0]') != '81:1:2:9':
+            raise Exception("Non-preferred channels not reported")
+
+        hapd.note("Cellular data capabilities without non-preferred channels")
+        sta = reassoc_req(hapd, dev[0], "dd07506f9a16030102")
+        if sta.get('mbo_cell_capa') != '2':
+            raise Exception("Cellular data capability not updated")
+        if 'non_pref_chan[0]' in sta:
+            raise Exception("Old non-preferred channel list maintained")
+
+        hapd.note("No MBO element")
+        sta = reassoc_req(hapd, dev[0], "")
+        if 'mbo_cell_capa' in sta or 'non_pref_chan[0]' in sta:
+            raise Exception("Old MBO information maintained")
+    finally:
+        hapd.set("ext_mgmt_frame_handling", "0")
+        dev[0].set("mbo_cell_capa", "3")
+        dev[0].set("non_pref_chan", "")
+
+def test_oce_rssi_reject_timeout_range(dev, apdev):
+    """OCE RSSI-based association rejection timeout range"""
+    hapd = start_ap(apdev[0])
+    for val in ["-1", "256", "65536"]:
+        if "FAIL" not in hapd.request("SET rssi_reject_assoc_timeout " + val):
+            raise Exception("Invalid timeout accepted: " + val)
+    for val in ["0", "255"]:
+        if "OK" not in hapd.request("SET rssi_reject_assoc_timeout " + val):
+            raise Exception("Valid timeout not accepted: " + val)
+
 def run_wnm_bss_tm_rejected_candidate(dev, apdev, ssid2, drv_reject):
     hapd = start_ap(apdev[0])
     hapd2 = start_ap(apdev[1], {"channel": "11"}, ssid=ssid2)
@@ -424,3 +485,67 @@ def test_wnm_bss_tm_query_mobility_domain(dev, apdev):
         raise Exception("Mobility domain not indicated for the current BSS")
     if info[hapd2.own_addr()][0] & 0x400:
         raise Exception("Different mobility domain indicated as the same")
+
+def test_mbo_without_pmf_no_notification(dev, apdev):
+    """MBO and no WNM-Notification without PMF on misbehaving AP"""
+    params = hostapd.wpa2_params(ssid=WNM_SSID, passphrase=WNM_PSK)
+    params["vendor_elements"] = "dd07506f9a16010100"
+    hapd = hostapd.add_ap(apdev[0], params)
+    dev[0].connect(WNM_SSID, psk=WNM_PSK, scan_freq="2412")
+    hapd.wait_sta()
+    hapd.set("ext_mgmt_frame_handling", "1")
+    hapd.dump_monitor()
+    try:
+        dev[0].set("mbo_cell_capa", "1")
+        dev[0].set("non_pref_chan", "81:7:200:1")
+        # WNM-Notification Request frame with Vendor Specific type
+        for i in range(20):
+            ev = hapd.wait_event(["MGMT-RX"], timeout=0.5)
+            if ev is None:
+                break
+            if ev.split(' ')[1].startswith("d0"):
+                raise Exception("Unexpected frame received: " + ev)
+    finally:
+        dev[0].set("mbo_cell_capa", "3")
+        dev[0].set("non_pref_chan", "")
+        hapd.set("ext_mgmt_frame_handling", "0")
+
+def test_mbo_non_pref_chan_long(dev, apdev):
+    """MBO non-preferred channel list with large number of channels"""
+    hapd = start_ap(apdev[0], {"mbo": "1"})
+    addr = dev[0].own_addr()
+    if "FAIL" not in dev[0].request("SET non_pref_chan 81:7:200:256"):
+        raise Exception("Invalid reason code accepted")
+    try:
+        # Each channel uses a separate attribute due to the unique preference
+        chans = ["131:%d:%d:1" % (1 + 4 * i, i) for i in range(59)]
+        dev[0].set("non_pref_chan", ' '.join(chans))
+        connect_open(dev[0], hapd)
+        sta = hapd.get_sta(addr)
+        if sta.get('mbo_cell_capa') != '3':
+            raise Exception("Cellular data capability not reported")
+        # 6 octets per attribute and 6 octets for the capabilities
+        num = len([k for k in sta if k.startswith("non_pref_chan[")])
+        if num != (251 - 6) // 6:
+            raise Exception("Unexpected number of reported attributes: %d" % num)
+
+        # More than 255 channels
+        chans = ["131:%d:1:1" % (1 + 4 * i) for i in range(59)]
+        for op_class, num in [(132, 59), (133, 59), (134, 59), (135, 59)]:
+            for i in range(num):
+                val = "%d:%d:1:1" % (op_class, 1 + 4 * i)
+                chans.append(val)
+        logger.info("Number of channels: %d" % len(chans))
+        if len(chans) < 256:
+            raise Exception("Not enough channels for the test")
+        if "OK" not in dev[0].request("SET non_pref_chan " + ' '.join(chans),
+                                      timeout=5):
+            raise Exception("Long channel list not accepted")
+        if not dev[0].ping():
+            raise Exception("wpa_supplicant not responding")
+        dev[0].request("DISCONNECT")
+        dev[0].wait_disconnected()
+        dev[0].request("RECONNECT")
+        dev[0].wait_connected()
+    finally:
+        dev[0].request("SET non_pref_chan ")
