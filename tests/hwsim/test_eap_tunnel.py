@@ -155,3 +155,75 @@ def test_eap_tunnel_peap_crypto_binding_version(dev, apdev):
                             "CTRL-EVENT-DISCONNECTED"], timeout=15)
     if ev is None or "CTRL-EVENT-DISCONNECTED" not in ev:
         raise Exception("Connection without cryptobinding not rejected")
+
+def test_eap_tunnel_tls_unexpected_appl_data(dev, apdev):
+    """EAP-TLS and unexpected application data from server"""
+    check_openssl()
+    responses = []
+
+    def flow():
+        conn = tls_connection(True)
+        out = yield from srv_tls_handshake(conn, EAP_TYPE_TLS, 0)
+        out += tls_encrypt(conn, struct.pack(">BBHB", EAP_CODE_RESPONSE, 0, 5,
+                                             EAP_TYPE_IDENTITY))
+        resp = yield from srv_tls_send(EAP_TYPE_TLS, 0, out)
+        responses.append(resp)
+        yield EAP_CODE_SUCCESS
+
+    with EmulatedServer(apdev[0], flow):
+        dev[0].connect("test-wpa2-eap", key_mgmt="WPA-EAP", scan_freq="2412",
+                       eap="TLS", identity="tls user",
+                       ca_cert="auth_serv/ca.pem",
+                       client_cert="auth_serv/user.pem",
+                       private_key="auth_serv/user.key",
+                       phase1=NO_TLS13, wait_connect=False)
+        wait_eap_result(dev[0], False)
+        dev[0].request("REMOVE_NETWORK all")
+    if len(responses) != 1 or responses[0][0] != EAP_TYPE_TLS:
+        raise Exception("Unexpected response from the peer: " + str(responses))
+
+def test_eap_tunnel_peap_tls_unexpected_appl_data(dev, apdev):
+    """EAP-PEAP/EAP-TLS and unexpected application data from server"""
+    check_openssl()
+    check_eap_capa(dev[0], "TLS")
+    responses = []
+
+    def flow():
+        conn = tls_connection(True)
+        out = yield from srv_tls_handshake(conn, EAP_TYPE_PEAP, 0)
+        yield from srv_tls_send(EAP_TYPE_PEAP, 0, out)
+        yield from srv_tls_exchange(conn, EAP_TYPE_PEAP, 0,
+                                    struct.pack("B", EAP_TYPE_IDENTITY))
+
+        conn2 = tls_connection(True)
+        inner = srv_tls_handshake(conn2, EAP_TYPE_TLS, 0)
+        plain = next(inner)
+        while True:
+            resp = yield from srv_tls_exchange(conn, EAP_TYPE_PEAP, 0, plain)
+            try:
+                plain = inner.send(resp)
+            except StopIteration as e:
+                out = e.value
+                break
+        # Shorter than the EAP header
+        out += tls_encrypt(conn2, b'A')
+        resp = yield from srv_tls_exchange(conn, EAP_TYPE_PEAP, 0,
+                                           struct.pack("BB", EAP_TYPE_TLS, 0) +
+                                           out)
+        responses.append(resp)
+        yield EAP_CODE_FAILURE
+
+    with EmulatedServer(apdev[0], flow):
+        dev[0].connect("test-wpa2-eap", key_mgmt="WPA-EAP", scan_freq="2412",
+                       eap="PEAP", identity="tls user",
+                       ca_cert="auth_serv/ca.pem",
+                       ca_cert2="auth_serv/ca.pem",
+                       client_cert2="auth_serv/user.pem",
+                       private_key2="auth_serv/user.key",
+                       phase1="peapver=0 " + NO_TLS13,
+                       phase2="auth=TLS " + NO_TLS13, wait_connect=False)
+        wait_eap_result(dev[0], False)
+        dev[0].request("REMOVE_NETWORK all")
+    if len(responses) != 1 or responses[0] != struct.pack("BB", EAP_TYPE_TLS,
+                                                          0):
+        raise Exception("Unexpected response from the peer: " + str(responses))
