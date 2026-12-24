@@ -684,6 +684,10 @@ struct p2p_data {
 	 * successful group formation and connection, these are moved to
 	 * wpa_supplicant configuration if the connection is persistent. */
 	u8 dik_cipher_version;
+	/* Peer that provided peer_dik_data and peer_sae_password */
+	u8 peer_key_addr[ETH_ALEN];
+	/* Peer whose PASN Authentication frame is being processed */
+	const u8 *pasn_rx_addr;
 	u8 peer_dik_data[DEVICE_IDENTITY_KEY_MAX_LEN];
 	size_t peer_dik_len;
 	unsigned int peer_dik_lifetime;
