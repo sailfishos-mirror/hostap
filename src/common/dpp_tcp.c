@@ -790,6 +790,21 @@ static int dpp_controller_rx_auth_req(struct dpp_connection *conn,
 		return -1;
 	}
 
+	if (own_bi->type == DPP_BOOTSTRAP_PKEX) {
+		if (!peer_bi || peer_bi->type != DPP_BOOTSTRAP_PKEX) {
+			wpa_printf(MSG_INFO,
+				   "DPP: No matching peer bootstrapping key found for PKEX - ignore message");
+			return -1;
+		}
+
+		if (os_memcmp(peer_bi->pubkey_hash, own_bi->peer_pubkey_hash,
+			      SHA256_MAC_LEN) != 0) {
+			wpa_printf(MSG_INFO,
+				   "DPP: Mismatching peer PKEX bootstrapping key - ignore message");
+			return -1;
+		}
+	}
+
 	if (conn->auth) {
 		wpa_printf(MSG_INFO,
 			   "Already in DPP authentication exchange - ignore new one");
