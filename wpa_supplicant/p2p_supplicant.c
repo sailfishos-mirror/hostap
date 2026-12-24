@@ -3821,6 +3821,7 @@ static u8 wpas_invitation_process(void *ctx, const u8 *sa, const u8 *bssid,
 	unsigned int num_pref_freq;
 	int res;
 
+	wpa_s->p2p2_reinvoke.valid = false;
 
 	if (!persistent_group) {
 		wpa_printf(MSG_DEBUG, "P2P: Invitation from " MACSTR
@@ -3882,7 +3883,6 @@ static u8 wpas_invitation_process(void *ctx, const u8 *sa, const u8 *bssid,
 
 	if (p2p2) {
 		int dik_id;
-		u8 go_ssid[SSID_MAX_LEN];
 
 		dik_id = p2p_get_dik_id(wpa_s->global->p2p, sa);
 		s = wpa_config_get_network_with_dik_id(wpa_s->conf, dik_id);
@@ -3892,28 +3892,31 @@ static u8 wpas_invitation_process(void *ctx, const u8 *sa, const u8 *bssid,
 				   MAC2STR(sa));
 			return P2P_SC_FAIL_UNKNOWN_GROUP;
 		}
-		os_free(s->ssid);
+
+		/*
+		 * The peer has not yet been authenticated, so store the new
+		 * SSID separately and update the persistent group only once
+		 * PASN authentication has been completed.
+		 */
 		if (s->mode == WPAS_MODE_P2P_GO) {
-			p2p_build_ssid(wpa_s->global->p2p, go_ssid,
-				       &s->ssid_len);
-			s->ssid = os_memdup(go_ssid, s->ssid_len);
-			if (!s->ssid) {
-				s->ssid_len = 0;
-				return P2P_SC_FAIL_UNABLE_TO_ACCOMMODATE;
-			}
+			p2p_build_ssid(wpa_s->global->p2p,
+				       wpa_s->p2p2_reinvoke.ssid,
+				       &wpa_s->p2p2_reinvoke.ssid_len);
 			wpa_printf(MSG_DEBUG,
 				   "P2P: New random SSID for the group: %s",
-				   wpa_ssid_txt(s->ssid, s->ssid_len));
-			*new_ssid = s->ssid;
-			*new_ssid_len = s->ssid_len;
+				   wpa_ssid_txt(wpa_s->p2p2_reinvoke.ssid,
+						wpa_s->p2p2_reinvoke.ssid_len));
+			*new_ssid = wpa_s->p2p2_reinvoke.ssid;
+			*new_ssid_len = wpa_s->p2p2_reinvoke.ssid_len;
 		} else {
-			s->ssid_len = ssid_len;
-			s->ssid = os_memdup(ssid, ssid_len);
-			if (!s->ssid) {
-				s->ssid_len = 0;
-				return P2P_SC_FAIL_UNABLE_TO_ACCOMMODATE;
-			}
+			if (ssid_len > SSID_MAX_LEN)
+				return P2P_SC_FAIL_INVALID_PARAMS;
+			os_memcpy(wpa_s->p2p2_reinvoke.ssid, ssid, ssid_len);
+			wpa_s->p2p2_reinvoke.ssid_len = ssid_len;
 		}
+		os_memcpy(wpa_s->p2p2_reinvoke.peer, sa, ETH_ALEN);
+		wpa_s->p2p2_reinvoke.id = s->id;
+		wpa_s->p2p2_reinvoke.valid = true;
 	} else if (!s) {
 		wpa_printf(MSG_DEBUG, "P2P: Invitation from " MACSTR
 			   " requested reinvocation of an unknown group",
@@ -4000,6 +4003,31 @@ accept_inv:
 }
 
 
+static void wpas_p2p2_update_reinvoked_group(struct wpa_supplicant *wpa_s,
+					     const u8 *sa, const u8 *ssid,
+					     size_t ssid_len)
+{
+	struct wpa_ssid *s;
+	u8 *n_ssid;
+
+	if (!ether_addr_equal(sa, wpa_s->p2p2_reinvoke.peer) ||
+	    ssid_len != wpa_s->p2p2_reinvoke.ssid_len ||
+	    os_memcmp(ssid, wpa_s->p2p2_reinvoke.ssid, ssid_len) != 0)
+		return;
+
+	s = wpa_config_get_network(wpa_s->conf, wpa_s->p2p2_reinvoke.id);
+	if (!s || s->disabled != 2)
+		return;
+
+	n_ssid = os_memdup(ssid, ssid_len);
+	if (!n_ssid)
+		return;
+	os_free(s->ssid);
+	s->ssid = n_ssid;
+	s->ssid_len = ssid_len;
+}
+
+
 static void wpas_invitation_received(void *ctx, const u8 *sa, const u8 *bssid,
 				     const u8 *ssid, size_t ssid_len,
 				     const u8 *go_dev_addr, u8 status,
@@ -4008,6 +4036,13 @@ static void wpas_invitation_received(void *ctx, const u8 *sa, const u8 *bssid,
 {
 	struct wpa_supplicant *wpa_s = ctx;
 	struct wpa_ssid *s;
+
+	if (wpa_s->p2p2_reinvoke.valid) {
+		wpa_s->p2p2_reinvoke.valid = false;
+		if (status == P2P_SC_SUCCESS)
+			wpas_p2p2_update_reinvoked_group(wpa_s, sa, ssid,
+							 ssid_len);
+	}
 
 	for (s = wpa_s->conf->ssid; s; s = s->next) {
 		if (s->disabled == 2 &&
