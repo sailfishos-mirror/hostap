@@ -9143,6 +9143,7 @@ static int wpa_supplicant_init_iface(struct wpa_supplicant *wpa_s,
 		wpa_s->is_6ghz_enabled = wpas_is_6ghz_supported(wpa_s, true);
 	}
 
+	os_memset(&capa, 0, sizeof(capa));
 	capa_res = wpa_drv_get_capa(wpa_s, &capa);
 	if (capa_res == 0) {
 		u16 eml_capa, mld_capa;
