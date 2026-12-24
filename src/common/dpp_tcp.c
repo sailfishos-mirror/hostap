@@ -1097,6 +1097,12 @@ static int dpp_controller_rx_reconfig_auth_resp(struct dpp_connection *conn,
 		return -1;
 	}
 
+	if (auth->reconfig_success) {
+		wpa_printf(MSG_DEBUG,
+			   "DPP: Ignore Reconfig Authentication Response after already completed authentication");
+		return 0;
+	}
+
 	conf = dpp_reconfig_auth_resp_rx(auth, hdr, buf, len);
 	if (!conf)
 		return -1;
