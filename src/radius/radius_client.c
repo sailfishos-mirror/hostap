@@ -804,11 +804,10 @@ static void radius_tls_schedule_reconnect(struct radius_client_data *radius,
 		radius_tls_get_reconnect_state(radius, msg_type);
 	unsigned int delay_sec, jitter;
 
-	delay_sec = 1 << state->attempts;
+	delay_sec = radius->tls_reconnect_max_delay;
+	if (state->attempts < 31 && (1U << state->attempts) < delay_sec)
+		delay_sec = 1U << state->attempts;
 	jitter = os_random() % 100000;
-
-	if (delay_sec > radius->tls_reconnect_max_delay)
-		delay_sec = radius->tls_reconnect_max_delay;
 
 	wpa_printf(MSG_DEBUG, "RADIUS: Next TLS reconnect attempt in %u sec",
 		  delay_sec);
