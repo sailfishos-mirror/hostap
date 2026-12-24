@@ -123,13 +123,13 @@ int mbo_ap_get_info(struct sta_info *sta, char *buf, size_t buflen)
 	u8 i;
 	unsigned int count = 0;
 
-	if (!sta->cell_capa)
-		return 0;
-
-	ret = os_snprintf(pos, end - pos, "mbo_cell_capa=%u\n", sta->cell_capa);
-	if (os_snprintf_error(end - pos, ret))
-		return pos - buf;
-	pos += ret;
+	if (sta->cell_capa) {
+		ret = os_snprintf(pos, end - pos, "mbo_cell_capa=%u\n",
+				  sta->cell_capa);
+		if (os_snprintf_error(end - pos, ret))
+			return pos - buf;
+		pos += ret;
+	}
 
 	for (info = sta->non_pref_chan; info; info = info->next) {
 		char *pos2 = pos;
