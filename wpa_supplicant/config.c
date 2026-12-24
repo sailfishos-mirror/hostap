@@ -3489,6 +3489,10 @@ struct wpa_ssid * wpa_config_get_network_with_dik_id(struct wpa_config *config,
 {
 	struct wpa_ssid *ssid;
 
+	/* Value 0 is used to indicate that there is no known DIK */
+	if (!dik_id)
+		return NULL;
+
 	for (ssid = config->ssid; ssid; ssid = ssid->next) {
 		if (ssid->disabled != 2)
 			continue;
