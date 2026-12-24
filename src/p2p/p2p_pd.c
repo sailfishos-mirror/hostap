@@ -230,7 +230,8 @@ static struct wpabuf * p2p_build_prov_disc_bootstrap_req(struct p2p_data *p2p,
 	len = p2p_buf_add_p2p2_ie_hdr(buf);
 
 	p2p_buf_add_pcea(buf, p2p);
-	p2p_buf_add_pbma(buf, dev->req_bootstrap_method, cookie, cookie_len, 0);
+	p2p_buf_add_pbma(buf, dev->req_bootstrap_method, cookie, cookie_len,
+			 -1);
 
 	p2p_buf_update_ie_hdr(buf, len);
 
