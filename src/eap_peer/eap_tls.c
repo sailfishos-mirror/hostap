@@ -334,7 +334,7 @@ static void * eap_tls_init_for_reauth(struct eap_sm *sm, void *priv)
 	os_free(data->session_id);
 	data->session_id = NULL;
 	if (eap_peer_tls_reauth_init(sm, &data->ssl)) {
-		os_free(data);
+		eap_tls_deinit(sm, data);
 		return NULL;
 	}
 	return priv;
