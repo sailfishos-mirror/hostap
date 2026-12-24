@@ -5382,13 +5382,13 @@ static void wpas_p2ps_prov_complete(void *ctx, enum p2p_status_code status,
 
 			for (i = 0; i < stale->num_p2p_clients; i++) {
 				if (ether_addr_equal(stale->p2p_client_list +
-						     i * ETH_ALEN, dev)) {
+						     i * 2 * ETH_ALEN, dev)) {
 					os_memmove(stale->p2p_client_list +
-						   i * ETH_ALEN,
+						   i * 2 * ETH_ALEN,
 						   stale->p2p_client_list +
-						   (i + 1) * ETH_ALEN,
+						   (i + 1) * 2 * ETH_ALEN,
 						   (stale->num_p2p_clients -
-						    i - 1) * ETH_ALEN);
+						    i - 1) * 2 * ETH_ALEN);
 					break;
 				}
 			}
