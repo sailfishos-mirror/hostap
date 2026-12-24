@@ -6377,6 +6377,8 @@ static int p2p_prepare_pasn_extra_ie(struct p2p_data *p2p,
 
 	buf2 = p2p_encaps_ie(buf, P2P2_IE_VENDOR_TYPE);
 	wpabuf_free(buf);
+	if (!buf2)
+		return -1;
 
 	if (wpabuf_tailroom(extra_ies) < wpabuf_len(buf2)) {
 		p2p_err(p2p, "Not enough room for P2P2 IE in PASN extra IEs");
@@ -6644,6 +6646,8 @@ int p2p_initiate_pasn_verify(struct p2p_data *p2p, const u8 *peer_addr,
 	dev->role = P2P_ROLE_PAIRING_INITIATOR;
 	p2p_pasn_initialize(p2p, dev, peer_addr, freq, true, true);
 	pasn = dev->pasn;
+	if (!pasn)
+		return -1;
 
 	req = p2p_build_invitation_req(p2p, dev, go_dev_addr, -1);
 	if (!req)
@@ -6678,8 +6682,10 @@ int p2p_initiate_pasn_verify(struct p2p_data *p2p, const u8 *peer_addr,
 	}
 
 	extra_ies = p2p_pasn_service_hash(p2p, extra_ies);
-	if (!extra_ies)
+	if (!extra_ies) {
+		ret = -1;
 		goto out;
+	}
 
 	pasn_extra_ies = os_memdup(wpabuf_head_u8(extra_ies),
 				   wpabuf_len(extra_ies));
@@ -6737,6 +6743,8 @@ int p2p_initiate_pasn_auth(struct p2p_data *p2p, const u8 *addr, int freq)
 	dev->role = P2P_ROLE_PAIRING_INITIATOR;
 	p2p_pasn_initialize(p2p, dev, addr, freq, false, true);
 	pasn = dev->pasn;
+	if (!pasn)
+		return -1;
 
 	pasn_initiator_pmksa_cache_remove(pasn->pmksa, (u8 *)addr);
 
@@ -6760,8 +6768,10 @@ int p2p_initiate_pasn_auth(struct p2p_data *p2p, const u8 *addr, int freq)
 	}
 
 	extra_ies = p2p_pasn_service_hash(p2p, extra_ies);
-	if (!extra_ies)
+	if (!extra_ies) {
+		ret = -1;
 		goto out;
+	}
 
 	ies_len = wpabuf_len(extra_ies);
 	ies = os_memdup(wpabuf_head_u8(extra_ies), ies_len);
