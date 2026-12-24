@@ -173,7 +173,7 @@ static void hostapd_dpp_auth_resp_retry_timeout(void *eloop_ctx,
 	struct hostapd_data *hapd = eloop_ctx;
 	struct dpp_authentication *auth = hapd->dpp_auth;
 
-	if (!auth || !auth->resp_msg)
+	if (!auth || !auth->resp_msg || !auth->waiting_auth_conf)
 		return;
 
 	wpa_printf(MSG_DEBUG,

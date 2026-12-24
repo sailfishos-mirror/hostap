@@ -198,7 +198,7 @@ static void wpas_dpp_auth_resp_retry_timeout(void *eloop_ctx, void *timeout_ctx)
 	struct wpa_supplicant *wpa_s = eloop_ctx;
 	struct dpp_authentication *auth = wpa_s->dpp_auth;
 
-	if (!auth || !auth->resp_msg)
+	if (!auth || !auth->resp_msg || !auth->waiting_auth_conf)
 		return;
 
 	wpa_printf(MSG_DEBUG,

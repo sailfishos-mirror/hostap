@@ -825,6 +825,12 @@ static int dpp_controller_rx_auth_resp(struct dpp_connection *conn,
 
 	wpa_printf(MSG_DEBUG, "DPP: Authentication Response");
 
+	if (auth->auth_success) {
+		wpa_printf(MSG_DEBUG,
+			   "DPP: Ignore Authentication Response after already completed authentication");
+		return 0;
+	}
+
 	msg = dpp_auth_resp_rx(auth, hdr, buf, len);
 	if (!msg) {
 		if (auth->auth_resp_status == DPP_STATUS_RESPONSE_PENDING) {
