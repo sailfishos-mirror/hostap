@@ -3311,6 +3311,11 @@ int ieee802_11_parse_candidate_list(const char *pos, u8 *nei_rep,
 			pos = end;
 		}
 
+		if (nei_pos - nei_start - 2 > 255) {
+			wpa_printf(MSG_DEBUG,
+				   "Too long neighbor subelements");
+			return -1;
+		}
 		nei_start[1] = nei_pos - nei_start - 2;
 	}
 
