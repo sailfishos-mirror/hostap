@@ -41,6 +41,7 @@ struct hostapd_cached_radius_acl {
 struct hostapd_acl_query_data {
 	struct os_reltime timestamp;
 	u8 radius_id;
+	u8 req_authenticator[16];
 	macaddr addr;
 	u8 *auth_msg; /* IEEE 802.11 authentication frame from station */
 	size_t auth_msg_len;
@@ -127,6 +128,9 @@ static int hostapd_radius_acl_query(struct hostapd_data *hapd, const u8 *addr,
 		wpa_printf(MSG_INFO, "Could not make Request Authenticator");
 		goto fail;
 	}
+	os_memcpy(query->req_authenticator,
+		  radius_msg_get_hdr(msg)->authenticator,
+		  sizeof(query->req_authenticator));
 
 	if (!radius_msg_add_msg_auth(msg))
 		goto fail;
@@ -496,7 +500,13 @@ hostapd_acl_recv_radius(struct radius_msg *msg, struct radius_msg *req,
 	query = hapd->acl_queries;
 	prev = NULL;
 	while (query) {
-		if (query->radius_id == hdr->identifier)
+		/* The identifier can have been reused if the RADIUS client has
+		 * already dropped the request for this query, so check the
+		 * Request Authenticator as well. */
+		if (query->radius_id == hdr->identifier &&
+		    os_memcmp(query->req_authenticator,
+			      radius_msg_get_hdr(req)->authenticator,
+			      sizeof(query->req_authenticator)) == 0)
 			break;
 		prev = query;
 		query = query->next;

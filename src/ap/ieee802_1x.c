@@ -769,6 +769,10 @@ void ieee802_1x_encapsulate_radius(struct hostapd_data *hapd,
 		goto fail;
 	}
 
+	os_memcpy(sm->radius_req_authenticator,
+		  radius_msg_get_hdr(msg)->authenticator,
+		  sizeof(sm->radius_req_authenticator));
+
 	if (!radius_msg_add_msg_auth(msg))
 		goto fail;
 
@@ -1970,6 +1974,7 @@ static void ieee802_1x_check_hs20(struct hostapd_data *hapd,
 
 struct sta_id_search {
 	u8 identifier;
+	const u8 *req_authenticator;
 	struct eapol_state_machine *sm;
 };
 
@@ -1982,7 +1987,10 @@ static int ieee802_1x_select_radius_identifier(struct hostapd_data *hapd,
 	struct eapol_state_machine *sm = sta->eapol_sm;
 
 	if (sm && sm->radius_identifier >= 0 &&
-	    sm->radius_identifier == id_search->identifier) {
+	    sm->radius_identifier == id_search->identifier &&
+	    os_memcmp(sm->radius_req_authenticator,
+		      id_search->req_authenticator,
+		      sizeof(sm->radius_req_authenticator)) == 0) {
 		id_search->sm = sm;
 		return 1;
 	}
@@ -1991,11 +1999,13 @@ static int ieee802_1x_select_radius_identifier(struct hostapd_data *hapd,
 
 
 static struct eapol_state_machine *
-ieee802_1x_search_radius_identifier(struct hostapd_data *hapd, u8 identifier)
+ieee802_1x_search_radius_identifier(struct hostapd_data *hapd, u8 identifier,
+				    const u8 *req_authenticator)
 {
 	struct sta_id_search id_search;
 
 	id_search.identifier = identifier;
+	id_search.req_authenticator = req_authenticator;
 	id_search.sm = NULL;
 	ap_for_each_sta(hapd, ieee802_1x_select_radius_identifier, &id_search);
 	return id_search.sm;
@@ -2064,7 +2074,11 @@ ieee802_1x_receive_auth(struct radius_msg *msg, struct radius_msg *req,
 	int override_eapReq = 0;
 	struct radius_hdr *hdr = radius_msg_get_hdr(msg);
 
-	sm = ieee802_1x_search_radius_identifier(hapd, hdr->identifier);
+	/* The identifier can have been reused if an earlier request was dropped
+	 * without having received a response, so check the Request Authenticator
+	 * as well to find the correct station. */
+	sm = ieee802_1x_search_radius_identifier(
+		hapd, hdr->identifier, radius_msg_get_hdr(req)->authenticator);
 	if (!sm) {
 		wpa_printf(MSG_DEBUG,
 			   "IEEE 802.1X: Could not find matching station for this RADIUS message");
