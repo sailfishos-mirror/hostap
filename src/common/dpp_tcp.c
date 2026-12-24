@@ -1200,11 +1200,14 @@ static int dpp_controller_rx_pkex_commit_reveal_req(struct dpp_connection *conn,
 	wpabuf_free(msg);
 	if (res < 0)
 		return res;
+	if (conn_freed) {
+		/* The PKEX context was freed with the connection */
+		return 0;
+	}
 	bi = dpp_pkex_finish(dpp, pkex, NULL, 0);
 	if (!bi)
 		return -1;
-	if (!conn_freed)
-		conn->pkex = NULL;
+	conn->pkex = NULL;
 	return 0;
 }
 
