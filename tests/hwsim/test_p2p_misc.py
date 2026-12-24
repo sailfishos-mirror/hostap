@@ -366,3 +366,199 @@ def test_p2p_sd_unicast_after_broadcast(dev):
     dev[1].p2p_stop_find()
     if sorted(ids) != ["01", "02"]:
         raise Exception("Unexpected SD transactions: " + str(ids))
+
+def test_p2p_go_neg_resp_dialog_token(dev):
+    """P2P GO Negotiation Response with unexpected Dialog Token"""
+    addr0 = dev[0].p2p_dev_addr()
+    addr1 = dev[1].p2p_dev_addr()
+    dev[1].p2p_listen()
+    if not dev[0].discover_peer(addr1):
+        raise Exception("Peer not found")
+    dev[0].p2p_stop_find()
+    try:
+        dev[1].request("SET ext_mgmt_frame_handling 1")
+        dev[0].dump_monitor()
+        if "OK" not in dev[0].global_request("P2P_CONNECT " + addr1 + " pbc"):
+            raise Exception("P2P_CONNECT failed")
+        req = rx_go_neg_req(dev[1])
+        for token, status in [((req['dialog_token'] + 7) % 256,
+                               P2P_SC_FAIL_LIMIT_REACHED),
+                              (req['dialog_token'],
+                               P2P_SC_FAIL_REJECTED_BY_USER)]:
+            msg = p2p_hdr(addr0, addr1, type=P2P_GO_NEG_RESP,
+                          dialog_token=token)
+            msg['payload'] += ie_p2p(p2p_attr_status(status=status))
+            action_tx(dev[1], addr0, req['freq'], msg['payload'])
+        check_p2p_go_neg_fail_event(dev[0], P2P_SC_FAIL_REJECTED_BY_USER)
+    finally:
+        dev[1].request("SET ext_mgmt_frame_handling 0")
+
+def test_p2p_go_neg_peer_flood(dev, apdev):
+    """P2P GO Negotiation and large number of new peers"""
+    addr0 = dev[0].p2p_dev_addr()
+    addr1 = dev[1].p2p_dev_addr()
+    dev[1].p2p_listen()
+    if not dev[0].discover_peer(addr1):
+        raise Exception("Peer not found")
+    dev[0].p2p_stop_find()
+    # Learn the Listen channel of dev[0]
+    dev[0].p2p_listen()
+    if not dev[2].discover_peer(addr0):
+        raise Exception("Peer not found (2)")
+    freq = dev[2].get_peer(addr0)['listen_freq']
+    dev[2].p2p_stop_find()
+    dev[0].p2p_stop_find()
+    dev[0].dump_monitor()
+
+    # The peer is not ready for GO Negotiation, so this will remain waiting for
+    # the peer.
+    if "OK" not in dev[0].global_request("P2P_CONNECT " + addr1 + " pbc"):
+        raise Exception("P2P_CONNECT failed")
+    ev = dev[1].wait_global_event(["P2P-GO-NEG-REQUEST"], timeout=10)
+    if ev is None:
+        raise Exception("GO Negotiation Request not received")
+    dev[1].p2p_stop_find()
+
+    sock = start_monitor(apdev[1]["ifname"], freq=freq)
+    try:
+        for i in range(20):
+            for j in range(30):
+                inject_probe_req(sock, "02:00:00:00:%02x:%02x" % (i, j), freq)
+                time.sleep(0.005)
+            ev = dev[0].wait_global_event(["P2P-GO-NEG-FAILURE"], timeout=0.01)
+            if ev is not None:
+                raise Exception("GO Negotiation failed due to new peers")
+    finally:
+        stop_monitor(apdev[1]["ifname"])
+    dev[0].get_peer(addr1)
+    count = 0
+    res = dev[0].global_request("P2P_PEER FIRST").splitlines()
+    while res and ':' in res[0]:
+        count += 1
+        res = dev[0].global_request("P2P_PEER NEXT-" + res[0]).splitlines()
+    logger.info("Number of peers: %d" % count)
+    if count < 50:
+        raise Exception("Test did not add enough peers")
+
+def test_p2p_go_long_client_info(dev):
+    """P2P GO and a client with too long P2P Device Info"""
+    addr1 = dev[1].p2p_dev_addr()
+    addr2 = dev[2].p2p_dev_addr()
+    # P2P Device Info with maximum number of Secondary Device Types
+    name = b'Test'
+    info = mac(addr1) + struct.pack('>H', 0x0188)
+    info += binascii.unhexlify("00010050F2040001")
+    info += struct.pack('B', 30) + 30 * binascii.unhexlify("00010050F2040001")
+    info += struct.pack('>HH', 0x1011, len(name)) + name
+    ies = p2p_ies(p2p_attr_capability() + p2p_attr(P2P_ATTR_DEVICE_INFO, info))
+    try:
+        if "OK" not in dev[1].request("VENDOR_ELEM_ADD 13 " + binascii.hexlify(ies).decode()):
+            raise Exception("VENDOR_ELEM_ADD failed")
+        dev[0].p2p_start_go(freq=2412)
+        bssid = dev[0].get_group_status_field('bssid')
+        # The latest client is listed first in the P2P Group Info attribute
+        for d in [dev[2], dev[1]]:
+            pin = d.wps_read_pin()
+            dev[0].p2p_go_authorize_client(pin)
+            d.p2p_connect_group(dev[0].p2p_dev_addr(), pin, timeout=20,
+                                social=True, freq=2412)
+        dev[0].dump_monitor()
+
+        wpas = WpaSupplicant(global_iface='/tmp/wpas-wlan5')
+        wpas.interface_add("wlan5")
+        wpas.scan_for_bss(bssid, freq=2412, force_scan=True)
+        bss = wpas.request("BSS " + bssid)
+        logger.info("BSS:\n" + bss)
+        # Only the client that has valid information is expected to be listed
+        if 'p2p_group_client: dev=' + addr2 not in bss:
+            raise Exception("Client with valid information not listed")
+
+        dev[2].remove_group()
+        dev[1].remove_group()
+    finally:
+        dev[1].request("VENDOR_ELEM_REMOVE 13 *")
+
+def test_p2p_invitation_during_invitation(dev, apdev):
+    """P2P Invitation Request reception during own invitation"""
+    form(dev[0], dev[1])
+    addr0 = dev[0].p2p_dev_addr()
+    addr1 = dev[1].p2p_dev_addr()
+    dev[0].dump_monitor()
+    dev[1].dump_monitor()
+    ssid = dev[0].list_networks(p2p=True)[0]['ssid']
+
+    # Learn the Listen channel of dev[0]
+    dev[0].p2p_listen()
+    if not dev[2].discover_peer(addr0):
+        raise Exception("Peer not found")
+    freq = dev[2].get_peer(addr0)['listen_freq']
+    dev[2].p2p_stop_find()
+    dev[0].p2p_stop_find()
+
+    sock = start_monitor(apdev[1]["ifname"], freq=freq)
+    sa = "02:00:00:00:00:01"
+    msg = p2p_hdr(addr0, sa, type=P2P_INVITATION_REQ, dialog_token=1)
+    attrs = p2p_attr_config_timeout()
+    attrs += p2p_attr_invitation_flags(bitmap=1)
+    attrs += p2p_attr_operating_channel()
+    attrs += p2p_attr_group_bssid(sa)
+    attrs += p2p_attr_channel_list()
+    attrs += p2p_attr_group_id(sa, "DIRECT-other")
+    attrs += p2p_attr_device_info(sa)
+    msg['payload'] += ie_p2p(attrs)
+
+    try:
+        dev[1].request("SET ext_mgmt_frame_handling 1")
+        invite(dev[0], dev[1])
+        count = 0
+        end = time.time() + 10
+        while time.time() < end and count < 6:
+            inject(sock, MGMT_SUBTYPE_ACTION << 4, addr0, sa, msg['payload'])
+            rx = dev[1].mgmt_rx(timeout=0.02)
+            if not rx or rx['subtype'] != MGMT_SUBTYPE_ACTION:
+                continue
+            req = parse_p2p_public_action(rx['payload'])
+            if not req or req['subtype'] != P2P_INVITATION_REQ:
+                continue
+            count += 1
+            group_id = req['p2p_attrs'][P2P_ATTR_GROUP_ID]
+            if group_id[6:].decode() != ssid:
+                raise Exception("Unexpected SSID in invitation %d: %s" % (count, str(group_id[6:])))
+        if count < 3:
+            raise Exception("Not enough Invitation Request frames received")
+    finally:
+        stop_monitor(apdev[1]["ifname"])
+        dev[1].request("SET ext_mgmt_frame_handling 0")
+        dev[0].p2p_stop_find()
+        dev[1].p2p_stop_find()
+
+def test_p2p_peer_strings_ctrl_char(dev, apdev):
+    """P2P peer information with control characters"""
+    addr0 = dev[0].p2p_dev_addr()
+    dev[0].p2p_listen()
+    if not dev[1].discover_peer(addr0):
+        raise Exception("Peer not found")
+    dev[1].p2p_stop_find()
+    freq = dev[1].get_peer(addr0)['listen_freq']
+    dev[0].p2p_listen()
+
+    sa = "02:00:00:00:00:01"
+    wsc = b''
+    for attr, txt in [(0x1021, b'manuf\ninjected1=1'),
+                      (0x1023, b'model\ninjected2=1'),
+                      (0x1024, b'1\ninjected3=1'),
+                      (0x1042, b'2\ninjected4=1')]:
+        wsc += struct.pack('>HH', attr, len(txt)) + txt
+    sock = start_monitor(apdev[1]["ifname"], freq=freq)
+    try:
+        add_peer(dev[0], sock, sa, freq, extra=ie_wsc(wsc))
+    finally:
+        stop_monitor(apdev[1]["ifname"])
+    peer = dev[0].get_peer(sa)
+    logger.info("Peer: " + str(peer))
+    if 'manufacturer' not in peer or \
+       not peer['manufacturer'].startswith('manuf'):
+        raise Exception("Manufacturer string not included")
+    for i in range(1, 5):
+        if "injected%d" % i in peer:
+            raise Exception("Peer was able to add a line to P2P_PEER output")
