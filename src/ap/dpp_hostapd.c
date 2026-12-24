@@ -3999,6 +3999,10 @@ int hostapd_dpp_push_button(struct hostapd_data *hapd, const char *cmd)
 		if (!ifaces->dpp_pb_cmd)
 			return -1;
 	}
+	/* The push button state is shared by all interfaces, so there can be
+	 * only a single pending timeout. */
+	eloop_cancel_timeout(hostapd_dpp_push_button_expire,
+			     ELOOP_ALL_CTX, NULL);
 	eloop_register_timeout(100, 0, hostapd_dpp_push_button_expire,
 			       hapd, NULL);
 	hostapd_drv_dpp_listen(hapd, true);
@@ -4014,7 +4018,8 @@ void hostapd_dpp_push_button_stop(struct hostapd_data *hapd)
 
 	if (!ifaces || !ifaces->dpp)
 		return;
-	eloop_cancel_timeout(hostapd_dpp_push_button_expire, hapd, NULL);
+	eloop_cancel_timeout(hostapd_dpp_push_button_expire,
+			     ELOOP_ALL_CTX, NULL);
 	if (hostapd_dpp_pb_active(hapd)) {
 		wpa_printf(MSG_DEBUG, "DPP: Stop active push button mode");
 		hostapd_drv_dpp_listen(hapd, false);
