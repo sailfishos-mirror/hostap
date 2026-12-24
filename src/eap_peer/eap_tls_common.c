@@ -1185,6 +1185,30 @@ get_defaults:
 
 
 /**
+ * eap_peer_tls_phase2_is_auth - Check whether a Phase 2 method authenticates
+ * @types: Allowed Phase 2 EAP types
+ * @num_types: Number of allowed Phase 2 EAP types
+ * @vendor: EAP vendor for the Phase 2 method
+ * @method: EAP type for the Phase 2 method
+ * Returns: true if the method can be used to complete Phase 2 authentication
+ *
+ * EAP-TNC does not provide any authentication, so its successful completion is
+ * not sufficient for completing Phase 2 unless the local configuration
+ * explicitly allows only EAP-TNC to be used.
+ */
+bool eap_peer_tls_phase2_is_auth(const struct eap_method_type *types,
+				 size_t num_types, int vendor,
+				 enum eap_type method)
+{
+	if (vendor != EAP_VENDOR_IETF || method != EAP_TYPE_TNC)
+		return true;
+
+	return num_types == 1 && types[0].vendor == EAP_VENDOR_IETF &&
+		types[0].method == EAP_TYPE_TNC;
+}
+
+
+/**
  * eap_peer_tls_phase2_nak - Generate EAP-Nak for Phase 2
  * @types: Buffer for returning allocated list of allowed EAP methods
  * @num_types: Buffer for returning number of allocated EAP methods
