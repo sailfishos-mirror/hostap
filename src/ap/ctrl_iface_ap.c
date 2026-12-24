@@ -1768,6 +1768,10 @@ int hostapd_ctrl_iface_disassoc_imminent(struct hostapd_data *hapd,
 	if (cmd[17] != ' ')
 		return -1;
 	disassoc_timer = atoi(cmd + 17);
+	if (disassoc_timer < 0 || disassoc_timer > 65535) {
+		wpa_printf(MSG_DEBUG, "Invalid disassoc_timer");
+		return -1;
+	}
 
 	sta = ap_get_sta(hapd, addr);
 	if (sta == NULL) {
