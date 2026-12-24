@@ -574,6 +574,13 @@ static struct wpabuf * p2p_build_client_info(const u8 *addr,
 	    msg.capability == NULL || msg.p2p_device_info == NULL)
 		return NULL;
 
+	/* The descriptor uses a one octet Length field */
+	if (ETH_ALEN + 1 + msg.p2p_device_info_len > 255) {
+		wpa_printf(MSG_DEBUG,
+			   "P2P: Too long Device Info for Client Info Descriptor");
+		return NULL;
+	}
+
 	buf = wpabuf_alloc(ETH_ALEN + 1 + 1 + msg.p2p_device_info_len);
 	if (buf == NULL)
 		return NULL;
