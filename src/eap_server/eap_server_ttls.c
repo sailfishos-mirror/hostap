@@ -898,6 +898,12 @@ static void eap_ttls_process_phase2_eap_response(struct eap_sm *sm,
 		left = in_len - sizeof(*hdr);
 		wpa_hexdump(MSG_DEBUG, "EAP-TTLS/EAP: Phase2 type Nak'ed; "
 			    "allowed types", pos + 1, left - 1);
+		if (data->tnc_started) {
+			wpa_printf(MSG_DEBUG,
+				   "EAP-TTLS: Peer Nak'ed required TNC negotiation");
+			eap_ttls_state(data, FAILURE);
+			return;
+		}
 		eap_sm_process_nak(sm, pos + 1, left - 1);
 		if (sm->user && sm->user_eap_method_index < EAP_MAX_METHODS &&
 		    sm->user->methods[sm->user_eap_method_index].method !=
