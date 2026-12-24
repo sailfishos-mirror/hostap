@@ -1067,7 +1067,7 @@ static struct tnc_if_imc * tncc_parse_imc(char *start, char *end, int *error)
 
 static int tncc_read_config(struct tncc_data *tncc)
 {
-	char *config, *end, *pos, *line_end;
+	char *config, *end, *pos, *line_end, *tmp;
 	size_t config_len;
 	struct tnc_if_imc *imc, *last;
 
@@ -1080,11 +1080,19 @@ static int tncc_read_config(struct tncc_data *tncc)
 		return -1;
 	}
 
+	/* Make room for null termination of the last line */
+	tmp = os_realloc(config, config_len + 1);
+	if (!tmp) {
+		os_free(config);
+		return -1;
+	}
+	config = tmp;
+
 	end = config + config_len;
 	for (pos = config; pos < end; pos = line_end + 1) {
 		line_end = pos;
-		while (*line_end != '\n' && *line_end != '\r' &&
-		       line_end < end)
+		while (line_end < end && *line_end != '\n' &&
+		       *line_end != '\r')
 			line_end++;
 		*line_end = '\0';
 
