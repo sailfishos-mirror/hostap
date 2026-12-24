@@ -4061,12 +4061,22 @@ dpp_keygen_configurator(const char *curve, const u8 *privkey,
 					      privkey_len);
 	else
 		conf->csign = dpp_gen_keypair(conf->curve);
-	if (pp_key)
-		conf->pp_key = dpp_set_keypair(&conf->curve, pp_key,
-					       pp_key_len);
-	else
+	if (!conf->csign)
+		goto fail;
+	if (pp_key) {
+		const struct dpp_curve_params *pp_curve;
+
+		conf->pp_key = dpp_set_keypair(&pp_curve, pp_key, pp_key_len);
+		if (conf->pp_key && pp_curve != conf->curve) {
+			wpa_printf(MSG_INFO,
+				   "DPP: ppKey curve (%s) does not match C-sign-key curve (%s)",
+				   pp_curve->name, conf->curve->name);
+			goto fail;
+		}
+	} else {
 		conf->pp_key = dpp_gen_keypair(conf->curve);
-	if (!conf->csign || !conf->pp_key)
+	}
+	if (!conf->pp_key)
 		goto fail;
 	conf->own = 1;
 
