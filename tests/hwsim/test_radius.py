@@ -2246,3 +2246,214 @@ def test_radius_eapol_test(dev, apdev, test_params):
     logger.debug("eapol_test: " + res.decode().strip())
     if "SUCCESS" not in res.decode().splitlines():
         raise Exception("eapol_test did not report success")
+
+def test_radius_auth_reload(dev, apdev):
+    """RADIUS Authentication server change with configuration reload"""
+    params = hostapd.wpa2_eap_params(ssid="radius-auth")
+    params['auth_server_port'] = "18139"
+    params['auth_server_shared_secret'] = "incorrect"
+    hapd = hostapd.add_ap(apdev[0], params)
+    hapd.set("auth_server_port", "1812")
+    hapd.set("auth_server_shared_secret", "radius")
+    if "OK" not in hapd.request("RELOAD"):
+        raise Exception("RELOAD failed")
+    connect(dev[0], "radius-auth", wait_connect=False)
+    dev[0].wait_connected(timeout=5)
+
+class RadiusRelay(threading.Thread):
+    """RADIUS/UDP relay that drops requests for specific users"""
+    def __init__(self, port, server_port, drop_prefix):
+        threading.Thread.__init__(self)
+        self.drop_prefix = drop_prefix
+        self.dropped = set()
+        self.server = ("127.0.0.1", server_port)
+        self.stop_event = threading.Event()
+        self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 1000000)
+        self.sock.bind(("127.0.0.1", port))
+        self.srv_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.daemon = True
+
+    def user_name(self, req):
+        pos = 20
+        while pos + 2 <= len(req) and req[pos + 1] >= 2:
+            if req[pos] == 1:
+                return req[pos + 2:pos + req[pos + 1]]
+            pos += req[pos + 1]
+        return b''
+
+    def run(self):
+        client = None
+        while not self.stop_event.is_set():
+            r, w, x = select.select([self.sock, self.srv_sock], [], [], 0.5)
+            if self.sock in r:
+                data, client = self.sock.recvfrom(4096)
+                if self.user_name(data).startswith(self.drop_prefix):
+                    self.dropped.add(data[1])
+                else:
+                    self.srv_sock.sendto(data, self.server)
+            if self.srv_sock in r:
+                data = self.srv_sock.recv(4096)
+                self.sock.sendto(data, client)
+
+    def stop(self):
+        self.stop_event.set()
+        self.join()
+        self.sock.close()
+        self.srv_sock.close()
+
+def test_radius_macacl_stale_queries(dev, apdev):
+    """RADIUS MAC ACL queries without response and EAP authentication"""
+    relay = RadiusRelay(18138, 1812, b"024200")
+    relay.start()
+    try:
+        params = hostapd.wpa2_eap_params(ssid="radius-auth")
+        params['macaddr_acl'] = "2"
+        params['auth_server_port'] = "18138"
+        hapd = hostapd.add_ap(apdev[0], params)
+        bssid = hapd.own_addr().replace(':', '')
+        dev[0].scan_for_bss(hapd.own_addr(), freq="2412")
+
+        # Leave behind a pending ACL query for each RADIUS identifier
+        hapd.set("ext_mgmt_frame_handling", "1")
+        for i in range(300):
+            addr = "02420000%04x" % i
+            frame = "b0003a01" + bssid + addr + bssid + "1000" + "000001000000"
+            if "OK" not in hapd.request("MGMT_RX_PROCESS freq=2412 datarate=0 ssi_signal=-30 frame=" + frame):
+                raise Exception("MGMT_RX_PROCESS failed")
+        hapd.set("ext_mgmt_frame_handling", "0")
+        for i in range(20):
+            if len(relay.dropped) == 256:
+                break
+            time.sleep(0.1)
+        logger.info("Number of identifiers used: %d" % len(relay.dropped))
+        if len(relay.dropped) != 256:
+            raise Exception("ACL queries were not sent")
+
+        connect(dev[0], "radius-auth", wait_connect=False)
+        dev[0].wait_connected(timeout=10)
+    finally:
+        relay.stop()
+
+def test_radius_psk_during_4way_hs_no_server(dev, apdev):
+    """RADIUS PSK during 4-way handshake without an authentication server"""
+    params = hostapd.wpa2_params(ssid="test-wpa2-psk", passphrase="12345678")
+    params['wpa_psk_radius'] = '3'
+    hapd = hostapd.add_ap(apdev[0], params)
+    dev[0].connect("test-wpa2-psk", psk="incorrect-passphrase",
+                   scan_freq="2412", wait_connect=False)
+    ev = dev[0].wait_event(["CTRL-EVENT-CONNECTED",
+                            "CTRL-EVENT-DISCONNECTED"], timeout=15)
+    if ev is None or "CTRL-EVENT-CONNECTED" in ev:
+        raise Exception("Disconnection not reported")
+    dev[0].request("REMOVE_NETWORK all")
+    if "PONG" not in hapd.request("PING"):
+        raise Exception("PING failed")
+    dev[1].connect("test-wpa2-psk", psk="12345678", scan_freq="2412")
+
+def das_send(attrs, code=40, id=1, secret=b"secret"):
+    """Send a Disconnect-Request and return the response, if any"""
+    hdr = struct.pack('>BBH', code, id, 20 + len(attrs))
+    auth = hashlib.md5(hdr + 16 * b'\x00' + attrs + secret).digest()
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        sock.settimeout(1)
+        sock.sendto(hdr + auth + attrs, ("127.0.0.1", 3799))
+        try:
+            resp = sock.recv(4096)
+        except socket.timeout:
+            return None
+    if hashlib.md5(resp[0:4] + auth + resp[20:] + secret).digest() != \
+       resp[4:20]:
+        raise Exception("Invalid Response Authenticator")
+    return resp
+
+def test_radius_das_message_format(dev, apdev):
+    """RADIUS Dynamic Authorization Extensions - message format"""
+    params = hostapd.wpa2_eap_params(ssid="radius-das")
+    params['radius_das_port'] = "3799"
+    params['radius_das_client'] = "127.0.0.1 secret"
+    hostapd.add_ap(apdev[0], params)
+    addr = b"02:11:22:33:44:55"
+    sta = struct.pack('BB', 31, 2 + len(addr)) + addr
+
+    # Disconnect-NAK (session not found) is expected for valid requests
+    now = int(time.time())
+    for txt, attrs, valid in [
+            ("No Event-Timestamp", sta, True),
+            ("Valid Event-Timestamp",
+             sta + struct.pack('>BBL', 55, 6, now), True),
+            ("Old Event-Timestamp",
+             sta + struct.pack('>BBL', 55, 6, now - 1000), False),
+            ("Too short Event-Timestamp",
+             sta + struct.pack('>BBH', 55, 4, 0), False),
+            ("Too long Event-Timestamp",
+             sta + struct.pack('>BBQ', 55, 10, now), False),
+            ("Long message",
+             sta + 15 * (struct.pack('BB', 1, 255) + 253 * b'a'), True)]:
+        logger.info(txt)
+        resp = das_send(attrs)
+        if valid and (resp is None or resp[0] != 42):
+            raise Exception("No Disconnect-NAK received: " + txt)
+        if not valid and resp is not None:
+            raise Exception("Unexpected response: " + txt)
+
+def test_radius_das_ipv6_client(dev, apdev):
+    """RADIUS Dynamic Authorization Extensions - IPv6 client address"""
+    params = hostapd.wpa2_eap_params(ssid="radius-das")
+    params['radius_das_port'] = "3799"
+    params['radius_das_client'] = "::1 secret"
+    hapd = hostapd.add_ap(apdev[0], params, no_enable=True)
+    if "FAIL" not in hapd.request("ENABLE"):
+        raise Exception("IPv6 DAS client address accepted")
+
+def test_radius_server_dac_ipv6(dev, apdev, test_params):
+    """RADIUS server sending Disconnect-Request when using IPv6 sockets"""
+    try:
+        import sqlite3
+    except ImportError:
+        raise HwsimSkip("No sqlite3 module available")
+    prefix = test_params['prefix']
+    dbfile = prefix + ".eap-user.db"
+    if os.path.exists(dbfile):
+        os.remove(dbfile)
+    addrs = [("02:11:22:33:44:01", "::ffff:127.0.0.1"),
+             ("02:11:22:33:44:02", "invalid")]
+    con = sqlite3.connect(dbfile)
+    with con:
+        cur = con.cursor()
+        cur.execute("CREATE TABLE users(identity TEXT PRIMARY KEY, methods TEXT, password TEXT, phase2 INTEGER)")
+        cur.execute("CREATE TABLE wildcards(identity TEXT PRIMARY KEY, methods TEXT)")
+        cur.execute("CREATE TABLE current_sessions(mac_addr TEXT PRIMARY KEY, identity TEXT, start_time TEXT, nas TEXT, hs20_t_c_filtering BOOLEAN, waiting_coa_ack BOOLEAN, coa_ack_received BOOLEAN)")
+        for sta, nas in addrs:
+            cur.execute("INSERT INTO current_sessions(mac_addr,nas) VALUES (?,?)",
+                        (sta, nas))
+    con.close()
+
+    clients = prefix + ".radius_clients"
+    with open(clients, "w") as f:
+        f.write("::1 incorrect\n")
+        f.write("::ffff:127.0.0.1 secret\n")
+
+    params = {"ssid": "as", "beacon_int": "2000",
+              "radius_server_clients": clients,
+              "radius_server_auth_port": '18128',
+              "radius_server_ipv6": "1",
+              "eap_server": "1",
+              "eap_user_file": "sqlite:" + dbfile,
+              "ca_cert": "auth_serv/ca.pem",
+              "server_cert": "auth_serv/server.pem",
+              "private_key": "auth_serv/server.key"}
+    srv = hostapd.add_ap(apdev[1], params)
+
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        sock.settimeout(2)
+        sock.bind(("127.0.0.1", 3799))
+        if "OK" not in srv.request("DAC_REQUEST disconnect " + addrs[0][0]):
+            raise Exception("DAC_REQUEST failed")
+        req = sock.recv(4096)
+        auth = hashlib.md5(req[0:4] + 16 * b'\x00' + req[20:] +
+                           b"secret").digest()
+        if req[0] != 40 or auth != req[4:20]:
+            raise Exception("Invalid Disconnect-Request")
+        if "FAIL" not in srv.request("DAC_REQUEST disconnect " + addrs[1][0]):
+            raise Exception("DAC_REQUEST accepted for an invalid NAS address")

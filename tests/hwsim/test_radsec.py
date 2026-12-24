@@ -13,12 +13,13 @@ import select
 import socket
 import ssl
 import struct
+import subprocess
 import time
 
 import hostapd
 import hwsim_utils
 from utils import *
-from test_ap_eap import check_check_cert_subject_support, check_hlr_auc_gw_support
+from test_ap_eap import check_check_cert_subject_support, check_hlr_auc_gw_support, check_domain_match
 
 RADSEC_PORT = 2083
 
@@ -37,7 +38,7 @@ def radsec_server_params():
             "private_key": "auth_serv/server.key"}
 
 def radsec_client_params(params, acct=True, cert="auth_serv/user",
-                         addr="127.0.0.1"):
+                         addr="127.0.0.1", domain_match=None):
     for s in ["auth", "acct"] if acct else ["auth"]:
         params[s + '_server_addr'] = addr
         params[s + '_server_port'] = str(RADSEC_PORT)
@@ -46,6 +47,8 @@ def radsec_client_params(params, acct=True, cert="auth_serv/user",
         params[s + '_server_ca_cert'] = "auth_serv/ca.pem"
         params[s + '_server_client_cert'] = cert + ".pem"
         params[s + '_server_private_key'] = cert + ".key"
+        if domain_match:
+            params[s + '_server_domain_match'] = domain_match
     return params
 
 def radsec_ap(apdev, **kwargs):
@@ -244,6 +247,7 @@ class RadSecClient:
         self.stream = b''
         self.id = 0
         self.pending = {}
+        self.responses = []
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         if rcvbuf:
             self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, rcvbuf)
@@ -291,18 +295,25 @@ class RadSecClient:
             raise ConnectionResetError("Connection closed by the server")
         self.incoming.write(data)
 
-    def acct_req(self, secret=b"radsec"):
+    def acct_req(self, secret=b"radsec", extra=b''):
         self.id = (self.id + 1) % 256
         attrs = struct.pack('>BBL', 40, 6, 1) # Acct-Status-Type = Start
+        attrs += extra
         hdr = struct.pack('>BBH', 4, self.id, 20 + len(attrs))
         auth = hashlib.md5(hdr + 16 * b'\x00' + attrs + secret).digest()
         self.pending[self.id] = auth
         return hdr + auth + attrs
 
-    def access_req(self, user, proxy_state=0):
+    def access_req(self, user, proxy_state=0, password=None):
         self.id = (self.id + 1) % 256
         auth = os.urandom(16)
         attrs = struct.pack('BB', 1, 2 + len(user)) + user
+        if password:
+            # User-Password (up to 16 octets)
+            pad = hashlib.md5(b"radsec" + auth).digest()
+            attrs += struct.pack('BB', 2, 18)
+            attrs += bytes(a ^ b for a, b in zip(password.ljust(16, b'\x00'),
+                                                 pad))
         attrs += proxy_state * (struct.pack('BB', 33, 255) + 253 * b'P')
         msg_auth = struct.pack('BB', 80, 18)
         hdr = struct.pack('>BBH', 1, self.id, 20 + len(attrs) + 18)
@@ -333,6 +344,7 @@ class RadSecClient:
                                  b"radsec").digest()
             if digest != resp[4:20]:
                 raise Exception("Invalid Response Authenticator")
+            self.responses.append(resp)
             count += 1
         return count
 
@@ -681,3 +693,374 @@ def run_radsec_server_eap_pending_close(dev, apdev, hlr, fname):
         c.tls.write(c.acct_req())
         c.flush()
         c.wait_responses(1)
+
+def test_radsec_server_acct_proxy_state(dev, apdev):
+    """RADIUS/TLS server and Proxy-State in Accounting-Request"""
+    hostapd.add_ap(apdev[1], radsec_server_params())
+    proxy = struct.pack('BB', 33, 7) + b'first' + \
+        struct.pack('BB', 33, 8) + b'second'
+    with RadSecClient() as c:
+        c.tls.write(c.acct_req(extra=proxy))
+        c.flush()
+        c.wait_responses(1)
+        attrs = c.responses[0][20:]
+        logger.info("Attributes in Accounting-Response: " + str(attrs))
+        if attrs != proxy:
+            raise Exception("Proxy-State attributes not copied")
+
+def test_radsec_server_many_macacl(dev, apdev):
+    """RADIUS/TLS server and large number of requests without EAP"""
+    srv = hostapd.add_ap(apdev[1], radsec_server_params())
+    user = b"020000000000"
+    batch = 50
+    # More than the maximum number of sessions (1000)
+    count = 1100
+    with RadSecClient() as c:
+        logger.info("MAC ACL requests")
+        for i in range(0, count, batch):
+            for j in range(batch):
+                c.tls.write(c.access_req(user, password=user))
+            c.flush()
+            c.wait_responses(batch)
+        codes = [r[0] for r in c.responses]
+        logger.info("Access-Accept %d, Access-Reject %d" %
+                    (codes.count(2), codes.count(3)))
+        if codes.count(2) != count:
+            raise Exception("Not all MAC ACL requests were accepted")
+
+    # Requests that match a user entry, but do not include EAP-Message, are
+    # dropped
+    with RadSecClient() as c:
+        logger.info("Requests without EAP-Message")
+        for i in range(0, count, batch):
+            for j in range(batch):
+                c.tls.write(c.access_req(b"user"))
+            c.flush()
+    wait_server_mib(srv, "radiusAuthServTotalPacketsDropped", count)
+
+    with RadSecClient() as c:
+        c.tls.write(c.access_req(user, password=user))
+        c.flush()
+        c.wait_responses(1)
+        if c.responses[0][0] != 2:
+            raise Exception("MAC ACL request not accepted after dropped requests")
+
+def test_radsec_server_invalid_hs20_timestamp(dev, apdev):
+    """RADIUS/TLS server and too short HS20-Timestamp"""
+    hostapd.add_ap(apdev[1], radsec_server_params())
+    params = hostapd.wpa2_eap_params(ssid="radsec")
+    radsec_client_params(params, acct=False)
+    # WFA VSA: HS20-Timestamp without the actual timestamp field
+    params["radius_auth_req_attr"] = "26:x:00009f680802"
+    hostapd.add_ap(apdev[0], params)
+    radsec_connect(dev[0])
+
+def test_radsec_server_reload_during_eap(dev, apdev, test_params):
+    """RADIUS/TLS server configuration reload during EAP authentication"""
+    prefix = test_params['prefix']
+    user_file = prefix + '.eap_user'
+    with open(user_file, 'w') as f:
+        f.write('"ttls" TTLS\n')
+        for i in range(10):
+            f.write('radius_accept_attr=18:s:' + 200 * chr(65 + i) + '\n')
+        f.write('"user" GTC "password" [2]\n')
+        for i in range(10):
+            f.write('radius_accept_attr=18:s:' + 200 * chr(75 + i) + '\n')
+    params = radsec_server_params()
+    params["eap_user_file"] = user_file
+    conf = prefix + '.server.conf'
+    with open(conf, 'w') as f:
+        f.write("driver=nl80211\n")
+        f.write("interface=%s\n" % apdev[1]['ifname'])
+        f.write("ctrl_interface=/var/run/hostapd\n")
+        f.write("hw_mode=g\nchannel=1\n")
+        for field, value in params.items():
+            f.write("%s=%s\n" % (field, value))
+
+    # Use add_bss() since that makes hostapd remember the configuration file
+    # name and reload the configuration from that file.
+    srv = hostapd.add_bss(apdev[1], apdev[1]['ifname'], conf)
+    for i in range(50):
+        if srv.get_status_field("state") == "ENABLED":
+            break
+        time.sleep(0.1)
+    radsec_ap(apdev[0], acct=False)
+    dev[0].connect("radsec", key_mgmt="WPA-EAP", eap="TTLS",
+                   identity="user", anonymous_identity="ttls",
+                   ca_cert="auth_serv/ca.pem", phase2="autheap=GTC",
+                   scan_freq="2412", wait_connect=False)
+    ev = dev[0].wait_event(["CTRL-REQ-PASSWORD", "CTRL-REQ-OTP"], timeout=10)
+    if ev is None:
+        raise Exception("Password request timed out")
+    with open(conf, 'a') as f:
+        f.write("ssid=as-reloaded\n")
+    if "OK" not in srv.request("RELOAD_CONFIG"):
+        raise Exception("RELOAD_CONFIG failed")
+    if srv.get_status_field("ssid[0]") != "as-reloaded":
+        raise Exception("Configuration file was not reloaded")
+    field = ev.split(':')[0].split('-')[2]
+    id = ev.split(':')[0].split('-')[-1]
+    dev[0].request("CTRL-RSP-%s-%s:password" % (field, id))
+    dev[0].wait_connected()
+    if "PONG" not in srv.request("PING"):
+        raise Exception("PING failed")
+
+def radsec_backup_server(hapd, tls):
+    """Configure an additional authentication and accounting server"""
+    for s in ["auth", "acct"]:
+        if tls:
+            params = radsec_client_params({}, acct=True)
+            for field, value in params.items():
+                if field.startswith(s):
+                    hapd.set(field, value)
+        else:
+            hapd.set(s + "_server_addr", "127.0.0.1")
+            hapd.set(s + "_server_port", "1812" if s == "auth" else "1813")
+            hapd.set(s + "_server_shared_secret", "radius")
+
+def radsec_enable(hapd):
+    hapd.enable()
+    ev = hapd.wait_event(["AP-ENABLED", "AP-DISABLED"], timeout=30)
+    if ev is None or "AP-ENABLED" not in ev:
+        raise Exception("AP startup failed")
+
+def test_radsec_client_failover_from_udp(dev, apdev):
+    """RADIUS client failover from RADIUS/UDP server to RADIUS/TLS server"""
+    require_under_vm()
+    addr = "192.168.213.17"
+    srv = hostapd.add_ap(apdev[1], radsec_server_params())
+    subprocess.call(['ip', 'ro', 'replace', addr, 'dev', 'lo'])
+    try:
+        params = hostapd.wpa2_eap_params(ssid="radsec")
+        for s in ["auth", "acct"]:
+            params[s + "_server_addr"] = addr
+            params[s + "_server_port"] = "18120"
+            params[s + "_server_shared_secret"] = "testing"
+        hapd = hostapd.add_ap(apdev[0], params, no_enable=True)
+        radsec_backup_server(hapd, True)
+        radsec_enable(hapd)
+        subprocess.call(['ip', 'ro', 'replace', 'prohibit', addr])
+        # Pending request is dropped on failover, so make the station retry
+        dev[0].request("SET EAPOL::authPeriod 5")
+        radsec_connect(dev[0], wait_connect=False)
+        dev[0].wait_connected(timeout=30)
+        mib = wait_server_mib(srv, "radiusAccServTotalResponses", 1)
+        if int(mib["radiusAccServTotalBadAuthenticators"]) != 0:
+            raise Exception("Accounting message with invalid authenticator")
+    finally:
+        dev[0].request("SET EAPOL::authPeriod 30")
+        subprocess.call(['ip', 'ro', 'del', addr])
+
+def test_radsec_client_failover_to_udp(dev, apdev):
+    """RADIUS client failover from RADIUS/TLS server to RADIUS/UDP server"""
+    require_under_vm()
+    addr = "192.168.213.17"
+    as_hapd = hostapd.Hostapd("as")
+    srv = hostapd.add_ap(apdev[1], radsec_server_params())
+    subprocess.call(['ip', 'addr', 'add', addr + '/32', 'dev', 'lo'])
+    try:
+        params = hostapd.wpa2_eap_params(ssid="radsec")
+        hapd = hostapd.add_ap(apdev[0], radsec_client_params(params, addr=addr),
+                              no_enable=True)
+        radsec_backup_server(hapd, False)
+        radsec_enable(hapd)
+        radsec_connect(dev[0])
+        wait_server_mib(srv, "radiusAccServTotalResponses", 2)
+
+        # Stop the RADIUS/TLS server and prevent new connections
+        srv.disable()
+        time.sleep(0.5)
+        subprocess.call(['ip', 'addr', 'del', addr + '/32', 'dev', 'lo'])
+        subprocess.call(['ip', 'ro', 'replace', 'prohibit', addr])
+
+        start = server_mib(as_hapd)
+        radsec_connect(dev[1], wait_connect=False)
+        dev[1].wait_connected(timeout=30)
+        time.sleep(1)
+        end = server_mib(as_hapd)
+        for f in ["radiusAuthServMalformedAccessRequests",
+                  "radiusAuthServBadAuthenticators",
+                  "radiusAccServMalformedRequests",
+                  "radiusAccServBadAuthenticators"]:
+            f = f.replace("Serv", "ServTotal", 1)
+            if start[f] != end[f]:
+                raise Exception("Invalid message sent to the UDP server: " + f)
+        if int(end["radiusAccServTotalResponses"]) <= \
+           int(start["radiusAccServTotalResponses"]):
+            raise Exception("No accounting message received by the UDP server")
+    finally:
+        subprocess.call(['ip', 'addr', 'del', addr + '/32', 'dev', 'lo'],
+                        stderr=subprocess.DEVNULL)
+        subprocess.call(['ip', 'ro', 'del', addr], stderr=subprocess.DEVNULL)
+
+@long_duration_test
+def test_radsec_client_failover_refused(dev, apdev):
+    """RADIUS client failover from RADIUS/TLS server refusing connections"""
+    as_hapd = hostapd.Hostapd("as")
+    start = server_mib(as_hapd)
+    # There is no server listening on the RADIUS/TLS port
+    params = hostapd.wpa2_eap_params(ssid="radsec")
+    hapd = hostapd.add_ap(apdev[0], radsec_client_params(params),
+                          no_enable=True)
+    radsec_backup_server(hapd, False)
+    radsec_enable(hapd)
+    # Accounting-On is delivered to the backup server
+    f = "radiusAccServTotalResponses"
+    for i in range(100):
+        end = server_mib(as_hapd)
+        if int(end[f]) > int(start[f]):
+            break
+        time.sleep(1)
+    if int(end[f]) <= int(start[f]):
+        raise Exception("No failover to the backup server")
+    f = "radiusAccServTotalBadAuthenticators"
+    if end[f] != start[f]:
+        raise Exception("Accounting message with invalid authenticator")
+    time.sleep(2)
+    radsec_connect(dev[0])
+
+def test_radsec_client_no_handshake_response(dev, apdev):
+    """RADIUS/TLS client and server not responding to TLS handshake"""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as lsock:
+        lsock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        lsock.bind(("127.0.0.1", RADSEC_PORT))
+        lsock.listen(1)
+        lsock.settimeout(20)
+        radsec_ap(apdev[0], acct=False)
+        conn, addr = lsock.accept()
+        start = time.time()
+        conn2, addr = lsock.accept()
+        elapsed = time.time() - start
+        logger.info("New connection after %f seconds" % elapsed)
+        if elapsed < 5:
+            raise Exception("Too short handshake timeout")
+        conn.close()
+        conn2.close()
+    hostapd.add_ap(apdev[1], radsec_server_params())
+    radsec_connect(dev[0])
+
+def test_radsec_client_blocked_tx(dev, apdev):
+    """RADIUS/TLS client and server not reading requests"""
+    require_under_vm()
+    fname = "/proc/sys/net/ipv4/tcp_wmem"
+    with open(fname, "r") as f:
+        orig = f.read()
+    try:
+        # Use small socket buffers to fill them with fewer messages
+        with open(fname, "w") as f:
+            f.write("4096 8192 8192")
+        run_radsec_client_blocked_tx(dev, apdev)
+    finally:
+        with open(fname, "w") as f:
+            f.write(orig)
+
+def run_radsec_client_blocked_tx(dev, apdev):
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.load_cert_chain("auth_serv/server.pem", "auth_serv/server.key")
+    params = {"ssid": "radsec"}
+    radsec_client_params(params)
+    for f in list(params.keys()):
+        if f.startswith("auth_server"):
+            del params[f]
+    # Reply-Message is used here just to make the messages longer
+    params["radius_acct_req_attr"] = 10 * ["18:s:" + 250 * 'a']
+
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as lsock:
+        lsock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        lsock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+        lsock.bind(("127.0.0.1", RADSEC_PORT))
+        lsock.listen(1)
+        lsock.settimeout(10)
+        hostapd.add_ap(apdev[0], params)
+        conn, addr = lsock.accept()
+        conn.settimeout(5)
+        with ctx.wrap_socket(conn, server_side=True) as tls:
+            # Generate accounting messages without reading them
+            dev[0].connect("radsec", key_mgmt="NONE", scan_freq="2412")
+            for i in range(10):
+                dev[0].request("DISCONNECT")
+                dev[0].wait_disconnected()
+                dev[0].request("RECONNECT")
+                dev[0].wait_connected()
+
+            # A new connection is needed since the old one has only a part of
+            # the last TLS record.
+            conn2, addr = lsock.accept()
+            conn2.settimeout(5)
+            with ctx.wrap_socket(conn2, server_side=True) as tls2:
+                data = b''
+                while len(data) < 4 or \
+                      len(data) < struct.unpack('>H', data[2:4])[0]:
+                    data += tls2.recv(4096)
+                length = struct.unpack('>H', data[2:4])[0]
+                req = data[0:length]
+                auth = hashlib.md5(req[0:4] + 16 * b'\x00' + req[20:] +
+                                   b"radsec").digest()
+                if req[0] != 4 or req[4:20] != auth:
+                    raise Exception("Invalid Accounting-Request")
+
+def test_radsec_client_different_ca(dev, apdev):
+    """RADIUS/TLS client and different CA for authentication and accounting"""
+    srv = hostapd.add_ap(apdev[1], radsec_server_params())
+    params = hostapd.wpa2_eap_params(ssid="radsec")
+    radsec_client_params(params)
+    # The server does not have a certificate from this CA, so only the
+    # authentication server connection can be established.
+    params["acct_server_ca_cert"] = "auth_serv/rsa3072-ca.pem"
+    hostapd.add_ap(apdev[0], params)
+    time.sleep(0.5)
+    radsec_connect(dev[0], wait_connect=False)
+    dev[0].wait_connected(timeout=5)
+    time.sleep(4)
+    mib = server_mib(srv)
+    if int(mib["radiusAccServTotalRequests"]) != 0:
+        raise Exception("Accounting server accepted based on incorrect CA")
+
+def test_radsec_client_no_ca_cert(dev, apdev):
+    """RADIUS/TLS client without trusted CA certificate"""
+    for s in ["auth", "acct"]:
+        params = hostapd.wpa2_eap_params(ssid="radsec")
+        radsec_client_params(params)
+        del params[s + "_server_ca_cert"]
+        hapd = hostapd.add_ap(apdev[0], params, no_enable=True)
+        if "FAIL" not in hapd.request("ENABLE"):
+            raise Exception("Configuration without CA certificate accepted")
+        hostapd.remove_bss(apdev[0])
+
+def test_radsec_client_domain_match(dev, apdev):
+    """RADIUS/TLS client and server domain name match"""
+    check_domain_match(dev[0])
+    hostapd.add_ap(apdev[1], radsec_server_params())
+    hapd = radsec_ap(apdev[0], domain_match="radius.example.com;server.w1.fi")
+    for s in ["auth", "acct"]:
+        if "FAIL" not in hapd.request("SET " + s + "_server_domain_match "):
+            raise Exception("Empty domain name accepted")
+    radsec_connect(dev[0])
+
+def test_radsec_client_domain_mismatch(dev, apdev):
+    """RADIUS/TLS client and server domain name mismatch"""
+    check_domain_match(dev[0])
+    run_radsec_server_reject(dev, apdev, domain_match="w1.fi")
+
+def test_radsec_client_reload(dev, apdev):
+    """RADIUS client configuration reload from RADIUS/UDP to RADIUS/TLS"""
+    srv = hostapd.add_ap(apdev[1], radsec_server_params())
+    hapd = hostapd.add_ap(apdev[0], hostapd.wpa2_eap_params(ssid="radsec"))
+    radsec_connect(dev[0])
+    dev[0].request("REMOVE_NETWORK all")
+    dev[0].wait_disconnected()
+    dev[0].dump_monitor()
+    check_no_requests(srv)
+
+    # Change the parameters of the currently used server
+    for field, value in [("type", "TLS"),
+                         ("port", str(RADSEC_PORT)),
+                         ("shared_secret", "radsec"),
+                         ("ca_cert", "auth_serv/ca.pem"),
+                         ("client_cert", "auth_serv/user.pem"),
+                         ("private_key", "auth_serv/user.key")]:
+        hapd.set("auth_server_" + field, value)
+    if "OK" not in hapd.request("RELOAD"):
+        raise Exception("RELOAD failed")
+    radsec_connect(dev[0])
+    wait_server_mib(srv, "radiusAuthServTotalAccessAccepts", 1)
