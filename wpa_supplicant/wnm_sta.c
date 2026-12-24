@@ -1699,7 +1699,7 @@ static void ieee802_11_rx_bss_trans_mgmt_req(struct wpa_supplicant *wpa_s,
 			"Disassociation Timer %u", wpa_s->wnm_disassoc_timer);
 
 #ifdef CONFIG_MBO
-	vendor = get_ie(pos, end - pos, WLAN_EID_VENDOR_SPECIFIC);
+	vendor = get_vendor_ie(pos, end - pos, MBO_IE_VENDOR_TYPE);
 	if (vendor)
 		wpas_mbo_ie_trans_req(wpa_s, vendor + 2, vendor[1]);
 #endif /* CONFIG_MBO */
