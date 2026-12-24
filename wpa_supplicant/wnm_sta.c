@@ -765,15 +765,15 @@ static int wnm_nei_get_chan(struct wpa_supplicant *wpa_s, u8 op_class, u8 chan)
 }
 
 
-static void wnm_parse_neighbor_report(struct wpa_supplicant *wpa_s,
-				      const u8 *pos, u8 len,
-				      struct neighbor_report *rep)
+static int wnm_parse_neighbor_report(struct wpa_supplicant *wpa_s,
+				     const u8 *pos, u8 len,
+				     struct neighbor_report *rep)
 {
 	u8 left = len;
 
 	if (left < 13) {
 		wpa_printf(MSG_DEBUG, "WNM: Too short neighbor report");
-		return;
+		return -1;
 	}
 
 	os_memcpy(rep->bssid, pos, ETH_ALEN);
@@ -804,6 +804,7 @@ static void wnm_parse_neighbor_report(struct wpa_supplicant *wpa_s,
 
 	rep->freq = wnm_nei_get_chan(wpa_s, rep->regulatory_class,
 				     rep->channel_number);
+	return 0;
 }
 
 
@@ -1568,7 +1569,7 @@ static int wnm_parse_candidate_list(struct wpa_supplicant *wpa_s,
 		if (tag == WLAN_EID_NEIGHBOR_REPORT) {
 			struct neighbor_report *rep;
 
-			if (!wpa_s->wnm_num_neighbor_report) {
+			if (!wpa_s->wnm_neighbor_report_elements) {
 				wpa_s->wnm_neighbor_report_elements = os_calloc(
 					WNM_MAX_NEIGHBOR_REPORT,
 					sizeof(struct neighbor_report));
@@ -1578,7 +1579,11 @@ static int wnm_parse_candidate_list(struct wpa_supplicant *wpa_s,
 
 			rep = &wpa_s->wnm_neighbor_report_elements[
 				wpa_s->wnm_num_neighbor_report];
-			wnm_parse_neighbor_report(wpa_s, pos, len, rep);
+			if (wnm_parse_neighbor_report(wpa_s, pos, len,
+						      rep) < 0) {
+				pos += len;
+				continue;
+			}
 			if ((wpa_s->wnm_mode &
 			     WNM_BSS_TM_REQ_DISASSOC_IMMINENT) &&
 			    ether_addr_equal(rep->bssid, wpa_s->bssid))
