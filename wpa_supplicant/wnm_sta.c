@@ -102,7 +102,7 @@ int ieee802_11_send_wnmsleep_req(struct wpa_supplicant *wpa_s,
 	struct wnm_sleep_element *wnmsleep_ie;
 	u8 *wnmtfs_ie, *oci_ie;
 	u8 wnmsleep_ie_len, oci_ie_len;
-	u16 wnmtfs_ie_len;  /* possibly multiple IE(s) */
+	u16 wnmtfs_ie_len = 0;  /* possibly multiple IE(s) */
 	enum wnm_oper tfs_oper = action == 0 ? WNM_SLEEP_TFS_REQ_IE_ADD :
 		WNM_SLEEP_TFS_REQ_IE_NONE;
 
