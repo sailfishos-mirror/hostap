@@ -938,7 +938,8 @@ static int wnm_nei_rep_add_bss(struct wpa_supplicant *wpa_s,
 			       u8 pref)
 {
 	u8 op_class, chan;
-	int sec_chan = 0, chanwidth = 0;
+	int sec_chan = 0;
+	enum chan_width chanwidth;
 	struct ieee802_11_elems elems;
 	struct ieee80211_ht_operation *ht_oper;
 	enum phy_type phy_type;
@@ -965,9 +966,8 @@ static int wnm_nei_rep_add_bss(struct wpa_supplicant *wpa_s,
 			sec_chan = -1;
 	}
 
-	if (ieee80211_freq_to_channel_ext(bss->freq, sec_chan, chanwidth,
-					  &op_class, &chan) ==
-	    NUM_HOSTAPD_MODES) {
+	if (ieee80211_chaninfo_to_channel(bss->freq, chanwidth, sec_chan,
+					  &op_class, &chan) < 0) {
 		wpa_printf(MSG_DEBUG,
 			   "WNM: Cannot determine operating class and channel");
 		return -2;
