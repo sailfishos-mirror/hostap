@@ -138,6 +138,7 @@ int eap_peer_select_phase2_methods(struct eap_peer_config *config,
 				   const char *prefix,
 				   struct eap_method_type **types,
 				   size_t *num_types, int use_machine_cred);
+bool eap_peer_config_pending_req(const struct eap_peer_config *config);
 bool eap_peer_tls_phase2_is_auth(const struct eap_method_type *types,
 				 size_t num_types, int vendor,
 				 enum eap_type method);

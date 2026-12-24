@@ -1192,6 +1192,19 @@ get_defaults:
 
 
 /**
+ * eap_peer_config_pending_req - Check whether user input is being waited for
+ * @config: Peer configuration
+ * Returns: true if there is a pending request for user input, false if not
+ */
+bool eap_peer_config_pending_req(const struct eap_peer_config *config)
+{
+	return config->pending_req_identity || config->pending_req_password ||
+		config->pending_req_otp || config->pending_req_new_password ||
+		config->pending_req_sim;
+}
+
+
+/**
  * eap_peer_tls_phase2_is_auth - Check whether a Phase 2 method authenticates
  * @types: Allowed Phase 2 EAP types
  * @num_types: Number of allowed Phase 2 EAP types

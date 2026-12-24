@@ -69,6 +69,10 @@ struct eap_fast_data {
 	int simck_idx;
 
 	struct wpabuf *pending_phase2_req;
+	bool phase2_pending; /* Phase 2 is waiting for user input and
+			      * pending_phase2_req is to be processed again */
+	struct wpabuf *pending_phase2_resp; /* TLVs generated before getting to
+					     * the pending inner EAP request */
 	struct wpabuf *pending_resp;
 };
 
@@ -253,6 +257,7 @@ static void eap_fast_deinit(struct eap_sm *sm, void *priv)
 	os_memset(data->emsk, 0, EAP_EMSK_LEN);
 	os_free(data->session_id);
 	wpabuf_clear_free(data->pending_phase2_req);
+	wpabuf_clear_free(data->pending_phase2_resp);
 	wpabuf_clear_free(data->pending_resp);
 	os_free(data);
 }
@@ -453,6 +458,8 @@ static int eap_fast_phase2_request(struct eap_sm *sm,
 		   vendor, method);
 	if (vendor == EAP_VENDOR_IETF && method == EAP_TYPE_IDENTITY) {
 		*resp = eap_sm_buildIdentity(sm, hdr->identifier, 1);
+		if (!*resp && config && eap_peer_config_pending_req(config))
+			data->phase2_pending = true;
 		return 0;
 	}
 
@@ -493,6 +500,13 @@ static int eap_fast_phase2_request(struct eap_sm *sm,
 	wpabuf_set(&msg, hdr, len);
 	*resp = data->phase2_method->process(sm, data->phase2_priv, &iret,
 					     &msg);
+	if (!*resp && config && eap_peer_config_pending_req(config)) {
+		wpa_printf(MSG_DEBUG,
+			   "EAP-FAST: Phase 2 is waiting for user input");
+		data->phase2_pending = true;
+		return 0;
+	}
+
 	if (*resp == NULL ||
 	    (iret.methodState == METHOD_DONE &&
 	     iret.decision == DECISION_FAIL)) {
@@ -508,13 +522,7 @@ static int eap_fast_phase2_request(struct eap_sm *sm,
 		data->phase2_success = 1;
 	}
 
-	if (*resp == NULL && config &&
-	    (config->pending_req_identity || config->pending_req_password ||
-	     config->pending_req_otp || config->pending_req_new_password ||
-	     config->pending_req_sim)) {
-		wpabuf_clear_free(data->pending_phase2_req);
-		data->pending_phase2_req = wpabuf_alloc_copy(hdr, len);
-	} else if (*resp == NULL)
+	if (*resp == NULL)
 		return -1;
 
 	return 0;
@@ -1201,7 +1209,7 @@ static int eap_fast_process_decrypted(struct eap_sm *sm,
 				      struct eap_fast_data *data,
 				      struct eap_method_ret *ret,
 				      u8 identifier,
-				      struct wpabuf *decrypted,
+				      struct wpabuf *decrypted, bool pending,
 				      struct wpabuf **out_data)
 {
 	struct wpabuf *resp = NULL, *tmp;
@@ -1226,6 +1234,14 @@ static int eap_fast_process_decrypted(struct eap_sm *sm,
 						 identifier, out_data);
 	}
 
+	if (pending) {
+		/* The TLVs before EAP Payload TLV were already processed when
+		 * this message was received. */
+		resp = data->pending_phase2_resp;
+		data->pending_phase2_resp = NULL;
+		goto eap_payload;
+	}
+
 	if (tlv.crypto_binding) {
 		tmp = eap_fast_process_crypto_binding(sm, data, ret,
 						      tlv.crypto_binding,
@@ -1244,10 +1260,29 @@ static int eap_fast_process_decrypted(struct eap_sm *sm,
 		resp = wpabuf_concat(resp, tmp);
 	}
 
+eap_payload:
 	if (tlv.eap_payload_tlv) {
+		data->phase2_pending = false;
 		tmp = eap_fast_process_eap_payload_tlv(
 			sm, data, ret, tlv.eap_payload_tlv,
 			tlv.eap_payload_tlv_len);
+		if (data->phase2_pending) {
+			wpabuf_clear_free(tmp);
+			wpabuf_clear_free(data->pending_phase2_resp);
+			if (failed) {
+				/* No need to wait for user input since the
+				 * exchange cannot succeed. */
+				data->phase2_pending = false;
+				data->pending_phase2_resp = NULL;
+				tmp = NULL;
+			} else {
+				data->pending_phase2_resp = resp;
+				wpabuf_clear_free(data->pending_phase2_req);
+				data->pending_phase2_req =
+					wpabuf_dup(decrypted);
+				return 0;
+			}
+		}
 		resp = wpabuf_concat(resp, tmp);
 	}
 
@@ -1321,6 +1356,7 @@ static int eap_fast_decrypt(struct eap_sm *sm, struct eap_fast_data *data,
 {
 	struct wpabuf *in_decrypted;
 	int res;
+	bool pending = false;
 
 	wpa_printf(MSG_DEBUG, "EAP-FAST: Received %lu bytes encrypted data for"
 		   " Phase 2", (unsigned long) wpabuf_len(in_data));
@@ -1333,6 +1369,8 @@ static int eap_fast_decrypt(struct eap_sm *sm, struct eap_fast_data *data,
 
 		in_decrypted = data->pending_phase2_req;
 		data->pending_phase2_req = NULL;
+		pending = data->phase2_pending;
+		data->phase2_pending = false;
 		goto continue_req;
 	}
 
@@ -1360,7 +1398,7 @@ continue_req:
 	}
 
 	res = eap_fast_process_decrypted(sm, data, ret, identifier,
-					 in_decrypted, out_data);
+					 in_decrypted, pending, out_data);
 
 	wpabuf_clear_free(in_decrypted);
 
