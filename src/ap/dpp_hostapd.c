@@ -2235,6 +2235,20 @@ done:
 }
 
 
+static void hostapd_dpp_pkex_resp_timeout(void *eloop_ctx, void *timeout_ctx)
+{
+	struct hostapd_data *hapd = eloop_ctx;
+
+	if (!hapd->dpp_pkex || hapd->dpp_pkex->initiator)
+		return;
+
+	wpa_printf(MSG_DEBUG,
+		   "DPP: Terminate PKEX exchange due to no Commit-Reveal Request received");
+	dpp_pkex_free(hapd->dpp_pkex);
+	hapd->dpp_pkex = NULL;
+}
+
+
 static void
 hostapd_dpp_rx_pkex_exchange_req(struct hostapd_data *hapd, const u8 *src,
 				 const u8 *hdr, const u8 *buf, size_t len,
@@ -2300,6 +2314,8 @@ hostapd_dpp_rx_pkex_exchange_req(struct hostapd_data *hapd, const u8 *src,
 		DPP_PA_PKEX_EXCHANGE_RESP);
 	hostapd_drv_send_action(hapd, freq, 0, src,
 				wpabuf_head(msg), wpabuf_len(msg));
+	eloop_cancel_timeout(hostapd_dpp_pkex_resp_timeout, hapd, NULL);
+	eloop_register_timeout(5, 0, hostapd_dpp_pkex_resp_timeout, hapd, NULL);
 	if (hapd->dpp_pkex->failed) {
 		wpa_printf(MSG_DEBUG,
 			   "DPP: Terminate PKEX exchange due to an earlier error");
@@ -3626,6 +3642,7 @@ void hostapd_dpp_deinit(struct hostapd_data *hapd)
 	if (!hapd->dpp_init_done)
 		return;
 	eloop_cancel_timeout(hostapd_dpp_pkex_retry_timeout, hapd, NULL);
+	eloop_cancel_timeout(hostapd_dpp_pkex_resp_timeout, hapd, NULL);
 	eloop_cancel_timeout(hostapd_dpp_reply_wait_timeout, hapd, NULL);
 	eloop_cancel_timeout(hostapd_dpp_auth_conf_wait_timeout, hapd, NULL);
 	eloop_cancel_timeout(hostapd_dpp_init_timeout, hapd, NULL);

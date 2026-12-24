@@ -3290,6 +3290,20 @@ wpas_dpp_tx_pkex_status(struct wpa_supplicant *wpa_s,
 }
 
 
+static void wpas_dpp_pkex_resp_timeout(void *eloop_ctx, void *timeout_ctx)
+{
+	struct wpa_supplicant *wpa_s = eloop_ctx;
+
+	if (!wpa_s->dpp_pkex || wpa_s->dpp_pkex->initiator)
+		return;
+
+	wpa_printf(MSG_DEBUG,
+		   "DPP: Terminate PKEX exchange due to no Commit-Reveal Request received");
+	dpp_pkex_free(wpa_s->dpp_pkex);
+	wpa_s->dpp_pkex = NULL;
+}
+
+
 static void
 wpas_dpp_rx_pkex_exchange_req(struct wpa_supplicant *wpa_s, const u8 *src,
 			      const u8 *buf, size_t len, unsigned int freq,
@@ -3363,6 +3377,8 @@ wpas_dpp_rx_pkex_exchange_req(struct wpa_supplicant *wpa_s, const u8 *src,
 		wait_time = 2000;
 	wpa_msg(wpa_s, MSG_INFO, DPP_EVENT_TX "dst=" MACSTR " freq=%u type=%d",
 		MAC2STR(src), freq, DPP_PA_PKEX_EXCHANGE_RESP);
+	eloop_cancel_timeout(wpas_dpp_pkex_resp_timeout, wpa_s, NULL);
+	eloop_register_timeout(5, 0, wpas_dpp_pkex_resp_timeout, wpa_s, NULL);
 	offchannel_send_action(wpa_s, freq, src, wpa_s->own_addr,
 			       broadcast,
 			       wpabuf_head(msg), wpabuf_len(msg),
@@ -5008,6 +5024,7 @@ void wpas_dpp_deinit(struct wpa_supplicant *wpa_s)
 	if (!wpa_s->dpp)
 		return;
 	eloop_cancel_timeout(wpas_dpp_pkex_retry_timeout, wpa_s, NULL);
+	eloop_cancel_timeout(wpas_dpp_pkex_resp_timeout, wpa_s, NULL);
 	eloop_cancel_timeout(wpas_dpp_reply_wait_timeout, wpa_s, NULL);
 	eloop_cancel_timeout(wpas_dpp_auth_conf_wait_timeout, wpa_s, NULL);
 	eloop_cancel_timeout(wpas_dpp_init_timeout, wpa_s, NULL);
