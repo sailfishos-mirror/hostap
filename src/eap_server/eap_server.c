@@ -2084,7 +2084,7 @@ void eap_server_mschap_rx_callback(struct eap_sm *sm, const char *source,
 	else
 		user[0] = '\0';
 	wpa_snprintf_hex_sep(hex_challenge, sizeof(hex_challenge),
-			     challenge, sizeof(challenge), ':');
+			     challenge, 8, ':');
 	wpa_snprintf_hex_sep(hex_response, sizeof(hex_response), response, 24,
 			     ':');
 	wpa_printf(MSG_DEBUG, "[%s/user=%s] asleap -C %s -R %s",
