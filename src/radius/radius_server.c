@@ -1806,6 +1806,11 @@ static void radius_server_process_acct(struct radius_server_data *data,
 	if (resp == NULL)
 		goto fail;
 
+	if (radius_msg_copy_attr(resp, msg, RADIUS_ATTR_PROXY_STATE) < 0) {
+		RADIUS_DEBUG("Failed to copy Proxy-State attribute(s)");
+		goto fail;
+	}
+
 	if (radius_msg_finish_acct_resp(resp, src->shared_secret,
 					src->shared_secret_len,
 					hdr->authenticator) < 0) {
