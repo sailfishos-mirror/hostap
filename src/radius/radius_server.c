@@ -1789,6 +1789,11 @@ static void radius_server_receive_acct(int sock, void *eloop_ctx,
 	if (resp == NULL)
 		goto fail;
 
+	if (radius_msg_copy_attr(resp, msg, RADIUS_ATTR_PROXY_STATE) < 0) {
+		RADIUS_DEBUG("Failed to copy Proxy-State attribute(s)");
+		goto fail;
+	}
+
 	if (radius_msg_finish_acct_resp(resp, (u8 *) client->shared_secret,
 					client->shared_secret_len,
 					hdr->authenticator) < 0) {
