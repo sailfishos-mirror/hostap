@@ -645,6 +645,8 @@ static struct wpabuf * eap_aka_build_reauth(struct eap_sm *sm,
 	wpa_printf(MSG_DEBUG, "   AT_MAC");
 	eap_sim_msg_add_mac(msg, EAP_SIM_AT_MAC);
 	buf = eap_sim_msg_finish(msg, data->eap_method, data->k_aut, NULL, 0);
+	if (!buf)
+		return NULL;
 
 	/* Remember this MAC before sending it to the peer. This MAC is used for
 	 * Session-Id calculation after receiving response from the peer and
