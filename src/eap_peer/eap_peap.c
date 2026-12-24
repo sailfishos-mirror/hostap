@@ -1183,7 +1183,9 @@ static struct wpabuf * eap_peap_process(struct eap_sm *sm, void *priv,
 					   "derive Session-Id");
 			}
 
-			if (sm->workaround && data->resuming) {
+			if (sm->workaround && data->resuming &&
+			    tls_connection_resumed(sm->ssl_ctx,
+						   data->ssl.conn)) {
 				/*
 				 * At least few RADIUS servers (Aegis v1.1.6;
 				 * but not v1.1.4; and Cisco ACS) seem to be
@@ -1192,7 +1194,9 @@ static struct wpabuf * eap_peap_process(struct eap_sm *sm, void *priv,
 				 * EAP-Success. This does not seem to follow
 				 * draft-josefsson-pppext-eap-tls-eap-05.txt
 				 * section 4.2, so only allow this if EAP
-				 * workarounds are enabled.
+				 * workarounds are enabled and the TLS session
+				 * was really resumed, i.e., the server did not
+				 * go through a full TLS handshake.
 				 */
 				wpa_printf(MSG_DEBUG, "EAP-PEAP: Workaround - "
 					   "allow outer EAP-Success to "
