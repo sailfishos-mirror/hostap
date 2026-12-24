@@ -1376,6 +1376,8 @@ dpp_auth_resp_rx_status(struct dpp_authentication *auth, const u8 *hdr,
 	}
 	auth->r_capab = r_capab[0];
 	wpa_printf(MSG_DEBUG, "DPP: R-capabilities: 0x%02x", auth->r_capab);
+	auth->auth_resp_status = status;
+	auth->waiting_auth_resp = 0;
 	if (status == DPP_STATUS_NOT_COMPATIBLE) {
 		wpa_msg(auth->msg_ctx, MSG_INFO, DPP_EVENT_NOT_COMPATIBLE
 			"r-capab=0x%02x", auth->r_capab);
@@ -1404,7 +1406,8 @@ struct wpabuf *
 dpp_auth_resp_rx(struct dpp_authentication *auth, const u8 *hdr,
 		 const u8 *attr_start, size_t attr_len)
 {
-	struct crypto_ec_key *pr;
+	struct crypto_ec_key *pr = NULL;
+	struct dpp_bootstrap_info *own_bi = auth->own_bi;
 	size_t secret_len;
 	const u8 *addr[2];
 	size_t len[2];
@@ -1441,8 +1444,6 @@ dpp_auth_resp_rx(struct dpp_authentication *auth, const u8 *hdr,
 			   "DPP: Ignore Authentication Response after already completed authentication");
 		return NULL;
 	}
-
-	auth->waiting_auth_resp = 0;
 
 	wrapped_data = dpp_get_attr(attr_start, attr_len, DPP_ATTR_WRAPPED_DATA,
 				    &wrapped_data_len);
@@ -1534,7 +1535,6 @@ dpp_auth_resp_rx(struct dpp_authentication *auth, const u8 *hdr,
 		return NULL;
 	}
 	wpa_printf(MSG_DEBUG, "DPP: Status %u", status[0]);
-	auth->auth_resp_status = status[0];
 	if (status[0] != DPP_STATUS_OK) {
 		dpp_auth_resp_rx_status(auth, hdr, attr_start,
 					attr_len, wrapped_data,
@@ -1556,7 +1556,7 @@ dpp_auth_resp_rx(struct dpp_authentication *auth, const u8 *hdr,
 	if (!r_proto) {
 		dpp_auth_fail(auth,
 			      "Missing required Responder Protocol Key attribute");
-		return NULL;
+		goto fail;
 	}
 	wpa_hexdump(MSG_MSGDUMP, "DPP: Responder Protocol Key",
 		    r_proto, r_proto_len);
@@ -1565,7 +1565,7 @@ dpp_auth_resp_rx(struct dpp_authentication *auth, const u8 *hdr,
 	pr = dpp_set_pubkey_point(auth->own_protocol_key, r_proto, r_proto_len);
 	if (!pr) {
 		dpp_auth_fail(auth, "Invalid Responder Protocol Key");
-		return NULL;
+		goto fail;
 	}
 	dpp_debug_print_key("Peer (Responder) Protocol Key", pr);
 
@@ -1667,6 +1667,8 @@ dpp_auth_resp_rx(struct dpp_authentication *auth, const u8 *hdr,
 			goto fail;
 		bin_clear_free(unwrapped, unwrapped_len);
 		auth->remove_on_tx_status = 1;
+		auth->auth_resp_status = DPP_STATUS_OK;
+		auth->waiting_auth_resp = 0;
 		return dpp_auth_build_conf(auth, DPP_STATUS_NOT_COMPATIBLE);
 	}
 
@@ -1722,11 +1724,16 @@ dpp_auth_resp_rx(struct dpp_authentication *auth, const u8 *hdr,
 		bin_clear_free(unwrapped, unwrapped_len);
 		bin_clear_free(unwrapped2, unwrapped2_len);
 		auth->remove_on_tx_status = 1;
+		auth->auth_resp_status = DPP_STATUS_OK;
+		auth->waiting_auth_resp = 0;
 		return dpp_auth_build_conf(auth, DPP_STATUS_AUTH_FAILURE);
 	}
 
 	bin_clear_free(unwrapped, unwrapped_len);
 	bin_clear_free(unwrapped2, unwrapped2_len);
+
+	auth->auth_resp_status = DPP_STATUS_OK;
+	auth->waiting_auth_resp = 0;
 
 #ifdef CONFIG_TESTING_OPTIONS
 	if (dpp_test == DPP_TEST_AUTH_RESP_IN_PLACE_OF_CONF) {
@@ -1744,6 +1751,8 @@ fail:
 	bin_clear_free(unwrapped, unwrapped_len);
 	bin_clear_free(unwrapped2, unwrapped2_len);
 	crypto_ec_key_deinit(pr);
+	/* Continue waiting for a valid response */
+	auth->own_bi = own_bi;
 	return NULL;
 }
 
