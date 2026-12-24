@@ -262,7 +262,8 @@ struct radius_client_data {
 	void *interim_error_cb_ctx;
 
 #ifdef CONFIG_RADIUS_TLS
-	void *tls_ctx;
+	void *auth_tls_ctx;
+	void *acct_tls_ctx;
 	struct tls_connection *auth_tls_conn;
 	struct tls_connection *acct_tls_conn;
 #endif /* CONFIG_RADIUS_TLS */
@@ -562,7 +563,8 @@ static int radius_client_retransmit(struct radius_client_data *radius,
 	buf = radius_msg_get_buf(entry->msg);
 #ifdef CONFIG_RADIUS_TLS
 	if (conn) {
-		out = tls_connection_encrypt(radius->tls_ctx, conn, buf);
+		out = tls_connection_encrypt(acct ? radius->acct_tls_ctx :
+					     radius->auth_tls_ctx, conn, buf);
 		if (!out) {
 			wpa_printf(MSG_INFO,
 				   "RADIUS: Failed to encrypt RADIUS message (TLS)");
@@ -1011,7 +1013,8 @@ int radius_client_send(struct radius_client_data *radius,
 	buf = radius_msg_get_buf(msg);
 #ifdef CONFIG_RADIUS_TLS
 	if (conn) {
-		out = tls_connection_encrypt(radius->tls_ctx, conn, buf);
+		out = tls_connection_encrypt(acct ? radius->acct_tls_ctx :
+					     radius->auth_tls_ctx, conn, buf);
 		if (!out) {
 			wpa_printf(MSG_INFO,
 				   "RADIUS: Failed to encrypt RADIUS message (TLS)");
@@ -1074,6 +1077,7 @@ radius_client_process_tls_handshake(struct radius_client_data *radius,
 {
 	struct wpabuf *in, *out = NULL, *appl;
 	struct tls_connection *conn;
+	void *tls_ctx;
 	int res;
 	bool ready = false;
 
@@ -1081,17 +1085,20 @@ radius_client_process_tls_handshake(struct radius_client_data *radius,
 		   "RADIUS: Process %zu bytes of received TLS handshake message",
 		   len);
 
-	if (msg_type == RADIUS_ACCT)
+	if (msg_type == RADIUS_ACCT) {
+		tls_ctx = radius->acct_tls_ctx;
 		conn = radius->acct_tls_conn;
-	else
+	} else {
+		tls_ctx = radius->auth_tls_ctx;
 		conn = radius->auth_tls_conn;
+	}
 
 	in = wpabuf_alloc_copy(buf, len);
 	if (!in)
 		return;
 
 	appl = NULL;
-	out = tls_connection_handshake(radius->tls_ctx, conn, in, &appl);
+	out = tls_connection_handshake(tls_ctx, conn, in, &appl);
 	wpabuf_free(in);
 	/* No request has been sent yet, so there cannot be any valid response
 	 * from the server. */
@@ -1102,12 +1109,12 @@ radius_client_process_tls_handshake(struct radius_client_data *radius,
 		goto fail;
 	}
 
-	if (tls_connection_get_failed(radius->tls_ctx, conn)) {
+	if (tls_connection_get_failed(tls_ctx, conn)) {
 		wpa_printf(MSG_INFO, "RADIUS: TLS handshake failed");
 		goto fail;
 	}
 
-	if (tls_connection_established(radius->tls_ctx, conn)) {
+	if (tls_connection_established(tls_ctx, conn)) {
 		wpa_printf(MSG_DEBUG,
 			   "RADIUS: TLS connection established (sock=%d)",
 			   sock);
@@ -1183,7 +1190,7 @@ radius_client_process_tls_handshake(struct radius_client_data *radius,
 
 fail:
 	wpabuf_free(out);
-	tls_connection_deinit(radius->tls_ctx, conn);
+	tls_connection_deinit(tls_ctx, conn);
 	if (msg_type == RADIUS_ACCT)
 		radius->acct_tls_conn = NULL;
 	else
@@ -1409,16 +1416,19 @@ static void radius_client_receive(int sock, void *eloop_ctx, void *sock_ctx)
 	struct iovec iov;
 #ifdef CONFIG_RADIUS_TLS
 	struct tls_connection *conn = NULL;
+	void *tls_ctx;
 	bool tls, tls_ready;
 
 	if (msg_type == RADIUS_ACCT) {
 		if (radius->acct_tls)
 			conn = radius->acct_tls_conn;
+		tls_ctx = radius->acct_tls_ctx;
 		tls = radius->acct_tls;
 		tls_ready = radius->acct_tls_ready;
 	} else {
 		if (radius->auth_tls)
 			conn = radius->auth_tls_conn;
+		tls_ctx = radius->auth_tls_ctx;
 		tls = radius->auth_tls;
 		tls_ready = radius->auth_tls_ready;
 	}
@@ -1456,7 +1466,7 @@ static void radius_client_receive(int sock, void *eloop_ctx, void *sock_ctx)
 		wpa_printf(MSG_DEBUG,
 			   "RADIUS: Process %d bytes of encrypted TLS data",
 			   len);
-		out = tls_connection_decrypt(radius->tls_ctx, conn, in);
+		out = tls_connection_decrypt(tls_ctx, conn, in);
 		wpabuf_free(in);
 		if (!out) {
 			wpa_printf(MSG_INFO,
@@ -1492,6 +1502,7 @@ static void radius_client_write_ready(int sock, void *eloop_ctx, void *sock_ctx)
 	struct radius_client_data *radius = eloop_ctx;
 	RadiusType msg_type = (uintptr_t) sock_ctx;
 	struct tls_connection *conn = NULL;
+	void *tls_ctx;
 	struct wpabuf *in, *out = NULL, *appl;
 	int res = -1;
 	struct tls_connection_params params;
@@ -1501,26 +1512,26 @@ static void radius_client_write_ready(int sock, void *eloop_ctx, void *sock_ctx)
 		   sock);
 
 	if (msg_type == RADIUS_ACCT) {
+		tls_ctx = radius->acct_tls_ctx;
 		eloop_unregister_sock(sock, EVENT_TYPE_WRITE);
 		eloop_register_read_sock(sock, radius_client_receive, radius,
 					 (void *) RADIUS_ACCT);
 		if (radius->acct_tls_conn) {
 			wpa_printf(MSG_DEBUG,
 				   "RADIUS: Deinit previously used TLS connection");
-			tls_connection_deinit(radius->tls_ctx,
-					      radius->acct_tls_conn);
+			tls_connection_deinit(tls_ctx, radius->acct_tls_conn);
 			radius->acct_tls_conn = NULL;
 		}
 		server = radius->conf->acct_server;
 	} else {
+		tls_ctx = radius->auth_tls_ctx;
 		eloop_unregister_sock(sock, EVENT_TYPE_WRITE);
 		eloop_register_read_sock(sock, radius_client_receive, radius,
 					 (void *) RADIUS_AUTH);
 		if (radius->auth_tls_conn) {
 			wpa_printf(MSG_DEBUG,
 				   "RADIUS: Deinit previously used TLS connection");
-			tls_connection_deinit(radius->tls_ctx,
-					      radius->auth_tls_conn);
+			tls_connection_deinit(tls_ctx, radius->auth_tls_conn);
 			radius->auth_tls_conn = NULL;
 		}
 		server = radius->conf->auth_server;
@@ -1529,7 +1540,7 @@ static void radius_client_write_ready(int sock, void *eloop_ctx, void *sock_ctx)
 	if (!server)
 		goto fail;
 
-	conn = tls_connection_init(radius->tls_ctx);
+	conn = tls_connection_init(tls_ctx);
 	if (!conn) {
 		wpa_printf(MSG_INFO,
 			   "RADIUS: Failed to initiate TLS connection");
@@ -1543,7 +1554,7 @@ static void radius_client_write_ready(int sock, void *eloop_ctx, void *sock_ctx)
 	params.private_key_passwd = server->private_key_passwd;
 	params.domain_match = server->domain_match;
 	params.flags = TLS_CONN_DISABLE_TLSv1_0 | TLS_CONN_DISABLE_TLSv1_1;
-	if (tls_connection_set_params(radius->tls_ctx, conn, &params)) {
+	if (tls_connection_set_params(tls_ctx, conn, &params)) {
 		wpa_printf(MSG_INFO,
 			   "RADIUS: Failed to set TLS connection parameters");
 		goto fail;
@@ -1551,14 +1562,14 @@ static void radius_client_write_ready(int sock, void *eloop_ctx, void *sock_ctx)
 
 	in = NULL;
 	appl = NULL;
-	out = tls_connection_handshake(radius->tls_ctx, conn, in, &appl);
+	out = tls_connection_handshake(tls_ctx, conn, in, &appl);
 	if (!out) {
 		wpa_printf(MSG_DEBUG,
 			   "RADIUS: Could not generate TLS handshake data");
 		goto fail;
 	}
 
-	if (tls_connection_get_failed(radius->tls_ctx, conn)) {
+	if (tls_connection_get_failed(tls_ctx, conn)) {
 		wpa_printf(MSG_INFO, "RADIUS: TLS handshake failed");
 		goto fail;
 	}
@@ -1586,7 +1597,7 @@ static void radius_client_write_ready(int sock, void *eloop_ctx, void *sock_ctx)
 
 fail:
 	wpa_printf(MSG_INFO, "RADIUS: Failed to perform TLS handshake");
-	tls_connection_deinit(radius->tls_ctx, conn);
+	tls_connection_deinit(tls_ctx, conn);
 	wpabuf_free(out);
 	radius_client_close_tcp(radius, sock, msg_type);
 }
@@ -1685,6 +1696,39 @@ static void radius_client_update_acct_msgs(struct radius_client_data *radius,
 }
 
 
+#ifdef CONFIG_RADIUS_TLS
+
+static void radius_tls_event_cb(void *ctx, enum tls_event ev,
+				union tls_event_data *data)
+{
+	wpa_printf(MSG_DEBUG, "RADIUS: TLS event %d", ev);
+}
+
+
+static int radius_client_init_tls(struct radius_client_data *radius, int auth)
+{
+	void **tls_ctx = auth ? &radius->auth_tls_ctx : &radius->acct_tls_ctx;
+	struct tls_config tls_conf;
+
+	if (*tls_ctx)
+		return 0;
+
+	/* The trusted CA certificates are specific to the TLS context, so the
+	 * authentication and accounting connections cannot share one. */
+	os_memset(&tls_conf, 0, sizeof(tls_conf));
+	tls_conf.event_cb = radius_tls_event_cb;
+	*tls_ctx = tls_init(&tls_conf);
+	if (!*tls_ctx) {
+		wpa_printf(MSG_ERROR, "RADIUS: Failed to initialize TLS");
+		return -1;
+	}
+
+	return 0;
+}
+
+#endif /* CONFIG_RADIUS_TLS */
+
+
 static int
 radius_change_server(struct radius_client_data *radius,
 		     struct hostapd_radius_server *nserv,
@@ -1706,6 +1750,8 @@ radius_change_server(struct radius_client_data *radius,
 
 	if (tls) {
 #ifdef CONFIG_RADIUS_TLS
+		if (radius_client_init_tls(radius, auth) < 0)
+			return -1;
 		type = SOCK_STREAM;
 #else /* CONFIG_RADIUS_TLS */
 		wpa_printf(MSG_ERROR, "RADIUS: TLS not supported");
@@ -1982,15 +2028,6 @@ static int radius_client_init_acct(struct radius_client_data *radius)
 }
 
 
-#ifdef CONFIG_RADIUS_TLS
-static void radius_tls_event_cb(void *ctx, enum tls_event ev,
-				union tls_event_data *data)
-{
-	wpa_printf(MSG_DEBUG, "RADIUS: TLS event %d", ev);
-}
-#endif /* CONFIG_RADIUS_TLS */
-
-
 /**
  * radius_client_init - Initialize RADIUS client
  * @ctx: Callback context to be used in hostapd_logger() calls
@@ -2029,22 +2066,6 @@ radius_client_init(void *ctx, struct hostapd_radius_servers *conf)
 				       radius_retry_primary_timer, radius,
 				       NULL);
 
-#ifdef CONFIG_RADIUS_TLS
-	if ((conf->auth_server && conf->auth_server->tls) ||
-	    (conf->acct_server && conf->acct_server->tls)) {
-		struct tls_config tls_conf;
-
-		os_memset(&tls_conf, 0, sizeof(tls_conf));
-		tls_conf.event_cb = radius_tls_event_cb;
-		radius->tls_ctx = tls_init(&tls_conf);
-		if (!radius->tls_ctx) {
-			radius_client_deinit(radius);
-			return NULL;
-		}
-	}
-#endif /* CONFIG_RADIUS_TLS */
-
-
 	return radius;
 }
 
@@ -2067,10 +2088,15 @@ void radius_client_deinit(struct radius_client_data *radius)
 	os_free(radius->auth_handlers);
 	os_free(radius->acct_handlers);
 #ifdef CONFIG_RADIUS_TLS
-	if (radius->tls_ctx) {
-		tls_connection_deinit(radius->tls_ctx, radius->auth_tls_conn);
-		tls_connection_deinit(radius->tls_ctx, radius->acct_tls_conn);
-		tls_deinit(radius->tls_ctx);
+	if (radius->auth_tls_ctx) {
+		tls_connection_deinit(radius->auth_tls_ctx,
+				      radius->auth_tls_conn);
+		tls_deinit(radius->auth_tls_ctx);
+	}
+	if (radius->acct_tls_ctx) {
+		tls_connection_deinit(radius->acct_tls_ctx,
+				      radius->acct_tls_conn);
+		tls_deinit(radius->acct_tls_ctx);
 	}
 #endif /* CONFIG_RADIUS_TLS */
 	os_free(radius);
