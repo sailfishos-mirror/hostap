@@ -1315,6 +1315,25 @@ static int hostapd_config_check_bss_wmm_params(struct hostapd_bss_config *bss)
 }
 
 
+static bool
+hostapd_config_check_radius_tls(const struct hostapd_radius_server *servers,
+				int num_servers, const char *type)
+{
+	int i;
+
+	for (i = 0; i < num_servers; i++) {
+		if (servers[i].tls && !servers[i].ca_cert) {
+			wpa_printf(MSG_ERROR,
+				   "RADIUS/TLS server without %s_server_ca_cert is not allowed since the server would not be authenticated",
+				   type);
+			return false;
+		}
+	}
+
+	return true;
+}
+
+
 static int hostapd_config_check_bss(struct hostapd_bss_config *bss,
 				    struct hostapd_config *conf,
 				    int full_config)
@@ -1329,6 +1348,15 @@ static int hostapd_config_check_bss(struct hostapd_bss_config *bss,
 			   "EAP authenticator configured).");
 		return -1;
 	}
+
+	if (full_config &&
+	    (!hostapd_config_check_radius_tls(bss->radius->auth_servers,
+					      bss->radius->num_auth_servers,
+					      "auth") ||
+	     !hostapd_config_check_radius_tls(bss->radius->acct_servers,
+					      bss->radius->num_acct_servers,
+					      "acct")))
+		return -1;
 
 #ifdef CONFIG_WEP
 	if (bss->wpa) {
