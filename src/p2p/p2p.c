@@ -1779,6 +1779,7 @@ int p2p_connect(struct p2p_data *p2p, const u8 *peer_addr,
 	dev->oob_pw_id = oob_pw_id;
 	dev->p2p2 = p2p2;
 	dev->req_bootstrap_method = bootstrap;
+	os_memset(dev->password, 0, sizeof(dev->password));
 	if (password && os_strlen(password) < sizeof(dev->password))
 		os_strlcpy(dev->password, password, sizeof(dev->password));
 	dev->status = P2P_SC_SUCCESS;
@@ -1791,6 +1792,19 @@ int p2p_connect(struct p2p_data *p2p, const u8 *peer_addr,
 	}
 
 	return p2p_connect_send(p2p, dev);
+}
+
+
+const char * p2p_get_pairing_password(struct p2p_data *p2p,
+				      const u8 *peer_addr)
+{
+	struct p2p_device *dev;
+
+	dev = p2p_get_device(p2p, peer_addr);
+	if (!dev || !dev->password[0])
+		return NULL;
+
+	return dev->password;
 }
 
 
@@ -1836,6 +1850,7 @@ int p2p_authorize(struct p2p_data *p2p, const u8 *peer_addr,
 	dev->go_state = UNKNOWN_GO;
 	dev->req_bootstrap_method = bootstrap;
 
+	os_memset(dev->password, 0, sizeof(dev->password));
 	if (password && os_strlen(password) < sizeof(dev->password))
 		os_strlcpy(dev->password, password, sizeof(dev->password));
 	p2p_set_dev_persistent(dev, persistent_group);

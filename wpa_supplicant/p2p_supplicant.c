@@ -5663,6 +5663,15 @@ static void wpas_p2p_send_bootstrap_comeback(void *eloop_ctx, void *timeout_ctx)
 	wpa_printf(MSG_DEBUG, "P2P2: Send bootstrapping comeback PD Request");
 
 	if (wpa_s->p2p_pd_before_go_neg) {
+		const char *pos;
+		char password[100];
+
+		/* Continue with the password from the original request. A copy
+		 * is needed since the value in the peer entry gets replaced. */
+		pos = p2p_get_pairing_password(wpa_s->global->p2p,
+					       wpa_s->p2p_bootstrap_dev_addr);
+		os_strlcpy(password, pos ? pos : "", sizeof(password));
+
 		wpa_s->p2p_pd_before_go_neg = 0;
 		wpas_p2p_connect(wpa_s, wpa_s->p2p_bootstrap_dev_addr,
 				 wpa_s->p2p_pin, wpa_s->p2p_wps_method,
@@ -5676,8 +5685,9 @@ static void wpas_p2p_send_bootstrap_comeback(void *eloop_ctx, void *timeout_ctx)
 				 wpa_s->p2p_go_he,
 				 wpa_s->p2p_go_edmg,
 				 NULL, 0, is_p2p_allow_6ghz(wpa_s->global->p2p),
-				 wpa_s->p2p2, wpa_s->p2p_bootstrap, NULL,
-				 false);
+				 wpa_s->p2p2, wpa_s->p2p_bootstrap,
+				 password[0] ? password : NULL, false);
+		forced_memzero(password, sizeof(password));
 	} else {
 		p2p_prov_disc_req(wpa_s->global->p2p,
 				  wpa_s->p2p_bootstrap_dev_addr, NULL,
