@@ -3532,6 +3532,12 @@ static void wpas_dpp_pb_pkex_init(struct wpa_supplicant *wpa_s,
 	unsigned int wait_time;
 	size_t len;
 
+	if (wpa_s->dpp_pkex && !wpa_s->dpp_pkex->exchange_req) {
+		wpa_printf(MSG_DEBUG,
+			   "DPP: Another PKEX session in progress - do not initiate PKEX for push button");
+		return;
+	}
+
 	if (wpa_s->dpp_pkex) {
 		wpa_printf(MSG_DEBUG,
 			   "DPP: Sending previously generated PKEX Exchange Request to "
