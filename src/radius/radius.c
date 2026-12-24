@@ -1627,7 +1627,7 @@ int radius_msg_get_attr_ptr(struct radius_msg *msg, u8 type, u8 **buf,
 	for (i = 0; i < msg->attr_used; i++) {
 		tmp = radius_get_attr_hdr(msg, i);
 		if (tmp->type == type &&
-		    (start == NULL || (u8 *) tmp > start)) {
+		    (start == NULL || (u8 *) tmp >= start)) {
 			attr = tmp;
 			break;
 		}
