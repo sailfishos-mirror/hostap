@@ -520,6 +520,10 @@ struct p2p_data {
 	int inv_bssid_set;
 	u8 inv_ssid[SSID_MAX_LEN];
 	size_t inv_ssid_len;
+
+	/* Data for a received P2P Invitation Request */
+	u8 inv_rx_ssid[SSID_MAX_LEN];
+	size_t inv_rx_ssid_len;
 	u8 inv_sa[ETH_ALEN];
 	u8 inv_group_bssid[ETH_ALEN];
 	u8 *inv_group_bssid_ptr;
