@@ -277,6 +277,12 @@ static void wpas_mbo_send_wnm_notification(struct wpa_supplicant *wpa_s,
 	struct wpabuf *buf;
 	int res;
 
+	if (wpa_s->disable_mbo_oce) {
+		wpa_printf(MSG_DEBUG,
+			   "MBO: Do not send WNM-Notification since MBO is disabled for the current association");
+		return;
+	}
+
 	/*
 	 * Send WNM-Notification Request frame only in case of a change in
 	 * non-preferred channels list during association, if the AP supports
