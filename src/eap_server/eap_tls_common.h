@@ -44,6 +44,11 @@ struct eap_ssl_data {
 	int phase2;
 
 	/**
+	 * eap_type - EAP method using this TLS connection
+	 */
+	int eap_type;
+
+	/**
 	 * eap - EAP state machine allocated with eap_server_sm_init()
 	 */
 	struct eap_sm *eap;

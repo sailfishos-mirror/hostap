@@ -52,6 +52,7 @@ int eap_server_tls_ssl_init(struct eap_sm *sm, struct eap_ssl_data *data,
 
 	data->eap = sm;
 	data->phase2 = sm->init_phase2;
+	data->eap_type = eap_type;
 
 	data->conn = tls_connection_init(sm->cfg->ssl_ctx);
 	if (data->conn == NULL) {
@@ -382,7 +383,7 @@ int eap_server_tls_phase1(struct eap_sm *sm, struct eap_ssl_data *data)
 	    tls_connection_established(sm->cfg->ssl_ctx, data->conn)) {
 		struct wpabuf *plain, *encr;
 
-		switch (sm->currentMethod) {
+		switch (data->eap_type) {
 		case EAP_TYPE_PEAP:
 			break;
 		default:
@@ -391,6 +392,7 @@ int eap_server_tls_phase1(struct eap_sm *sm, struct eap_ssl_data *data)
 				break;
 			/* fallthrough */
 		case EAP_TYPE_TLS:
+		case EAP_UNAUTH_TLS_TYPE:
 #ifdef CONFIG_TESTING_OPTIONS
 			if (data->skip_prot_success) {
 				wpa_printf(MSG_INFO,
