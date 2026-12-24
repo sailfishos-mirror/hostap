@@ -1205,7 +1205,7 @@ int dpp_conf_resp_env_data(struct dpp_authentication *auth,
 	dpp_free_asymmetric_key(auth->conf_key_pkg);
 	auth->conf_key_pkg = keys;
 
-	return keys != NULL;
+	return keys ? 0 : -1;
 }
 
 #endif /* CONFIG_DPP2 */
