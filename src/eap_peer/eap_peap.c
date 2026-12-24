@@ -987,6 +987,14 @@ continue_req:
 
 	wpabuf_clear_free(in_decrypted);
 
+	if (resp && wpabuf_len(resp) < sizeof(struct eap_hdr)) {
+		wpa_printf(MSG_INFO,
+			   "EAP-PEAP: Too short Phase 2 response (len=%zu)",
+			   wpabuf_len(resp));
+		wpabuf_clear_free(resp);
+		resp = NULL;
+	}
+
 	if (resp) {
 		int skip_change2 = 0;
 		struct wpabuf *rmsg, buf;
