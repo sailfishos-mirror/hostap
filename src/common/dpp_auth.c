@@ -1436,6 +1436,12 @@ dpp_auth_resp_rx(struct dpp_authentication *auth, const u8 *hdr,
 		return NULL;
 	}
 
+	if (auth->auth_success) {
+		wpa_printf(MSG_DEBUG,
+			   "DPP: Ignore Authentication Response after already completed authentication");
+		return NULL;
+	}
+
 	auth->waiting_auth_resp = 0;
 
 	wrapped_data = dpp_get_attr(attr_start, attr_len, DPP_ATTR_WRAPPED_DATA,
