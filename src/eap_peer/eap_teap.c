@@ -1077,7 +1077,8 @@ eap_payload:
 
 	if (data->result_success_done &&
 	    tls_connection_get_own_cert_used(data->ssl.conn) &&
-	    eap_teap_derive_msk(data) == 0) {
+	    eap_teap_derive_msk(data) == 0 &&
+	    eap_teap_session_id(data) == 0) {
 		/* Assume the server might accept authentication without going
 		 * through inner authentication. */
 		wpa_printf(MSG_DEBUG,
