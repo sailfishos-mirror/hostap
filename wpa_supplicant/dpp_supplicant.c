@@ -2589,7 +2589,7 @@ static void wpas_dpp_reconfig_reply_wait_timeout(void *eloop_ctx,
 	struct wpa_supplicant *wpa_s = eloop_ctx;
 	struct dpp_authentication *auth = wpa_s->dpp_auth;
 
-	if (!auth)
+	if (!auth || !auth->reconfig || auth->reconfig_success)
 		return;
 
 	wpa_printf(MSG_DEBUG, "DPP: Reconfig Reply wait timeout");
@@ -2674,6 +2674,7 @@ wpas_dpp_rx_reconfig_announcement(struct wpa_supplicant *wpa_s, const u8 *src,
 	if (wait_time > max_wait_time)
 		wait_time = max_wait_time;
 	wait_time += 10; /* give the driver some extra time to complete */
+	eloop_cancel_timeout(wpas_dpp_reconfig_reply_wait_timeout, wpa_s, NULL);
 	eloop_register_timeout(wait_time / 1000, (wait_time % 1000) * 1000,
 			       wpas_dpp_reconfig_reply_wait_timeout,
 			       wpa_s, NULL);
@@ -2748,7 +2749,14 @@ wpas_dpp_rx_reconfig_auth_req(struct wpa_supplicant *wpa_s, const u8 *src,
 				   500, wpas_dpp_tx_status, 0) < 0) {
 		dpp_auth_deinit(wpa_s->dpp_auth);
 		wpa_s->dpp_auth = NULL;
+		return;
 	}
+
+	/* Do not get stuck if the Reconfig Authentication Confirm frame is not
+	 * received. */
+	eloop_cancel_timeout(wpas_dpp_reconfig_reply_wait_timeout, wpa_s, NULL);
+	eloop_register_timeout(2, 0, wpas_dpp_reconfig_reply_wait_timeout,
+			       wpa_s, NULL);
 }
 
 
@@ -2822,6 +2830,7 @@ wpas_dpp_rx_reconfig_auth_conf(struct wpa_supplicant *wpa_s, const u8 *src,
 	if (dpp_reconfig_auth_conf_rx(auth, hdr, buf, len) < 0)
 		return;
 
+	eloop_cancel_timeout(wpas_dpp_reconfig_reply_wait_timeout, wpa_s, NULL);
 	wpas_dpp_start_gas_client(wpa_s);
 }
 

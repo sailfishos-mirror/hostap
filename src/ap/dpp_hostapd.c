@@ -1806,7 +1806,7 @@ static void hostapd_dpp_reconfig_reply_wait_timeout(void *eloop_ctx,
 	struct hostapd_data *hapd = eloop_ctx;
 	struct dpp_authentication *auth = hapd->dpp_auth;
 
-	if (!auth)
+	if (!auth || !auth->reconfig || auth->reconfig_success)
 		return;
 
 	wpa_printf(MSG_DEBUG, "DPP: Reconfig Reply wait timeout");
@@ -1895,6 +1895,8 @@ hostapd_dpp_rx_reconfig_announcement(struct hostapd_data *hapd, const u8 *src,
 	if (wait_time > max_wait_time)
 		wait_time = max_wait_time;
 	wait_time += 10; /* give the driver some extra time to complete */
+	eloop_cancel_timeout(hostapd_dpp_reconfig_reply_wait_timeout,
+			     hapd, NULL);
 	eloop_register_timeout(wait_time / 1000, (wait_time % 1000) * 1000,
 			       hostapd_dpp_reconfig_reply_wait_timeout,
 			       hapd, NULL);
