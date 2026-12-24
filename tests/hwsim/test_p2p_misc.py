@@ -293,3 +293,76 @@ def test_p2ps_stale_group_client_removal(dev):
     logger.info("p2p_client_list: " + res)
     if sorted(res.split()) != sorted([other1, other2]):
         raise Exception("Unexpected client list: " + res)
+
+def sd_start(dev):
+    """Start service discovery with raw frame processing on dev[0]"""
+    addr0 = dev[0].p2p_dev_addr()
+    dev[1].global_request("P2P_SERV_DISC_REQ " + addr0 + " 02000001")
+    dev[0].request("SET ext_mgmt_frame_handling 1")
+
+def sd_rx_req(dev, action, timeout=10):
+    end = time.time() + timeout
+    while time.time() < end:
+        msg = dev.mgmt_rx(timeout=1)
+        if msg and msg['subtype'] == MGMT_SUBTYPE_ACTION and \
+           msg['payload'][0] == ACTION_CATEG_PUBLIC and \
+           msg['payload'][1] == action:
+            return msg
+    raise Exception("GAS request (action %d) not received" % action)
+
+def sd_discover(dev):
+    addr0 = dev[0].p2p_dev_addr()
+    dev[0].p2p_listen()
+    if not dev[1].discover_peer(addr0):
+        raise Exception("Peer not found")
+    dev[1].p2p_stop_find()
+    dev[1].dump_monitor()
+
+def sd_check_find_continues(dev, dev_new, peer_dev):
+    dev_new.p2p_listen()
+    ev = dev.wait_global_event(["P2P-DEVICE-FOUND " + peer_dev], timeout=10)
+    if ev is None:
+        raise Exception("P2P_FIND did not continue after failed SD")
+
+def sd_comeback_start(dev):
+    addr1 = dev[1].p2p_dev_addr()
+    req = sd_rx_req(dev[0], GAS_INITIAL_REQUEST)
+    payload = struct.pack("<BBBHH", ACTION_CATEG_PUBLIC, GAS_INITIAL_RESPONSE,
+                          req['payload'][2], 0, 1)
+    payload += anqp_adv_proto() + struct.pack('<H', 0)
+    action_tx(dev[0], addr1, req['freq'], payload)
+    return sd_rx_req(dev[0], GAS_COMEBACK_REQUEST)
+
+def test_p2p_sd_no_comeback_response(dev):
+    """P2P find continues after a missing GAS Comeback Response"""
+    addr2 = dev[2].p2p_dev_addr()
+    try:
+        sd_discover(dev)
+        sd_start(dev)
+        dev[1].p2p_find(social=True)
+        sd_comeback_start(dev)
+        dev[0].p2p_stop_find()
+        dev[0].request("SET ext_mgmt_frame_handling 0")
+        sd_check_find_continues(dev[1], dev[2], addr2)
+    finally:
+        dev[0].request("SET ext_mgmt_frame_handling 0")
+
+def test_p2p_sd_unicast_after_broadcast(dev):
+    """P2P service discovery with peer specific and broadcast queries"""
+    addr0 = dev[0].p2p_dev_addr()
+    sd_discover(dev)
+
+    # The later added query is processed first
+    dev[1].global_request("P2P_SERV_DISC_REQ " + addr0 + " 02000001")
+    dev[1].global_request("P2P_SERV_DISC_REQ 00:00:00:00:00:00 02000002")
+    dev[1].p2p_find(social=True)
+    ids = []
+    for i in range(2):
+        ev = dev[1].wait_global_event(["P2P-SERV-DISC-RESP"], timeout=10)
+        if ev is None:
+            raise Exception("SD response %d not received" % (i + 1))
+        # <len(2)><protocol><transaction ID>
+        ids.append(ev.split(' ')[-1][6:8])
+    dev[1].p2p_stop_find()
+    if sorted(ids) != ["01", "02"]:
+        raise Exception("Unexpected SD transactions: " + str(ids))
