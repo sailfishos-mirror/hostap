@@ -1651,9 +1651,11 @@ static void ieee802_11_rx_bss_trans_mgmt_req(struct wpa_supplicant *wpa_s,
 		wpa_printf(MSG_INFO,
 			   "WNM: Testing - reject BSS Transition Management Request: reject_btm_req_reason=%d",
 			   wpa_s->reject_btm_req_reason);
-		wnm_send_bss_transition_mgmt_resp(
-			wpa_s, wpa_s->reject_btm_req_reason,
-			MBO_TRANSITION_REJECT_REASON_UNSPECIFIED, 0, NULL);
+		if (reply)
+			wnm_send_bss_transition_mgmt_resp(
+				wpa_s, wpa_s->reject_btm_req_reason,
+				MBO_TRANSITION_REJECT_REASON_UNSPECIFIED, 0,
+				NULL);
 		goto reset;
 	}
 #endif /* CONFIG_MBO && CONFIG_TESTING_OPTIONS */
@@ -1723,8 +1725,9 @@ static void ieee802_11_rx_bss_trans_mgmt_req(struct wpa_supplicant *wpa_s,
 				   "WNM: BTM request for a single MLO link - ignore disassociation imminent since other links remain associated");
 			disassoc_imminent = false;
 
-			wnm_send_bss_transition_mgmt_resp(
-				wpa_s, WNM_BSS_TM_ACCEPT, 0, 0, NULL);
+			if (reply)
+				wnm_send_bss_transition_mgmt_resp(
+					wpa_s, WNM_BSS_TM_ACCEPT, 0, 0, NULL);
 
 			goto reset;
 		}
@@ -1763,10 +1766,12 @@ static void ieee802_11_rx_bss_trans_mgmt_req(struct wpa_supplicant *wpa_s,
 		if (!wpa_s->wnm_num_neighbor_report) {
 			wpa_printf(MSG_DEBUG,
 				   "WNM: Candidate list included bit is set, but no candidates found");
-			wnm_send_bss_transition_mgmt_resp(
-				wpa_s, WNM_BSS_TM_REJECT_NO_SUITABLE_CANDIDATES,
-				MBO_TRANSITION_REJECT_REASON_UNSPECIFIED, 0,
-				NULL);
+			if (reply)
+				wnm_send_bss_transition_mgmt_resp(
+					wpa_s,
+					WNM_BSS_TM_REJECT_NO_SUITABLE_CANDIDATES,
+					MBO_TRANSITION_REJECT_REASON_UNSPECIFIED,
+					0, NULL);
 			goto reset;
 		}
 		wpa_msg(wpa_s, MSG_INFO, "WNM: Preferred List Available");
