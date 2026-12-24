@@ -458,18 +458,18 @@ fail:
 		p2p->inv_group_bssid_ptr = NULL;
 
 	if (p2p2 && new_ssid_len) {
-		os_memcpy(p2p->inv_ssid, new_ssid, new_ssid_len);
-		p2p->inv_ssid_len = new_ssid_len;
+		os_memcpy(p2p->inv_rx_ssid, new_ssid, new_ssid_len);
+		p2p->inv_rx_ssid_len = new_ssid_len;
 		os_memcpy(p2p->inv_go_dev_addr, p2p->cfg->dev_addr, ETH_ALEN);
 	} else if (msg.group_id) {
 		if (msg.group_id_len - ETH_ALEN <= SSID_MAX_LEN) {
-			os_memcpy(p2p->inv_ssid, msg.group_id + ETH_ALEN,
+			os_memcpy(p2p->inv_rx_ssid, msg.group_id + ETH_ALEN,
 				  msg.group_id_len - ETH_ALEN);
-			p2p->inv_ssid_len = msg.group_id_len - ETH_ALEN;
+			p2p->inv_rx_ssid_len = msg.group_id_len - ETH_ALEN;
 		}
 		os_memcpy(p2p->inv_go_dev_addr, msg.group_id, ETH_ALEN);
 	} else {
-		p2p->inv_ssid_len = 0;
+		p2p->inv_rx_ssid_len = 0;
 		os_memset(p2p->inv_go_dev_addr, 0, ETH_ALEN);
 	}
 	p2p->inv_status = status;
@@ -837,7 +837,8 @@ void p2p_invitation_resp_cb(struct p2p_data *p2p, const u8 *peer, int success)
 		p2p->cfg->invitation_received(p2p->cfg->cb_ctx,
 					      p2p->inv_sa,
 					      p2p->inv_group_bssid_ptr,
-					      p2p->inv_ssid, p2p->inv_ssid_len,
+					      p2p->inv_rx_ssid,
+					      p2p->inv_rx_ssid_len,
 					      p2p->inv_go_dev_addr,
 					      p2p->inv_status,
 					      p2p->inv_op_freq, pmkid, pmk,
