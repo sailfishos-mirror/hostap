@@ -10136,7 +10136,8 @@ def test_eap_fast_proto(dev, apdev):
     finally:
         stop_radius_server(srv)
 
-def run_eap_fast_phase2(dev, test_payload, test_failure=True):
+def run_eap_fast_phase2(dev, test_payload, test_failure=True,
+                        pac_file="blob://fast_pac_proto"):
     global eap_fast_proto_ctx
     eap_fast_proto_ctx = None
 
@@ -10231,7 +10232,7 @@ def run_eap_fast_phase2(dev, test_payload, test_failure=True):
                        identity="user", password="password",
                        ca_cert="auth_serv/ca.pem", phase2="auth=MSCHAPV2",
                        phase1="fast_provisioning=1",
-                       pac_file="blob://fast_pac_proto",
+                       pac_file=pac_file,
                        wait_connect=False)
         ev = dev[0].wait_event(["CTRL-EVENT-EAP-METHOD"], timeout=5)
         if ev is None:
@@ -10395,6 +10396,27 @@ def test_eap_fast_proto_phase2(dev, apdev):
     for title, payload, failure in tests:
         logger.info("Phase 2 test: " + title)
         run_eap_fast_phase2(dev, payload, failure)
+
+def test_eap_fast_proto_pac_without_phase2(dev, apdev, params):
+    """EAP-FAST PAC provisioning without Phase 2 authentication"""
+    if not openssl_imported:
+        raise HwsimSkip("OpenSSL python method not available")
+    check_eap_capa(dev[0], "FAST")
+    hapd = start_ap(apdev[0])
+    dev[0].scan_for_bss(hapd.own_addr(), freq=2412)
+
+    pac_file = params['prefix'] + ".pac"
+    payload = struct.pack(">HHH", EAP_TLV_RESULT_TLV, 2,
+                          EAP_TLV_RESULT_SUCCESS)
+    payload += struct.pack(">HHHHHHHHBHHBHH", EAP_TLV_PAC_TLV,
+                           4 + 4 + 10 + 4 + 32,
+                           PAC_TYPE_PAC_OPAQUE, 0,
+                           PAC_TYPE_PAC_INFO, 10, PAC_TYPE_A_ID, 1, 0x41,
+                           PAC_TYPE_A_ID_INFO, 1, 0x42,
+                           PAC_TYPE_PAC_KEY, 32) + 32*b'A'
+    run_eap_fast_phase2(dev, payload, True, pac_file=pac_file)
+    if os.path.exists(pac_file):
+        raise Exception("PAC accepted without Phase 2 authentication")
 
 def test_eap_fast_tlv_nak_oom(dev, apdev):
     """EAP-FAST Phase 2 TLV NAK OOM"""
