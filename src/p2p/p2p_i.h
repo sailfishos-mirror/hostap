@@ -620,6 +620,14 @@ struct p2p_data {
 	/* ASP Support */
 	struct p2ps_advertisement *p2ps_adv_list;
 	struct p2ps_provision *p2ps_prov;
+	/* Last response to a Follow-on PD Request for replying to retries */
+	struct {
+		struct wpabuf *resp;
+		u32 adv_id;
+		u32 session_id;
+		u8 adv_mac[ETH_ALEN];
+		u8 session_mac[ETH_ALEN];
+	} p2ps_follow_on;
 	u8 wild_card_hash[P2PS_HASH_LEN];
 	u8 p2ps_seek;
 	u8 p2ps_seek_hash[P2P_MAX_QUERY_HASH * P2PS_HASH_LEN];
