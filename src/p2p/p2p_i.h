@@ -401,9 +401,11 @@ struct p2p_data {
 
 	/**
 	 * sd_query_no_ack - The first peer (Dev Addr) that did not ACK SD Query
+	 *	or that sent an invalid response to it
 	 *
-	 * This is used to track the first peer that did not ACK an SD Query
-	 * within a single P2P Search iteration. All zeros address means no such
+	 * This is used to track the first peer that did not ACK an SD Query or
+	 * that replied with an invalid response or a failure indication within
+	 * a single P2P Search iteration. All zeros address means no such
 	 * peer was yet seen. This information is used to allow a new Listen and
 	 * Search phases to be once every pending SD Query has been sent once to
 	 * each peer instead of looping all pending attempts continuously until

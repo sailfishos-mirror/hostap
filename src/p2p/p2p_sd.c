@@ -299,7 +299,7 @@ int p2p_start_sd(struct p2p_data *p2p, struct p2p_device *dev)
 	if (p2p->state == P2P_SEARCH &&
 	    ether_addr_equal(p2p->sd_query_no_ack, dev->info.p2p_device_addr)) {
 		p2p_dbg(p2p, "Do not start Service Discovery with " MACSTR
-			" due to it being the first no-ACK peer in this search iteration",
+			" due to it being the first failed peer in this search iteration",
 			MAC2STR(dev->info.p2p_device_addr));
 		return -2;
 	}
@@ -486,6 +486,24 @@ void p2p_sd_response(struct p2p_data *p2p, int freq, const u8 *dst,
 }
 
 
+static void p2p_sd_resp_failed(struct p2p_data *p2p)
+{
+	/*
+	 * The query might still be pending for this peer, so do not send it
+	 * again before the next search iteration.
+	 */
+	if (p2p->sd_peer && is_zero_ether_addr(p2p->sd_query_no_ack))
+		os_memcpy(p2p->sd_query_no_ack,
+			  p2p->sd_peer->info.p2p_device_addr, ETH_ALEN);
+
+	wpabuf_free(p2p->sd_rx_resp);
+	p2p->sd_rx_resp = NULL;
+	p2p->sd_peer = NULL;
+	p2p->sd_query = NULL;
+	p2p_continue_find(p2p);
+}
+
+
 void p2p_rx_gas_initial_resp(struct p2p_data *p2p, const u8 *sa,
 			     const u8 *data, size_t len, int rx_freq)
 {
@@ -521,7 +539,7 @@ void p2p_rx_gas_initial_resp(struct p2p_data *p2p, const u8 *sa,
 
 	if (len < 5 + 2) {
 		p2p_dbg(p2p, "Too short GAS Initial Response frame");
-		return;
+		goto fail;
 	}
 
 	dialog_token = *pos++;
@@ -535,19 +553,19 @@ void p2p_rx_gas_initial_resp(struct p2p_data *p2p, const u8 *sa,
 	if (status_code) {
 		p2p_dbg(p2p, "Service Discovery failed: status code %u",
 			status_code);
-		return;
+		goto fail;
 	}
 
 	if (*pos != WLAN_EID_ADV_PROTO) {
 		p2p_dbg(p2p, "Unexpected IE in GAS Initial Response: %u", *pos);
-		return;
+		goto fail;
 	}
 	pos++;
 
 	slen = *pos++;
 	if (slen > end - pos || slen < 2) {
 		p2p_dbg(p2p, "Invalid IE in GAS Initial Response");
-		return;
+		goto fail;
 	}
 	next = pos + slen;
 	pos++; /* skip QueryRespLenLimit and PAME-BI */
@@ -555,21 +573,21 @@ void p2p_rx_gas_initial_resp(struct p2p_data *p2p, const u8 *sa,
 	if (*pos != ACCESS_NETWORK_QUERY_PROTOCOL) {
 		p2p_dbg(p2p, "Unsupported GAS advertisement protocol id %u",
 			*pos);
-		return;
+		goto fail;
 	}
 
 	pos = next;
 	/* Query Response */
 	if (end - pos < 2) {
 		p2p_dbg(p2p, "Too short Query Response");
-		return;
+		goto fail;
 	}
 	slen = WPA_GET_LE16(pos);
 	pos += 2;
 	p2p_dbg(p2p, "Query Response Length: %d", slen);
 	if (slen > end - pos) {
 		p2p_dbg(p2p, "Not enough Query Response data");
-		return;
+		goto fail;
 	}
 	end = pos + slen;
 
@@ -586,10 +604,10 @@ void p2p_rx_gas_initial_resp(struct p2p_data *p2p, const u8 *sa,
 
 	/* ANQP Query Response */
 	if (end - pos < 4)
-		return;
+		goto fail;
 	if (WPA_GET_LE16(pos) != ANQP_VENDOR_SPECIFIC) {
 		p2p_dbg(p2p, "Unsupported ANQP Info ID %u", WPA_GET_LE16(pos));
-		return;
+		goto fail;
 	}
 	pos += 2;
 
@@ -597,18 +615,18 @@ void p2p_rx_gas_initial_resp(struct p2p_data *p2p, const u8 *sa,
 	pos += 2;
 	if (slen > end - pos || slen < 3 + 1) {
 		p2p_dbg(p2p, "Invalid ANQP Query Response length");
-		return;
+		goto fail;
 	}
 
 	if (WPA_GET_BE32(pos) != P2P_IE_VENDOR_TYPE) {
 		p2p_dbg(p2p, "Unsupported ANQP vendor OUI-type %08x",
 			WPA_GET_BE32(pos));
-		return;
+		goto fail;
 	}
 	pos += 4;
 
 	if (end - pos < 2)
-		return;
+		goto fail;
 	update_indic = WPA_GET_LE16(pos);
 	p2p_dbg(p2p, "Service Update Indicator: %u", update_indic);
 	pos += 2;
@@ -631,6 +649,10 @@ void p2p_rx_gas_initial_resp(struct p2p_data *p2p, const u8 *sa,
 		p2p->cfg->sd_response(p2p->cfg->cb_ctx, sa, update_indic,
 				      pos, end - pos);
 	p2p_continue_find(p2p);
+	return;
+
+fail:
+	p2p_sd_resp_failed(p2p);
 }
 
 
@@ -736,7 +758,7 @@ void p2p_rx_gas_comeback_resp(struct p2p_data *p2p, const u8 *sa,
 
 	if (len < 6 + 2) {
 		p2p_dbg(p2p, "Too short GAS Comeback Response frame");
-		return;
+		goto fail;
 	}
 
 	dialog_token = *pos++;
@@ -756,20 +778,20 @@ void p2p_rx_gas_comeback_resp(struct p2p_data *p2p, const u8 *sa,
 	if (status_code) {
 		p2p_dbg(p2p, "Service Discovery failed: status code %u",
 			status_code);
-		return;
+		goto fail;
 	}
 
 	if (*pos != WLAN_EID_ADV_PROTO) {
 		p2p_dbg(p2p, "Unexpected IE in GAS Comeback Response: %u",
 			*pos);
-		return;
+		goto fail;
 	}
 	pos++;
 
 	slen = *pos++;
 	if (slen > end - pos || slen < 2) {
 		p2p_dbg(p2p, "Invalid IE in GAS Comeback Response");
-		return;
+		goto fail;
 	}
 	next = pos + slen;
 	pos++; /* skip QueryRespLenLimit and PAME-BI */
@@ -777,25 +799,25 @@ void p2p_rx_gas_comeback_resp(struct p2p_data *p2p, const u8 *sa,
 	if (*pos != ACCESS_NETWORK_QUERY_PROTOCOL) {
 		p2p_dbg(p2p, "Unsupported GAS advertisement protocol id %u",
 			*pos);
-		return;
+		goto fail;
 	}
 
 	pos = next;
 	/* Query Response */
 	if (end - pos < 2) {
 		p2p_dbg(p2p, "Too short Query Response");
-		return;
+		goto fail;
 	}
 	slen = WPA_GET_LE16(pos);
 	pos += 2;
 	p2p_dbg(p2p, "Query Response Length: %d", slen);
 	if (slen > end - pos) {
 		p2p_dbg(p2p, "Not enough Query Response data");
-		return;
+		goto fail;
 	}
 	if (slen == 0) {
 		p2p_dbg(p2p, "No Query Response data");
-		return;
+		goto fail;
 	}
 	end = pos + slen;
 
@@ -809,10 +831,10 @@ void p2p_rx_gas_comeback_resp(struct p2p_data *p2p, const u8 *sa,
 
 	/* ANQP Query Response */
 	if (end - pos < 4)
-		return;
+		goto fail;
 	if (WPA_GET_LE16(pos) != ANQP_VENDOR_SPECIFIC) {
 		p2p_dbg(p2p, "Unsupported ANQP Info ID %u", WPA_GET_LE16(pos));
-		return;
+		goto fail;
 	}
 	pos += 2;
 
@@ -821,27 +843,27 @@ void p2p_rx_gas_comeback_resp(struct p2p_data *p2p, const u8 *sa,
 	p2p_dbg(p2p, "ANQP Query Response length: %u", slen);
 	if (slen < 3 + 1) {
 		p2p_dbg(p2p, "Invalid ANQP Query Response length");
-		return;
+		goto fail;
 	}
 	if (end - pos < 4)
-		return;
+		goto fail;
 
 	if (WPA_GET_BE32(pos) != P2P_IE_VENDOR_TYPE) {
 		p2p_dbg(p2p, "Unsupported ANQP vendor OUI-type %08x",
 			WPA_GET_BE32(pos));
-		return;
+		goto fail;
 	}
 	pos += 4;
 
 	if (end - pos < 2)
-		return;
+		goto fail;
 	p2p->sd_rx_update_indic = WPA_GET_LE16(pos);
 	p2p_dbg(p2p, "Service Update Indicator: %u", p2p->sd_rx_update_indic);
 	pos += 2;
 
 skip_nqp_header:
 	if (wpabuf_resize(&p2p->sd_rx_resp, end - pos) < 0)
-		return;
+		goto fail;
 	wpabuf_put_data(p2p->sd_rx_resp, pos, end - pos);
 	p2p_dbg(p2p, "Current SD reassembly buffer length: %u",
 		(unsigned int) wpabuf_len(p2p->sd_rx_resp));
@@ -850,10 +872,8 @@ skip_nqp_header:
 		p2p_dbg(p2p, "More fragments remains");
 		/* TODO: what would be a good size limit? */
 		if (wpabuf_len(p2p->sd_rx_resp) > 64000) {
-			wpabuf_free(p2p->sd_rx_resp);
-			p2p->sd_rx_resp = NULL;
 			p2p_dbg(p2p, "Too long SD response - drop it");
-			return;
+			goto fail;
 		}
 		p2p_send_gas_comeback_req(p2p, sa, dialog_token, rx_freq);
 		return;
@@ -882,6 +902,10 @@ skip_nqp_header:
 	p2p->sd_rx_resp = NULL;
 
 	p2p_continue_find(p2p);
+	return;
+
+fail:
+	p2p_sd_resp_failed(p2p);
 }
 
 
