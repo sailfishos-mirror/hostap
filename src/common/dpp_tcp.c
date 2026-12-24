@@ -2196,6 +2196,7 @@ int dpp_tcp_auth(struct dpp_global *dpp, void *_conn,
 	os_free(conn->extra_conf_req_name);
 	conn->extra_conf_req_name = extra_conf_req_name ?
 		os_strdup(extra_conf_req_name) : NULL;
+	os_free(conn->extra_conf_req_value);
 	conn->extra_conf_req_value = extra_conf_req_value ?
 		os_strdup(extra_conf_req_value) : NULL;
 	conn->netrole = netrole;
