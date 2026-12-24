@@ -1462,16 +1462,21 @@ static void hostapd_dpp_rx_auth_resp(struct hostapd_data *hapd, const u8 *src,
 		return;
 	}
 
-	eloop_cancel_timeout(hostapd_dpp_reply_wait_timeout, hapd, NULL);
+	msg = dpp_auth_resp_rx(auth, hdr, buf, len);
+	if (!auth->waiting_auth_resp) {
+		/* Stop retries only after having received a valid response */
+		eloop_cancel_timeout(hostapd_dpp_reply_wait_timeout, hapd,
+				     NULL);
+		eloop_cancel_timeout(hostapd_dpp_init_timeout, hapd, NULL);
+	}
 
-	if (auth->curr_freq != freq && auth->neg_freq == freq) {
+	if ((msg || auth->auth_resp_status == DPP_STATUS_RESPONSE_PENDING) &&
+	    auth->curr_freq != freq && auth->neg_freq == freq) {
 		wpa_printf(MSG_DEBUG,
 			   "DPP: Responder accepted request for different negotiation channel");
 		auth->curr_freq = freq;
 	}
 
-	eloop_cancel_timeout(hostapd_dpp_init_timeout, hapd, NULL);
-	msg = dpp_auth_resp_rx(auth, hdr, buf, len);
 	if (!msg) {
 		if (auth->auth_resp_status == DPP_STATUS_RESPONSE_PENDING) {
 			wpa_printf(MSG_DEBUG, "DPP: Wait for full response");
