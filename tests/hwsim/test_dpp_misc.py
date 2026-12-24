@@ -121,6 +121,12 @@ def dpp_invalid_attrs(r_hash, i_hash=None):
     attrs += dpp_attr(ATTR_WRAPPED_DATA, 80 * b'\x11')
     return attrs
 
+def reconfig_announcement(csign_hash, group=19):
+    return dpp_attr(ATTR_C_SIGN_KEY_HASH, csign_hash) + \
+        dpp_attr(ATTR_FINITE_CYCLIC_GROUP, struct.pack('<H', group)) + \
+        dpp_attr(ATTR_A_NONCE, P256_G) + \
+        dpp_attr(ATTR_E_PRIME_ID, P256_G)
+
 def dpp_tcp_connect(port=8908):
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     sock.settimeout(5)
@@ -343,6 +349,56 @@ def test_dpp_temporary_peer_entry(dev, apdev):
             sock.close()
         dev[1].request("DPP_CONTROLLER_STOP")
         dev[1].set("dpp_configurator_params", "", allow_fail=True)
+
+def test_dpp_reconfig_announcement_no_ack(dev, apdev):
+    """DPP Reconfig Announcement from a device that does not ACK (wpa_supplicant)"""
+    check_dpp_capab(dev[0], min_ver=2)
+    conf_id = dev[0].dpp_configurator_add()
+    run_dpp_reconfig_announcement_no_ack(dev[0], conf_id)
+
+def test_dpp_reconfig_announcement_no_ack_hostapd(dev, apdev):
+    """DPP Reconfig Announcement from a device that does not ACK (hostapd)"""
+    hapd = hostapd.add_ap(apdev[0], {"ssid": "unconfigured",
+                                     "channel": "1"})
+    check_dpp_capab(hapd, min_ver=2)
+    conf_id = hapd.dpp_configurator_add()
+    run_dpp_reconfig_announcement_no_ack(hapd, conf_id)
+
+def run_dpp_reconfig_announcement_no_ack(dev, conf_id):
+    kid = dev.request("DPP_CONFIGURATOR_GET_KEY %d" % conf_id)
+    csign_hash = dpp_csign_hash(kid)
+    try:
+        ext_mgmt(dev, True)
+        dpp_inject(dev, "02:11:22:33:44:55", DPP_PA_RECONFIG_ANNOUNCEMENT,
+                   reconfig_announcement(csign_hash), ext=True)
+        ev = dev.wait_event(["DPP-TX "], timeout=5)
+        if ev is None or "type=15" not in ev:
+            raise Exception("Reconfig Authentication Request not sent")
+        ev = process_until(dev, ["DPP-TX-STATUS"], timeout=2)
+        if ev is None or "SUCCESS" in ev:
+            raise Exception("Missing ACK not reported: " + str(ev))
+    finally:
+        ext_mgmt(dev, False)
+    time.sleep(2.5)
+    check_alive(dev)
+    ev = dev.wait_event(["DPP-TX "], timeout=0.1)
+    if ev is not None and "type=0" in ev:
+        raise Exception("Unexpected Authentication Request")
+
+def dpp_csign_hash(key_hex):
+    """Get SHA256(C-sign-key) from the private key (ASN.1 ECPrivateKey)"""
+    try:
+        from cryptography.hazmat.primitives import hashes, serialization
+        from cryptography.hazmat.backends import default_backend
+    except ImportError:
+        raise HwsimSkip("cryptography python module not available")
+    key = serialization.load_der_private_key(binascii.unhexlify(key_hex), None,
+                                             default_backend())
+    pub = key.public_key().public_bytes(serialization.Encoding.X962,
+                                        serialization.PublicFormat.UncompressedPoint)
+    digest = hashes.Hash(hashes.SHA256(), default_backend())
+    digest.update(pub)
+    return digest.finalize()
 
 def dpp_start(dev, initiator, own=False, mutual=False, **kwargs):
     """Start DPP Authentication from initiator to dev[0]"""
@@ -709,6 +765,105 @@ def test_dpp_configurator_ppkey_curve_mismatch(dev, apdev):
         raise Exception("Valid ppKey rejected")
     if "FAIL" not in dev[0].request(cmd % (key1, key2)):
         raise Exception("ppKey with mismatching curve accepted")
+
+def dpp_reconfig_start(dev, apdev):
+    """Provision dev[0] with dev[1] and start sending Reconfig Announcements"""
+    run_dpp_reconfig_connector(dev, apdev, test_retries=True)
+    ssid = binascii.hexlify(b"reconfig").decode()
+    password = binascii.hexlify(b"another secret passphrase").decode()
+    dev[1].set("dpp_configurator_params",
+               "conf=sta-psk ssid=%s pass=%s" % (ssid, password))
+
+def dpp_reconfig_cleanup(dev):
+    for d in dev[0:2]:
+        ext_mgmt(d, False)
+        d.request("DPP_STOP_CHIRP")
+        d.request("DPP_STOP_LISTEN")
+    dev[0].set("dpp_config_processing", "0", allow_fail=True)
+    dev[1].set("dpp_configurator_params", "", allow_fail=True)
+
+def test_dpp_reconfig_replayed_frames(dev, apdev):
+    """DPP reconfiguration and replayed authentication frames"""
+    try:
+        dpp_reconfig_start(dev, apdev)
+        ext_mgmt(dev[0], True)
+        ext_mgmt(dev[1], True)
+        dev[1].dpp_listen(2437)
+        dev[0].dump_monitor()
+
+        # Forward frames until both ends have completed authentication
+        resp = None
+        conf = None
+        for i in range(500):
+            for d in dev[0:2]:
+                msg = d.mgmt_rx(timeout=0.05)
+                if msg is None:
+                    continue
+                frame_type = dpp_frame_type(msg)
+                process_frame(d, msg['frame'], int(msg['freq']))
+                if frame_type == DPP_PA_RECONFIG_AUTH_RESP:
+                    resp = msg
+                elif frame_type == DPP_PA_RECONFIG_AUTH_CONF:
+                    conf = msg
+            if conf:
+                break
+        if not resp or not conf:
+            raise Exception("Reconfiguration authentication not completed")
+        ev = dev[0].wait_event(["GAS-QUERY-START"], timeout=1)
+        if ev is None:
+            raise Exception("Configuration Request not sent")
+        dev[1].dump_monitor()
+        process_frame(dev[0], conf['frame'], 2437)
+        ev = dev[0].wait_event(["GAS-QUERY-START"], timeout=0.2)
+        if ev is not None:
+            raise Exception("Replayed Reconfig Authentication Confirm processed")
+        process_frame(dev[1], resp['frame'], 2437)
+        ev = dev[1].wait_event(["DPP-TX "], timeout=0.2)
+        if ev is not None:
+            raise Exception("Replayed Reconfig Authentication Response processed")
+    finally:
+        dpp_reconfig_cleanup(dev)
+
+def test_dpp_reconfig_no_auth_conf(dev, apdev):
+    """DPP reconfiguration and missing Authentication Confirm"""
+    try:
+        dpp_reconfig_start(dev, apdev)
+        ext_mgmt(dev[0], True)
+        dev[1].dpp_listen(2437)
+        dpp_wait_frame(dev[0], DPP_PA_RECONFIG_AUTH_CONF, freq=2437)
+        ext_mgmt(dev[0], False)
+        dev[1].request("DPP_STOP_LISTEN")
+        dev[0].request("DPP_STOP_CHIRP")
+        time.sleep(3)
+        dev[0].dump_monitor()
+        # The previous exchange needs to have been terminated
+        dpp_start(dev, dev[2], conf="sta-dpp",
+                  configurator=dev[2].dpp_configurator_add())
+        wait_auth_success(dev[0], dev[2], configurator=dev[2], enrollee=dev[0])
+    finally:
+        dpp_reconfig_cleanup(dev)
+
+def test_dpp_reconfig_announcement_other_curve(dev, apdev):
+    """DPP reconfiguration after forged announcement with another curve"""
+    try:
+        dpp_reconfig_start(dev, apdev)
+        csign_hash = dpp_csign_hash(dev[1].request("DPP_CONFIGURATOR_GET_KEY 1"))
+        dpp_inject(dev[1], "02:11:22:33:44:55", DPP_PA_RECONFIG_ANNOUNCEMENT,
+                   reconfig_announcement(csign_hash, group=20))
+        ev = dev[1].wait_event(["DPP-TX "], timeout=2)
+        if ev is None or "type=15" not in ev:
+            raise Exception("Reconfig Authentication Request not sent")
+        time.sleep(3)
+        dev[0].dump_monitor()
+        dev[1].dump_monitor()
+        dev[1].dpp_listen(2437)
+        ev = dev[0].wait_event(["DPP-CONF-RECEIVED", "DPP-CONF-FAILED"],
+                               timeout=60)
+        if ev is None or "DPP-CONF-RECEIVED" not in ev:
+            raise Exception("Reconfiguration failed")
+        dev[0].wait_connected()
+    finally:
+        dpp_reconfig_cleanup(dev)
 
 def test_dpp_configurator_backup_invalid(dev, apdev):
     """DPP Configurator backup with an invalid key package"""
