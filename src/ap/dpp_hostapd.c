@@ -2471,9 +2471,15 @@ static void hostapd_dpp_pb_pkex_init(struct hostapd_data *hapd,
 	bool sae = false, psk = false;
 	size_t len;
 
+	if (hapd->dpp_pkex && !hapd->dpp_pkex->exchange_req) {
+		wpa_printf(MSG_DEBUG,
+			   "DPP: Another PKEX session in progress - do not initiate PKEX for push button");
+		return;
+	}
+
 	if (hapd->dpp_pkex) {
 		wpa_printf(MSG_DEBUG,
-			   "PDP: Sending previously generated PKEX Exchange Request to "
+			   "DPP: Sending previously generated PKEX Exchange Request to "
 			   MACSTR, MAC2STR(src));
 		msg = hapd->dpp_pkex->exchange_req;
 		hostapd_drv_send_action(hapd, freq, 0, src,
