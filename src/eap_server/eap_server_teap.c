@@ -189,7 +189,7 @@ out:
 		data->simck_idx++;
 		data->cmk_emsk_available = emsk != NULL;
 	}
-	return 0;
+	return res;
 }
 
 
@@ -817,7 +817,11 @@ static void eap_teap_process_phase2_response(struct eap_sm *sm,
 		break;
 	case PHASE2_METHOD:
 	case CRYPTO_BINDING:
-		eap_teap_update_icmk(sm, data);
+		if (eap_teap_update_icmk(sm, data) < 0) {
+			next_type = eap_teap_req_failure(
+				data, TEAP_ERROR_INNER_METHOD);
+			break;
+		}
 		if (data->state == PHASE2_METHOD &&
 		    (sm->cfg->eap_teap_id !=
 		     EAP_TEAP_ID_REQUIRE_USER_AND_MACHINE ||
@@ -992,7 +996,8 @@ static void eap_teap_process_basic_auth_resp(struct eap_sm *sm,
 	if (data->cur_id_type == TEAP_IDENTITY_TYPE_USER)
 		data->user_auth_done = true;
 	eap_teap_state(data, CRYPTO_BINDING);
-	eap_teap_update_icmk(sm, data);
+	if (eap_teap_update_icmk(sm, data) < 0)
+		eap_teap_req_failure(data, 0);
 }
 
 
