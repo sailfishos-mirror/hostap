@@ -5,12 +5,15 @@
 # See README for more details.
 
 import logging
+import subprocess
+
 logger = logging.getLogger()
 
 import hostapd
 from utils import alloc_fail, fail_test, wait_fail_trigger, HwsimSkip
 from test_ap_eap import check_eap_capa, int_eap_server_params, eap_connect, \
-    eap_reauth
+    eap_reauth, check_hlr_auc_gw_support
+from eap_utils import *
 
 def int_teap_server_params(eap_teap_auth=None,
                            eap_teap_separate_result=None, eap_teap_id=None,
@@ -635,3 +638,62 @@ def test_eap_teap_client_cert(dev, apdev):
     eap_connect(dev[1], hapd, "TEAP", "user",
                 anonymous_identity="TEAP", password="password",
                 ca_cert="auth_serv/ca.pem", phase2="auth=MSCHAPV2")
+
+def test_eap_sim_fast_reauth_limit(dev, apdev):
+    """EAP-SIM fast re-authentication limit with default identity requests"""
+    check_hlr_auc_gw_support()
+    check_eap_capa(dev[0], "SIM")
+
+    def full_auth():
+        # GSM authentication is needed only for full authentication
+        ev = dev[0].wait_event(["CTRL-REQ-SIM", "CTRL-EVENT-EAP-SUCCESS",
+                                "CTRL-EVENT-EAP-FAILURE"], timeout=15)
+        if ev is None:
+            raise Exception("No EAP-SIM result")
+        if "CTRL-EVENT-EAP-FAILURE" in ev:
+            raise Exception("EAP-SIM failed")
+        if "CTRL-EVENT-EAP-SUCCESS" in ev:
+            return False
+        p = ev.split(':', 2)
+        if p[1] != "GSM-AUTH":
+            raise Exception("Unexpected CTRL-REQ-SIM type")
+        req_id = p[0].split('-')[3]
+        rand = p[2].split(' ')[0]
+        res = subprocess.check_output(["../../hostapd/hlr_auc_gw", "-m",
+                                       "auth_serv/hlr_auc_gw.milenage_db",
+                                       "GSM-AUTH-REQ 232010000000000 " +
+                                       rand]).decode()
+        if "GSM-AUTH-RESP" not in res:
+            raise Exception("Unexpected hlr_auc_gw response")
+        dev[0].request("CTRL-RSP-SIM-" + req_id + ":GSM-AUTH:" +
+                       res.split(' ')[2].rstrip())
+        wait_eap_result(dev[0], True)
+        return True
+
+    params = int_eap_server_params()
+    params["eap_sim_db"] = "unix:/tmp/hlr_auc_gw.sock"
+    params["eap_sim_aka_fast_reauth_limit"] = "2"
+    hapd = hostapd.add_ap(apdev[0], params)
+    try:
+        dev[0].set("external_sim", "1")
+        dev[0].connect("test-wpa2-eap", key_mgmt="WPA-EAP", eap="SIM",
+                       identity="1232010000000000", scan_freq="2412",
+                       wait_connect=False)
+        res = []
+        for i in range(5):
+            if i > 0:
+                dev[0].request("REAUTHENTICATE")
+            res.append(full_auth())
+            ev = dev[0].wait_event(["WPA: Key negotiation completed"],
+                                   timeout=10)
+            if ev is None:
+                raise Exception("Key negotiation did not complete")
+            ev = hapd.wait_event(["EAPOL-4WAY-HS-COMPLETED"], timeout=5)
+            if ev is None:
+                raise Exception("4-way handshake did not complete on the AP")
+        if res != [True, False, False, True, False]:
+            raise Exception("Unexpected full authentication sequence: " +
+                            str(res))
+        dev[0].request("REMOVE_NETWORK all")
+    finally:
+        dev[0].set("external_sim", "0")
