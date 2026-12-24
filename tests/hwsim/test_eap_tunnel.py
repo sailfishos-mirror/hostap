@@ -9,7 +9,7 @@ logger = logging.getLogger()
 
 import hostapd
 from utils import *
-from test_ap_eap import check_eap_capa, eap_connect
+from test_ap_eap import check_eap_capa, eap_connect, int_eap_server_params
 from eap_emulated import *
 from eap_utils import *
 
@@ -65,3 +65,93 @@ def test_eap_tunnel_ttls_reauth_skip_phase2(dev, apdev):
     run_skip_phase2_on_reauth(dev, apdev, "TTLS", EAP_TYPE_TTLS, 0, "user",
                               anonymous_identity="ttls", phase1=NO_TLS13,
                               phase2="autheap=MSCHAPV2")
+
+def peap_gtc_flow(end):
+    def flow():
+        conn = tls_connection(True)
+        out = yield from srv_tls_handshake(conn, EAP_TYPE_PEAP, 0)
+        yield from srv_tls_send(EAP_TYPE_PEAP, 0, out)
+        resp = yield from srv_tls_exchange(conn, EAP_TYPE_PEAP, 0,
+                                           struct.pack("B", EAP_TYPE_IDENTITY))
+        logger.info("Phase 2 identity: " + str(resp))
+        resp = yield from srv_tls_exchange(conn, EAP_TYPE_PEAP, 0,
+                                           struct.pack("B", EAP_TYPE_GTC) +
+                                           b'Password')
+        logger.info("Phase 2 GTC: " + str(resp))
+        if resp != struct.pack("B", EAP_TYPE_GTC) + b'password':
+            raise Exception("Unexpected GTC response")
+        yield from end(conn)
+    return flow
+
+def run_peap_tls_ack(dev, apdev, phase1, success):
+    check_openssl()
+    check_eap_capa(dev[0], "GTC")
+
+    def end(conn):
+        yield struct.pack("BB", EAP_TYPE_PEAP, 0)
+        yield EAP_CODE_SUCCESS
+
+    with EmulatedServer(apdev[0], peap_gtc_flow(end)):
+        dev[0].connect("test-wpa2-eap", key_mgmt="WPA-EAP", scan_freq="2412",
+                       eap="PEAP", identity="user", password="password",
+                       ca_cert="auth_serv/ca.pem", phase2="auth=GTC",
+                       phase1=phase1 + " " + NO_TLS13, wait_connect=False)
+        wait_eap_result(dev[0], success)
+        dev[0].request("REMOVE_NETWORK all")
+
+def test_eap_tunnel_peap_tls_ack(dev, apdev):
+    """EAP-PEAPv0 terminated with TLS ACK"""
+    run_peap_tls_ack(dev, apdev, "peapver=0", True)
+
+def test_eap_tunnel_peap_tls_ack_crypto_binding(dev, apdev):
+    """EAP-PEAPv0 terminated with TLS ACK when cryptobinding is required"""
+    run_peap_tls_ack(dev, apdev, "peapver=0 crypto_binding=2", False)
+
+def check_peap_version(dev, version):
+    status = dev.request("STATUS")
+    if "EAP-PEAPv%d" % version not in status:
+        raise Exception("Unexpected PEAP version: " + status)
+
+def test_eap_tunnel_peap_crypto_binding_version(dev, apdev):
+    """EAP-PEAP version selection when cryptobinding is required"""
+    check_eap_capa(dev[0], "MSCHAPV2")
+    params = int_eap_server_params()
+    hapd = hostapd.add_ap(apdev[0], params)
+    args = {"anonymous_identity": "peap", "password": "password",
+            "ca_cert": "auth_serv/ca.pem", "phase2": "auth=MSCHAPV2"}
+
+    logger.info("PEAPv1 is used by default")
+    eap_connect(dev[0], hapd, "PEAP", "user", **args)
+    check_peap_version(dev[0], 1)
+
+    logger.info("Peer requires cryptobinding")
+    eap_connect(dev[1], hapd, "PEAP", "user", phase1="crypto_binding=2",
+                **args)
+    check_peap_version(dev[1], 0)
+
+    logger.info("Server requires cryptobinding")
+    dev[0].request("REMOVE_NETWORK all")
+    dev[0].wait_disconnected()
+    dev[1].request("REMOVE_NETWORK all")
+    dev[1].wait_disconnected()
+    hapd.disable()
+    hapd.set("eap_peap_crypto_binding", "2")
+    hapd.enable()
+    dev[0].flush_scan_cache()
+    dev[1].flush_scan_cache()
+    dev[0].dump_monitor()
+    dev[1].dump_monitor()
+    eap_connect(dev[0], hapd, "PEAP", "user", **args)
+    check_peap_version(dev[0], 0)
+
+    logger.info("Server requires cryptobinding and peer does not support it")
+    # The peer considers the exchange completed successfully when sending its
+    # last message, so there is no EAP failure event for the EAP-Failure that
+    # the server sends.
+    dev[1].connect("test-wpa2-eap", key_mgmt="WPA-EAP", scan_freq="2412",
+                   eap="PEAP", identity="user", phase1="crypto_binding=0",
+                   wait_connect=False, **args)
+    ev = dev[1].wait_event(["CTRL-EVENT-CONNECTED",
+                            "CTRL-EVENT-DISCONNECTED"], timeout=15)
+    if ev is None or "CTRL-EVENT-DISCONNECTED" not in ev:
+        raise Exception("Connection without cryptobinding not rejected")
