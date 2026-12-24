@@ -3929,7 +3929,7 @@ wpas_dpp_tx_priv_intro_status(struct wpa_supplicant *wpa_s,
 		" freq=%u result=%s", MAC2STR(dst), freq, res_txt);
 
 	wpa_msg(wpa_s, MSG_INFO, DPP_EVENT_INTRO "peer=" MACSTR " version=%u",
-		MAC2STR(src), wpa_s->dpp_intro_peer_version);
+		MAC2STR(dst), wpa_s->dpp_intro_peer_version);
 
 	wpa_printf(MSG_DEBUG,
 		   "DPP: Try connection again after successful network introduction");
@@ -4028,7 +4028,7 @@ wpas_dpp_send_private_peer_intro_update(struct wpa_supplicant *wpa_s,
 	if (wait_time > 2000)
 		wait_time = 2000;
 	wpa_msg(wpa_s, MSG_INFO, DPP_EVENT_TX "dst=" MACSTR " freq=%u type=%d",
-		MAC2STR(dst), freq, DPP_PA_PRIV_PEER_INTRO_QUERY);
+		MAC2STR(dst), freq, DPP_PA_PRIV_PEER_INTRO_UPDATE);
 	offchannel_send_action(wpa_s, freq, dst, wpa_s->own_addr, broadcast,
 			       wpabuf_head(msg), wpabuf_len(msg),
 			       wait_time, wpas_dpp_tx_priv_intro_status, 0);
