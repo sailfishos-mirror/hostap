@@ -446,6 +446,7 @@ fail:
 	 * Store copy of invitation data to be used when processing TX status
 	 * callback for the Acton frame.
 	 */
+	p2p->inv_rx_p2p2 = p2p2;
 	os_memcpy(p2p->inv_sa, sa, ETH_ALEN);
 	if (msg.group_bssid) {
 		os_memcpy(p2p->inv_group_bssid, msg.group_bssid, ETH_ALEN);
@@ -798,7 +799,8 @@ void p2p_invitation_req_cb(struct p2p_data *p2p, int success)
 }
 
 
-void p2p_invitation_resp_cb(struct p2p_data *p2p, const u8 *peer, int success)
+void p2p_invitation_resp_cb(struct p2p_data *p2p, const u8 *peer, int success,
+			    bool p2p2)
 {
 	size_t pmk_len = 0;
 	const u8 *pmkid = NULL, *pmk = NULL;
@@ -807,24 +809,38 @@ void p2p_invitation_resp_cb(struct p2p_data *p2p, const u8 *peer, int success)
 	u8 _pmkid[PMKID_LEN];
 	u8 _pmk[PMK_LEN_MAX];
 	struct p2p_device *dev;
-
-	dev = p2p_get_device(p2p, peer);
-	if (dev && dev->pasn && dev->pasn->pmksa) {
-		if (dev->role == P2P_ROLE_PAIRING_INITIATOR)
-			pasn_initiator_pmksa_cache_get(dev->pasn->pmksa,
-						       dev->pasn->peer_addr,
-						       _pmkid, _pmk, &pmk_len);
-		else
-			pasn_responder_pmksa_cache_get(dev->pasn->pmksa,
-						       dev->pasn->peer_addr,
-						       _pmkid, _pmk, &pmk_len);
-		pmkid = _pmkid;
-		pmk = _pmk;
-	}
 #endif /* CONFIG_PASN */
 
 	p2p_dbg(p2p, "Invitation Response TX callback: success=%d", success);
 	p2p->cfg->send_action_done(p2p->cfg->cb_ctx);
+
+	if (p2p2 != p2p->inv_rx_p2p2 || !ether_addr_equal(peer, p2p->inv_sa)) {
+		p2p_dbg(p2p, "No pending invitation from " MACSTR,
+			MAC2STR(peer));
+		return;
+	}
+
+#ifdef CONFIG_PASN
+	dev = p2p_get_device(p2p, peer);
+	if (p2p2 && dev && dev->pasn && dev->pasn->pmksa) {
+		int res;
+
+		if (dev->role == P2P_ROLE_PAIRING_INITIATOR)
+			res = pasn_initiator_pmksa_cache_get(
+				dev->pasn->pmksa, dev->pasn->peer_addr,
+				_pmkid, _pmk, &pmk_len);
+		else
+			res = pasn_responder_pmksa_cache_get(
+				dev->pasn->pmksa, dev->pasn->peer_addr,
+				_pmkid, _pmk, &pmk_len);
+		if (res == 0) {
+			pmkid = _pmkid;
+			pmk = _pmk;
+		} else {
+			pmk_len = 0;
+		}
+	}
+#endif /* CONFIG_PASN */
 
 	if (!success)
 		p2p_dbg(p2p, "Assume Invitation Response was actually received by the peer even though Ack was not reported");
@@ -840,6 +856,10 @@ void p2p_invitation_resp_cb(struct p2p_data *p2p, const u8 *peer, int success)
 					      p2p->inv_op_freq, pmkid, pmk,
 					      pmk_len);
 	}
+
+	/* Do not process the same request again */
+	p2p->inv_rx_p2p2 = false;
+	os_memset(p2p->inv_sa, 0, ETH_ALEN);
 
 #ifdef CONFIG_PASN
 	/* Reset PMK and PMKID from stack */

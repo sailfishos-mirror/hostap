@@ -522,6 +522,7 @@ struct p2p_data {
 	size_t inv_ssid_len;
 
 	/* Data for a received P2P Invitation Request */
+	bool inv_rx_p2p2;
 	u8 inv_rx_ssid[SSID_MAX_LEN];
 	size_t inv_rx_ssid_len;
 	u8 inv_sa[ETH_ALEN];
@@ -1066,7 +1067,8 @@ void p2p_process_invitation_resp(struct p2p_data *p2p, const u8 *sa,
 int p2p_invite_send(struct p2p_data *p2p, struct p2p_device *dev,
 		    const u8 *go_dev_addr, int dev_pw_id);
 void p2p_invitation_req_cb(struct p2p_data *p2p, int success);
-void p2p_invitation_resp_cb(struct p2p_data *p2p, const u8 *dst, int success);
+void p2p_invitation_resp_cb(struct p2p_data *p2p, const u8 *dst, int success,
+			    bool p2p2);
 void p2p_start_invitation_connect(struct p2p_data *p2p, struct p2p_device *dev);
 
 /* p2p_dev_disc.c */
