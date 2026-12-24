@@ -197,6 +197,7 @@ int ieee802_11_send_wnmsleep_req(struct wpa_supplicant *wpa_s,
 			   "WNM-Sleep Request action frame");
 		os_free(wnmsleep_ie);
 		os_free(wnmtfs_ie);
+		os_free(oci_ie);
 		return -1;
 	}
 
