@@ -948,6 +948,8 @@ int radius_client_send(struct radius_client_data *radius,
 #endif /* CONFIG_RADIUS_TLS */
 		if (conf->acct_server && radius->acct_sock < 0)
 			radius_client_init_acct(radius);
+		if (radius->acct_sock < 0 && conf->num_acct_servers > 1)
+			radius_client_acct_failover(radius);
 
 		if (conf->acct_server == NULL || radius->acct_sock < 0 ||
 		    conf->acct_server->shared_secret == NULL) {
@@ -977,6 +979,8 @@ int radius_client_send(struct radius_client_data *radius,
 	} else {
 		if (conf->auth_server && radius->auth_sock < 0)
 			radius_client_init_auth(radius);
+		if (radius->auth_sock < 0 && conf->num_auth_servers > 1)
+			radius_client_auth_failover(radius);
 
 		if (conf->auth_server == NULL || radius->auth_sock < 0 ||
 		    conf->auth_server->shared_secret == NULL) {
