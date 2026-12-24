@@ -802,7 +802,7 @@ void p2p_buf_add_pbma(struct wpabuf *buf, u16 bootstrap, const u8 *cookie,
 	len = wpabuf_put(buf, 2);
 
 	if (cookie && cookie_len) {
-		if (comeback_after)
+		if (comeback_after >= 0)
 			wpabuf_put_le16(buf, comeback_after);
 		wpabuf_put_u8(buf, cookie_len);
 		wpabuf_put_data(buf, cookie, cookie_len);
