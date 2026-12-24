@@ -182,6 +182,12 @@ static void * eap_peap_init(struct eap_sm *sm)
 		wpa_printf(MSG_DEBUG, "EAP-PEAP: forcing version %d",
 			   data->force_version);
 		data->peap_version = data->force_version;
+	} else if (sm->cfg->peap_crypto_binding == REQUIRE_BINDING) {
+		/* Cryptobinding is defined only for PEAPv0, so do not allow the
+		 * peer to avoid it by selecting PEAPv1. */
+		wpa_printf(MSG_DEBUG,
+			   "EAP-PEAP: Use PEAPv0 for cryptobinding");
+		data->peap_version = 0;
 	}
 	data->state = START;
 	switch (sm->cfg->peap_crypto_binding) {
