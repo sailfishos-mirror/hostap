@@ -1262,7 +1262,8 @@ static void radius_server_hs20_t_c_check(struct radius_session *sess,
 		if (pos + sublen > end)
 			continue; /* invalid WFA VSA */
 
-		if (type == RADIUS_VENDOR_ATTR_WFA_HS20_TIMESTAMP && len >= 4) {
+		if (type == RADIUS_VENDOR_ATTR_WFA_HS20_TIMESTAMP &&
+		    sublen >= 4) {
 			timestamp = pos;
 			break;
 		}
