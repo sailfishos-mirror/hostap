@@ -777,6 +777,10 @@ dpp_alloc_auth(struct dpp_global *dpp, void *msg_ctx)
 	auth->global = dpp;
 	auth->msg_ctx = msg_ctx;
 	auth->conf_resp_status = 255;
+	if (dpp)
+		dl_list_add(&dpp->auth, &auth->list);
+	else
+		dl_list_init(&auth->list);
 	return auth;
 }
 
@@ -1487,6 +1491,7 @@ void dpp_auth_deinit(struct dpp_authentication *auth)
 
 	if (!auth)
 		return;
+	dl_list_del(&auth->list);
 	dpp_configuration_free(auth->conf_ap);
 	dpp_configuration_free(auth->conf2_ap);
 	dpp_configuration_free(auth->conf_sta);
@@ -4410,6 +4415,35 @@ unsigned int dpp_next_id(struct dpp_global *dpp)
 }
 
 
+static void dpp_remove_bi_references(struct dpp_global *dpp,
+				     struct dpp_bootstrap_info *bi)
+{
+	struct dpp_authentication *auth;
+
+	dl_list_for_each(auth, &dpp->auth, struct dpp_authentication, list) {
+		if (auth->own_bi != bi && auth->peer_bi != bi)
+			continue;
+
+		if (auth->own_bi == bi)
+			auth->own_bi = NULL;
+		if (auth->peer_bi == bi)
+			auth->peer_bi = NULL;
+
+		if (!auth->auth_success && !auth->reconfig_success) {
+			wpa_printf(MSG_DEBUG,
+				   "DPP: Abort ongoing authentication exchange due to removed bootstrapping information");
+			auth->aborted = true;
+		}
+	}
+
+#ifdef CONFIG_DPP2
+	dpp_tcp_remove_bi(dpp, bi);
+#endif /* CONFIG_DPP2 */
+	if (dpp->remove_bi)
+		dpp->remove_bi(dpp->cb_ctx, bi);
+}
+
+
 static int dpp_bootstrap_del(struct dpp_global *dpp, unsigned int id)
 {
 	struct dpp_bootstrap_info *bi, *tmp;
@@ -4425,10 +4459,7 @@ static int dpp_bootstrap_del(struct dpp_global *dpp, unsigned int id)
 		if (!bi->pubkey)
 			continue; /* owned by struct dpp_authentication */
 		found = 1;
-#ifdef CONFIG_DPP2
-		if (dpp->remove_bi)
-			dpp->remove_bi(dpp->cb_ctx, bi);
-#endif /* CONFIG_DPP2 */
+		dpp_remove_bi_references(dpp, bi);
 		dl_list_del(&bi->list);
 		dpp_bootstrap_info_free(bi);
 	}
@@ -5089,13 +5120,12 @@ struct dpp_global * dpp_global_init(struct dpp_global_config *config)
 	dpp = os_zalloc(sizeof(*dpp));
 	if (!dpp)
 		return NULL;
-#ifdef CONFIG_DPP2
 	dpp->cb_ctx = config->cb_ctx;
 	dpp->remove_bi = config->remove_bi;
-#endif /* CONFIG_DPP2 */
 
 	dl_list_init(&dpp->bootstrap);
 	dl_list_init(&dpp->configurator);
+	dl_list_init(&dpp->auth);
 #ifdef CONFIG_DPP2
 	dl_list_init(&dpp->controllers);
 	dl_list_init(&dpp->tcp_init);

@@ -2354,6 +2354,31 @@ void dpp_controller_new_qr_code(struct dpp_global *dpp,
 }
 
 
+static void dpp_conn_remove_bi(struct dl_list *list,
+			       struct dpp_bootstrap_info *bi)
+{
+	struct dpp_connection *conn;
+
+	dl_list_for_each(conn, list, struct dpp_connection, list) {
+		if (conn->pkex && conn->pkex->own_bi == bi) {
+			dpp_pkex_free(conn->pkex);
+			conn->pkex = NULL;
+		}
+	}
+}
+
+
+void dpp_tcp_remove_bi(struct dpp_global *dpp, struct dpp_bootstrap_info *bi)
+{
+	dpp_conn_remove_bi(&dpp->tcp_init, bi);
+	if (dpp->controller) {
+		dpp_conn_remove_bi(&dpp->controller->conn, bi);
+		if (dpp->controller->pkex_bi == bi)
+			dpp->controller->pkex_bi = NULL;
+	}
+}
+
+
 void dpp_controller_pkex_add(struct dpp_global *dpp,
 			     struct dpp_bootstrap_info *bi,
 			     const char *code, const char *identifier)
