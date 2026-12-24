@@ -1782,9 +1782,19 @@ static void * eap_ttls_init_for_reauth(struct eap_sm *sm, void *priv)
 		eap_ttls_deinit(sm, data);
 		return NULL;
 	}
-	if (data->phase2_priv && data->phase2_method &&
-	    data->phase2_method->init_for_reauth)
-		data->phase2_method->init_for_reauth(sm, data->phase2_priv);
+	if (data->phase2_priv && data->phase2_method) {
+		if (data->phase2_method->init_for_reauth) {
+			data->phase2_priv =
+				data->phase2_method->init_for_reauth(
+					sm, data->phase2_priv);
+		} else {
+			/* Do not allow old state to be used in case the server
+			 * does not resume the TLS session and new Phase 2
+			 * authentication is needed. */
+			data->phase2_method->deinit(sm, data->phase2_priv);
+			data->phase2_priv = NULL;
+		}
+	}
 	data->phase2_start = 0;
 	data->phase2_success = 0;
 	data->resuming = 1;
