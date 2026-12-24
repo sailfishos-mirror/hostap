@@ -1064,8 +1064,9 @@ radius_server_encapsulate_eap(struct radius_server_data *data,
 	}
 
 	if (code == RADIUS_CODE_ACCESS_REJECT) {
-		if (radius_msg_add_attr_int32(msg, RADIUS_ATTR_WLAN_REASON_CODE,
-					      reason) < 0) {
+		if (!radius_msg_add_attr_int32(msg,
+					       RADIUS_ATTR_WLAN_REASON_CODE,
+					       reason)) {
 			RADIUS_DEBUG("Failed to add WLAN-Reason-Code attribute");
 			radius_msg_free(msg);
 			return NULL;
