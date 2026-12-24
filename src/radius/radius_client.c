@@ -60,6 +60,15 @@
 
 
 /**
+ * RADIUS_CLIENT_TLS_HANDSHAKE_TIMEOUT - RADIUS client TLS connection timeout
+ *
+ * Maximum time in seconds for establishing a TCP connection and completing the
+ * TLS handshake.
+ */
+#define RADIUS_CLIENT_TLS_HANDSHAKE_TIMEOUT 10
+
+
+/**
  * struct radius_rx_handler - RADIUS client RX handler
  *
  * This data structure is used internally inside the RADIUS client module to
@@ -311,6 +320,8 @@ static void radius_client_acct_failover(struct radius_client_data *radius);
 #ifdef CONFIG_RADIUS_TLS
 static void radius_client_close_tcp(struct radius_client_data *radius,
 				    int sock, RadiusType msg_type);
+static void radius_client_tls_handshake_timeout(void *eloop_ctx,
+						void *timeout_ctx);
 #endif /* CONFIG_RADIUS_TLS */
 
 
@@ -447,6 +458,19 @@ static void radius_client_tls_send_failed(struct radius_client_data *radius,
 #endif /* CONFIG_RADIUS_TLS */
 
 
+/* Whether a TLS reconnection attempt has been scheduled */
+static bool radius_client_reconnect_pending(struct radius_client_data *radius,
+					    RadiusType msg_type)
+{
+#ifdef CONFIG_RADIUS_TLS
+	return msg_type == RADIUS_AUTH ? radius->auth_tls_reconnect.pending :
+		radius->acct_tls_reconnect.pending;
+#else /* CONFIG_RADIUS_TLS */
+	return false;
+#endif /* CONFIG_RADIUS_TLS */
+}
+
+
 static int radius_client_retransmit(struct radius_client_data *radius,
 				    struct radius_msg_list *entry,
 				    os_time_t now)
@@ -459,13 +483,14 @@ static int radius_client_retransmit(struct radius_client_data *radius,
 	size_t acct_delay_time_len;
 	int num_servers;
 	struct hostapd_radius_server *server;
-	bool tls_wait = false;
+	bool tls_wait = false, reconnect;
 #ifdef CONFIG_RADIUS_TLS
 	struct wpabuf *out = NULL;
 	struct tls_connection *conn = NULL;
 	bool acct = false;
 #endif /* CONFIG_RADIUS_TLS */
 
+	reconnect = radius_client_reconnect_pending(radius, entry->msg_type);
 	if (entry->msg_type == RADIUS_ACCT ||
 	    entry->msg_type == RADIUS_ACCT_INTERIM) {
 #ifdef CONFIG_RADIUS_TLS
@@ -474,7 +499,8 @@ static int radius_client_retransmit(struct radius_client_data *radius,
 		num_servers = conf->num_acct_servers;
 		if (radius->acct_sock < 0)
 			radius_client_init_acct(radius);
-		if (radius->acct_sock < 0 && conf->num_acct_servers > 1) {
+		if (radius->acct_sock < 0 && conf->num_acct_servers > 1 &&
+		    !reconnect) {
 			prev_num_msgs = radius->num_msgs;
 			radius_client_acct_failover(radius);
 			if (prev_num_msgs != radius->num_msgs)
@@ -490,7 +516,8 @@ static int radius_client_retransmit(struct radius_client_data *radius,
 		num_servers = conf->num_auth_servers;
 		if (radius->auth_sock < 0)
 			radius_client_init_auth(radius);
-		if (radius->auth_sock < 0 && conf->num_auth_servers > 1) {
+		if (radius->auth_sock < 0 && conf->num_auth_servers > 1 &&
+		    !reconnect) {
 			prev_num_msgs = radius->num_msgs;
 			radius_client_auth_failover(radius);
 			if (prev_num_msgs != radius->num_msgs)
@@ -505,7 +532,8 @@ static int radius_client_retransmit(struct radius_client_data *radius,
 	}
 
 #ifdef CONFIG_RADIUS_TLS
-	tls_wait = (acct && radius->acct_tls && !radius->acct_tls_ready) ||
+	tls_wait = reconnect ||
+		(acct && radius->acct_tls && !radius->acct_tls_ready) ||
 		(!acct && radius->auth_tls && !radius->auth_tls_ready);
 #endif /* CONFIG_RADIUS_TLS */
 	/* A message waiting for the TLS handshake has not been sent yet */
@@ -529,7 +557,7 @@ static int radius_client_retransmit(struct radius_client_data *radius,
 		return 1;
 	}
 
-	if (s < 0) {
+	if (s < 0 && !reconnect) {
 		wpa_printf(MSG_INFO,
 			   "RADIUS: No valid socket for retransmission");
 		return 1;
@@ -1024,6 +1052,8 @@ static void radius_close_auth_socket(struct radius_client_data *radius)
 		if (radius->auth_tls)
 			eloop_unregister_sock(radius->auth_sock,
 					      EVENT_TYPE_WRITE);
+		eloop_cancel_timeout(radius_client_tls_handshake_timeout,
+				     radius, (void *) RADIUS_AUTH);
 #endif /* CONFIG_RADIUS_TLS */
 		eloop_unregister_read_sock(radius->auth_sock);
 		close(radius->auth_sock);
@@ -1042,6 +1072,8 @@ static void radius_close_acct_socket(struct radius_client_data *radius)
 		if (radius->acct_tls)
 			eloop_unregister_sock(radius->acct_sock,
 					      EVENT_TYPE_WRITE);
+		eloop_cancel_timeout(radius_client_tls_handshake_timeout,
+				     radius, (void *) RADIUS_ACCT);
 #endif /* CONFIG_RADIUS_TLS */
 		eloop_unregister_read_sock(radius->acct_sock);
 		close(radius->acct_sock);
@@ -1090,12 +1122,14 @@ int radius_client_send(struct radius_client_data *radius,
 	struct wpabuf *buf;
 	struct hostapd_radius_server *server;
 	int attempts = 0;
+	bool reconnect;
 #ifdef CONFIG_RADIUS_TLS
 	struct wpabuf *out = NULL;
 	struct tls_connection *conn = NULL;
 	bool acct = false;
 #endif /* CONFIG_RADIUS_TLS */
 
+	reconnect = radius_client_reconnect_pending(radius, msg_type);
 	if (msg_type == RADIUS_ACCT || msg_type == RADIUS_ACCT_INTERIM) {
 #ifdef CONFIG_RADIUS_TLS
 		acct = true;
@@ -1103,7 +1137,8 @@ int radius_client_send(struct radius_client_data *radius,
 		if (conf->acct_server && radius->acct_sock < 0)
 			radius_client_init_acct(radius);
 
-		if (conf->acct_server == NULL || radius->acct_sock < 0 ||
+		if (conf->acct_server == NULL ||
+		    (radius->acct_sock < 0 && !reconnect) ||
 		    conf->acct_server->shared_secret == NULL) {
 			hostapd_logger(radius->ctx, NULL,
 				       HOSTAPD_MODULE_RADIUS,
@@ -1132,7 +1167,8 @@ int radius_client_send(struct radius_client_data *radius,
 		if (conf->auth_server && radius->auth_sock < 0)
 			radius_client_init_auth(radius);
 
-		if (conf->auth_server == NULL || radius->auth_sock < 0 ||
+		if (conf->auth_server == NULL ||
+		    (radius->auth_sock < 0 && !reconnect) ||
 		    conf->auth_server->shared_secret == NULL) {
 			hostapd_logger(radius->ctx, NULL,
 				       HOSTAPD_MODULE_RADIUS,
@@ -1166,7 +1202,8 @@ int radius_client_send(struct radius_client_data *radius,
 		radius_msg_dump(msg);
 
 #ifdef CONFIG_RADIUS_TLS
-	if ((acct && radius->acct_tls && !radius->acct_tls_ready) ||
+	if (reconnect ||
+	    (acct && radius->acct_tls && !radius->acct_tls_ready) ||
 	    (!acct && radius->auth_tls && !radius->auth_tls_ready)) {
 		wpa_printf(MSG_DEBUG,
 			   "RADIUS: TLS connection not yet ready for TX");
@@ -1233,6 +1270,33 @@ static void radius_client_close_tcp(struct radius_client_data *radius,
 }
 
 
+/* Close a connection that could not be established and try again later */
+static void radius_client_tls_connect_failed(struct radius_client_data *radius,
+					     int sock, RadiusType msg_type)
+{
+	radius_tls_get_reconnect_state(radius, msg_type)->pending = true;
+	radius_client_close_tcp(radius, sock, msg_type);
+	radius_tls_schedule_reconnect(radius, msg_type);
+}
+
+
+static void radius_client_tls_handshake_timeout(void *eloop_ctx,
+						void *timeout_ctx)
+{
+	struct radius_client_data *radius = eloop_ctx;
+	RadiusType msg_type = (uintptr_t) timeout_ctx;
+
+	if (eloop_is_timeout_registered(radius_tls_reconnect, radius,
+					(void *) msg_type))
+		return; /* Already waiting for the next attempt */
+
+	wpa_printf(MSG_INFO, "RADIUS: Timeout on establishing TLS connection");
+	radius_client_tls_connect_failed(radius, msg_type == RADIUS_ACCT ?
+					 radius->acct_sock : radius->auth_sock,
+					 msg_type);
+}
+
+
 static void
 radius_client_process_tls_handshake(struct radius_client_data *radius,
 				    int sock, RadiusType msg_type,
@@ -1287,6 +1351,8 @@ radius_client_process_tls_handshake(struct radius_client_data *radius,
 		state->pending = false;
 		eloop_cancel_timeout(radius_tls_reconnect, radius,
 				     (void *) msg_type);
+		eloop_cancel_timeout(radius_client_tls_handshake_timeout,
+				     radius, (void *) msg_type);
 
 		if (msg_type == RADIUS_ACCT)
 			radius->acct_tls_ready = true;
@@ -1366,10 +1432,7 @@ fail:
 	else
 		radius->auth_tls_conn = NULL;
 
-	state->pending = true;
-	radius_client_close_tcp(radius, sock, msg_type);
-
-	radius_tls_schedule_reconnect(radius, msg_type);
+	radius_client_tls_connect_failed(radius, sock, msg_type);
 }
 
 #endif /* CONFIG_RADIUS_TLS */
@@ -1665,7 +1728,10 @@ static void radius_client_receive(int sock, void *eloop_ctx, void *sock_ctx)
 
 #ifdef CONFIG_RADIUS_TLS
 close_tcp:
-	radius_client_close_tcp(radius, sock, msg_type);
+	if (tls_ready)
+		radius_client_close_tcp(radius, sock, msg_type);
+	else
+		radius_client_tls_connect_failed(radius, sock, msg_type);
 #endif /* CONFIG_RADIUS_TLS */
 }
 
@@ -1772,7 +1838,7 @@ fail:
 	wpa_printf(MSG_INFO, "RADIUS: Failed to perform TLS handshake");
 	tls_connection_deinit(tls_ctx, conn);
 	wpabuf_free(out);
-	radius_client_close_tcp(radius, sock, msg_type);
+	radius_client_tls_connect_failed(radius, sock, msg_type);
 }
 #endif /* CONFIG_RADIUS_TLS */
 
@@ -2141,11 +2207,16 @@ radius_change_server(struct radius_client_data *radius,
 					 auth ? (void *) RADIUS_AUTH :
 					 (void *) RADIUS_ACCT);
 #ifdef CONFIG_RADIUS_TLS
-	if (tls)
+	if (tls) {
 		eloop_register_sock(sel_sock, EVENT_TYPE_WRITE,
 				    radius_client_write_ready, radius,
 				    auth ? (void *) RADIUS_AUTH :
 				    (void *) RADIUS_ACCT);
+		eloop_register_timeout(RADIUS_CLIENT_TLS_HANDSHAKE_TIMEOUT, 0,
+				       radius_client_tls_handshake_timeout,
+				       radius, auth ? (void *) RADIUS_AUTH :
+				       (void *) RADIUS_ACCT);
+	}
 #endif /* CONFIG_RADIUS_TLS */
 
 	if (auth) {
