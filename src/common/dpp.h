@@ -347,6 +347,7 @@ struct dpp_authentication {
 	int auth_success;
 	bool reconfig_success;
 	bool aborted; /* bootstrapping information removed */
+	bool waiting_conf_req; /* no Configuration Request received yet */
 	struct wpabuf *conf_req;
 	const struct wpabuf *conf_resp; /* owned by GAS server */
 	struct wpabuf *conf_resp_tcp;
