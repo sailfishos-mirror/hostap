@@ -1301,7 +1301,7 @@ static void * eap_peap_init_for_reauth(struct eap_sm *sm, void *priv)
 	os_free(data->session_id);
 	data->session_id = NULL;
 	if (eap_peer_tls_reauth_init(sm, &data->ssl)) {
-		os_free(data);
+		eap_peap_deinit(sm, data);
 		return NULL;
 	}
 	if (data->phase2_priv && data->phase2_method &&
