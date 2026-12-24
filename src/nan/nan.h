@@ -473,6 +473,8 @@ struct nan_peer_schedule {
  *     the time indicated by the availability entry
  * @n_band_chan: Number of band/channel entries
  * @entries: Array of band/channel entries
+ * @pri_chan_bitmap: Primary Channel Bitmap of a channel entry, i.e., the
+ *     primary 20 MHz channel of a channel wider than 20 MHz
  */
 struct nan_peer_potential_avail {
 	unsigned int n_maps;
@@ -489,6 +491,7 @@ struct nan_peer_potential_avail {
 			struct {
 				u8 op_class;
 				u16 chan_bitmap;
+				u8 pri_chan_bitmap;
 			};
 		} entries[NAN_MAX_CHAN_ENTRIES];
 	} maps[NAN_MAX_MAPS];

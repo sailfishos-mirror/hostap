@@ -1872,9 +1872,10 @@ int nan_peer_dump_pot_avail_to_buf(struct nan_peer_potential_avail *pot_avail,
 			else
 				pos += wpa_scnprintf(
 					pos, end - pos,
-					"\tchan[%u]: op_class=%u chan_bitmap=0x%04x\n",
+					"\tchan[%u]: op_class=%u chan_bitmap=0x%04x pri_chan_bitmap=0x%02x\n",
 					j, pot->entries[j].op_class,
-					pot->entries[j].chan_bitmap);
+					pot->entries[j].chan_bitmap,
+					pot->entries[j].pri_chan_bitmap);
 		}
 	}
 

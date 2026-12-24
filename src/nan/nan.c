@@ -4130,6 +4130,8 @@ int nan_peer_get_pot_avail(struct nan_data *nan, const u8 *addr,
 				pot->entries[i].op_class = bc_chan->op_class;
 				pot->entries[i].chan_bitmap =
 					le_to_host16(bc_chan->chan_bitmap);
+				pot->entries[i].pri_chan_bitmap =
+					bc_chan->pri_chan_bitmap;
 			}
 		}
 	}
