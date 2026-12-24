@@ -1015,7 +1015,7 @@ static struct tnc_if_imv * tncs_parse_imv(int id, char *start, char *end,
 
 static int tncs_read_config(struct tncs_global *global)
 {
-	char *config, *end, *pos, *line_end;
+	char *config, *end, *pos, *line_end, *tmp;
 	size_t config_len;
 	struct tnc_if_imv *imv, *last;
 	int id = 0;
@@ -1029,11 +1029,19 @@ static int tncs_read_config(struct tncs_global *global)
 		return -1;
 	}
 
+	/* Make room for null termination of the last line */
+	tmp = os_realloc(config, config_len + 1);
+	if (!tmp) {
+		os_free(config);
+		return -1;
+	}
+	config = tmp;
+
 	end = config + config_len;
 	for (pos = config; pos < end; pos = line_end + 1) {
 		line_end = pos;
-		while (*line_end != '\n' && *line_end != '\r' &&
-		       line_end < end)
+		while (line_end < end && *line_end != '\n' &&
+		       *line_end != '\r')
 			line_end++;
 		*line_end = '\0';
 
