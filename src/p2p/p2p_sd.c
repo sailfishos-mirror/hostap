@@ -195,6 +195,9 @@ static void p2p_send_gas_comeback_req(struct p2p_data *p2p, const u8 *dst,
 {
 	struct wpabuf *req;
 
+	/* Wait for response from the peer */
+	p2p_set_timeout(p2p, 0, 500000);
+
 	req = gas_build_comeback_req(dialog_token);
 	if (req == NULL)
 		return;
