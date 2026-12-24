@@ -2531,8 +2531,10 @@ dpp_conf_req_rx(struct dpp_authentication *auth, const u8 *attr_start,
 	token = json_get_member(root, "mudurl");
 	if (token && token->type == JSON_STRING) {
 		wpa_printf(MSG_DEBUG, "DPP: mudurl = '%s'", token->string);
-		wpa_msg(auth->msg_ctx, MSG_INFO, DPP_EVENT_MUD_URL "%s",
-			token->string);
+		if (!has_ctrl_char((const u8 *) token->string,
+				   os_strlen(token->string)))
+			wpa_msg(auth->msg_ctx, MSG_INFO, DPP_EVENT_MUD_URL "%s",
+				token->string);
 		os_free(auth->e_mud_url);
 		auth->e_mud_url = os_strdup(token->string);
 	}
