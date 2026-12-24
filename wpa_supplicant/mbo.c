@@ -568,7 +568,7 @@ void wpas_mbo_ie_trans_req(struct wpa_supplicant *wpa_s, const u8 *mbo_ie,
 		default:
 			wpa_printf(MSG_DEBUG, "MBO: Unknown attribute id %u",
 				   id);
-			return;
+			break;
 		}
 
 		pos += elen;
