@@ -901,7 +901,8 @@ int wnm_send_disassoc_imminent(struct hostapd_data *hapd,
 static void set_disassoc_timer(struct hostapd_data *hapd, struct sta_info *sta,
 			       int disassoc_timer, bool drop_pmksa)
 {
-	int timeout, beacon_int;
+	int beacon_int;
+	u64 timeout;
 
 	/*
 	 * Prevent STA from reconnecting using cached PMKSA to force
@@ -918,9 +919,10 @@ static void set_disassoc_timer(struct hostapd_data *hapd, struct sta_info *sta,
 	if (beacon_int < 1)
 		beacon_int = 100; /* best guess */
 	/* Calculate timeout in ms based on beacon_int in TU */
-	timeout = disassoc_timer * beacon_int * 128 / 125;
+	timeout = (u64) disassoc_timer * beacon_int * 128 / 125;
 	wpa_printf(MSG_DEBUG, "Disassociation timer for " MACSTR
-		   " set to %d ms", MAC2STR(sta->addr), timeout);
+		   " set to %llu ms", MAC2STR(sta->addr),
+		   (unsigned long long) timeout);
 
 	sta->timeout_next = STA_DISASSOC_FROM_CLI;
 	eloop_cancel_timeout(ap_handle_timer, hapd, sta);
