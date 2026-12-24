@@ -1133,6 +1133,7 @@ radius_client_process_tls_handshake(struct radius_client_data *radius,
 	if (ready) {
 		struct radius_msg_list *entry, *prev, *tmp;
 		struct os_reltime now;
+		size_t prev_num_msgs;
 
 		/* Send all pending message of matching type since the TLS
 		 * tunnel has now been established. */
@@ -1148,6 +1149,7 @@ radius_client_process_tls_handshake(struct radius_client_data *radius,
 				continue;
 			}
 
+			prev_num_msgs = radius->num_msgs;
 			if (radius_client_retransmit(radius, entry, now.sec)) {
 				if (prev)
 					prev->next = entry->next;
@@ -1159,6 +1161,14 @@ radius_client_process_tls_handshake(struct radius_client_data *radius,
 				radius_client_msg_free(tmp);
 				radius->num_msgs--;
 				continue;
+			}
+
+			if (prev_num_msgs != radius->num_msgs) {
+				/* The entry may have been removed. The timer
+				 * takes care of any remaining message. */
+				wpa_printf(MSG_DEBUG,
+					   "RADIUS: Message removed from queue - stop sending pending messages");
+				break;
 			}
 
 			prev = entry;
