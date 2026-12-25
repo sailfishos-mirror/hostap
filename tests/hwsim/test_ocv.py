@@ -711,6 +711,51 @@ def test_wpa2_ocv_ap_group_hs(dev, apdev):
         if msg["rsn_key_info"] == 4994:
             raise Exception("AP didn't accept 2/2 of group key handshake")
 
+def run_wpa2_ocv_sta_override_eapol_g2(dev, apdev):
+    params = {"channel": "1",
+              "ieee80211w": "2",
+              "ocv": "1"}
+    hapd, ssid, passphrase = ocv_setup_ap(apdev[0], params)
+    for i in range(2):
+        dev[i].connect(ssid, psk=passphrase, scan_freq="2412", ocv="1",
+                       ieee80211w="2")
+        hapd.wait_sta(addr=dev[i].own_addr())
+    dev[0].set("oci_freq_override_eapol_g2", "2462")
+    hapd.dump_monitor()
+    dev[0].dump_monitor()
+    start = time.time()
+    if "OK" not in hapd.request("REKEY_GTK"):
+        raise Exception("REKEY_GTK failed")
+    check_ocv_failure(hapd, "EAPOL-Key group msg 2/2", "eapol-key-g2",
+                      dev[0].own_addr())
+    return hapd, start
+
+def test_wpa2_ocv_sta_override_eapol_g2(dev, apdev):
+    """OCV on 2.4 GHz and STA override EAPOL-Key group msg 2/2"""
+    hapd, start = run_wpa2_ocv_sta_override_eapol_g2(dev, apdev)
+    # Each attempt takes a timeout, as if there was no reply
+    ev = dev[0].wait_event(["CTRL-EVENT-DISCONNECTED"], timeout=10)
+    if ev is None:
+        raise Exception("STA not disconnected")
+    if time.time() - start < 3:
+        raise Exception("STA disconnected too early")
+    dev[0].request("REMOVE_NETWORK all")
+    if hapd.get_mib()["hostapdWPAGroupState"] != "2":
+        raise Exception("New group keys not taken into use")
+    hwsim_utils.test_connectivity(dev[1], hapd)
+
+def test_wpa2_ocv_sta_override_eapol_g2_once(dev, apdev):
+    """OCV on 2.4 GHz and STA override of only the first group msg 2/2"""
+    hapd, start = run_wpa2_ocv_sta_override_eapol_g2(dev, apdev)
+    dev[0].set("oci_freq_override_eapol_g2", "0")
+    ev = dev[0].wait_event(["CTRL-EVENT-DISCONNECTED"], timeout=5)
+    if ev is not None:
+        raise Exception("Unexpected disconnection")
+    if hapd.get_mib()["hostapdWPAGroupState"] != "2":
+        raise Exception("New group keys not taken into use")
+    for i in range(2):
+        hwsim_utils.test_connectivity(dev[i], hapd)
+
 class STAConnection:
     def init_params(self):
         # Static parameters

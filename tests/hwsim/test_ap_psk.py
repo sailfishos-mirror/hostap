@@ -604,6 +604,87 @@ def test_ap_wpa_gtk_rekey(dev, apdev):
         raise Exception("GTK rekey timed out")
     hwsim_utils.test_connectivity(dev[0], hapd)
 
+def run_ap_wpa2_gtk_rekey_pending(dev, apdev, start):
+    ssid = "test-wpa2-psk"
+    passphrase = 'qwertyuiop'
+    params = hostapd.wpa2_params(ssid=ssid, passphrase=passphrase)
+    hapd = hostapd.add_ap(apdev[0], params)
+    for i in range(2):
+        dev[i].connect(ssid, psk=passphrase, scan_freq="2412")
+        hapd.wait_sta()
+
+    dev[0].set("disable_eapol_g2_tx", "1")
+    if "OK" not in hapd.request("REKEY_GTK"):
+        raise Exception("REKEY_GTK failed")
+    for i in range(2):
+        ev = dev[i].wait_event(["RSN: Group rekeying completed"], timeout=2)
+        if ev is None:
+            raise Exception("GTK rekey timed out [%d]" % i)
+    dev[0].dump_monitor()
+    start(dev[0], hapd)
+    return hapd
+
+def check_ap_wpa2_gtk_rekey_pending(dev, hapd):
+    if hapd.get_mib()["hostapdWPAGroupState"] != "2":
+        raise Exception("New GTK not taken into use")
+    dev[2].connect("test-wpa2-psk", psk='qwertyuiop', scan_freq="2412")
+    hapd.wait_sta()
+    for i in range(1, 3):
+        hwsim_utils.test_connectivity(dev[i], hapd)
+
+def test_ap_wpa2_gtk_rekey_pending_key_request(dev, apdev):
+    """WPA2-PSK AP and EAPOL-Key Request during a pending GTK rekey"""
+    def start(dev, hapd):
+        if "OK" not in dev.request("KEY_REQUEST 0 0"):
+            raise Exception("KEY_REQUEST failed")
+
+    hapd = run_ap_wpa2_gtk_rekey_pending(dev, apdev, start)
+    # Group msg 1/2 is still retransmitted and the STA does not reply to it
+    dev[0].wait_disconnected(timeout=10)
+    dev[0].request("REMOVE_NETWORK all")
+    check_ap_wpa2_gtk_rekey_pending(dev, hapd)
+
+def test_ap_wpa2_gtk_rekey_pending_ptk_rekey(dev, apdev):
+    """WPA2-PSK AP and PTK rekey during a pending GTK rekey"""
+    def start(dev, hapd):
+        if "OK" not in hapd.request("REKEY_PTK " + dev.own_addr()):
+            raise Exception("REKEY_PTK failed")
+        ev = dev.wait_event(["WPA: Key negotiation completed"], timeout=2)
+        if ev is None:
+            raise Exception("PTK rekey timed out")
+
+    hapd = run_ap_wpa2_gtk_rekey_pending(dev, apdev, start)
+    ev = dev[0].wait_event(["CTRL-EVENT-DISCONNECTED"], timeout=6)
+    if ev is not None:
+        raise Exception("Unexpected disconnection")
+    check_ap_wpa2_gtk_rekey_pending(dev, hapd)
+    hwsim_utils.test_connectivity(dev[0], hapd)
+
+def test_ap_wpa2_gtk_rekey_timer_key_request(dev, apdev):
+    """WPA2-PSK AP and periodic GTK rekey after a skipped EAPOL-Key Request"""
+    ssid = "test-wpa2-psk"
+    passphrase = 'qwertyuiop'
+    params = hostapd.wpa2_params(ssid=ssid, passphrase=passphrase)
+    params['wpa_group_rekey'] = '5'
+    hapd = hostapd.add_ap(apdev[0], params)
+    for i in range(2):
+        dev[i].connect(ssid, psk=passphrase, scan_freq="2412")
+        hapd.wait_sta()
+
+    # The first rekey remains pending until dev[0] is disconnected
+    dev[0].set("disable_eapol_g2_tx", "1")
+    ev = dev[1].wait_event(["RSN: Group rekeying completed"], timeout=6)
+    if ev is None:
+        raise Exception("GTK rekey timed out")
+    if "OK" not in dev[1].request("KEY_REQUEST 0 0"):
+        raise Exception("KEY_REQUEST failed")
+    dev[0].wait_disconnected(timeout=10)
+    dev[0].request("REMOVE_NETWORK all")
+    ev = dev[1].wait_event(["RSN: Group rekeying completed"], timeout=6)
+    if ev is None:
+        raise Exception("No GTK rekey after the skipped request")
+    hwsim_utils.test_connectivity(dev[1], hapd)
+
 @remote_compatible
 def test_ap_wpa2_gmk_rekey(dev, apdev):
     """WPA2-PSK AP and GMK and GTK rekey enforced by AP"""
