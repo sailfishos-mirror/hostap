@@ -181,6 +181,8 @@ static int parse_port_range(struct hostapd_dscp_policy *policy,
 }
 
 
+static size_t policy_element_len(const struct hostapd_dscp_policy *policy);
+
 int validate_dscp_policy(struct hostapd_dscp_policy *policy)
 {
 	if (!policy)
@@ -206,6 +208,16 @@ int validate_dscp_policy(struct hostapd_dscp_policy *policy)
 			   "DSCP: Both port range and destination port not expected");
 		return -EINVAL;
 	}
+
+	/* The Length field of the element counts the OUI, the OUI Type, and at
+	 * most 251 octets of attributes (Wi-Fi QoS Management 5.1) */
+	if (policy_element_len(policy) > 2 + 255) {
+		wpa_printf(MSG_INFO,
+			   "DSCP: Policy %u does not fit in a QoS Management element (%zu octets)",
+			   policy->policy_id, policy_element_len(policy));
+		return -EINVAL;
+	}
+
 	return 0;
 }
 

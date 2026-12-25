@@ -789,8 +789,8 @@ static int hostapd_ctrl_iface_set_dscp_policy(struct hostapd_data *hapd,
 	}
 
 	if (parse_dscp_policy_string(sta, &policy, params) < 0 ||
-	    validate_dscp_policy(&policy) < 0 ||
-	    build_frame_classifier(&policy) < 0) {
+	    build_frame_classifier(&policy) < 0 ||
+	    validate_dscp_policy(&policy) < 0) {
 		free_dscp_policy(&policy);
 		return -1;
 	}

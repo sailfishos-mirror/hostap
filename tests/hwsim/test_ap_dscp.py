@@ -169,6 +169,39 @@ def test_ap_dscp_query_triggers_request(dev, apdev):
     )
     expect_dscp_event(dev[0], "<3>CTRL-EVENT-DSCP-POLICY request_end")
 
+def test_ap_dscp_policy_length(dev, apdev):
+    """AP DSCP: policy that does not fit in a QoS Management element"""
+
+    hapd = ap_client_connect(dev, apdev, enable_dscp=True)
+    sta = dev[0].own_addr()
+
+    # Attributes of a policy with a domain name: DSCP Policy (5 octets), Domain
+    # Name (2 + n) and the ones added below; at most 251 octets together
+    ipv4 = " classifier_mask=0x41 ip_version=4 protocol=17"
+    ipv6 = " classifier_mask=0x41 ip_version=6 protocol=17"
+    ports = " start_port=1000 end_port=2000"
+    policy_id = 1
+    for params, max_len in [("", 244),
+                            (ports, 244 - 6),
+                            (ipv4, 244 - 2 - 18),
+                            (ipv6, 244 - 2 - 44),
+                            (ipv6 + ports, 244 - 2 - 44 - 6)]:
+        policy = "policy_id=%d request_type=Add dscp=46%s domain_name=" % \
+            (policy_id, params)
+        set_ap_dscp_policy_fail(hapd, sta, policy + (max_len + 1) * "a")
+        # Not stored, so there is nothing to send
+        send_unsolicited_dscp_req(hapd, sta, 0, [policy_id])
+        ev = dev[0].wait_event(["CTRL-EVENT-DSCP-POLICY"], timeout=0.2)
+        if ev is not None:
+            raise Exception("Refused policy was sent: " + ev)
+
+        set_ap_dscp_policy(hapd, sta, policy + max_len * "a")
+        send_unsolicited_dscp_req(hapd, sta, 0, [policy_id])
+        expect_dscp_event_contains(dev[0], "request_start")
+        expect_dscp_event_contains(dev[0], "domain_name=" + max_len * "a")
+        expect_dscp_event_contains(dev[0], "request_end")
+        policy_id += 1
+
 def test_ap_dscp_invalid_policy(dev, apdev):
     """AP DSCP: invalid policy combinations rejected"""
 
