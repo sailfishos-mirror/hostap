@@ -4391,18 +4391,29 @@ static int wpas_nan_default_ndc_bit(struct wpa_supplicant *wpa_s, int freq)
 }
 
 
+/* Whether a bit of a local time bitmap is a DW slot (with 16 TU slots) */
+static bool wpas_nan_dw_slot(struct wpa_supplicant *wpa_s, int bit)
+{
+	/* The 2.4 GHz and 5 GHz DWs start at TU 0 and 128 of each 512 TUs */
+	return wpa_s->nan_capa.slot_duration == 16 &&
+		(bit % 32 == 0 || bit % 32 == 8);
+}
+
+
 /*
  * Select the slot of a new NDC in the time bitmaps of the first n_tbms local
  * channels: the default NDC slot of a channel, which is recommended for a new
- * NDC (Wi-Fi Aware R5, 6.2.3.3), or else the first slot. Returns the bit of the
- * slot in the time bitmap of channel *chan_idx, or -1 if there is no slot.
+ * NDC (Wi-Fi Aware R5, 6.2.3.3), or else the first slot that is not in a DW,
+ * since an NDC in a DW slot is not usable for data, or the first slot as the
+ * last resort. Returns the bit of the slot in the time bitmap of channel
+ * *chan_idx, or -1 if there is no slot.
  */
 static int wpas_nan_new_ndc_slot(struct wpa_supplicant *wpa_s,
 				 const struct nan_schedule *sched,
 				 const struct nan_time_bitmap *tbms,
 				 int n_tbms, int *chan_idx)
 {
-	int c, bit;
+	int c, bit, pass;
 
 	for (c = 0; c < n_tbms; c++) {
 		bit = wpas_nan_default_ndc_bit(wpa_s,
@@ -4414,9 +4425,12 @@ static int wpas_nan_new_ndc_slot(struct wpa_supplicant *wpa_s,
 		}
 	}
 
-	for (c = 0; c < n_tbms; c++) {
-		for (bit = 0; bit < tbms[c].len * 8; bit++) {
-			if (tbms[c].bitmap[bit / 8] & BIT(bit % 8)) {
+	for (pass = 0; pass < 2; pass++) {
+		for (c = 0; c < n_tbms; c++) {
+			for (bit = 0; bit < tbms[c].len * 8; bit++) {
+				if (!(tbms[c].bitmap[bit / 8] & BIT(bit % 8)) ||
+				    (!pass && wpas_nan_dw_slot(wpa_s, bit)))
+					continue;
 				*chan_idx = c;
 				return bit;
 			}

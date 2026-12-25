@@ -6083,6 +6083,13 @@ def test_nan_dp_new_ndc_default_slot(dev, apdev, params):
     chans = [(5180, "f0000000"), (2437, "0e000000")]
     _run_nan_dp_new_ndc(chans, chans, 2437, "02000000")
 
+def test_nan_dp_new_ndc_not_in_dw(dev, apdev, params):
+    """NAN DP responder does not select a new NDC in a DW slot"""
+    # 5180 MHz has no default NDC slot and slot 0, the first common slot, is
+    # the 2.4 GHz DW, so the NDC is in the next slot
+    chans = [(5180, "ff000000")]
+    _run_nan_dp_new_ndc(chans, chans, 5180, "02000000")
+
 def test_nan_dp_qos_min_slots(dev, apdev, params):
     """NAN DP with the minimum number of slots met exactly"""
     set_country("US")
