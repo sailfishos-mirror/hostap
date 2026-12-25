@@ -4397,7 +4397,7 @@ static void handle_auth_fils(struct hostapd_data *hapd, struct sta_info *sta,
 	if (hapd->conf->security_profiles) {
 		resp = validate_security_profile(hapd, sta, false, &elems,
 						 "FILS", NULL);
-		if (!resp)
+		if (resp != WLAN_STATUS_SUCCESS)
 			goto fail;
 	}
 
