@@ -1320,6 +1320,16 @@ static void wpa_request_new_ptk(struct wpa_state_machine *sm)
 	} else {
 		if (sm->use_ext_key_id)
 			sm->keyidx_active ^= 1; /* flip Key ID */
+		eloop_cancel_timeout(wpa_send_eapol_timeout, ELOOP_ALL_CTX, sm);
+		sm->pending_1_of_4_timeout = 0;
+		if (sm->GUpdateStationKeys) {
+			/*
+			 * The new 4-way handshake replaces the pending group
+			 * key update for this STA.
+			 */
+			wpa_gkeydone_sta(sm);
+			sm->PtkGroupInit = true;
+		}
 		sm->PTKRequest = true;
 		sm->PTK_valid = 0;
 	}
