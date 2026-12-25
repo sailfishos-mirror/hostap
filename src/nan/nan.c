@@ -282,6 +282,8 @@ static void nan_del_peer(struct nan_data *nan, struct nan_peer *peer)
 	nan_peer_flush_sec(&peer->info);
 	eloop_cancel_timeout(nan_peer_state_timeout, nan, peer);
 	eloop_cancel_timeout(nan_transient_peer_timeout, nan, peer);
+	/* Remove any NM-TK, also one of an earlier pairing */
+	peer->pairing.nm_tk_needed = false;
 	nan_pairing_deinit_peer(nan, peer, true);
 	if (peer->peer_pkr.valid)
 		nan_remove_nik(nan, peer->peer_pkr.iik, NAN_NIK_TYPE_PEER);
@@ -1879,6 +1881,7 @@ bool nan_peer_no_shared_cluster(struct nan_data *nan, const u8 *addr)
 }
 
 
+/* Whether the TK of the latest PASN session is installed as the NM-TK */
 bool nan_peer_nm_tk_installed(struct nan_data *nan, const u8 *addr)
 {
 	struct nan_peer *peer;
@@ -1887,7 +1890,8 @@ bool nan_peer_nm_tk_installed(struct nan_data *nan, const u8 *addr)
 		return false;
 
 	peer = nan_get_peer(nan, addr);
-	return peer && peer->pairing.nm_tk_installed;
+	return peer && peer->pairing.nm_tk_installed &&
+		!peer->pairing.nm_tk_needed;
 }
 
 

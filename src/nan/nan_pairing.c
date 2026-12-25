@@ -439,15 +439,24 @@ void nan_pairing_deinit_peer(struct nan_data *nan_data, struct nan_peer *peer,
 	 * installed so that subsequent NAN Management frames are protected.
 	 * Callers that tear down a failed or aborted session pass true;
 	 * callers that clean up after a successful NIK exchange pass false.
+	 * A session that ended before its TK was installed has not replaced
+	 * the NM-TK of an earlier pairing, so keep that key. A TK of this
+	 * session is removed also if another M1 was received after it was
+	 * installed.
 	 */
-	if (remove_nm_tk && peer->pairing.nm_tk_installed && nan_data &&
-	    nan_data->cfg->install_nm_tk)
-		nan_data->cfg->install_nm_tk(nan_data->cfg->cb_ctx,
-					     peer->nmi_addr, 0, NULL, 0);
-	if (remove_nm_tk) {
+	if (remove_nm_tk && (!peer->pairing.nm_tk_needed ||
+			     peer->pairing.nm_tk_unconfirmed)) {
+		if (peer->pairing.nm_tk_installed && nan_data &&
+		    nan_data->cfg->install_nm_tk)
+			nan_data->cfg->install_nm_tk(nan_data->cfg->cb_ctx,
+						     peer->nmi_addr, 0, NULL,
+						     0);
 		peer->pairing.nm_tk_installed = false;
-		nan_pairing_clear_nd_pmk(peer);
 	}
+	peer->pairing.nm_tk_needed = false;
+	peer->pairing.nm_tk_unconfirmed = false;
+	if (remove_nm_tk)
+		nan_pairing_clear_nd_pmk(peer);
 
 	if (!peer->pairing.pasn)
 		return;
@@ -491,6 +500,10 @@ int nan_pairing_abort(struct nan_data *nan_data, const u8 *peer_addr)
 		ret = 0;
 		goto done;
 	}
+
+	/* The rejected request does not replace the NM-TK of an earlier pairing
+	 */
+	peer->pairing.nm_tk_needed = true;
 
 	/* The auth mode and cipher are not important when rejecting.
 	 * Just make sure to use a supported cipher so
@@ -1547,7 +1560,8 @@ int nan_pairing_initiate_pasn_auth(struct nan_data *nan_data, const u8 *addr,
 	peer->pairing.handle = handle;
 	peer->pairing.peer_instance_id = peer_instance_id;
 	peer->pairing.flags = 0;
-	peer->pairing.nm_tk_installed = false;
+	/* A key from an earlier pairing stays installed until it is replaced */
+	peer->pairing.nm_tk_needed = true;
 	peer->pairing.auto_nik_exchange = auto_nik_exchange;
 
 	/* TODO: Add support for NAN element fragmentation if it's larger than
@@ -1620,6 +1634,7 @@ static void nan_pairing_done(struct nan_data *nan_data, struct nan_peer *peer)
 	int ret;
 
 	peer->pairing.flags |= NAN_PAIRING_FLAG_PAIRED;
+	peer->pairing.nm_tk_unconfirmed = false;
 
 	peer->pairing.pairing_csid = cipher == WPA_CIPHER_GCMP_256 ?
 		NAN_CS_PK_PASN_256 : NAN_CS_PK_PASN_128;
@@ -2178,9 +2193,10 @@ static int nan_pairing_handle_auth_1(struct nan_data *nan_data,
 
 	/* Re-arm the early TK install for each M1 (including retransmissions)
 	 * so that a new PTK derived from a fresh M1 is always pushed to the
-	 * driver before the corresponding M2 is sent.
+	 * driver before the corresponding M2 is sent. A key from an earlier
+	 * pairing stays installed until it is replaced.
 	 */
-	peer->pairing.nm_tk_installed = false;
+	peer->pairing.nm_tk_needed = true;
 
 	pasn = peer->pairing.pasn;
 
@@ -3157,6 +3173,8 @@ void nan_pairing_unpair_peer(struct nan_data *nan_data, const u8 *peer_addr)
 
 	peer->pairing.flags &= ~NAN_PAIRING_FLAG_PAIRED;
 	nan_cm_unpair_peer(nan_data, peer);
+	/* Remove any NM-TK, also one of an earlier pairing */
+	peer->pairing.nm_tk_needed = false;
 	nan_pairing_deinit_peer(nan_data, peer, true);
 }
 
@@ -3342,13 +3360,16 @@ static int nan_pairing_prepare_data_element(void *ctx, const u8 *peer_addr)
 
 	/* The NM-TK is not needed for non-cluster pairing. */
 	if (!is_non_cluster &&
-	    !peer->pairing.nm_tk_installed && pasn->ptk.tk_len &&
+	    peer->pairing.nm_tk_needed && pasn->ptk.tk_len &&
 	    nan_data->cfg->install_nm_tk) {
 		if (nan_data->cfg->install_nm_tk(nan_data->cfg->cb_ctx,
 						 peer->nmi_addr, pasn->cipher,
 						 pasn->ptk.tk,
-						 pasn->ptk.tk_len) == 0)
+						 pasn->ptk.tk_len) == 0) {
 			peer->pairing.nm_tk_installed = true;
+			peer->pairing.nm_tk_needed = false;
+			peer->pairing.nm_tk_unconfirmed = true;
+		}
 	}
 
 	if (nan_pairing_add_fkce(nan_data, peer) < 0)

@@ -2821,6 +2821,214 @@ def test_nan_sae_pairing_with_cipher_list(dev, apdev, params):
         pub.cancel_publish(pid)
         sub.cancel_subscribe(sid)
 
+def test_nan_pairing_failed_keeps_nm_tk(dev, apdev, params):
+    """NAN failed pairing attempt keeps the NM-TK of an earlier pairing"""
+    with hwsim_nan_radios(count=2) as [wpas1, wpas2], \
+        NanDevice(wpas1, "nan0") as pub, NanDevice(wpas2, "nan1") as sub:
+        pid, sid, paddr, saddr = nan_sync_discovery(pub, sub, "test_service",
+                                                    pssi="aabbccdd",
+                                                    sssi="ddbbccaa",
+                                                    unsolicited=0)
+        run_nan_pairing(sub, pub, pid, sid, "SAE", "nanpassword")
+
+        # A new pairing attempt ends before the initiator installs a new
+        # NM-TK: the publisher does not respond and the attempt is aborted
+        pub.wpas.dump_monitor()
+        sub.wpas.dump_monitor()
+        sub.pairing_request(pub, sid, pid, "SAE", responder=False,
+                            password="nanpassword")
+        time.sleep(0.5)
+        if "OK" not in sub.pair_abort(paddr):
+            raise Exception("NAN_PAIR_ABORT failed")
+        ev = sub.wpas.wait_event(["NAN-PAIRING-STATUS"], timeout=0.5)
+        if ev is not None and "status=success" in ev:
+            raise Exception("Pairing succeeded unexpectedly")
+
+        # The NM-TKSA of the earlier pairing still protects Schedule NAFs,
+        # so an unprotected one from the NMI of the peer is dropped
+        hdr = bytes.fromhex("d0000000") + \
+            bytes.fromhex(saddr.replace(':', '')) + \
+            bytes.fromhex(paddr.replace(':', '')) + \
+            bytes.fromhex(sub.cluster_id.replace(':', '')) + \
+            bytes.fromhex("0000")
+        naf = bytes.fromhex("0409506f9a180d")
+        sub.wpas.request("SET ext_mgmt_frame_handling 1")
+        try:
+            _nan_process_frame(sub.wpas, 2437, hdr + naf)
+        finally:
+            sub.wpas.request("SET ext_mgmt_frame_handling 0")
+
+        with open(os.path.join(params['logdir'], 'log6'), 'r') as f:
+            if "Drop unprotected Schedule NAF from " + paddr not in f.read():
+                raise Exception("Unprotected Schedule NAF not dropped")
+
+@country_US
+def test_nan_pairing_unpair_during_new_attempt(dev, apdev, params):
+    """NAN NM-TK removed with the NMI station during a new pairing attempt"""
+    with hwsim_nan_radios() as (wpas1, wpas2), \
+         NanDevice(wpas1, "nan0", "ndi0") as pub, \
+         NanDevice(wpas2, "nan1", "ndi1") as sub:
+        # Without keep alive, the NMI station is removed with the NDL
+        sub.set("default_ka", "0")
+        pid, sid, ndp_id, init_ndi = nan_cm_pair_ndp(pub, sub)
+        paddr = pub.wpas.own_addr()
+        saddr = sub.wpas.own_addr()
+        for d, peer in ((pub, sub), (sub, pub)):
+            info = nan_cm_info(d, peer)
+            if info.get("nm_tksa") != "1" or info.get("ka_active") != "0":
+                raise Exception("Unexpected CM state on %s: %s" %
+                                (d.ifname, info))
+
+        # A new pairing attempt is in progress when the publisher terminates
+        # the NDP: the publisher does not respond
+        pub.wpas.dump_monitor()
+        sub.wpas.dump_monitor()
+        sub.pairing_request(pub, sid, pid, "SAE", responder=False,
+                            password="password123")
+        if pub.wpas.wait_event(["NAN-PAIRING-REQUEST"], timeout=5) is None:
+            raise Exception("NAN-PAIRING-REQUEST not seen on publisher")
+
+        with open(os.path.join(params['logdir'], 'log6'), 'r') as f:
+            f.seek(0, os.SEEK_END)
+            _nan_ndp_terminate(sub, pub, saddr, init_ndi, ndp_id)
+
+            # The NM-TK was removed with the NMI station of the publisher, so
+            # an unprotected Schedule NAF from its NMI is not dropped
+            hdr = bytes.fromhex("d0000000") + \
+                bytes.fromhex(saddr.replace(':', '')) + \
+                bytes.fromhex(paddr.replace(':', '')) + \
+                bytes.fromhex(sub.cluster_id.replace(':', '')) + \
+                bytes.fromhex("0000")
+            naf = bytes.fromhex("0409506f9a180d")
+            sub.wpas.request("SET ext_mgmt_frame_handling 1")
+            try:
+                _nan_process_frame(sub.wpas, 2437, hdr + naf)
+            finally:
+                sub.wpas.request("SET ext_mgmt_frame_handling 0")
+            time.sleep(0.1)
+            log = f.read()
+
+        if "NAN: Unpair peer " + paddr not in log or \
+           "NAN: Remove NMI station" not in log:
+            raise Exception("NMI station of the publisher not removed")
+        if "Drop unprotected Schedule NAF from " + paddr in log:
+            raise Exception("Unprotected Schedule NAF dropped without NM-TK")
+
+def _nan_held_auth(wpas, timeout=5):
+    """Wait for an Authentication frame held by the external frame handling and
+    return its frequency and frame."""
+    end = time.time() + timeout
+    while time.time() < end:
+        ev = wpas.wait_event(["MGMT-RX"], timeout=max(0.1, end - time.time()))
+        if ev is None:
+            break
+        frame = ev.split(' ')[-1]
+        if frame[0:2] == "b0":
+            return split_nan_event(ev)['freq'], bytearray.fromhex(frame)
+    raise Exception("Authentication frame not seen")
+
+def test_nan_pairing_failed_second_m1(dev, apdev, params):
+    """NAN NM-TK of a failed pairing removed after a rejected second M1"""
+    with hwsim_nan_radios(count=2) as [wpas1, wpas2], \
+        NanDevice(wpas1, "nan0") as pub, NanDevice(wpas2, "nan1") as sub:
+        pid, sid, paddr, saddr = nan_sync_discovery(pub, sub, "test_service",
+                                                    pssi="aabbccdd",
+                                                    sssi="ddbbccaa",
+                                                    unsolicited=0)
+        pub.pairing_request(sub, sid, pid, "SAE", responder=True,
+                            password="nanpassword")
+        pub.wpas.dump_monitor()
+        sub.wpas.dump_monitor()
+        pub.wpas.request("SET ext_mgmt_frame_handling 1")
+        sub.wpas.request("SET ext_mgmt_frame_handling 1")
+        try:
+            # The publisher installs the TK of the new session before M2, which
+            # the subscriber does not process
+            sub.pairing_request(pub, sid, pid, "SAE", responder=False,
+                                password="nanpassword")
+            freq, m1 = _nan_held_auth(pub.wpas)
+            _nan_process_frame(pub.wpas, freq, m1)
+            _nan_held_auth(sub.wpas)
+
+            # Another M1 with an unsupported group is rejected
+            pos = 30
+            while pos + 6 <= len(m1):
+                # PASN Parameters element
+                if m1[pos] == 0xff and m1[pos + 2] == 100:
+                    break
+                pos += 2 + m1[pos + 1]
+            else:
+                raise Exception("No PASN Parameters element in M1")
+            m1[pos + 5:pos + 7] = b"\xfe\x00"
+            _nan_process_frame(pub.wpas, freq, m1)
+            _nan_held_auth(sub.wpas)
+            time.sleep(0.1)
+
+            # Ignore the result, as the session may have already ended
+            pub.pair_abort(saddr)
+
+            # There is no NM-TKSA, so an unprotected Schedule NAF from the NMI
+            # of the peer is not dropped
+            naf = bytes.fromhex("d0000000") + \
+                bytes.fromhex(paddr.replace(':', '')) + \
+                bytes.fromhex(saddr.replace(':', '')) + \
+                bytes.fromhex(pub.cluster_id.replace(':', '')) + \
+                bytes.fromhex("0000") + bytes.fromhex("0409506f9a180d")
+            _nan_process_frame(pub.wpas, 2437, naf)
+        finally:
+            pub.wpas.request("SET ext_mgmt_frame_handling 0")
+            sub.wpas.request("SET ext_mgmt_frame_handling 0")
+        time.sleep(0.1)
+
+        with open(os.path.join(params['logdir'], 'log5'), 'r') as f:
+            log = f.read()
+        if "NM-TK installed before PASN TX for peer " + saddr not in log:
+            raise Exception("NM-TK not installed for the first M1")
+        if "PASN: Requested group=254 not allowed" not in log:
+            raise Exception("Second M1 not rejected")
+        if "Remove NM-TK from the driver for peer " + saddr not in log:
+            raise Exception("NM-TK of the failed pairing not removed")
+        if "Drop unprotected Schedule NAF from " + saddr in log:
+            raise Exception("Unprotected Schedule NAF dropped without NM-TKSA")
+        if "NAN: NAF: oui_subtype=13" not in log:
+            raise Exception("Unprotected Schedule NAF not processed")
+
+@country_US
+def test_nan_pairing_rejected_keeps_nm_tk(dev, apdev, params):
+    """NAN rejected pairing request keeps the NM-TK of an earlier pairing"""
+    with hwsim_nan_radios() as (wpas1, wpas2), \
+         NanDevice(wpas1, "nan0", "ndi0") as pub, \
+         NanDevice(wpas2, "nan1", "ndi1") as sub:
+        pid, sid, ndp_id, init_ndi = nan_cm_pair_ndp(pub, sub)
+        saddr = sub.wpas.own_addr()
+
+        # The NMI station of the subscriber remains, as there is an NDP
+        pub.wpas.dump_monitor()
+        sub.wpas.dump_monitor()
+        sub.pairing_request(pub, sid, pid, "SAE", responder=False,
+                            password="password123")
+        if pub.wpas.wait_event(["NAN-PAIRING-REQUEST"], timeout=5) is None:
+            raise Exception("NAN-PAIRING-REQUEST not seen on publisher")
+
+        with open(os.path.join(params['logdir'], 'log5'), 'r') as f:
+            f.seek(0, os.SEEK_END)
+            if "OK" not in pub.pair_abort(saddr):
+                raise Exception("NAN_PAIR_ABORT failed")
+            ev = sub.wpas.wait_event(["NAN-PAIRING-STATUS"], timeout=5)
+            if ev is None or "status=success" in ev:
+                raise Exception(f"Pairing rejection not seen on subscriber: {ev}")
+            time.sleep(0.1)
+            log = f.read()
+
+        if "NAN: Aborting pairing with peer " + saddr not in log:
+            raise Exception("Pairing request not rejected")
+        if "NAN: Remove NMI station" in log:
+            raise Exception("NMI station of the subscriber removed")
+        if nan_cm_info(pub, sub).get("nm_tksa") != "1":
+            raise Exception("NM-TKSA not maintained")
+        if "Remove NM-TK from the driver for peer " + saddr in log:
+            raise Exception("NM-TK of the earlier pairing removed")
+
 def test_nan_prot_ucast_followup_after_verification(dev, apdev, params):
     """NAN protected unicast follow-up after pairing verification"""
     run_nan_pairing_verification("SAE", password="nanpassword",

@@ -776,8 +776,14 @@ struct nan_pairing_peer_data {
 	/* ND-PMK derived from the most recent successful pairing */
 	u8 nd_pmk[PMK_LEN];
 	bool nd_pmk_valid;
-	/* True when the NM-TK was installed before M2/M3 transmission. */
+	/* True when an NM-TK for the peer is installed in the driver */
 	bool nm_tk_installed;
+	/* True when the TK of the current PASN session is still to be installed
+	 * as the NM-TK before M2/M3 transmission */
+	bool nm_tk_needed;
+	/* True when the installed NM-TK is from a PASN session that has not
+	 * been completed successfully */
+	bool nm_tk_unconfirmed;
 	bool auto_nik_exchange;
 };
 
