@@ -562,3 +562,55 @@ def test_ap_dscp_sta_reset(dev, apdev):
     if "OK" not in dev[0].request("DSCP_QUERY wildcard"):
         raise Exception("STA failed to send DSCP Query (3)")
     expect_dscp_policies(dev[0], [2], "new policy after reset")
+
+def test_ap_dscp_rejected_policy_more(dev, apdev):
+    """AP DSCP: STA rejects a policy of the first of two requests"""
+
+    hapd = ap_client_connect(dev, apdev, enable_dscp=True)
+    sta = dev[0].own_addr()
+
+    # Seven policies with long domain names do not fit in one frame
+    ids = list(range(1, 8))
+    for i in ids:
+        name = "%d." % i + 200 * "a" + ".example.org"
+        set_ap_dscp_policy(hapd, sta,
+                           "policy_id=%d request_type=Add dscp=%d "
+                           "domain_name=%s" % (i, 10 + i, name))
+    send_unsolicited_dscp_req(hapd, sta, 0, ids)
+    ev = dev[0].wait_event(["CTRL-EVENT-DSCP-POLICY request_start"],
+                           timeout=5)
+    if ev is None:
+        raise Exception("No DSCP Policy Request")
+    if "more" not in ev:
+        raise Exception("First request did not set More: " + ev)
+    first = []
+    while True:
+        ev = dev[0].wait_event(["CTRL-EVENT-DSCP-POLICY"], timeout=5)
+        if ev is None:
+            raise Exception("DSCP Policy Request incomplete")
+        if "request_end" in ev:
+            break
+        first.append(int(ev.split("policy_id=")[1].split()[0]))
+    if first != ids[:len(first)] or len(first) < 3 or len(first) == len(ids):
+        raise Exception("Unexpected first batch: " + str(first))
+
+    # Reject the second policy and ask for the rest
+    statuses = " ".join(["policy_id=%d status=%d" % (i, 1 if i == 2 else 0)
+                         for i in first])
+    if "OK" not in dev[0].request("DSCP_RESP solicited %s more" % statuses):
+        raise Exception("DSCP_RESP failed")
+    ev = dev[0].wait_event(["CTRL-EVENT-DSCP-POLICY request_start"],
+                           timeout=5)
+    if ev is None:
+        raise Exception("No second DSCP Policy Request")
+    second = []
+    while True:
+        ev = dev[0].wait_event(["CTRL-EVENT-DSCP-POLICY"], timeout=5)
+        if ev is None:
+            raise Exception("Second DSCP Policy Request incomplete")
+        if "request_end" in ev:
+            break
+        second.append(int(ev.split("policy_id=")[1].split()[0]))
+    if second != ids[len(first):]:
+        raise Exception("Second batch %s, expected %s" %
+                        (str(second), str(ids[len(first):])))

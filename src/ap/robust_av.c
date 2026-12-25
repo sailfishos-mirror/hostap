@@ -1469,6 +1469,10 @@ static void invalidate_policy_by_id(struct sta_info *sta, u8 policy_id)
 			}
 			sta->num_dscp_policies--;
 			sta->policies[sta->num_dscp_policies] = NULL;
+
+			/* The next batch starts at the same policy as before */
+			if (i < sta->dscp_state.offset)
+				sta->dscp_state.offset--;
 			break;
 		}
 	}
