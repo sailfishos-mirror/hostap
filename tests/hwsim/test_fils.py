@@ -420,7 +420,17 @@ def test_fils_sk_erp_sha384(dev, apdev, params):
     """FILS SK using ERP and SHA384"""
     run_fils_sk_erp(dev, apdev, "FILS-SHA384", params)
 
-def run_fils_sk_erp(dev, apdev, key_mgmt, params):
+def test_fils_sk_erp_security_profiles(dev, apdev, params):
+    """FILS SK using ERP with security profiles enabled on the AP"""
+    # The station does not include a Security Profile element
+    dev[0].set("security_profiles", "0", allow_fail=True)
+    run_fils_sk_erp(dev, apdev, "FILS-SHA256", params,
+                    extra_params={'security_profiles': '9',
+                                  'ieee80211w': '1',
+                                  'rsn_pairwise': 'CCMP GCMP-256',
+                                  'sae_password': '12345678'})
+
+def run_fils_sk_erp(dev, apdev, key_mgmt, params, extra_params=None):
     check_fils_capa(dev[0])
     check_erp_capa(dev[0])
 
@@ -433,6 +443,8 @@ def run_fils_sk_erp(dev, apdev, key_mgmt, params):
     params['erp_domain'] = 'example.com'
     params['fils_realm'] = 'example.com'
     params['disable_pmksa_caching'] = '1'
+    if extra_params:
+        params.update(extra_params)
     hapd = hostapd.add_ap(apdev[0], params)
 
     dev[0].scan_for_bss(bssid, freq=2412)
