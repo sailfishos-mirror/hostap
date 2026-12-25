@@ -616,6 +616,43 @@ def test_security_profile_9_sae(dev, apdev):
     finally:
         sta_cleanup(dev[0])
 
+def run_security_profile_9_sae_pmf_optional(dev, apdev, network_profiles):
+    hapd, passphrase = start_sae_ap_security_profile_9(apdev[0])
+
+    try:
+        enable_sta_security_profiles(dev[0], 9)
+        dev[0].set("sae_pwe", "2")
+        extra = {}
+        if network_profiles:
+            extra['security_profiles'] = "9"
+        # All security profiles require MFPR=1, so the station needs to
+        # set it even though PMF is configured to be optional.
+        dev[0].connect("sp9-sae", psk=passphrase, key_mgmt="SAE-EXT-KEY",
+                       ieee80211w="1", beacon_prot="1",
+                       pairwise="GCMP-256", group="GCMP-256",
+                       group_mgmt="BIP-GMAC-256", scan_freq="2412",
+                       wait_connect=False, **extra)
+        ev = dev[0].wait_event(["CTRL-EVENT-CONNECTED",
+                                "CTRL-EVENT-ASSOC-REJECT"], timeout=15)
+        if ev is None:
+            raise Exception("Connection timed out")
+        if "CTRL-EVENT-ASSOC-REJECT" in ev:
+            raise Exception("Association rejected: " + ev)
+
+        hapd.wait_sta()
+        check_security_profile(hapd, dev[0], 9, akm='00-0f-ac-24')
+        hwsim_utils.test_connectivity(dev[0], hapd)
+    finally:
+        sta_cleanup(dev[0])
+
+def test_security_profile_9_sae_pmf_optional(dev, apdev):
+    """Security Profile 9 - SAE with PMF optional on the station"""
+    run_security_profile_9_sae_pmf_optional(dev, apdev, False)
+
+def test_security_profile_9_sae_pmf_optional_network(dev, apdev):
+    """Security Profile 9 - SAE with PMF optional and network profile list"""
+    run_security_profile_9_sae_pmf_optional(dev, apdev, True)
+
 def test_security_profile_9_11ax_sta(dev, apdev):
     """Security Profile 9 - 11ax STA with SAE-EXT-KEY and GCMP-256"""
     ssid = "sp9-11ax-gcmp256"
