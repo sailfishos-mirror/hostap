@@ -2012,8 +2012,12 @@ void wpa_receive(struct wpa_authenticator *wpa_auth,
 	continue_fuzz:
 #endif /* TEST_FUZZ */
 		sm->MICVerified = true;
-		eloop_cancel_timeout(wpa_send_eapol_timeout, ELOOP_ALL_CTX, sm);
-		sm->pending_1_of_4_timeout = 0;
+		if (msg != REQUEST) {
+			/* A request is not a response to a pending message */
+			eloop_cancel_timeout(wpa_send_eapol_timeout,
+					     ELOOP_ALL_CTX, sm);
+			sm->pending_1_of_4_timeout = 0;
+		}
 	}
 
 	if (key_info & WPA_KEY_INFO_REQUEST) {
