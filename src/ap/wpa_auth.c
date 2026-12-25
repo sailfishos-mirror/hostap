@@ -5892,6 +5892,10 @@ SM_STATE(WPA_PTK_GROUP, REKEYESTABLISHED)
 
 	SM_ENTRY_MA(WPA_PTK_GROUP, REKEYESTABLISHED, wpa_ptk_group);
 	sm->EAPOLKeyReceived = false;
+	/* Send msg 1/2 again after a timeout if this msg 2/2 is not accepted */
+	sm->TimeoutEvt = false;
+	eloop_register_timeout(eapol_key_timeout_subseq / 1000, 0,
+			       wpa_send_eapol_timeout, wpa_auth, sm);
 
 #ifdef CONFIG_OCV
 	mic_len = wpa_mic_len(sm->wpa_key_mgmt, sm->pmk_len, sm->hash_alg);
@@ -5950,6 +5954,7 @@ SM_STATE(WPA_PTK_GROUP, REKEYESTABLISHED)
 	}
 #endif /* CONFIG_OCV */
 
+	eloop_cancel_timeout(wpa_send_eapol_timeout, ELOOP_ALL_CTX, sm);
 	if (sm->GUpdateStationKeys)
 		wpa_gkeydone_sta(sm);
 	sm->GTimeoutCtr = 0;
@@ -5994,6 +5999,12 @@ SM_STEP(WPA_PTK_GROUP)
 		    (sm->wpa == WPA_VERSION_WPA && sm->PInitAKeys))
 			SM_ENTER(WPA_PTK_GROUP, REKEYNEGOTIATING);
 		break;
+	case WPA_PTK_GROUP_REKEYESTABLISHED:
+		if (!sm->GUpdateStationKeys) {
+			SM_ENTER(WPA_PTK_GROUP, IDLE);
+			break;
+		}
+		/* fall through - msg 2/2 was not accepted */
 	case WPA_PTK_GROUP_REKEYNEGOTIATING:
 		if (sm->EAPOLKeyReceived && !sm->EAPOLKeyRequest &&
 		    !sm->EAPOLKeyPairwise && sm->MICVerified)
@@ -6007,9 +6018,6 @@ SM_STEP(WPA_PTK_GROUP)
 			SM_ENTER(WPA_PTK_GROUP, REKEYNEGOTIATING);
 		break;
 	case WPA_PTK_GROUP_KEYERROR:
-		SM_ENTER(WPA_PTK_GROUP, IDLE);
-		break;
-	case WPA_PTK_GROUP_REKEYESTABLISHED:
 		SM_ENTER(WPA_PTK_GROUP, IDLE);
 		break;
 	}
