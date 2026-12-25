@@ -1002,7 +1002,7 @@ static int pr_process_channels(const u8 *channel_list, size_t channel_list_len,
 
 	/* Channel Entry List */
 	ch->op_classes = 0;
-	while (end - pos > 2 && (ch->op_classes <= op_class_count)) {
+	while (end - pos > 2 && (ch->op_classes < op_class_count)) {
 		struct pr_op_class *cl = &ch->op_class[ch->op_classes];
 
 		cl->op_class = *pos++; /* Operating Class */
