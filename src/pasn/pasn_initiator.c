@@ -135,7 +135,11 @@ static struct wpabuf * wpas_pasn_wd_sae_commit(struct pasn_data *pasn)
 		pw_id = wpabuf_head(pasn->pt->password_id);
 		pw_id_len = wpabuf_len(pasn->pt->password_id);
 	}
-	sae_write_commit(&pasn->sae, buf, NULL, pw_id, pw_id_len);
+	if (sae_write_commit(&pasn->sae, buf, NULL, pw_id, pw_id_len) < 0) {
+		wpa_printf(MSG_DEBUG, "PASN: Failed to write SAE commit");
+		wpabuf_free(buf);
+		return NULL;
+	}
 	pasn->sae.state = SAE_COMMITTED;
 
 	return buf;
@@ -256,7 +260,11 @@ static struct wpabuf * wpas_pasn_wd_sae_confirm(struct pasn_data *pasn)
 	wpabuf_put_le16(buf, 2);
 	wpabuf_put_le16(buf, WLAN_STATUS_SUCCESS);
 
-	sae_write_confirm(&pasn->sae, buf);
+	if (sae_write_confirm(&pasn->sae, buf) < 0) {
+		wpa_printf(MSG_DEBUG, "PASN: Failed to write SAE confirm");
+		wpabuf_free(buf);
+		return NULL;
+	}
 	pasn->sae.state = SAE_CONFIRMED;
 
 	return buf;
