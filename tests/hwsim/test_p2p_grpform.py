@@ -674,6 +674,13 @@ def test_grpform_pbc_overlap(dev, apdev):
     dev[1].p2p_listen()
     if not dev[0].discover_peer(addr1):
         raise Exception("Could not discover peer")
+    # Stop the find operation and wait for the driver to complete it before
+    # starting Listen state. mac80211 can delay the start of a remain-on-channel
+    # operation by about a second if it is requested while the previous one is
+    # still being canceled and that would delay the GO Negotiation Response
+    # frame long enough for the peer to have already left the channel.
+    dev[0].p2p_stop_find()
+    time.sleep(0.1)
     dev[0].p2p_listen()
     if "OK" not in dev[0].global_request("P2P_CONNECT " + addr1 + " pbc auth go_intent=0"):
         raise Exception("Failed to authorize GO Neg")
