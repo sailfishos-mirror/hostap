@@ -1891,17 +1891,20 @@ static void sae_parse_commit_token(struct sae_data *sae, const u8 **pos,
 
 
 static void sae_parse_token_container(struct sae_data *sae,
-				      const u8 *pos, const u8 *end,
+				      const u8 **pos, const u8 *end,
 				      const u8 **token, size_t *token_len)
 {
-	if (!sae_is_token_container_elem(pos, end))
+	const u8 *epos = *pos;
+
+	if (!sae_is_token_container_elem(epos, end))
 		return;
 	if (token)
-		*token = pos + 3;
+		*token = epos + 3;
 	if (token_len)
-		*token_len = pos[1] - 1;
+		*token_len = epos[1] - 1;
 	wpa_hexdump(MSG_DEBUG, "SAE: Anti-Clogging Token (in container)",
-		    pos + 3, pos[1] - 1);
+		    epos + 3, epos[1] - 1);
+	*pos = epos + 2 + epos[1];
 }
 
 
@@ -2266,7 +2269,7 @@ u16 sae_parse_commit(struct sae_data *sae, const u8 *data, size_t len,
 
 	/* Optional Anti-Clogging Token Container element */
 	if (h2e)
-		sae_parse_token_container(sae, pos, end, token, token_len);
+		sae_parse_token_container(sae, &pos, end, token, token_len);
 
 	/* Conditional AKM Suite Selector element */
 	res = sae_parse_akm_suite_selector(sae, &pos, end);
