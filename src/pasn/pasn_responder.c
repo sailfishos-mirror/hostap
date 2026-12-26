@@ -1193,6 +1193,7 @@ int handle_auth_pasn_1(struct pasn_data *pasn,
 				if (pmksa) {
 					cached_pmk = pmksa->pmk;
 					cached_pmk_len = pmksa->pmk_len;
+					pasn->sae_vlan_id = pmksa->sae_vlan_id;
 				} else if (!pasn->noauth &&
 					   (pasn->akmp == WPA_KEY_MGMT_PASN ||
 					    pasn->akmp == WPA_KEY_MGMT_EPPKE)) {
@@ -1222,8 +1223,6 @@ int handle_auth_pasn_1(struct pasn_data *pasn,
 #ifdef CONFIG_ENC_ASSOC
 	if (pasn->auth_alg == WLAN_AUTH_EPPKE && !pasn->authorized &&
 	    pasn->eppke_set_key) {
-		/* TODO: Support VLAN ID assignment based on configured
-		 * SAE passwords. */
 		pasn->eppke_set_key(pasn->cb_ctx,
 				    wpa_cipher_to_alg(pasn->cipher),
 				    peer_addr, 0, pasn->ptk.tk,
