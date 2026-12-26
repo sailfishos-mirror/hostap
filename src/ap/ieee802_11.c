@@ -2043,13 +2043,25 @@ static void handle_auth_sae(struct hostapd_data *hapd, struct sta_info *sta,
 			}
 		}
 
+		if (!(hapd->conf->mesh & MESH_ENABLED) &&
+		    sta->sae->state == SAE_NOTHING) {
+			/* This starts a new exchange, so do not require it to
+			 * use the same parameters that were used in an earlier
+			 * attempt that was not completed. */
+			sta->sae->akmp = 0;
+			sta->sae->own_akm_suite_selector = 0;
+			sta->sae->peer_akm_suite_selector = 0;
+			if (sta->sae->tmp) {
+				os_free(sta->sae->tmp->pw_id);
+				sta->sae->tmp->pw_id = NULL;
+				sta->sae->tmp->pw_id_len = 0;
+			}
+		}
+
 		resp = sae_parse_commit(sta->sae, mgmt->u.auth.variable,
 					((const u8 *) mgmt) + len -
 					mgmt->u.auth.variable, &token,
-					&token_len, groups, status_code ==
-					WLAN_STATUS_SAE_HASH_TO_ELEMENT ||
-					status_code == WLAN_STATUS_SAE_PK,
-					NULL);
+					&token_len, groups, h2e, NULL);
 		if (resp == SAE_SILENTLY_DISCARD) {
 			wpa_printf(MSG_DEBUG,
 				   "SAE: Drop commit message from " MACSTR " due to reflection attack",
