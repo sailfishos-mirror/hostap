@@ -1389,6 +1389,9 @@ install: $(addprefix $(DESTDIR)$(BINDIR)/,$(ALL))
 _OBJS_VAR := OBJS
 include ../src/objs.mk
 
+_HEAVY_OBJS := $(call BUILDOBJ,../src/drivers/driver_nl80211.o ../src/ap/ieee802_11.o ../src/ap/wpa_auth.o ctrl_iface.o config_file.o ../src/ap/hostapd.o ../src/drivers/driver_nl80211_event.o)
+OBJS := $(filter $(_HEAVY_OBJS),$(OBJS)) $(filter-out $(_HEAVY_OBJS),$(OBJS))
+
 $(OBIN)hostapd: $(OBJS)
 	$(Q)$(CC) $(LDFLAGS) -o $@ $(OBJS) $(LIBS)
 	@$(E) "  LD " $@

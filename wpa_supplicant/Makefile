@@ -2128,6 +2128,9 @@ $(OBIN)wpa_priv: $(BCHECK) $(OBJS_priv)
 
 _OBJS_VAR := OBJS
 include ../src/objs.mk
+_HEAVY_OBJS := $(call BUILDOBJ,../src/drivers/driver_nl80211.o ctrl_iface.o p2p_supplicant.o wpa_supplicant.o events.o nan_supplicant.o sme.o config.o dpp_supplicant.o dbus/dbus_new_handlers.o ../src/drivers/driver_nl80211_event.o ../src/ap/ieee802_11.o ../src/ap/wpa_auth.o)
+OBJS := $(filter $(_HEAVY_OBJS),$(OBJS)) $(filter-out $(_HEAVY_OBJS),$(OBJS))
+
 $(OBIN)wpa_supplicant: $(BCHECK) $(OBJS) $(addprefix $(OBIN),$(EXTRA_progs))
 	$(Q)$(LDO) $(LDFLAGS) -o $@ $(OBJS) $(LIBS) $(EXTRALIBS)
 	@$(E) "  LD " $@
