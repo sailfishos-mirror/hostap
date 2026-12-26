@@ -5515,7 +5515,6 @@ static void hapd_pasn_update_params(struct hostapd_data *hapd,
 	}
 
 #ifdef CONFIG_ENC_ASSOC
-	pasn->auth_alg = mgmt->u.auth.auth_alg;
 	pasn->authorized = ap_sta_is_authorized(sta);
 #ifdef CONFIG_IEEE80211BE
 	pasn->is_ml_peer = sta->mld_info.mld_sta;
@@ -5581,11 +5580,18 @@ static void handle_auth_pasn(struct hostapd_data *hapd, struct sta_info *sta,
 {
 	int ret;
 	struct ieee802_11_elems elems;
+	u16 auth_alg;
+	bool eppke;
 
 	if (len < offsetof(struct ieee80211_mgmt, u.auth.variable)) {
 		wpa_printf(MSG_DEBUG, "PASN: Too short Management frame");
 		return;
 	}
+
+	/* Use the algorithm from this exchange instead of the EPP state of the
+	 * STA entry since that may have been set by another exchange. */
+	auth_alg = le_to_host16(mgmt->u.auth.auth_alg);
+	eppke = auth_alg == WLAN_AUTH_EPPKE;
 
 	if (ieee802_11_parse_elems(mgmt->u.auth.variable,
 				   len - offsetof(struct ieee80211_mgmt,
@@ -5614,7 +5620,8 @@ static void handle_auth_pasn(struct hostapd_data *hapd, struct sta_info *sta,
 		   MAC2STR(sta->addr));
 
 	if (trans_seq == WLAN_AUTH_TR_SEQ_PASN_AUTH1) {
-		if (sta->pasn && sta->auth_alg != WLAN_AUTH_EPPKE) {
+		if (sta->pasn &&
+		    (!eppke || sta->auth_alg != WLAN_AUTH_EPPKE)) {
 			wpa_printf(MSG_DEBUG,
 				   "PASN: Not expecting transaction == 1");
 			return;
@@ -5634,6 +5641,7 @@ static void handle_auth_pasn(struct hostapd_data *hapd, struct sta_info *sta,
 			return;
 		}
 
+		sta->pasn->auth_alg = auth_alg;
 		hapd_initialize_pasn(hapd, sta);
 
 		/* Security Profile element validation during PASN frame 1.
@@ -5683,6 +5691,13 @@ static void handle_auth_pasn(struct hostapd_data *hapd, struct sta_info *sta,
 			return;
 		}
 
+		if (sta->pasn->auth_alg != auth_alg) {
+			wpa_printf(MSG_DEBUG,
+				   "PASN: Unexpected authentication algorithm %u in transaction == 3 (expected %u)",
+				   auth_alg, sta->pasn->auth_alg);
+			return;
+		}
+
 		if (status != WLAN_STATUS_SUCCESS) {
 			wpa_printf(MSG_DEBUG,
 				   "PASN: Failure status in transaction == 3");
@@ -5703,7 +5718,7 @@ static void handle_auth_pasn(struct hostapd_data *hapd, struct sta_info *sta,
 #endif /* CONFIG_ENC_ASSOC && CONFIG_SAE */
 		if (ret == 0) {
 #ifdef CONFIG_ENC_ASSOC
-			if (ap_sta_is_epp(sta)) {
+			if (eppke) {
 				sta->auth_alg = WLAN_AUTH_EPPKE;
 				sta->flags |= WLAN_STA_AUTH;
 			}
@@ -5714,7 +5729,7 @@ static void handle_auth_pasn(struct hostapd_data *hapd, struct sta_info *sta,
 					pasn_get_akmp(sta->pasn),
 					sta->pasn->auth_alg);
 #ifdef CONFIG_ENC_ASSOC
-			if (ap_sta_is_epp(sta) && !sta->pasn->tk_configured &&
+			if (eppke && !sta->pasn->tk_configured &&
 			    sta->pasn->eppke_set_key)
 				sta->pasn->eppke_set_key(
 					sta->pasn->cb_ctx,
@@ -5723,16 +5738,14 @@ static void handle_auth_pasn(struct hostapd_data *hapd, struct sta_info *sta,
 					sta->pasn->ptk.tk,
 					sta->pasn->ptk.tk_len);
 #endif /* CONFIG_ENC_ASSOC */
-			if (!ap_sta_is_epp(sta))
+			if (!eppke)
 				pasn_set_keys_from_cache(
 					hapd, hapd->own_addr,
 					sta->addr,
 					pasn_get_cipher(sta->pasn),
 					pasn_get_akmp(sta->pasn));
 		}
-		if (!ap_sta_is_epp(sta) ||
-		    (ret < 0 &&
-		     ap_sta_is_epp(sta) && !ap_sta_is_authorized(sta)))
+		if (!eppke || (ret < 0 && !ap_sta_is_authorized(sta)))
 			ap_free_sta(hapd, sta);
 
 	} else {
@@ -6165,7 +6178,8 @@ static void handle_auth(struct hostapd_data *hapd,
 #endif /* CONFIG_IEEE80211R_AP */
 
 #if defined(CONFIG_ENC_ASSOC) || defined(CONFIG_IEEE8021X_AUTH)
-	if (auth_alg == WLAN_AUTH_EPPKE || auth_alg == WLAN_AUTH_802_1X) {
+	if (auth_transaction == 1 &&
+	    (auth_alg == WLAN_AUTH_EPPKE || auth_alg == WLAN_AUTH_802_1X)) {
 		wpa_printf(MSG_DEBUG, "Mark the station as an EPP peer");
 		sta->epp_sta = true;
 		sta->epp_eap_done = false;
