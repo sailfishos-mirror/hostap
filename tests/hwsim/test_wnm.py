@@ -2004,6 +2004,8 @@ def test_wnm_bss_tm_req_mbo_no_cell(dev, apdev):
     hapd = start_wnm_ap(apdev[0], rsn=True, pmf=True, ssid=ssid)
     dev[0].connect(ssid, psk="12345678", key_mgmt="WPA-PSK-SHA256",
                    proto="WPA2", ieee80211w="2", scan_freq="2412")
+    # Protected frames cannot be sent before the AP has configured the TK
+    hapd.wait_sta()
     addr = dev[0].own_addr()
 
     # The Cellular Data Connection Preference is only for STAs that
@@ -2032,6 +2034,8 @@ def test_wnm_bss_tm_req_with_mbo_ie(dev, apdev):
 
     dev[0].connect(ssid, psk="12345678", key_mgmt="WPA-PSK-SHA256",
                    proto="WPA2", ieee80211w="2", scan_freq="2412")
+    # Protected frames cannot be sent before the AP has configured the TK
+    hapd.wait_sta()
 
     logger.debug("BTM request with MBO reassociation delay when disassoc imminent is not set")
     if 'FAIL' not in hapd.request("BSS_TM_REQ " + dev[0].own_addr() + " mbo=3:2:1"):
