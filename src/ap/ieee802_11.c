@@ -1065,13 +1065,12 @@ static struct wpabuf * auth_build_sae_commit(struct hostapd_data *hapd,
 	if (pw && sta->sae->tmp)
 		sta->sae->tmp->used_pw = pw;
 
-	if (pw && pw->vlan_id) {
-		if (!sta->sae->tmp) {
-			wpa_printf(MSG_INFO,
-				   "SAE: No temporary data allocated - cannot store VLAN ID");
-			return NULL;
-		}
-		sta->sae->tmp->vlan_id = pw->vlan_id;
+	if (sta->sae->tmp) {
+		sta->sae->tmp->vlan_id = pw ? pw->vlan_id : 0;
+	} else if (pw && pw->vlan_id) {
+		wpa_printf(MSG_INFO,
+			   "SAE: No temporary data allocated - cannot store VLAN ID");
+		return NULL;
 	}
 
 	buf = wpabuf_alloc(SAE_COMMIT_MAX_LEN +
