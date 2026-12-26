@@ -69,6 +69,11 @@ struct nan_de_service {
 	/* The channel peer was discovered on */
 	unsigned int pause_peer_freq;
 
+	/* Publish modes that were disabled on FSD completion and that are to be
+	 * restored if the service requests publishing to be continued */
+	bool fsd_unsolicited;
+	bool fsd_solicited;
+
 	/* Publish state - channel iteration */
 	bool in_multi_chan;
 	bool first_multi_chan;
@@ -2892,6 +2897,10 @@ static bool nan_de_rx_follow_up(struct nan_de *de, struct nan_de_service *srv,
 		 * publishing so that the publisher stays reachable for pairing.
 		 */
 		if (!nan_de_get_attr(buf, len, NAN_ATTR_NPBA, 0)) {
+			if (srv->publish.unsolicited)
+				srv->fsd_unsolicited = true;
+			if (srv->publish.solicited)
+				srv->fsd_solicited = true;
 			srv->publish.unsolicited = false;
 			srv->publish.solicited = false;
 		}
@@ -4110,6 +4119,18 @@ int nan_de_unpause_publish(struct nan_de *de, int publish_id,
 		return -1;
 
 	nan_de_unpause_state(srv);
+
+	/* Continue publishing for other subscribers if this was stopped due to
+	 * having completed FSD with the selected peer.
+	 */
+	if (srv->fsd_unsolicited)
+		srv->publish.unsolicited = true;
+	if (srv->fsd_solicited)
+		srv->publish.solicited = true;
+	srv->fsd_unsolicited = false;
+	srv->fsd_solicited = false;
+
+	nan_de_run_timer(de);
 	return 0;
 }
 
