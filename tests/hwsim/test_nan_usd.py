@@ -470,6 +470,17 @@ def test_nan_usd_publish_multi_chan_solicited(dev, apdev):
     if ev is None:
         raise Exception("PublishTerminated event not seen")
 
+def nan_transmit_until_received(sender, receiver, cmd):
+    # A multi-channel publisher might not be on the channel on which it was
+    # discovered when the Follow-up message is sent, so retry if needed.
+    for i in range(10):
+        if "FAIL" in sender.request(cmd):
+            raise Exception("NAN_TRANSMIT failed")
+        ev = receiver.wait_event(["NAN-RECEIVE"], timeout=0.5)
+        if ev:
+            return ev
+    return None
+
 def test_nan_usd_publish_multi_chan_pause(dev, apdev):
     """NAN USD Publish - multi channel"""
     check_nan_usd_capab(dev[0])
@@ -508,11 +519,17 @@ def test_nan_usd_publish_multi_chan_pause(dev, apdev):
     vals = split_nan_event(ev)
 
     cmd = "NAN_TRANSMIT handle={} req_instance_id={} address={} ssi=8899".format(vals['subscribe_id'], vals['publish_id'], dev[0].own_addr())
-    if "FAIL" in dev1.request(cmd):
-        raise Exception("NAN_TRANSMIT failed")
-    ev = dev[0].wait_event(["NAN-RECEIVE"], timeout=5)
+    ev = nan_transmit_until_received(dev1, dev[0], cmd)
     if ev is None:
         raise Exception("Receive event not seen for follow-up (1)")
+
+    # Stop the subscriber that completed service discovery so that it does not
+    # get selected again and wait for the publisher to be discovered by the
+    # other subscriber after having been unpaused.
+    if "OK" not in dev1.request("NAN_CANCEL_SUBSCRIBE subscribe_id=" + vals['subscribe_id']):
+        raise Exception("NAN_CANCEL_SUBSCRIBE failed")
+    dev2.dump_monitor()
+
     vals = split_nan_event(ev)
     cmd = "NAN_UNPAUSE_PUBLISH publish_id={} peer_instance_id={} peer={}".format(vals['id'], vals['peer_instance_id'], vals['address'])
     if "OK" not in dev[0].request(cmd):
@@ -523,9 +540,7 @@ def test_nan_usd_publish_multi_chan_pause(dev, apdev):
         raise Exception("DiscoveryResult event not seen (2)")
     vals = split_nan_event(ev)
     cmd = "NAN_TRANSMIT handle={} req_instance_id={} address={} ssi=8899".format(vals['subscribe_id'], vals['publish_id'], dev[0].own_addr())
-    if "FAIL" in dev2.request(cmd):
-        raise Exception("NAN_TRANSMIT failed")
-    ev = dev[0].wait_event(["NAN-RECEIVE"], timeout=5)
+    ev = nan_transmit_until_received(dev2, dev[0], cmd)
     if ev is None:
         raise Exception("Receive event not seen for follow-up (2)")
 
