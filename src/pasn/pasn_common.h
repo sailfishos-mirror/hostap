@@ -83,6 +83,8 @@ struct pasn_data {
 	 * and freed by pasn_data_deinit(). */
 	u8 *dec_pw_id;
 	size_t dec_pw_id_len;
+	/* VLAN ID of the SAE password entry or of the used PMKSA; 0 = none */
+	int sae_vlan_id;
 
 	/*
 	 * Extra elements to add into Authentication frames. These can be used,
@@ -253,6 +255,7 @@ struct pasn_data {
 	 *	identifiers. The caller takes ownership and must free with
 	 *	os_free().
 	 * @dec_pw_id_len: Output length of the decrypted password identifier
+	 * @vlan_id: Output VLAN ID of the matching password (0 = none)
 	 * Returns: SAE PT on success, NULL if not found
 	 *
 	 * This callback is invoked by the PASN responder when processing an
@@ -266,7 +269,8 @@ struct pasn_data {
 					    const char **password,
 					    unsigned int *counter,
 					    u8 **dec_pw_id,
-					    size_t *dec_pw_id_len);
+					    size_t *dec_pw_id_len,
+					    int *vlan_id);
 #endif /* CONFIG_SAE */
 };
 
