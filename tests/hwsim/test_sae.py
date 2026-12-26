@@ -2164,6 +2164,82 @@ def test_sae_password_multiple_wrong_vlan(dev, apdev):
                             (vlanid, password))
         hapd.dump_monitor()
 
+def run_sae_retry_other_params(dev, apdev, first, second, vlan, group=None):
+    """Fail SAE authentication and retry with other parameters"""
+    check_sae_capab(dev[0])
+    pw = ['default|vlanid=1', 'secret2|vlanid=2|id=id2', 'secret3|id=id3']
+    params = hostapd.wpa3_params(ssid="test-sae", password=pw)
+    params['wpa_key_mgmt'] = 'SAE SAE-EXT-KEY'
+    params['sae_pwe'] = '2'
+    params['dynamic_vlan'] = '1'
+    if group:
+        params['sae_groups'] = group
+    hapd = hostapd.add_ap(apdev[0], params)
+
+    try:
+        if group:
+            dev[0].set("sae_groups", group)
+        dev[0].set("sae_pwe", "2")
+        dev[0].connect("test-sae", ieee80211w="2", scan_freq="2412",
+                       wait_connect=False, **first)
+        ev = dev[0].wait_event(["CTRL-EVENT-AUTH-REJECT",
+                                "CTRL-EVENT-CONNECTED"], timeout=15)
+        if ev is None or "CTRL-EVENT-CONNECTED" in ev:
+            raise Exception("Wrong password not rejected")
+        dev[0].request("REMOVE_NETWORK all")
+        dev[0].dump_monitor()
+
+        # The AP still has the state from the first attempt
+        dev[0].connect("test-sae", ieee80211w="2", scan_freq="2412", **second)
+        vlanid = sae_sta_vlanid(hapd, dev[0].own_addr())
+        if vlanid != vlan:
+            raise Exception("Unexpected VLAN ID %d (expected %d)" %
+                            (vlanid, vlan))
+    finally:
+        dev[0].set("sae_pwe", "0")
+        dev[0].set("sae_groups", "")
+
+def test_sae_retry_add_password_id(dev, apdev):
+    """SAE retry with a password identifier after failure without one"""
+    run_sae_retry_other_params(dev, apdev,
+                               {'sae_password': 'wrong', 'key_mgmt': 'SAE'},
+                               {'sae_password': 'secret2',
+                                'sae_password_id': 'id2', 'key_mgmt': 'SAE'},
+                               2)
+
+def test_sae_retry_password_id_no_vlan(dev, apdev):
+    """SAE retry with a password that does not have a VLAN ID"""
+    run_sae_retry_other_params(dev, apdev,
+                               {'sae_password': 'wrong', 'key_mgmt': 'SAE'},
+                               {'sae_password': 'secret3',
+                                'sae_password_id': 'id3', 'key_mgmt': 'SAE'},
+                               0)
+
+def test_sae_retry_other_password_id(dev, apdev):
+    """SAE retry with another password identifier"""
+    run_sae_retry_other_params(dev, apdev,
+                               {'sae_password': 'wrong',
+                                'sae_password_id': 'id2', 'key_mgmt': 'SAE'},
+                               {'sae_password': 'secret3',
+                                'sae_password_id': 'id3', 'key_mgmt': 'SAE'},
+                               0)
+
+def test_sae_retry_no_password_id(dev, apdev):
+    """SAE retry without a password identifier"""
+    run_sae_retry_other_params(dev, apdev,
+                               {'sae_password': 'wrong',
+                                'sae_password_id': 'id2', 'key_mgmt': 'SAE'},
+                               {'sae_password': 'default', 'key_mgmt': 'SAE'},
+                               1)
+
+def test_sae_retry_other_akm(dev, apdev):
+    """SAE retry with another AKM"""
+    run_sae_retry_other_params(dev, apdev,
+                               {'sae_password': 'wrong',
+                                'key_mgmt': 'SAE-EXT-KEY'},
+                               {'sae_password': 'default', 'key_mgmt': 'SAE'},
+                               1, group="20")
+
 def test_sae_connect_cmd(dev, apdev):
     """SAE with connect command"""
     wpas = WpaSupplicant(global_iface='/tmp/wpas-wlan5')
