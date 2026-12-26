@@ -512,7 +512,10 @@ static struct wpabuf * sme_auth_build_sae_confirm(struct wpa_supplicant *wpa_s,
 		wpabuf_put_le16(buf, 2); /* Transaction seq# */
 		wpabuf_put_le16(buf, WLAN_STATUS_SUCCESS);
 	}
-	sae_write_confirm(&wpa_s->sme.sae, buf);
+	if (sae_write_confirm(&wpa_s->sme.sae, buf) < 0) {
+		wpabuf_free(buf);
+		return NULL;
+	}
 
 	return buf;
 }
