@@ -2243,3 +2243,51 @@ def test_eppke_ap_sae_pmksa_other_addr(dev, apdev):
     finally:
         for i in range(2):
             dev[i].set("sae_pwe", "0")
+
+def run_eppke_sae_vlan(dev, apdev, password, password_id, vlan):
+    check_eppke_capab(dev[0])
+    ssid = "test-eppke-vlan"
+    pw = ['default|vlanid=1', 'secret2|vlanid=2|id=id2']
+    params = hostapd.wpa3_params(ssid=ssid, password=pw)
+    params['wpa_key_mgmt'] = 'SAE SAE-EXT-KEY EPPKE'
+    params['assoc_frame_encryption'] = '1'
+    params['pmksa_caching_privacy'] = '1'
+    params['sae_pwe'] = '2'
+    params['pasn_groups'] = '19'
+    params['sae_groups'] = '19'
+    params['dynamic_vlan'] = '1'
+    hapd = hostapd.add_ap(apdev[0], params)
+    addr = dev[0].own_addr()
+
+    try:
+        dev[0].set("pasn_groups", "19")
+        dev[0].set("sae_pwe", "1")
+        dev[0].connect(ssid, sae_password=password,
+                       sae_password_id=password_id, scan_freq="2412",
+                       key_mgmt="SAE-EXT-KEY EPPKE", ieee80211w="2",
+                       beacon_prot="1", pairwise="CCMP")
+        for i in range(2):
+            ev = hapd.wait_sta(addr=addr)
+            if "vlanid=%d" % vlan not in ev.split():
+                raise Exception("Unexpected VLAN ID (%d): %s" % (i, ev))
+            sta = hapd.get_sta(addr)
+            if sta["auth_alg"] != '9':
+                raise Exception("EPPKE not used: " + sta["auth_alg"])
+            if i == 0:
+                # Reconnect using PMKSA caching
+                dev[0].request("DISCONNECT")
+                dev[0].wait_disconnected()
+                hapd.wait_sta_disconnect(addr=addr)
+                dev[0].request("RECONNECT")
+                dev[0].wait_connected()
+    finally:
+        dev[0].set("pasn_groups", "")
+        dev[0].set("sae_pwe", "0")
+
+def test_eppke_sae_vlan(dev, apdev):
+    """EPPKE with base AKM SAE-EXT-KEY and VLAN ID for the password"""
+    run_eppke_sae_vlan(dev, apdev, "default", None, 1)
+
+def test_eppke_sae_vlan_password_id(dev, apdev):
+    """EPPKE with base AKM SAE-EXT-KEY and VLAN ID based on password identifier"""
+    run_eppke_sae_vlan(dev, apdev, "secret2", "id2", 2)
