@@ -201,28 +201,41 @@ def dfs_simulate_radar(dev):
 @long_duration_test
 def test_mesh_peer_connected_dfs(dev):
     """Mesh peer connected (DFS)"""
+    try:
+        run_mesh_peer_connected_dfs(dev)
+    finally:
+        clear_reg_setting(dev)
+
+def run_mesh_peer_connected_dfs(dev):
+    check_mesh_support(dev[0])
     dev[0].set("country", "DE")
     dev[1].set("country", "DE")
 
     check_regdom_change(dev[0])
     check_regdom_change(dev[1])
+    regdom_set = time.time()
 
-    check_mesh_support(dev[0])
     add_open_mesh_network(dev[0], freq="5500", beacon_int=160)
     add_open_mesh_network(dev[1], freq="5500", beacon_int=160)
     check_dfs_started(dev[0])
     check_dfs_finished(dev[0])
     check_mesh_joined_connected(dev, timeout0=10)
 
+    # cfg80211 verifies the operating channels of all interfaces 60 seconds
+    # (and up to about five more seconds due to timer granularity) after a
+    # regulatory change. If that happens during the channel switch triggered by
+    # the radar event, the kernel stops the mesh on the no longer available
+    # channel without notifying user space and the channel switch is never
+    # completed. The CAC takes 60 seconds, so wait a bit more here to get that
+    # check done before the radar event.
+    remaining = regdom_set + 67 - time.time()
+    if remaining > 0:
+        logger.info("Wait for the delayed regulatory check to be completed")
+        time.sleep(remaining)
+
     dfs_simulate_radar(dev[0])
 
     check_mesh_radar_handling_finished(dev[0], timeout=75)
-
-    dev[0].set("country", "00")
-    dev[1].set("country", "00")
-
-    check_regdom_change(dev[0])
-    check_regdom_change(dev[1])
 
 def test_wpas_mesh_peer_connected(dev):
     """wpa_supplicant MESH peer connected"""
