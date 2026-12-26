@@ -920,7 +920,11 @@ def _test_dbus_wps_pin_m2d(dev, apdev):
 
         def __enter__(self):
             gobject.timeout_add(1, self.start_pin)
-            self.set_timeout(15000)
+            # This needs three full scans: two before wpa_supplicant tries to
+            # use an AP that does not indicate an active PIN Registrar and one
+            # more after having received M2D. Each of those can take seven
+            # seconds if the S1G channels are enabled.
+            self.set_timeout(30000)
             self.add_signal(self.wpsEvent, WPAS_DBUS_IFACE_WPS, "Event")
             self.add_signal(self.credentials, WPAS_DBUS_IFACE_WPS,
                             "Credentials")
