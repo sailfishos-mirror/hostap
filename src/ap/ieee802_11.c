@@ -7697,6 +7697,22 @@ static int __check_assoc_ies(struct hostapd_data *hapd, struct sta_info *sta,
 		if (resp != WLAN_STATUS_SUCCESS)
 			goto out;
 
+#if defined(CONFIG_ENC_ASSOC) && defined(CONFIG_PASN)
+		/* The 4-way handshake is not used after EPPKE, so the AKM needs
+		 * to be the one that was used in the EPPKE exchange. */
+		if (sta->auth_alg == WLAN_AUTH_EPPKE && !assoc_wpa_sm &&
+		    (!sta->pasn ||
+		     wpa_auth_sta_key_mgmt(sta->wpa_sm) !=
+		     pasn_get_akmp(sta->pasn))) {
+			wpa_printf(MSG_INFO, "EPPKE: " MACSTR
+				   " tried to associate with AKM 0x%x that was not used in EPPKE authentication",
+				   MAC2STR(sta->addr),
+				   wpa_auth_sta_key_mgmt(sta->wpa_sm));
+			resp = WLAN_STATUS_INVALID_AKMP;
+			goto out;
+		}
+#endif /* CONFIG_ENC_ASSOC && CONFIG_PASN */
+
 		if (wpa_auth_uses_mfp(sta->wpa_sm))
 			sta->flags |= WLAN_STA_MFP;
 		else
