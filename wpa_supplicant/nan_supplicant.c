@@ -4114,6 +4114,15 @@ struct wpas_nan_usd_tx_work {
 };
 
 
+struct wpas_nan_usd_listen_work {
+	unsigned int freq;
+	unsigned int duration;
+	u8 forced_addr[ETH_ALEN];
+	bool forced_addr_set;
+	bool tx_during_listen;
+};
+
+
 static void wpas_nan_usd_tx_work_free(struct wpas_nan_usd_tx_work *twork)
 {
 	if (!twork)
@@ -4202,6 +4211,12 @@ static int wpas_nan_de_tx(void *ctx, unsigned int freq, unsigned int wait_time,
 
 	if (wpa_s->nan_usd_tx_work || wpa_s->nan_usd_listen_work) {
 		/* Reuse ongoing radio work */
+		if (wpa_s->nan_usd_listen_work) {
+			struct wpas_nan_usd_listen_work *lwork;
+
+			lwork = wpa_s->nan_usd_listen_work->ctx;
+			lwork->tx_during_listen = true;
+		}
 		return wpas_nan_de_tx_send(wpa_s, freq, wait_time, dst, src,
 					   bssid, buf);
 	}
@@ -4228,14 +4243,6 @@ static int wpas_nan_de_tx(void *ctx, unsigned int freq, unsigned int wait_time,
 
 	return 0;
 }
-
-
-struct wpas_nan_usd_listen_work {
-	unsigned int freq;
-	unsigned int duration;
-	u8 forced_addr[ETH_ALEN];
-	bool forced_addr_set;
-};
 
 
 static void wpas_nan_usd_listen_work_done(struct wpa_supplicant *wpa_s)
@@ -4837,14 +4844,27 @@ int wpas_nan_transmit(struct wpa_supplicant *wpa_s, int handle,
 void wpas_nan_usd_remain_on_channel_cb(struct wpa_supplicant *wpa_s,
 				       unsigned int freq, unsigned int duration)
 {
-	bool nan = wpa_s->nan_usd_listen_work != NULL;
+	bool stale_tx = false;
+
+	if (wpa_s->nan_usd_listen_work) {
+		struct wpas_nan_usd_listen_work *lwork;
+
+		/* A frame may have been received and replied to on the channel
+		 * before this event for the start of the listen operation got
+		 * processed. That TX operation is still in progress and
+		 * canceling it would prevent the end of the TX wait from being
+		 * reported to NAN DE.
+		 */
+		lwork = wpa_s->nan_usd_listen_work->ctx;
+		stale_tx = !lwork->tx_during_listen;
+	}
 
 	wpas_nan_usd_listen_work_done(wpa_s);
 
 	/* Clean up pending offchannel TX state only when present; calling
 	 * it unconditionally cancels the current ROC when no TX is in flight.
 	 */
-	if (nan &&
+	if (stale_tx &&
 	    (wpa_s->pending_action_tx || wpa_s->action_tx_wait_time_used))
 		offchannel_send_action_done(wpa_s);
 
