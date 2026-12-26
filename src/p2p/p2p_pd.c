@@ -885,6 +885,47 @@ out:
 }
 
 
+static void p2p_pd_req_complete_invite(struct p2p_data *p2p,
+				       struct p2p_device *dev,
+				       const u8 *group_id, size_t group_id_len)
+{
+	int freq;
+
+	if ((p2p->state != P2P_INVITE && p2p->state != P2P_INVITE_LISTEN) ||
+	    p2p->inv_role != P2P_INVITE_ROLE_ACTIVE_GO ||
+	    dev != p2p->invite_peer || dev->p2p2 || !group_id ||
+	    group_id_len != ETH_ALEN + p2p->inv_ssid_len ||
+	    !ether_addr_equal(group_id, p2p->cfg->dev_addr) ||
+	    os_memcmp(group_id + ETH_ALEN, p2p->inv_ssid,
+		      p2p->inv_ssid_len) != 0)
+		return;
+
+	/*
+	 * The peer is already trying to join the group to which it is being
+	 * invited, so it must have accepted the invitation even though the
+	 * Invitation Response was not received. Stop the invitation since the
+	 * pending Invitation Request transmission would prevent the Provision
+	 * Discovery Response from being sent.
+	 */
+	p2p_dbg(p2p, "Invited peer " MACSTR
+		" is joining the group - assume invitation was accepted",
+		MAC2STR(dev->info.p2p_device_addr));
+	p2p->cfg->send_action_done(p2p->cfg->cb_ctx);
+	p2p_clear_timeout(p2p);
+	p2p_set_state(p2p, P2P_IDLE);
+	p2p->invite_peer = NULL;
+
+	freq = p2p_channel_to_freq(p2p->op_reg_class, p2p->op_channel);
+	if (freq < 0)
+		freq = 0;
+	if (p2p->cfg->invitation_result)
+		p2p->cfg->invitation_result(p2p->cfg->cb_ctx, P2P_SC_SUCCESS,
+					    NULL, 0, NULL, &p2p->channels,
+					    dev->info.p2p_device_addr, freq, 0,
+					    NULL, NULL, 0, NULL);
+}
+
+
 static void p2p_process_prov_disc_req(struct p2p_data *p2p,
 				      struct p2p_message *msg, const u8 *sa,
 				      const u8 *data, size_t len, int rx_freq)
@@ -1040,8 +1081,11 @@ static void p2p_process_prov_disc_req(struct p2p_data *p2p,
 	 * End of a legacy P2P PD Request processing, from this point continue
 	 * with P2PS one.
 	 */
-	if (!msg->adv_id)
+	if (!msg->adv_id) {
+		p2p_pd_req_complete_invite(p2p, dev, msg->group_id,
+					   msg->group_id_len);
 		goto out;
+	}
 
 	remote_conncap = conncap;
 
