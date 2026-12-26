@@ -1593,6 +1593,17 @@ void p2p_handle_go_neg_resp(struct p2p_data *p2p, const u8 *sa, const u8 *data,
 	else
 		freq = dev->listen_freq;
 
+	if (p2p->pending_listen_wait_drv) {
+		/*
+		 * The Listen operation that was requested for the
+		 * CONNECT_LISTEN state has not yet been started by the driver.
+		 * It is not needed anymore, so do not make the Confirm frame
+		 * wait for it to complete since the peer might time out before
+		 * that.
+		 */
+		p2p_stop_listen_for_freq(p2p, freq);
+	}
+
 	if (dev->go_neg_conf &&
 	    p2p_send_action(p2p, freq, sa, p2p->cfg->dev_addr, sa,
 			    wpabuf_head(dev->go_neg_conf),
