@@ -1659,6 +1659,19 @@ static struct wpabuf * auth_build_sae_commit(struct hostapd_data *hapd,
 		return NULL;
 	}
 
+	/*
+	 * Outside the mesh case, update == 0 is used only for reusing the PWE
+	 * from a previous Commit message of the same STA. That PWE is bound to
+	 * the password entry that was used to derive it, so it cannot be used
+	 * if another entry gets selected now.
+	 */
+	if (!update && !(hapd->conf->mesh & MESH_ENABLED) &&
+	    (!sta->sae->tmp || pw != sta->sae->tmp->used_pw)) {
+		wpa_printf(MSG_DEBUG,
+			   "SAE: Selected password entry changed - derive a new PWE");
+		update = 1;
+	}
+
 	if (use_pt) {
 		struct sae_pt *tmp_pt = NULL;
 		bool failed = false;
@@ -1705,7 +1718,7 @@ static struct wpabuf * auth_build_sae_commit(struct hostapd_data *hapd,
 		return NULL;
 	}
 
-	if (pw && sta->sae->tmp)
+	if (sta->sae->tmp)
 		sta->sae->tmp->used_pw = pw;
 
 	if (pw && pw->vlan_id) {
@@ -2470,6 +2483,8 @@ static void handle_auth_sae(struct hostapd_data *hapd, struct sta_info *sta,
 		size_t token_len = 0;
 		int allow_reuse = 0;
 		int ie_offset = 0;
+		bool pk = status_code == WLAN_STATUS_SAE_PK;
+		bool h2e = pk || status_code == WLAN_STATUS_SAE_HASH_TO_ELEMENT;
 
 		hostapd_logger(hapd, sta->addr, HOSTAPD_MODULE_IEEE80211,
 			       HOSTAPD_LEVEL_DEBUG,
@@ -2590,6 +2605,7 @@ static void handle_auth_sae(struct hostapd_data *hapd, struct sta_info *sta,
 			end = ((const u8 *) mgmt) + len;
 			if ((!sta->sae->tmp ||
 			     !sta->sae->tmp->try_other_password) &&
+			    sta->sae->h2e == h2e && sta->sae->pk == pk &&
 			    end - pos >= (int) sizeof(le16) &&
 			    sae_group_allowed(sta->sae, groups,
 					      WPA_GET_LE16(pos)) ==
@@ -2674,16 +2690,11 @@ static void handle_auth_sae(struct hostapd_data *hapd, struct sta_info *sta,
 		}
 
 		if (!token && use_anti_clogging(hapd) && !allow_reuse) {
-			int h2e = 0;
-
 			wpa_printf(MSG_DEBUG,
 				   "SAE: Request anti-clogging token from "
 				   MACSTR, MAC2STR(sta->addr));
-			if (sta->sae->tmp)
-				h2e = sta->sae->h2e;
-			if (status_code == WLAN_STATUS_SAE_HASH_TO_ELEMENT ||
-			    status_code == WLAN_STATUS_SAE_PK)
-				h2e = 1;
+			if (sta->sae->tmp && sta->sae->h2e)
+				h2e = true;
 			data = auth_build_token_req(
 				&hapd->last_comeback_key_update,
 				hapd->comeback_key,
