@@ -111,10 +111,15 @@ def check_mesh_group_removed(dev):
     if ev is None:
         raise Exception("Test exception: Couldn't leave mesh")
 
-def check_regdom_change(dev, timeout=10):
-    ev = dev.wait_event(["CTRL-EVENT-REGDOM-CHANGE"], timeout=timeout)
-    if ev is None:
-        raise Exception("Test exception: No regdom change happened.")
+def check_regdom_change(dev, timeout=10, alpha2=None):
+    # Ignore events for other countries if the specific country is known since
+    # there might be pending events from a previous test case.
+    while True:
+        ev = dev.wait_event(["CTRL-EVENT-REGDOM-CHANGE"], timeout=timeout)
+        if ev is None:
+            raise Exception("Test exception: No regdom change happened.")
+        if alpha2 is None or "alpha2=" + alpha2 in ev:
+            break
 
 def check_mesh_peer_connected(dev, timeout=10):
     ev = dev.wait_event(["MESH-PEER-CONNECTED"], timeout=timeout)
@@ -496,6 +501,8 @@ def test_mesh_secure_ocv_mix_legacy(dev, apdev):
 def run_mesh_secure_ocv_mix_legacy(dev, apdev):
     check_mesh_support(dev[0], secure=True)
     dev[0].set("country", "AZ")
+    # The channel is not allowed for mesh before the new country is in use
+    check_regdom_change(dev[0], alpha2="AZ")
 
     id = add_mesh_secure_net(dev[0], pmf=True, ocv=True)
     dev[0].set_network(id, "frequency", "5200")
@@ -522,6 +529,8 @@ def test_mesh_secure_ocv_mix_ht(dev, apdev):
 def run_mesh_secure_ocv_mix_ht(dev, apdev):
     check_mesh_support(dev[0], secure=True)
     dev[0].set("country", "AZ")
+    # The channel is not allowed for mesh before the new country is in use
+    check_regdom_change(dev[0], alpha2="AZ")
 
     id = add_mesh_secure_net(dev[0], pmf=True, ocv=True)
     dev[0].set_network(id, "frequency", "5200")
