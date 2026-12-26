@@ -3737,7 +3737,7 @@ static int sme_sae_is_group_enabled(struct wpa_supplicant *wpa_s, int group)
 	int default_groups[] = { 19, 20, 21, 0 };
 	int i;
 
-	if (!groups)
+	if (!groups || groups[0] <= 0)
 		groups = default_groups;
 
 	for (i = 0; groups[i] > 0; i++) {
