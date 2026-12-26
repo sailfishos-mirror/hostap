@@ -117,6 +117,7 @@ struct nan_callbacks {
 	void (*transmit_req_status)(void *ctx, u32 cookie, bool ack);
 	void (*update_awake_dw_interval)(void *ctx, u8 awake_dw_int);
 	void (*cancel_tx)(void *ctx, int handle);
+	void (*cancel_listen)(void *ctx, unsigned int freq);
 };
 
 extern const u8 nan_network_id[ETH_ALEN];

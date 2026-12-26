@@ -1786,6 +1786,7 @@ struct wpa_supplicant {
 	struct nan_de *nan_de;
 	struct wpa_radio_work *nan_usd_listen_work;
 	struct wpa_radio_work *nan_usd_tx_work;
+	bool in_nan_usd_roc;
 #endif /* CONFIG_NAN_USD */
 
 	bool ssid_verified;

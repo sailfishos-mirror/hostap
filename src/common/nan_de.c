@@ -4130,6 +4130,12 @@ int nan_de_unpause_publish(struct nan_de *de, int publish_id,
 	srv->fsd_unsolicited = false;
 	srv->fsd_solicited = false;
 
+	/* Stop the listen operation that was started for pauseState since it
+	 * would prevent Publish messages from being sent until its end.
+	 */
+	if (de->listen_freq && de->cb.cancel_listen)
+		de->cb.cancel_listen(de->cb.ctx, de->listen_freq);
+
 	nan_de_run_timer(de);
 	return 0;
 }

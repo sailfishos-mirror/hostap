@@ -7091,6 +7091,7 @@ static void wpas_nan_usd_start_listen_cb(struct wpa_radio_work *work,
 		wpas_nan_usd_listen_work_done(wpa_s);
 		return;
 	}
+	wpa_s->in_nan_usd_roc = true;
 }
 
 
@@ -7126,6 +7127,28 @@ static int wpas_nan_de_listen(void *ctx, unsigned int freq,
 	}
 
 	return 0;
+}
+
+
+static void wpas_nan_de_cancel_listen(void *ctx, unsigned int freq)
+{
+	struct wpa_supplicant *wpa_s = ctx;
+
+	if (!wpa_s->nan_usd_listen_work &&
+	    radio_work_pending(wpa_s, "nan-usd-listen")) {
+		/* Not yet started, so there will be no driver event */
+		radio_remove_works(wpa_s, "nan-usd-listen", 0);
+		nan_de_listen_ended(wpa_s->nan_de, freq);
+		return;
+	}
+
+	if (!wpa_s->in_nan_usd_roc)
+		return;
+
+	/* NAN DE is notified when the driver indicates the end of the
+	 * remain-on-channel operation. */
+	wpa_drv_cancel_remain_on_channel(wpa_s);
+	wpas_nan_usd_listen_work_done(wpa_s);
 }
 
 
@@ -7371,6 +7394,7 @@ int wpas_nan_de_init(struct wpa_supplicant *wpa_s)
 	cb.receive = wpas_nan_de_receive;
 	cb.transmit_req_status = wpas_nan_de_transmit_req_status;
 	cb.cancel_tx = wpas_nan_de_cancel_tx;
+	cb.cancel_listen = wpas_nan_de_cancel_listen;
 #ifdef CONFIG_P2P
 	cb.process_p2p_usd_elems = wpas_nan_process_p2p_usd_elems;
 #endif /* CONFIG_P2P */
@@ -7844,6 +7868,8 @@ void wpas_nan_usd_remain_on_channel_cb(struct wpa_supplicant *wpa_s,
 void wpas_nan_usd_cancel_remain_on_channel_cb(struct wpa_supplicant *wpa_s,
 					      unsigned int freq)
 {
+	wpa_s->in_nan_usd_roc = false;
+
 	if (wpa_s->nan_de)
 		nan_de_listen_ended(wpa_s->nan_de, freq);
 }
