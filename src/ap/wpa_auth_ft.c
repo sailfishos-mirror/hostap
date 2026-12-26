@@ -2704,6 +2704,7 @@ u8 * wpa_sm_write_assoc_resp_ies(struct wpa_state_machine *sm, u8 *pos,
 	const u8 *kck;
 	size_t kck_len;
 	size_t key_len;
+	size_t ric_len = 0;
 	struct wpabuf *extra = NULL;
 
 	if (sm == NULL)
@@ -2955,7 +2956,8 @@ u8 * wpa_sm_write_assoc_resp_ies(struct wpa_state_machine *sm, u8 *pos,
 			     sm->wpa_key_mgmt, false) == 0 && parse.ric &&
 	    auth_alg == WLAN_AUTH_FT) {
 		pos = wpa_ft_process_ric(pos, end, parse.ric, parse.ric_len);
-		*elem_count += ieee802_11_ie_count(ric_start, pos - ric_start);
+		ric_len = pos - ric_start;
+		*elem_count += ieee802_11_ie_count(ric_start, ric_len);
 	}
 	if (ric_start == pos)
 		ric_start = NULL;
@@ -3053,7 +3055,7 @@ u8 * wpa_sm_write_assoc_resp_ies(struct wpa_state_machine *sm, u8 *pos,
 		       sm->addr, sm->wpa_auth->addr, 6,
 		       mdie, mdie_len, ftie, ftie_len,
 		       rsnie, rsnie_len,
-		       ric_start, ric_start ? pos - ric_start : 0,
+		       ric_start, ric_len,
 		       rsnxe_len ? rsnxe : NULL, rsnxe_len,
 		       extra,
 		       fte_mic) < 0) {
