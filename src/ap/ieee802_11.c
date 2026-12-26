@@ -4334,6 +4334,32 @@ static void handle_auth_pasn(struct hostapd_data *hapd, struct sta_info *sta,
 #endif /* CONFIG_PASN */
 
 
+#ifdef CONFIG_IEEE80211BE
+/*
+ * The STA entry is removed from the driver after having sent an anti-clogging
+ * token request or indication of group rejection. The non-AP MLD can respond
+ * to that so quickly that the driver receives the new SAE Commit message
+ * before the removal and translates the link address in it to the MLD MAC
+ * address. Detect this to be able to maintain the link address that was
+ * learned from the previous SAE Commit message.
+ *
+ * This is mainly a workaround for race conditions in hwsim testing with UML
+ * time-travel.
+ */
+static bool auth_sa_translated(struct hostapd_data *hapd,
+			       struct sta_info *sta, const u8 *sa)
+{
+	return ap_sta_is_mld(hapd, sta) &&
+		sta->last_tx_auth_status ==
+		WLAN_STATUS_ANTI_CLOGGING_TOKEN_REQ &&
+		sta->mld_assoc_link_id == hapd->mld_link_id &&
+		ether_addr_equal(sa, sta->addr) &&
+		!is_zero_ether_addr(
+			sta->mld_info.links[hapd->mld_link_id].peer_addr);
+}
+#endif /* CONFIG_IEEE80211BE */
+
+
 static void handle_auth(struct hostapd_data *hapd,
 			const struct ieee80211_mgmt *mgmt, size_t len,
 			int rssi, int from_queue)
@@ -4684,6 +4710,17 @@ static void handle_auth(struct hostapd_data *hapd,
 	 * peer_addr based on mgmt->sa which would have been translated to the
 	 * MLD MAC address. */
 	if (!sta->added_unassoc && auth_transaction == 1) {
+		u8 link_addr[ETH_ALEN];
+
+		os_memcpy(link_addr, mgmt->sa, ETH_ALEN);
+		if (mld_sta && auth_sa_translated(hapd, sta, mgmt->sa)) {
+			wpa_printf(MSG_DEBUG,
+				   "MLD: Maintain link address from previous SAE Authentication frame (comeback token)");
+			os_memcpy(link_addr,
+				  sta->mld_info.links[hapd->mld_link_id].peer_addr,
+				  ETH_ALEN);
+		}
+
 		ap_sta_free_sta_profile(&sta->mld_info);
 		os_memset(&sta->mld_info, 0, sizeof(sta->mld_info));
 
@@ -4700,7 +4737,7 @@ static void handle_auth(struct hostapd_data *hapd,
 			os_memcpy(sta->mld_info.common_info.mld_addr, sa,
 				  ETH_ALEN);
 			os_memcpy(sta->mld_info.links[link_id].peer_addr,
-				  mgmt->sa, ETH_ALEN);
+				  link_addr, ETH_ALEN);
 			os_memcpy(sta->mld_info.links[link_id].local_addr,
 				  hapd->own_addr, ETH_ALEN);
 		}
