@@ -5315,7 +5315,12 @@ int process_global_event(struct nl_msg *msg, void *arg)
 	else if (tb[NL80211_ATTR_WDEV]) {
 		wdev_id = nla_get_u64(tb[NL80211_ATTR_WDEV]);
 		wdev_id_set = 1;
-	} else if (tb[NL80211_ATTR_WIPHY]) {
+	} else if (tb[NL80211_ATTR_WIPHY] &&
+		   gnlh->cmd != NL80211_CMD_REG_CHANGE) {
+		/* NL80211_CMD_REG_CHANGE indicates a change in the global
+		 * regulatory domain. The wiphy index in it, if included, is
+		 * only for the origin of the request, so do not use that to
+		 * filter out the event from other interfaces. */
 		wiphy_idx_rx = nla_get_u32(tb[NL80211_ATTR_WIPHY]);
 		wiphy_idx_set = 1;
 	}
