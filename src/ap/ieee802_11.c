@@ -5692,6 +5692,15 @@ static void handle_auth_pasn(struct hostapd_data *hapd, struct sta_info *sta,
 
 		ret = handle_auth_pasn_3(sta->pasn, hapd->own_addr, sta->addr,
 					 mgmt, len);
+#if defined(CONFIG_ENC_ASSOC) && defined(CONFIG_SAE)
+		if (ret == 0 && sta->pasn->auth_alg == WLAN_AUTH_EPPKE &&
+		    wpa_key_mgmt_sae(pasn_get_akmp(sta->pasn)) &&
+		    sae_assign_vlan(hapd, sta, sta->pasn->sae_vlan_id) < 0) {
+			wpa_printf(MSG_INFO,
+				   "EPPKE: Failed to assign STA to the VLAN of its SAE password");
+			ret = -1;
+		}
+#endif /* CONFIG_ENC_ASSOC && CONFIG_SAE */
 		if (ret == 0) {
 #ifdef CONFIG_ENC_ASSOC
 			if (ap_sta_is_epp(sta)) {
@@ -5705,8 +5714,6 @@ static void handle_auth_pasn(struct hostapd_data *hapd, struct sta_info *sta,
 					pasn_get_akmp(sta->pasn),
 					sta->pasn->auth_alg);
 #ifdef CONFIG_ENC_ASSOC
-			/* TODO: Support VLAN ID assignment based on configured
-			 * SAE passwords. */
 			if (ap_sta_is_epp(sta) && !sta->pasn->tk_configured &&
 			    sta->pasn->eppke_set_key)
 				sta->pasn->eppke_set_key(
