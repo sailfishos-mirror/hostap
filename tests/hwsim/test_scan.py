@@ -177,6 +177,13 @@ def test_scan_bss_expiration_count(dev, apdev):
     if bssid in dev[0].request("SCAN_RESULTS"):
         raise Exception("BSS found after two scans without match")
 
+def bss_in_scan_results(dev, bssid, ssid):
+    for line in dev.request("SCAN_RESULTS").splitlines()[1:]:
+        fields = line.split('\t')
+        if len(fields) >= 5 and fields[0] == bssid and fields[4] == ssid:
+            return True
+    return False
+
 @remote_compatible
 def test_scan_bss_expiration_age(dev, apdev):
     """BSS entry expiration based on age"""
@@ -190,20 +197,25 @@ def test_scan_bss_expiration_age(dev, apdev):
         # Allow couple more retries to avoid reporting errors during heavy load
         for i in range(5):
             dev[0].scan(freq="2412")
-            if bssid in dev[0].request("SCAN_RESULTS"):
+            if bss_in_scan_results(dev[0], bssid, "test-scan"):
                 break
-        if bssid not in dev[0].request("SCAN_RESULTS"):
+        if not bss_in_scan_results(dev[0], bssid, "test-scan"):
             raise Exception("BSS not found in initial scan")
         hapd.request("DISABLE")
         logger.info("Waiting for BSS entry to expire")
         time.sleep(7)
-        if bssid not in dev[0].request("SCAN_RESULTS"):
+        if not bss_in_scan_results(dev[0], bssid, "test-scan"):
             raise Exception("BSS expired too quickly")
-        ev = dev[0].wait_event(["CTRL-EVENT-BSS-REMOVED"], timeout=15)
-        if ev is None:
-            raise Exception("BSS entry expiration timed out")
-        if bssid in dev[0].request("SCAN_RESULTS"):
-            raise Exception("BSS not removed after expiration time")
+        # The scan results may include an older entry from a previous test case
+        # with the same BSSID, but different SSID. Ignore removal of such an
+        # entry.
+        end = time.time() + 15
+        while bss_in_scan_results(dev[0], bssid, "test-scan"):
+            remaining = end - time.time()
+            if remaining <= 0 or \
+               dev[0].wait_event(["CTRL-EVENT-BSS-REMOVED"],
+                                 timeout=remaining) is None:
+                raise Exception("BSS entry expiration timed out")
     finally:
         dev[0].request("BSS_EXPIRE_AGE 180")
 
