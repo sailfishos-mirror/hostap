@@ -1225,9 +1225,10 @@ int handle_auth_pasn_1(struct pasn_data *pasn,
 					cached_pmk_len = pmksa->pmk_len;
 					pasn->sae_vlan_id = pmksa->sae_vlan_id;
 				} else if (!pasn->noauth &&
-					   pasn->akmp == WPA_KEY_MGMT_PASN) {
+					   (pasn->akmp == WPA_KEY_MGMT_PASN ||
+					    pasn->akmp == WPA_KEY_MGMT_EPPKE)) {
 					wpa_printf(MSG_DEBUG,
-						   "PASN: No PMKSA entry found for PASN-UNAUTH");
+						   "PASN/EPPKE: No PMKSA entry found and unauthenticated use is not allowed");
 					status = WLAN_STATUS_UNSPECIFIED_FAILURE;
 					goto send_resp;
 				}
