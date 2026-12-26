@@ -162,6 +162,7 @@ def test_dpp_tcp_pkex_while_associated(dev, apdev, params):
     finally:
         dev[1].request("DPP_CONTROLLER_STOP")
         dev[0].set("dpp_config_processing", "0", allow_fail=True)
+        dev[0].set("freq_list", "", allow_fail=True)
 
 def test_dpp_tcp_pkex_while_associated_conn_status(dev, apdev, params):
     """DPP/PKEXv2 over TCP while associated (conn status)"""
@@ -170,6 +171,7 @@ def test_dpp_tcp_pkex_while_associated_conn_status(dev, apdev, params):
     finally:
         dev[1].request("DPP_CONTROLLER_STOP")
         dev[0].set("dpp_config_processing", "0", allow_fail=True)
+        dev[0].set("freq_list", "", allow_fail=True)
 
 def run_dpp_tcp_pkex_while_associated(dev, apdev, params, status):
     check_dpp_capab(dev[0], min_ver=3)
@@ -195,6 +197,10 @@ def run_dpp_tcp_pkex_while_associated(dev, apdev, params, status):
     dev[0].set("dpp_config_processing", "2")
     dev[0].connect("current", psk="password", key_mgmt="SAE", ieee80211w="2",
                    scan_freq="2412")
+    # A full scan while associated can take longer than the 15 second limit for
+    # reporting the connection status, especially if the current regulatory
+    # domain happens to allow the S1G channels.
+    dev[0].set("freq_list", "2412")
     run_dpp_tcp_pkex(dev[0], dev[1], cap_lo, sae=True, status=status)
     if status:
         ev = dev[1].wait_event(["DPP-CONN-STATUS-RESULT"], timeout=16)
