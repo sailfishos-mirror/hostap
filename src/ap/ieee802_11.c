@@ -4013,7 +4013,8 @@ static struct sae_pt *
 hapd_pasn_get_pt_for_pw_id(void *ctx, const u8 *pw_id, size_t pw_id_len,
 			    int group, const char **password,
 			    unsigned int *counter,
-			    u8 **dec_pw_id, size_t *dec_pw_id_len)
+			    u8 **dec_pw_id, size_t *dec_pw_id_len,
+			    int *vlan_id)
 {
 	struct hostapd_data *hapd = ctx;
 	struct sae_password_entry *pw_entry = NULL;
@@ -4023,11 +4024,15 @@ hapd_pasn_get_pt_for_pw_id(void *ctx, const u8 *pw_id, size_t pw_id_len,
 	*counter = 0;
 	*dec_pw_id = NULL;
 	*dec_pw_id_len = 0;
+	*vlan_id = 0;
 
 	*password = sae_get_password(hapd, NULL, pw_id, pw_id_len, &pw_entry,
 				     &pt, NULL);
 	if (!*password)
 		return NULL;
+
+	if (pw_entry)
+		*vlan_id = pw_entry->vlan_id;
 
 	if (pt) {
 		/* Plaintext identifier: sae_get_password() found a
@@ -4112,6 +4117,7 @@ static void hapd_initialize_pasn(struct hostapd_data *hapd,
 				 struct sta_info *sta)
 {
 	struct pasn_data *pasn = sta->pasn;
+	struct sae_password_entry *pw = NULL;
 
 	pasn_register_callbacks(pasn, hapd, hapd_pasn_send_mlme,
 				NULL, eppke_set_key, pmksa_cache_search);
@@ -4153,7 +4159,8 @@ static void hapd_initialize_pasn(struct hostapd_data *hapd,
 		pasn_enable_kdk_derivation(pasn);
 #endif /* CONFIG_TESTING_OPTIONS */
 	pasn->use_anti_clogging = use_anti_clogging(hapd);
-	sae_get_password(hapd, sta, NULL, 0, NULL, &pasn->pt, NULL);
+	sae_get_password(hapd, sta, NULL, 0, &pw, &pasn->pt, NULL);
+	pasn->sae_vlan_id = pw ? pw->vlan_id : 0;
 #ifdef CONFIG_SAE
 	/* Register a callback so the PASN responder can look up the correct
 	 * SAE PT when the STA's commit frame contains a password identifier

@@ -163,6 +163,7 @@ static int pasn_wd_handle_sae_commit(struct pasn_data *pasn,
 		unsigned int counter = 0;
 		u8 *dec_pw_id = NULL;
 		size_t dec_pw_id_len = 0;
+		int vlan_id = 0;
 
 		if (!pasn->get_pt_for_pw_id) {
 			wpa_printf(MSG_DEBUG,
@@ -174,7 +175,8 @@ static int pasn_wd_handle_sae_commit(struct pasn_data *pasn,
 					    pasn->sae.tmp->parsed_pw_id,
 					    pasn->sae.tmp->parsed_pw_id_len,
 					    pasn->group, &pw, &counter,
-					    &dec_pw_id, &dec_pw_id_len);
+					    &dec_pw_id, &dec_pw_id_len,
+					    &vlan_id);
 		if (!pt) {
 			wpa_printf(MSG_DEBUG,
 				   "PASN: Unknown password identifier");
@@ -183,6 +185,7 @@ static int pasn_wd_handle_sae_commit(struct pasn_data *pasn,
 
 		wpa_printf(MSG_DEBUG,
 			   "PASN: Using PT for received password identifier");
+		pasn->sae_vlan_id = vlan_id;
 		pasn->sae_pw_id_counter = counter;
 		os_free(pasn->dec_pw_id);
 		pasn->dec_pw_id = dec_pw_id;
@@ -227,6 +230,7 @@ static int pasn_wd_handle_sae_confirm(struct pasn_data *pasn,
 	const u8 *data;
 	size_t buf_len;
 	u16 res, alg, seq, status;
+	struct rsn_pmksa_cache_entry *entry;
 
 	if (!wd)
 		return -1;
@@ -277,9 +281,12 @@ static int pasn_wd_handle_sae_confirm(struct pasn_data *pasn,
 	if (pasn->auth_alg == WLAN_AUTH_EPPKE)
 		os_memcpy(pasn->epp_pmkid_cur, pasn->sae.pmkid, PMKID_LEN);
 #endif /* CONFIG_PMKSA_PRIVACY */
-	pmksa_cache_auth_add(pasn->pmksa, pasn->sae.pmk, pasn->sae.pmk_len,
-			     pasn->sae.pmkid, NULL, 0, pasn->own_addr,
-			     peer_addr, 0, NULL, pasn->sae.akmp);
+	entry = pmksa_cache_auth_add(pasn->pmksa, pasn->sae.pmk,
+				     pasn->sae.pmk_len, pasn->sae.pmkid,
+				     NULL, 0, pasn->own_addr, peer_addr, 0,
+				     NULL, pasn->sae.akmp);
+	if (entry)
+		entry->sae_vlan_id = pasn->sae_vlan_id;
 	return 0;
 }
 
