@@ -234,6 +234,10 @@ def test_eht_old_sae_rejected(dev, apdev):
                    ieee80211w="2", beacon_prot="1",
                    pairwise="GCMP-256", group="GCMP-256 CCMP",
                    group_mgmt="BIP-GMAC-256 AES-128-CMAC", scan_freq="2412")
+    # Wait for the AP to complete 4-way handshake to avoid a race condition
+    # where the protected Deauthentication frame is received before the AP has
+    # configured the TK and the frame gets dropped.
+    hapd.wait_sta()
     dev[0].request("DISCONNECT")
     dev[0].wait_disconnected()
     hapd.wait_sta_disconnect()
