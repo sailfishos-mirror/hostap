@@ -7509,6 +7509,30 @@ void wpas_p2p_cancel_remain_on_channel_cb(struct wpa_supplicant *wpa_s,
 }
 
 
+static bool wpas_p2p_iface_in_group(struct wpa_supplicant *wpa_s)
+{
+	struct wpa_ssid *ssid;
+
+	if (wpa_s->p2p_group_interface != NOT_P2P_GROUP_INTERFACE ||
+	    (wpa_s->current_ssid && wpa_s->current_ssid->p2p_group))
+		return true;
+
+	/*
+	 * wpa_s->current_ssid is not set when a P2P Client that does not use a
+	 * separate group interface has lost its connection and is trying to
+	 * reconnect to the group. The configuration is not available if the
+	 * interface could not be initialized.
+	 */
+	for (ssid = wpa_s->conf ? wpa_s->conf->ssid : NULL; ssid;
+	     ssid = ssid->next) {
+		if (ssid->p2p_group && ssid->disabled != 2)
+			return true;
+	}
+
+	return false;
+}
+
+
 /**
  * wpas_p2p_group_remove - Remove a P2P group
  * @wpa_s: Pointer to wpa_supplicant data from wpa_supplicant_add_iface()
@@ -7535,10 +7559,7 @@ int wpas_p2p_group_remove(struct wpa_supplicant *wpa_s, const char *ifname)
 		while (wpa_s) {
 			prev = wpa_s;
 			wpa_s = wpa_s->next;
-			if (prev->p2p_group_interface !=
-			    NOT_P2P_GROUP_INTERFACE ||
-			    (prev->current_ssid &&
-			     prev->current_ssid->p2p_group)) {
+			if (wpas_p2p_iface_in_group(prev)) {
 				wpas_p2p_disconnect_safely(prev, calling_wpa_s);
 				if (prev == calling_wpa_s)
 					calling_wpa_s_group_removed = true;
@@ -7546,10 +7567,7 @@ int wpas_p2p_group_remove(struct wpa_supplicant *wpa_s, const char *ifname)
 		}
 
 		if (!calling_wpa_s_group_removed &&
-		    (calling_wpa_s->p2p_group_interface !=
-		     NOT_P2P_GROUP_INTERFACE ||
-		     (calling_wpa_s->current_ssid &&
-		      calling_wpa_s->current_ssid->p2p_group))) {
+		    wpas_p2p_iface_in_group(calling_wpa_s)) {
 			wpa_printf(MSG_DEBUG, "Remove calling_wpa_s P2P group");
 			wpas_p2p_disconnect_safely(calling_wpa_s,
 						   calling_wpa_s);
