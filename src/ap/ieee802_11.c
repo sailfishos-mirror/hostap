@@ -989,6 +989,13 @@ static struct wpabuf * auth_build_sae_commit(struct hostapd_data *hapd,
 			sta->sae->tmp->parsed_pw_id_len :
 			sta->sae->tmp->pw_id_len;
 		use_pt = sta->sae->h2e;
+
+		/* This is set again below if the received password identifier
+		 * is an encrypted one. */
+		os_free(sta->sae->tmp->dec_pw_id);
+		sta->sae->tmp->dec_pw_id = NULL;
+		sta->sae->tmp->dec_pw_id_len = 0;
+		sta->sae->tmp->pw_id_counter = 0;
 #ifdef CONFIG_SAE_PK
 		os_memcpy(sta->sae->tmp->own_addr, own_addr, ETH_ALEN);
 		os_memcpy(sta->sae->tmp->peer_addr, sta->addr, ETH_ALEN);
