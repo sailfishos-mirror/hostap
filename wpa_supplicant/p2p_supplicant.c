@@ -4053,7 +4053,11 @@ static void wpas_invitation_received(void *ctx, const u8 *sa, const u8 *bssid,
 				1, is_p2p_allow_6ghz(wpa_s->global->p2p), 0,
 				bssid, sa, pmkid, pmk, pmk_len, false, true);
 		} else if (bssid) {
-			wpa_s->user_initiated_pd = 0;
+			/*
+			 * Provision Discovery is needed to be able to join the
+			 * group, so retry it if there is no response.
+			 */
+			wpa_s->user_initiated_pd = 1;
 			wpa_msg_global(wpa_s, MSG_INFO,
 				       P2P_EVENT_INVITATION_ACCEPTED
 				       "sa=" MACSTR " go_dev_addr=" MACSTR
