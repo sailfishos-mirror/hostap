@@ -1213,8 +1213,10 @@ ifdef CONFIG_OSX
 LIBS += -framework PCSC
 CFLAGS += -I/usr/include/PCSC
 else
-LIBS += $(shell $(PKG_CONFIG) --libs libpcsclite)
-CFLAGS += $(shell $(PKG_CONFIG) --cflags libpcsclite)
+PCSCLITE_LIBS := $(shell $(PKG_CONFIG) --libs libpcsclite)
+PCSCLITE_CFLAGS := $(shell $(PKG_CONFIG) --cflags libpcsclite)
+LIBS += $(PCSCLITE_LIBS)
+CFLAGS += $(PCSCLITE_CFLAGS)
 endif
 endif
 endif

@@ -165,7 +165,8 @@ ifdef CONFIG_LIBNL32
     DRV_CFLAGS += -I$(LIBNL_INC)
   else
     PKG_CONFIG ?= pkg-config
-    DRV_CFLAGS += $(shell $(PKG_CONFIG) --cflags libnl-3.0)
+    LIBNL_CFLAGS := $(shell $(PKG_CONFIG) --cflags libnl-3.0)
+    DRV_CFLAGS += $(LIBNL_CFLAGS)
   endif
   ifdef CONFIG_LIBNL3_ROUTE
     DRV_LIBS += -lnl-route-3
@@ -174,7 +175,8 @@ ifdef CONFIG_LIBNL32
 else
   ifdef CONFIG_LIBNL_TINY
     DRV_LIBS += -lnl-tiny
-    DRV_CFLAGS += $(shell $(PKG_CONFIG) --cflags libnl-tiny)
+    LIBNL_TINY_CFLAGS := $(shell $(PKG_CONFIG) --cflags libnl-tiny)
+    DRV_CFLAGS += $(LIBNL_TINY_CFLAGS)
     DRV_CFLAGS += -D_GNU_SOURCE
   else
     ifndef CONFIG_OSX
