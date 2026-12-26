@@ -107,6 +107,79 @@ def test_p2p_go_invite_auth(dev):
     dev[0].remove_group()
     dev[1].wait_go_ending_session()
 
+def start_go_invite_auth(dev):
+    addr0 = dev[0].p2p_dev_addr()
+    addr1 = dev[1].p2p_dev_addr()
+
+    dev[1].p2p_listen()
+    if not dev[0].discover_peer(addr1, social=True):
+        raise Exception("Peer " + addr1 + " not found")
+    dev[0].p2p_listen()
+    if not dev[1].discover_peer(addr0, social=True):
+        raise Exception("Peer " + addr0 + " not found")
+    dev[1].p2p_listen()
+
+    pin = dev[1].wps_read_pin()
+    dev[1].global_request("P2P_CONNECT " + addr0 + " " + pin + " join auth")
+    dev[0].p2p_start_go(freq=2427)
+    dev[0].p2p_go_authorize_client(pin)
+    dev[0].dump_monitor()
+    dev[1].dump_monitor()
+
+def drop_p2p_public_action(dev, subtypes):
+    # Wait for a P2P Public Action frame that was not processed due to
+    # ext_mgmt_frame_handling=1 and restore normal processing after that.
+    for i in range(100):
+        rx = dev.mgmt_rx()
+        if rx is None:
+            break
+        if rx['subtype'] == 13 and \
+           rx['payload'][0:6] == b'\x04\x09\x50\x6f\x9a\x09' and \
+           rx['payload'][6] in subtypes:
+            dev.set("ext_mgmt_frame_handling", "0")
+            return
+    raise Exception("P2P Public Action frame not received")
+
+def finish_go_invite_auth(dev):
+    ev = dev[1].wait_global_event(["P2P-GROUP-STARTED"], timeout=20)
+    if ev is None:
+        raise Exception("Timeout on joining the group")
+    dev[1].group_form_result(ev)
+    hwsim_utils.test_connectivity_p2p(dev[0], dev[1])
+    dev[0].remove_group()
+    dev[1].wait_go_ending_session()
+
+def test_p2p_go_invite_auth_resp_lost(dev):
+    """P2P GO inviting a client to join and Invitation Response lost"""
+    try:
+        start_go_invite_auth(dev)
+        dev[0].set("ext_mgmt_frame_handling", "1")
+        dev[0].global_request("P2P_INVITE group=" + dev[0].group_ifname +
+                              " peer=" + dev[1].p2p_dev_addr())
+        # P2P Invitation Response (4) or Provision Discovery Request (7) if the
+        # Invitation Response was already lost, e.g., due to the GO not being on
+        # the channel anymore
+        drop_p2p_public_action(dev[0], [4, 7])
+        finish_go_invite_auth(dev)
+    finally:
+        dev[0].set("ext_mgmt_frame_handling", "0")
+
+def test_p2p_go_invite_auth_pd_resp_lost(dev):
+    """P2P GO inviting a client to join and Provision Discovery Response lost"""
+    try:
+        start_go_invite_auth(dev)
+        dev[0].global_request("P2P_INVITE group=" + dev[0].group_ifname +
+                              " peer=" + dev[1].p2p_dev_addr())
+        ev = dev[1].wait_global_event(["P2P-INVITATION-ACCEPTED"], timeout=10)
+        if ev is None:
+            raise Exception("Invitation not accepted")
+        dev[1].set("ext_mgmt_frame_handling", "1")
+        # Provision Discovery Response
+        drop_p2p_public_action(dev[1], [8])
+        finish_go_invite_auth(dev)
+    finally:
+        dev[1].set("ext_mgmt_frame_handling", "0")
+
 @remote_compatible
 def test_p2p_go_invite_unknown(dev):
     """P2P GO inviting a client that has not discovered the GO"""
