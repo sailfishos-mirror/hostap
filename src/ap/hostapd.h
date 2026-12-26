@@ -10,7 +10,7 @@
 #define HOSTAPD_H
 
 #ifdef CONFIG_SQLITE
-#include <sqlite3.h>
+struct sqlite3;
 #endif /* CONFIG_SQLITE */
 
 #include "common/defs.h"
@@ -491,7 +491,7 @@ struct hostapd_data {
 	u8 last_1x_eapol_key_replay_counter[8];
 
 #ifdef CONFIG_SQLITE
-	sqlite3 *rad_attr_db;
+	struct sqlite3 *rad_attr_db;
 #endif /* CONFIG_SQLITE */
 
 #ifdef CONFIG_CTRL_IFACE_UDP
