@@ -2829,10 +2829,14 @@ static bool nan_de_rx_subscribe(struct nan_de *de, struct nan_de_service *srv,
 	else if (srv->is_p2p)
 		a3 = de->nmi;
 
+	/* Reply on the channel on which the Subscribe message was received since
+	 * a multi-channel publisher may have already selected another channel
+	 * for its next operation.
+	 */
 	nan_de_tx_sdf(de, srv, 100, NAN_SRV_CTRL_PUBLISH,
 		      srv->publish.solicited_multicast ?
 		      network_id : peer_addr, a3, instance_id, srv->ssi, NULL,
-		      NULL, 0);
+		      NULL, freq);
 
 	if (!srv->is_p2p && !srv->sync)
 		nan_de_pause_state(de, srv, peer_addr, instance_id, freq);
