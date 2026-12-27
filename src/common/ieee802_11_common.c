@@ -1519,6 +1519,8 @@ ieee80211_freq_to_channel_ext(unsigned int freq, int sec_channel,
 		return NUM_HOSTAPD_MODES;
 
 	if (freq >= 2412 && freq <= 2472) {
+		u8 chan;
+
 		if ((freq - 2407) % 5)
 			return NUM_HOSTAPD_MODES;
 
@@ -1526,6 +1528,15 @@ ieee80211_freq_to_channel_ext(unsigned int freq, int sec_channel,
 			return NUM_HOSTAPD_MODES;
 
 		/* 2.407 GHz, channels 1..13 */
+		chan = (freq - 2407) / 5;
+
+		/* The secondary channel needs to be within channels 1..13,
+		 * i.e., operating class 83 covers channels 1..9 and operating
+		 * class 84 covers channels 5..13. */
+		if ((sec_channel == 1 && chan > 9) ||
+		    (sec_channel == -1 && chan < 5))
+			return NUM_HOSTAPD_MODES;
+
 		if (sec_channel == 1)
 			*op_class = 83;
 		else if (sec_channel == -1)
@@ -1533,7 +1544,7 @@ ieee80211_freq_to_channel_ext(unsigned int freq, int sec_channel,
 		else
 			*op_class = 81;
 
-		*channel = (freq - 2407) / 5;
+		*channel = chan;
 
 		return HOSTAPD_MODE_IEEE80211G;
 	}
