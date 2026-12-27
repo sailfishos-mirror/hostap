@@ -100,7 +100,8 @@ enum wpas_idp_termination_reason {
  * @handshake_mode: Two-way or three-way termination
  * @request_time: Time the request was sent or received
  * @wait_idp_tx: Defer teardown until the termination response is sent
- * @prev_state: Session state to restore if the peer rejects the termination
+ * @prev_state: Session state to restore if the peer rejects the termination;
+ *	IDP_STATE_TERMINATING if the link has been lost
  */
 struct wpas_idp_termination_info {
 	bool termination_in_progress;

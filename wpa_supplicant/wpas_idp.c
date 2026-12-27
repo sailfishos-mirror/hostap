@@ -273,6 +273,7 @@ static void idp_term_response_tx_done(void *eloop_ctx, void *timeout_ctx);
 static void idp_failure_teardown(void *eloop_ctx, void *timeout_ctx);
 static void idp_term_request_timeout(void *eloop_ctx, void *timeout_ctx);
 static void idp_deferred_teardown(void *eloop_ctx, void *timeout_ctx);
+static void idp_schedule_teardown(struct wpas_idp_session *session);
 
 
 /**
@@ -2150,9 +2151,29 @@ void wpas_idp_event(struct wpa_supplicant *wpa_s, enum wpa_event_type event)
 		break;
 	case EVENT_DISASSOC:
 	case EVENT_DEAUTH:
+		/*
+		 * In the AP role, this can be for any station and it does not
+		 * indicate that the AP would have been stopped.
+		 */
+		if (session->role != WPAS_IDP_ROLE_STA)
+			break;
+
 		wpa_printf(MSG_DEBUG, "IDP: Session %u: link lost",
 			   session->id);
+		if (session->state == IDP_STATE_TERM_WAIT_RESP) {
+			/*
+			 * There is no link to return to if the peer rejects the
+			 * termination.
+			 */
+			session->termination.prev_state = IDP_STATE_TERMINATING;
+			break;
+		}
+		if (session->state != IDP_STATE_ACTIVE_STA)
+			break;
+
 		wpas_idp_state_machine(session, IDP_EVENT_DISCONNECTED);
+		session->termination.reason = IDP_TERM_REASON_FAILURE;
+		idp_schedule_teardown(session);
 		break;
 	default:
 		break;
@@ -3051,6 +3072,12 @@ static int idp_process_termination_response(struct wpas_idp_session *session,
 			   session->id, MAC2STR(session->peer_addr));
 		eloop_cancel_timeout(idp_termination_timeout, session, NULL);
 		wpas_idp_state_machine(session, IDP_EVENT_TERM_REJECTED_RX);
+		if (session->state == IDP_STATE_TERMINATING) {
+			/* The link was lost while waiting for the response */
+			session->termination.reason = IDP_TERM_REASON_FAILURE;
+			idp_schedule_teardown(session);
+			return 0;
+		}
 		os_memset(&session->termination, 0,
 			  sizeof(session->termination));
 		wpa_msg(session->wpa_s, MSG_INFO,
