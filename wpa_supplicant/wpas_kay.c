@@ -295,6 +295,7 @@ static int ieee802_1x_auth_get_msk(struct wpa_supplicant *wpa_s, const u8 *addr,
 		keylen = *len;
 	os_memcpy(msk, key, keylen);
 	*len = keylen;
+	forced_memzero(key, sizeof(key));
 
 	return 0;
 }
