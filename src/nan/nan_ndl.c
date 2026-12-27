@@ -2946,15 +2946,25 @@ static int nan_sched_nego_rx_req(struct nan_data *nan, struct nan_peer *peer,
 		reason = NAN_REASON_INVALID_PARAMETERS;
 
 	if (reason != NAN_REASON_RESERVED) {
-		/* Keep the state of a handshake that is in progress */
+		/*
+		 * Keep the state of a handshake that is in progress. It
+		 * reports its own result, so do not report this rejection,
+		 * which would look like the result of that handshake.
+		 */
 		if (nan_sched_nego_send(nan, peer,
 					NAN_SUBTYPE_SCHEDULE_RESPONSE,
 					params->dialog_token,
 					NAN_NDL_STATUS_REJECTED, reason))
 			wpa_printf(MSG_DEBUG,
 				   "NAN: Failed to send Schedule Response");
-		nan_sched_nego_report(nan, peer, false,
-				      NAN_SCHED_NEGO_REJECTED, reason);
+		if (nego->state == NAN_SCHED_NEGO_IDLE)
+			nan_sched_nego_report(nan, peer, false,
+					      NAN_SCHED_NEGO_REJECTED, reason);
+		else
+			wpa_printf(MSG_DEBUG,
+				   "NAN: Reject Schedule Request from " MACSTR
+				   " during another handshake",
+				   MAC2STR(peer->nmi_addr));
 		return 0;
 	}
 

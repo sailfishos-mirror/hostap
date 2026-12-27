@@ -5689,17 +5689,21 @@ def test_nan_sched_nego_collision(dev, apdev, params):
             freq, req = _nan_held_sched_naf(pub.wpas, 10)
             if "OK" not in _nan_sched_update(pub, saddr, qos="2:65535"):
                 raise Exception("NAN_SCHED_UPDATE failed")
-            _nan_sched_nego_done(sub, paddr, False, "rejected", 2)
             freq, resp = _nan_held_sched_naf(pub.wpas, 11)
 
-            # Each rejects the Request of the other one
+            # Each rejects the Request of the other one, but reports only
+            # the result of its own handshake
             _nan_process_frame(pub.wpas, freq, req)
-            _nan_sched_nego_done(pub, saddr, False, "rejected", 2)
             _nan_sched_nego_done(sub, paddr, True, "rejected", 2)
             _nan_process_frame(pub.wpas, freq, resp)
             _nan_sched_nego_done(pub, saddr, True, "rejected", 2)
         finally:
             pub.wpas.request("SET ext_mgmt_frame_handling 0")
+        for d in (pub, sub):
+            ev = d.wpas.wait_event(["NAN-SCHEDULE-NEGOTIATION-DONE"],
+                                   timeout=0.2)
+            if ev is not None:
+                raise Exception(f"Unexpected event on {d.ifname}: {ev}")
 
         # Then one of them succeeds
         if "OK" not in _nan_sched_update(sub, paddr, qos="4:65535"):
