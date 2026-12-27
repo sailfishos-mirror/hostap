@@ -3133,7 +3133,8 @@ static bool ieee802_1x_finished(struct hostapd_data *hapd,
 #endif /* CONFIG_HS20 */
 
 #ifdef CONFIG_MACSEC
-	ieee802_1x_notify_create_actor_hapd(hapd, sta);
+	if (success)
+		ieee802_1x_notify_create_actor_hapd(hapd, sta);
 #endif /* CONFIG_MACSEC */
 
 	key = ieee802_1x_get_key(sta->eapol_sm, &len);
