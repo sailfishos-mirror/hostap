@@ -2135,6 +2135,14 @@ ieee802_1x_receive_auth(struct radius_msg *msg, struct radius_msg *req,
 
 	switch (hdr->code) {
 	case RADIUS_CODE_ACCESS_ACCEPT:
+		/* Do not use keys from an earlier authentication if this
+		 * message does not have any or is not accepted below. */
+		bin_clear_free(sm->eap_if->aaaEapKeyData,
+			       sm->eap_if->aaaEapKeyDataLen);
+		sm->eap_if->aaaEapKeyData = NULL;
+		sm->eap_if->aaaEapKeyDataLen = 0;
+		sm->eap_if->aaaEapKeyAvailable = false;
+
 #ifndef CONFIG_NO_VLAN
 		if (hapd->conf->ssid.dynamic_vlan != DYNAMIC_VLAN_DISABLED &&
 		    ieee802_1x_update_vlan(msg, hapd, sta) < 0)
@@ -2221,7 +2229,8 @@ ieee802_1x_receive_auth(struct radius_msg *msg, struct radius_msg *req,
 	    (WLAN_STA_PENDING_FILS_ERP | WLAN_STA_PENDING_PASN_FILS_ERP)) {
 		/* TODO: Add a PMKSA entry on success? */
 		ieee802_11_finish_fils_auth(
-			hapd, sta, hdr->code == RADIUS_CODE_ACCESS_ACCEPT,
+			hapd, sta, hdr->code == RADIUS_CODE_ACCESS_ACCEPT &&
+			sm->eap_if->aaaEapKeyAvailable,
 			sm->eap_if->aaaEapReqData,
 			sm->eap_if->aaaEapKeyData,
 			sm->eap_if->aaaEapKeyDataLen);
