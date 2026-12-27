@@ -1192,11 +1192,12 @@ void nan_peer_sched_nego_ended(struct nan_data *nan, struct nan_peer *peer)
  * Update the old peer info with information from the new peer info.
  * Information that is available in the old peer info but is not available
  * in the new peer info will not be changed.
- * Peer schedule may be updated if the peer availabilty or ULW changed.
+ * Peer schedule may be updated if the peer availability, ULW, or device
+ * capabilities changed.
  */
 static void nan_merge_peer_info(struct nan_data *nan, struct nan_peer *peer,
 				struct nan_peer_info *old,
-				struct nan_peer_info *new)
+				struct nan_peer_info *new, bool capa_changed)
 {
 	struct nan_ndc_entry *ndc, *tmp_ndc;
 	bool schedule_changed = false;
@@ -1247,11 +1248,15 @@ static void nan_merge_peer_info(struct nan_data *nan, struct nan_peer *peer,
 		dl_list_add(&old->ndc, &ndc->list);
 	}
 
-	if (!schedule_changed)
+	/*
+	 * The committed DWs and the channel switch time of the device
+	 * capabilities are part of the peer schedule configuration.
+	 */
+	if (!schedule_changed && !capa_changed)
 		return;
 
 	/*
-	 * Update the configured NMI station with the new peer availability.
+	 * Update the configured NMI station with the new peer schedule.
 	 * For an NDL peer, validate it against the NDL; otherwise, reconfigure
 	 * the schedule, keeping any pending transient teardown.
 	 */
@@ -1385,6 +1390,22 @@ static void nan_parse_peer_device_capa(struct nan_peer *peer,
 
 	dl_list_for_each(attr, &attrs->dev_capa, struct nan_attrs_entry, list)
 		nan_parse_peer_device_capa_attr(peer, attr);
+}
+
+
+/*
+ * The peer device capabilities used for the peer schedule. Take the first
+ * ones, as both CDW and channel switch time are identical across all
+ * attributes.
+ */
+static const struct nan_device_capabilities *
+nan_peer_sched_capa(const struct nan_peer *peer)
+{
+	const struct nan_dev_capa_entry *entry;
+
+	entry = dl_list_first(&peer->info.dev_capa, struct nan_dev_capa_entry,
+			      list);
+	return entry ? &entry->capa : NULL;
 }
 
 
@@ -1697,6 +1718,9 @@ int nan_parse_device_attrs(struct nan_data *nan, struct nan_peer *peer,
 {
 	struct nan_peer_info info;
 	struct nan_attrs attrs;
+	const struct nan_device_capabilities *capa;
+	u16 cdw_info = 0, channel_switch_time = 0;
+	bool had_capa = false, capa_changed;
 	int ret;
 
 	os_memset(&info, 0, sizeof(info));
@@ -1727,8 +1751,18 @@ int nan_parse_device_attrs(struct nan_data *nan, struct nan_peer *peer,
 		goto out;
 	}
 
+	capa = nan_peer_sched_capa(peer);
+	if (capa) {
+		had_capa = true;
+		cdw_info = capa->cdw_info;
+		channel_switch_time = capa->channel_switch_time;
+	}
 	nan_parse_peer_device_capa(peer, &attrs);
-	nan_merge_peer_info(nan, peer, &peer->info, &info);
+	capa = nan_peer_sched_capa(peer);
+	capa_changed = capa &&
+		(!had_capa || capa->cdw_info != cdw_info ||
+		 capa->channel_switch_time != channel_switch_time);
+	nan_merge_peer_info(nan, peer, &peer->info, &info, capa_changed);
 	if (attrs.conn_capa_valid) {
 		peer->info.conn_capa = attrs.conn_capa;
 		peer->info.conn_capa_valid = true;
@@ -2082,8 +2116,8 @@ int nan_configure_peer_schedule(struct nan_data *nan, struct nan_peer *peer,
 				bool transient)
 {
 	int ret;
-	struct nan_dev_capa_entry *cur;
-	struct nan_device_capabilities *capa = NULL, dw_only;
+	const struct nan_device_capabilities *capa;
+	struct nan_device_capabilities dw_only;
 	struct nan_peer_schedule sched;
 	struct bitfield *common_bf;
 	struct wpabuf *ulw_elems;
@@ -2107,16 +2141,7 @@ int nan_configure_peer_schedule(struct nan_data *nan, struct nan_peer *peer,
 
 	bitfield_free(common_bf);
 
-	dl_list_for_each(cur, &peer->info.dev_capa,
-			 struct nan_dev_capa_entry, list) {
-		/*
-		 * Take the first one, as both CDW and channel switch time are
-		 * identical across all attributes
-		 */
-		capa = &cur->capa;
-		break;
-	}
-
+	capa = nan_peer_sched_capa(peer);
 	if (!capa) {
 		/* E.g., PASN M1 has only CSIA and NIRA (spec v4.0, 7.6.5) */
 		wpa_printf(MSG_DEBUG,
@@ -2156,18 +2181,13 @@ int nan_configure_peer_schedule(struct nan_data *nan, struct nan_peer *peer,
 
 static int nan_prepare_peer_station(struct nan_data *nan, struct nan_peer *peer)
 {
-	struct nan_dev_capa_entry *cur;
-	struct nan_device_capabilities *capa = NULL;
+	const struct nan_device_capabilities *capa;
 	int ret;
 
 	if (peer->configured)
 		return 0;
 
-	dl_list_for_each(cur, &peer->info.dev_capa, struct nan_dev_capa_entry,
-			 list) {
-		capa = &cur->capa;
-		break;
-	}
+	capa = nan_peer_sched_capa(peer);
 	if (!capa) {
 		wpa_printf(MSG_DEBUG,
 			   "NAN: No peer device capabilities - prepare NMI STA without schedule");

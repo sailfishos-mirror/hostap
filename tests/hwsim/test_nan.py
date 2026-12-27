@@ -3074,6 +3074,97 @@ def test_nan_pairing_passive_subscriber_dev_capa(dev, apdev, params):
     """NAN pairing setup and verification by a passive subscriber, with DCA"""
     run_nan_pairing_passive_subscriber(True)
 
+def _nan_held_sdf(wpas, timeout=2):
+    """Wait for an SDF held by the external frame handling and return its
+    frequency and frame."""
+    end = time.time() + timeout
+    while time.time() < end:
+        ev = wpas.wait_event(["MGMT-RX"], timeout=max(0.1, end - time.time()))
+        if ev is None:
+            break
+        frame = ev.split(' ')[-1]
+        # Action frame with an SDF
+        if frame[0:2] == "d0" and frame[50:60] == "09506f9a13":
+            return split_nan_event(ev)['freq'], bytearray.fromhex(frame)
+    raise Exception("SDF not seen")
+
+def test_nan_pairing_passive_subscriber_dev_capa_update(dev, apdev, params):
+    """NAN peer schedule updated with the DCA of a passive subscriber"""
+    with hwsim_nan_radios(count=2) as [wpas1, wpas2], \
+        NanDevice(wpas1, "nan0") as pub, NanDevice(wpas2, "nan1") as sub:
+        for d in (pub, sub):
+            if "OK" not in d.schedule_config((2437, "0e000000")):
+                raise Exception("Failed to configure schedule")
+        sub.set("pasn_no_dev_capa", "1")
+        # No NIK exchange, so the Follow-up below is the first SDF that the
+        # publisher receives from the subscriber
+        sub.set("npk_caching", "0")
+
+        # The subscriber is awake only in every fourth 2.4 GHz DW, unlike
+        # assumed for a peer with unknown capabilities
+        nan_check_same_cluster(pub, sub)
+        paddr = pub.wpas.own_addr()
+        saddr = sub.wpas.own_addr()
+        pid = pub.publish("test_service", ssi="aabbccdd", ttl=60)
+        sid = sub.subscribe("test_service", ssi="ddbbccaa", active=0,
+                            awake_dw_int=4)
+        if sub.wpas.wait_event(["NAN-DISCOVERY-RESULT"], timeout=5) is None:
+            raise Exception("NAN-DISCOVERY-RESULT not seen")
+        run_nan_pairing(sub, pub, pid, sid, "SAE", "nanpassword",
+                        passive_sub=True)
+
+        if "FAIL" not in pub.wpas.request(f"NAN_PEER_INFO {saddr} capa"):
+            raise Exception("Subscriber capabilities known after pairing")
+        log = os.path.join(params['logdir'], 'log5')
+        with open(log, 'rb') as f:
+            data = f.read()
+        sched = f"Set peer schedule - nmi_addr={saddr} new_sta=1 cdw=1 "
+        if sched.encode() not in data:
+            raise Exception("Subscriber NMI station not added with assumed CDW")
+        offset = len(data)
+
+        # A Follow-up with the Device Capability attribute, but without the
+        # NAN Availability attributes that the SDFs of the subscriber have
+        pub.wpas.request("SET ext_mgmt_frame_handling 1")
+        try:
+            sub.transmit(handle=sid, req_instance_id=pid, address=paddr,
+                         ssi="aabbccddeeff")
+            freq, frame = _nan_held_sdf(pub.wpas)
+            pos = 30
+            dev_capa = False
+            while pos + 3 <= len(frame):
+                alen = frame[pos + 1] | (frame[pos + 2] << 8)
+                if frame[pos] == 0x12:
+                    del frame[pos:pos + 3 + alen]
+                    continue
+                if frame[pos] == 0x0f:
+                    dev_capa = True
+                pos += 3 + alen
+            if not dev_capa:
+                raise Exception("No Device Capability attribute in the SDF")
+            _nan_process_frame(pub.wpas, freq, frame)
+        finally:
+            pub.wpas.request("SET ext_mgmt_frame_handling 0")
+        ev = pub.wpas.wait_event(["NAN-RECEIVE"], timeout=2)
+        if ev is None or f"address={saddr}" not in ev:
+            raise Exception("NAN-RECEIVE not seen")
+
+        cdw_info = _nan_peer_cdw_info(pub, saddr)
+        if cdw_info & 0x7 != 3:
+            raise Exception(f"Unexpected peer Committed DW Info: 0x{cdw_info:04x}")
+        sched = f"Set peer schedule - nmi_addr={saddr} new_sta=0 cdw={cdw_info} "
+        for _ in range(10):
+            with open(log, 'rb') as f:
+                f.seek(offset)
+                data = f.read()
+            if sched.encode() in data:
+                break
+            time.sleep(0.1)
+        else:
+            raise Exception("Peer schedule not updated with the peer CDW")
+        if b"Failed to set peer schedule" in data:
+            raise Exception("Failed to update the peer schedule")
+
 def test_nan_publish_with_pmk(dev, apdev, params):
     """NAN publish with PMK and cipher suites"""
     with hwsim_nan_radios(count=2) as [wpas1, wpas2], \
