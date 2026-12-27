@@ -773,7 +773,8 @@ int ssdp_listener_start(struct upnp_wps_device_sm *sm)
 {
 	sm->ssdp_sd = ssdp_listener_open();
 
-	if (eloop_register_sock(sm->ssdp_sd, EVENT_TYPE_READ,
+	if (sm->ssdp_sd < 0 ||
+	    eloop_register_sock(sm->ssdp_sd, EVENT_TYPE_READ,
 				ssdp_listener_handler, NULL, sm))
 		goto fail;
 	sm->ssdp_sd_registered = 1;
