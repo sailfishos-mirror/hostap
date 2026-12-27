@@ -3035,19 +3035,24 @@ int nan_action_rx(struct nan_data *nan, const struct ieee80211_mgmt *mgmt,
 	}
 
 	/*
-	 * Schedule NAFs from the NMI of a peer with an NM-TKSA are protected
-	 * with it, so an unprotected one must not change the NDL schedule or
-	 * the availability of the peer. A peer with only an ND-TKSA may send
-	 * them from its NMI without protection (Wi-Fi Aware R5, 7.3.2).
+	 * Data Path and Schedule NAFs from the NMI of a peer with an NM-TKSA
+	 * are protected with it, so an unprotected one must not start or change
+	 * an NDP setup or change the NDL schedule or the availability of the
+	 * peer. A peer with only an ND-TKSA may send them from its NMI without
+	 * protection (Wi-Fi Aware R5, 7.3.2).
 	 */
-	if (msg.oui_subtype >= NAN_SUBTYPE_SCHEDULE_REQUEST &&
+	if (msg.oui_subtype >= NAN_SUBTYPE_DATA_PATH_REQUEST &&
 	    msg.oui_subtype <= NAN_SUBTYPE_SCHEDULE_UPDATE_NOTIF &&
+	    msg.oui_subtype != NAN_SUBTYPE_DATA_PATH_TERMINATION &&
 	    !(le_to_host16(mgmt->frame_control) & WLAN_FC_PROTECTED)) {
 		peer = nan_get_peer(nan, mgmt->sa);
 		if (peer && peer->pairing.nm_tk_installed) {
 			wpa_printf(MSG_DEBUG,
-				   "NAN: Drop unprotected Schedule NAF from "
-				   MACSTR, MAC2STR(mgmt->sa));
+				   "NAN: Drop unprotected %s NAF from " MACSTR,
+				   msg.oui_subtype >=
+				   NAN_SUBTYPE_SCHEDULE_REQUEST ?
+				   "Schedule" : "Data Path",
+				   MAC2STR(mgmt->sa));
 			ret = 0;
 			goto done;
 		}
