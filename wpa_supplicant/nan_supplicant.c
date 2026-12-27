@@ -471,7 +471,7 @@ static int wpas_nan_configure_nmi_sta_capa(struct wpa_supplicant *wpa_s,
 	sta_params.flags_mask = sta_params.flags;
 
 	ie = get_ie(elems, elems_len, WLAN_EID_HT_CAP);
-	if (!ie) {
+	if (!ie || ie[1] < sizeof(struct ieee80211_ht_capabilities)) {
 		wpa_printf(MSG_INFO,
 			   "NAN: No HT capabilities in peer elems for NMI station");
 		return -1;
@@ -479,7 +479,8 @@ static int wpas_nan_configure_nmi_sta_capa(struct wpa_supplicant *wpa_s,
 
 	sta_params.ht_capabilities = (const void *) (ie + 2);
 	ie = get_ie(elems, elems_len, WLAN_EID_VHT_CAP);
-	sta_params.vht_capabilities = ie ? (const void *) (ie + 2) : NULL;
+	if (ie && ie[1] >= sizeof(struct ieee80211_vht_capabilities))
+		sta_params.vht_capabilities = (const void *) (ie + 2);
 
 	return wpa_drv_sta_add(wpa_s, &sta_params);
 }
