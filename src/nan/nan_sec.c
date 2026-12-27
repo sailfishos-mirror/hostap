@@ -19,7 +19,7 @@
  */
 void nan_sec_reset(struct nan_data *nan, struct nan_ndp_sec *ndp_sec)
 {
-	os_memset(ndp_sec, 0, sizeof(*ndp_sec));
+	forced_memzero(ndp_sec, sizeof(*ndp_sec));
 }
 
 
