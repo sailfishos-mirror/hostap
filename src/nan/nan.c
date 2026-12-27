@@ -1794,18 +1794,31 @@ out:
 static struct nan_peer * nan_alloc_peer(struct nan_data *nan)
 {
 	struct nan_peer *peer, *oldest = NULL;
+	bool oldest_in_use = false;
 	size_t count = 0;
 
 	dl_list_for_each(peer, &nan->peer_list, struct nan_peer, list) {
+		bool in_use;
+
 		count++;
 
 		/* Do not expire peers that we have NDPs with */
 		if (!dl_list_empty(&peer->ndps) || peer->ndp_setup.ndp)
 			continue;
 
-		if (!oldest ||
-		    os_reltime_before(&peer->last_seen, &oldest->last_seen))
+		/*
+		 * Frames from random addresses must not be able to remove the
+		 * keys of a paired peer or to stop an ongoing pairing.
+		 */
+		in_use = (peer->pairing.flags & NAN_PAIRING_FLAG_PAIRED) ||
+			peer->pairing.pasn || peer->bootstrap.in_progress;
+
+		if (!oldest || (oldest_in_use && !in_use) ||
+		    (oldest_in_use == in_use &&
+		     os_reltime_before(&peer->last_seen, &oldest->last_seen))) {
 			oldest = peer;
+			oldest_in_use = in_use;
+		}
 	}
 
 	if (count >= NAN_MAX_PEERS) {
