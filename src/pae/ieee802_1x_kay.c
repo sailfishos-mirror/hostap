@@ -340,6 +340,20 @@ ieee802_1x_kay_get_principal_participant(struct ieee802_1x_kay *kay)
 }
 
 
+static bool ieee802_1x_kay_has_live_peers(struct ieee802_1x_kay *kay)
+{
+	struct ieee802_1x_mka_participant *participant;
+
+	dl_list_for_each(participant, &kay->participant_list,
+			 struct ieee802_1x_mka_participant, list) {
+		if (!dl_list_empty(&participant->live_peers))
+			return true;
+	}
+
+	return false;
+}
+
+
 static struct ieee802_1x_kay_peer * get_peer_mi(struct dl_list *peers,
 						const u8 *mi)
 {
@@ -2761,10 +2775,14 @@ static void ieee802_1x_participant_timer(void *eloop_ctx, void *timeout_ctx)
 	return;
 
 delete_mka:
-	kay->authenticated = false;
-	kay->secured = false;
-	kay->failed = true;
 	ieee802_1x_kay_delete_mka(kay, &participant->ckn);
+	/* Another participant can still have a working connection, e.g., when
+	 * the one created in EAP reauthentication did not find any peers. */
+	if (!ieee802_1x_kay_has_live_peers(kay)) {
+		kay->authenticated = false;
+		kay->secured = false;
+		kay->failed = true;
+	}
 }
 
 
