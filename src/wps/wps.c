@@ -66,7 +66,8 @@ struct wps_data * wps_init(const struct wps_config *cfg)
 	    cfg->dev_pw_id == DEV_PW_NFC_CONNECTION_HANDOVER)
 		data->dev_pw_id = cfg->dev_pw_id;
 
-	if (cfg->wps->ap && !cfg->registrar && cfg->wps->ap_nfc_dev_pw_id) {
+	if (cfg->wps->ap && !cfg->registrar && cfg->wps->ap_nfc_dev_pw_id &&
+	    cfg->wps->ap_nfc_dev_pw) {
 		/* Keep AP PIN as alternative Device Password */
 		data->alt_dev_pw_id = data->dev_pw_id;
 		data->alt_dev_password = data->dev_password;
