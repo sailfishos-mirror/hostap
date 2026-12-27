@@ -14,6 +14,10 @@
 #include "httpread.h"
 #include "http_server.h"
 
+#ifndef MSG_NOSIGNAL
+#define MSG_NOSIGNAL 0
+#endif /* MSG_NOSIGNAL */
+
 #define HTTP_SERVER_TIMEOUT 30
 #define HTTP_SERVER_MAX_REQ_LEN 8000
 #define HTTP_SERVER_MAX_CONNECTIONS 10
@@ -141,7 +145,8 @@ void http_request_send(struct http_request *req, struct wpabuf *resp)
 		   inet_ntoa(req->cli.sin_addr),
 		   ntohs(req->cli.sin_port));
 
-	res = send(req->fd, wpabuf_head(resp), wpabuf_len(resp), 0);
+	res = send(req->fd, wpabuf_head(resp), wpabuf_len(resp),
+		   MSG_NOSIGNAL);
 	if (res < 0) {
 		wpa_printf(MSG_DEBUG, "HTTP: Send failed: %s",
 			   strerror(errno));
