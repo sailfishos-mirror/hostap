@@ -133,6 +133,16 @@ static int hapd_set_transmit_next_pn(void *priv, struct transmit_sa *sa)
 }
 
 
+static int hapd_set_receive_lowest_pn(void *priv, struct receive_sa *sa)
+{
+	struct hostapd_data *hapd = priv;
+
+	if (!hapd->driver->set_receive_lowest_pn)
+		return -1;
+	return hapd->driver->set_receive_lowest_pn(hapd->drv_priv, sa);
+}
+
+
 static unsigned int conf_offset_val(enum confidentiality_offset co)
 {
 	switch (co) {
@@ -314,6 +324,7 @@ int ieee802_1x_alloc_kay_sm_hapd(struct hostapd_data *hapd,
 	kay_ctx->get_receive_lowest_pn = hapd_get_receive_lowest_pn;
 	kay_ctx->get_transmit_next_pn = hapd_get_transmit_next_pn;
 	kay_ctx->set_transmit_next_pn = hapd_set_transmit_next_pn;
+	kay_ctx->set_receive_lowest_pn = hapd_set_receive_lowest_pn;
 	kay_ctx->create_receive_sc = hapd_create_receive_sc;
 	kay_ctx->delete_receive_sc = hapd_delete_receive_sc;
 	kay_ctx->create_receive_sa = hapd_create_receive_sa;
