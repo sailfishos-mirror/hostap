@@ -3727,14 +3727,14 @@ ieee802_1x_kay_create_mka(struct ieee802_1x_kay *kay,
 	struct ieee802_1x_mka_participant *participant;
 	unsigned int usecs;
 
-	wpa_printf(MSG_DEBUG,
-		   "KaY: Create MKA (ifname=%s mode=%s authenticator=%s)",
-		   kay->if_name, mode_txt(mode), yes_no(is_authenticator));
-
 	if (!kay || !ckn || !cak) {
 		wpa_printf(MSG_ERROR, "KaY: CKN or CAK is null");
 		return NULL;
 	}
+
+	wpa_printf(MSG_DEBUG,
+		   "KaY: Create MKA (ifname=%s mode=%s authenticator=%s)",
+		   kay->if_name, mode_txt(mode), yes_no(is_authenticator));
 
 	if (cak->len != 16 && cak->len != 32) {
 		wpa_printf(MSG_ERROR, "KaY: Unexpected CAK length %u",
@@ -3827,12 +3827,17 @@ ieee802_1x_kay_create_mka(struct ieee802_1x_kay *kay,
 	participant->new_key = NULL;
 	dl_list_init(&participant->rxsc_list);
 	participant->txsc = ieee802_1x_kay_init_transmit_sc(&kay->actor_sci);
+	if (!participant->txsc)
+		goto fail;
 	secy_cp_control_protect_frames(kay, kay->macsec_protect);
 	secy_cp_control_replay(kay, kay->macsec_replay_protect,
 			       kay->macsec_replay_window);
 	secy_cp_control_offload(kay, kay->macsec_offload);
-	if (secy_create_transmit_sc(kay, participant->txsc))
+	if (secy_create_transmit_sc(kay, participant->txsc)) {
+		os_free(participant->txsc);
+		participant->txsc = NULL;
 		goto fail;
+	}
 
 	/* to derive KEK from CAK and CKN */
 	participant->kek.len = participant->cak.len;
@@ -3882,8 +3887,10 @@ ieee802_1x_kay_create_mka(struct ieee802_1x_kay *kay,
 	return participant;
 
 fail:
-	os_free(participant->txsc);
-	os_free(participant);
+	if (participant->txsc)
+		ieee802_1x_kay_deinit_transmit_sc(participant,
+						  participant->txsc);
+	bin_clear_free(participant, sizeof(*participant));
 	return NULL;
 }
 
