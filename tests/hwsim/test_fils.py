@@ -2767,3 +2767,55 @@ def test_fils_sk_ptk_rekey_request(dev, apdev, params):
 
     time.sleep(0.1)
     hwsim_utils.test_connectivity(dev[0], hapd)
+
+def test_fils_sk_erp_vlan_not_accepted(dev, apdev, params):
+    """FILS SK using ERP and Access-Accept with missing or invalid VLAN"""
+    check_fils_capa(dev[0])
+    check_erp_capa(dev[0])
+
+    def eap_users(vlan):
+        # Valid VLAN with EAP and the specified one with ERP
+        fname = params['prefix'] + ".eap_user"
+        with open(fname, "w") as f:
+            for user, vid in ['"erp-fils@example.com"', "1"], ["*", vlan]:
+                f.write(user + "\tPSK\t0123456789abcdef0123456789abcdef\n")
+                if vid:
+                    f.write("radius_accept_attr=64:d:13\n")
+                    f.write("radius_accept_attr=65:d:6\n")
+                    f.write("radius_accept_attr=81:s:%s\n" % vid)
+        return fname
+
+    for vlan, dynamic_vlan in [None, "2"], ["4095", "1"]:
+        er = start_erp_as(eap_user_file=eap_users(vlan))
+        ap = hostapd.wpa2_eap_params(ssid="fils")
+        ap['wpa_key_mgmt'] = "FILS-SHA256"
+        ap['auth_server_port'] = "18128"
+        ap['erp_domain'] = 'example.com'
+        ap['fils_realm'] = 'example.com'
+        ap['dynamic_vlan'] = dynamic_vlan
+        hapd = hostapd.add_ap(apdev[0], ap)
+
+        dev[0].request("ERP_FLUSH")
+        dev[0].connect("fils", key_mgmt="FILS-SHA256", eap="PSK",
+                       identity="erp-fils@example.com",
+                       password_hex="0123456789abcdef0123456789abcdef",
+                       erp="1", scan_freq="2412")
+        hapd.wait_sta()
+        dev[0].request("DISCONNECT")
+        dev[0].wait_disconnected()
+        hapd.wait_sta_disconnect()
+        dev[0].request("PMKSA_FLUSH")
+        dev[0].dump_monitor()
+        dev[0].request("RECONNECT")
+        ev = dev[0].wait_event(["CTRL-EVENT-AUTH-REJECT",
+                                "CTRL-EVENT-CONNECTED"], timeout=10)
+        if ev is None:
+            raise Exception("FILS authentication not rejected")
+        if "CTRL-EVENT-AUTH-REJECT" not in ev:
+            raise Exception("Unexpected event: " + ev)
+        dev[0].request("REMOVE_NETWORK all")
+        dev[0].request("ABORT_SCAN")
+        hapd.disable()
+        er.disable()
+        dev[0].flush_scan_cache()
+        dev[0].dump_monitor()
