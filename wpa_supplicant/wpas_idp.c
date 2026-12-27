@@ -3356,12 +3356,11 @@ static int idp_termination_rx(struct wpa_supplicant *wpa_s, const u8 *src,
 
 	/*
 	 * These frames are acted on before any of the link's own protection
-	 * applies, so check that the one named is the one we have. A peer that
-	 * never assigned an identifier sends zero, and the session then has
-	 * nothing to compare against.
+	 * applies, so check that the one named is the one we have. Both ends
+	 * use the identifier assigned by the AP, so zero matches only if the AP
+	 * did not have an identifier to assign.
 	 */
-	if (session->idp_session_id && session_id &&
-	    session_id != session->idp_session_id) {
+	if (session_id != session->idp_session_id) {
 		wpa_printf(MSG_DEBUG,
 			   "IDP: Session %u: termination names IDP %u, not %u",
 			   session->id, session_id, session->idp_session_id);
