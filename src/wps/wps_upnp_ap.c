@@ -73,6 +73,16 @@ int upnp_er_set_selected_registrar(struct wps_registrar *reg,
 }
 
 
+void upnp_er_remove_registrar(struct dl_list *subscriptions,
+			      struct wps_registrar *reg)
+{
+	struct subscription *s;
+
+	dl_list_for_each(s, subscriptions, struct subscription, list)
+		eloop_cancel_timeout(upnp_er_set_selected_timeout, s, reg);
+}
+
+
 void upnp_er_remove_notification(struct wps_registrar *reg,
 				 struct subscription *s, bool was_sel_reg)
 {
