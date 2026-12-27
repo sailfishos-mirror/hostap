@@ -852,9 +852,11 @@ static int idp_pasn_rx_m1(struct wpa_supplicant *wpa_s,
 {
 	struct wpas_idp_pending_request *pending;
 	const u8 *peer_addr = mgmt->sa;
-	struct wpabuf *attrs;
+	struct wpabuf *attrs, *m1_frame;
 	const u8 *csia;
 	u16 csia_len = 0;
+	enum wpas_idp_role role;
+	bool notify = false;
 
 	if (!wpa_s->global->idp)
 		return -1;
@@ -867,30 +869,42 @@ static int idp_pasn_rx_m1(struct wpa_supplicant *wpa_s,
 		return -1;
 	}
 
-	if (wpas_idp_get_pending_request_by_peer(wpa_s, peer_addr)) {
+	m1_frame = wpabuf_alloc_copy(mgmt, len);
+	if (!m1_frame)
+		return -1;
+
+	/*
+	 * The peer accepts only a response to its latest PASN M1, so replace a
+	 * frame from an earlier attempt.
+	 */
+	pending = wpas_idp_get_pending_request_by_peer(wpa_s, peer_addr);
+	if (pending) {
 		wpa_printf(MSG_DEBUG,
 			   "IDP-PASN: Repeated PASN M1 from " MACSTR
-			   ", ignoring",
+			   " - replace the held request",
 			   MAC2STR(peer_addr));
-		return 0;
+		wpabuf_free(pending->m1_frame);
+	} else {
+		pending = os_zalloc(sizeof(*pending));
+		if (!pending) {
+			wpabuf_free(m1_frame);
+			return -1;
+		}
+		dl_list_add(&wpa_s->global->idp->pending_requests,
+			    &pending->list);
+		notify = true;
 	}
-
-	pending = os_zalloc(sizeof(*pending));
-	if (!pending)
-		return -1;
-
-	pending->m1_frame = wpabuf_alloc_copy(mgmt, len);
-	if (!pending->m1_frame) {
-		os_free(pending);
-		return -1;
-	}
+	pending->m1_frame = m1_frame;
 
 	attrs = idp_pasn_get_nan_attrs(
 		mgmt->u.auth.variable,
 		len - offsetof(struct ieee80211_mgmt, u.auth.variable));
 
 	os_memcpy(pending->peer_addr, peer_addr, ETH_ALEN);
-	pending->proposed_role = wpas_idp_pasn_extract_role_from_m1(attrs);
+	role = wpas_idp_pasn_extract_role_from_m1(attrs);
+	if (pending->proposed_role != role)
+		notify = true;
+	pending->proposed_role = role;
 	pending->freq = freq;
 	pending->handle = -1;
 
@@ -905,17 +919,16 @@ static int idp_pasn_rx_m1(struct wpa_supplicant *wpa_s,
 		pending->handle = csia[2];
 	wpabuf_free(attrs);
 
-	dl_list_add(&wpa_s->global->idp->pending_requests, &pending->list);
-
 	wpa_printf(MSG_DEBUG, "IDP-PASN: Holding request from " MACSTR
 		   " proposing role=%s handle=%d",
 		   MAC2STR(peer_addr),
 		   pending->proposed_role == WPAS_IDP_ROLE_AP ? "ap" : "sta",
 		   pending->handle);
 
-	wpas_notify_idp_request(wpa_s, peer_addr,
-				pending->proposed_role == WPAS_IDP_ROLE_AP ?
-				"ap" : "sta");
+	if (notify)
+		wpas_notify_idp_request(wpa_s, peer_addr,
+					role == WPAS_IDP_ROLE_AP ?
+					"ap" : "sta");
 
 	return 0;
 }
