@@ -2211,6 +2211,10 @@ ieee802_1x_receive_auth(struct radius_msg *msg, struct radius_msg *req,
 	if (override_eapReq)
 		sm->eap_if->aaaEapReq = false;
 
+	/* This needs to be before ieee802_11_finish_fils_auth() since that can
+	 * free the STA entry and sm, which cancels the step. */
+	eapol_auth_step(sm);
+
 #ifdef CONFIG_FILS
 #ifdef NEED_AP_MLME
 	if (sta->flags &
@@ -2224,8 +2228,6 @@ ieee802_1x_receive_auth(struct radius_msg *msg, struct radius_msg *req,
 	}
 #endif /* NEED_AP_MLME */
 #endif /* CONFIG_FILS */
-
-	eapol_auth_step(sm);
 
 	return RADIUS_RX_QUEUED;
 }
