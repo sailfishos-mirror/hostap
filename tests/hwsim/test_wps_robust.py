@@ -4,6 +4,7 @@
 # This software may be distributed under the terms of the BSD license.
 # See README for more details.
 
+import base64
 import binascii
 import logging
 logger = logging.getLogger()
@@ -16,22 +17,25 @@ from urllib.parse import urlparse
 import hostapd
 from utils import *
 import test_ap_wps as ap_wps
-from test_ap_wps import ATTR_AUTH_TYPE, ATTR_CONFIG_ERROR, ATTR_ENCR_TYPE, \
-    ATTR_ENROLLEE_NONCE, ATTR_E_HASH1, ATTR_E_HASH2, \
-    ATTR_E_SNONCE1, ATTR_E_SNONCE2, ATTR_MAC_ADDR, \
+from test_ap_wps import ATTR_AUTH_TYPE, ATTR_CONFIG_ERROR, ATTR_DEV_PASSWORD_ID, \
+    ATTR_ENCR_TYPE, ATTR_ENROLLEE_NONCE, ATTR_E_HASH1, \
+    ATTR_E_HASH2, ATTR_E_SNONCE1, ATTR_E_SNONCE2, ATTR_MAC_ADDR, \
     ATTR_NETWORK_INDEX, ATTR_NETWORK_KEY, ATTR_PUBLIC_KEY, \
     ATTR_REGISTRAR_NONCE, ATTR_R_HASH1, ATTR_R_HASH2, \
-    ATTR_R_SNONCE1, ATTR_R_SNONCE2, ATTR_SSID, ATTR_VERSION, \
-    WPSAPHTTPServer, WPS_M1, WPS_M2, WPS_M2D, WPS_M3, WPS_M4, \
-    WPS_M5, WPS_M6, WPS_M7, WPS_M8, WPS_WSC_DONE, WSC_Done, \
-    WSC_MSG, WSC_NACK, WSC_Start, add_ssdp_ap, \
-    build_attr_authenticator, build_attr_encr_settings, \
-    build_attr_msg_type, build_eap_wsc, build_m1, build_m2, \
-    build_wsc_attr, gen_upnp_info, get_wsc_msg, recv_wsc_msg, \
+    ATTR_R_SNONCE1, ATTR_R_SNONCE2, ATTR_SELECTED_REGISTRAR, \
+    ATTR_SELECTED_REGISTRAR_CONFIG_METHODS, ATTR_SSID, \
+    ATTR_UUID_R, ATTR_VERSION, WPSAPHTTPServer, WPS_M1, WPS_M2, \
+    WPS_M2D, WPS_M3, WPS_M4, WPS_M5, WPS_M6, WPS_M7, WPS_M8, \
+    WPS_WSC_DONE, WSC_Done, WSC_MSG, WSC_NACK, WSC_Start, \
+    add_ssdp_ap, build_ack, build_attr_authenticator, \
+    build_attr_encr_settings, build_attr_msg_type, \
+    build_eap_wsc, build_m1, build_m2, build_wsc_attr, \
+    gen_upnp_info, get_wsc_msg, recv_wsc_msg, \
     run_wps_er_proto_test, send_wsc_msg, ssdp_get_location, \
-    ssdp_send_msearch, upnp_get_urls, wps_er_start, \
-    wps_ext_eap_identity_req, wps_ext_eap_identity_resp, \
-    wsc_dev_pw_hash, wsc_dh_init, wsc_dh_kdf
+    ssdp_send_msearch, start_wps_ap, start_wps_er, \
+    upnp_get_urls, wps_er_start, wps_ext_eap_identity_req, \
+    wps_ext_eap_identity_resp, wsc_dev_pw_hash, wsc_dh_init, \
+    wsc_dh_kdf
 
 AP_UUID = "27ea801a-9e5c-4e73-bd82-f89cbcd10d7e"
 AP_PIN = "12345670"
@@ -599,3 +603,160 @@ def test_wps_nfc_handover_sel_and_registrar(dev, apdev):
     if ev is None or "WPS-CRED-RECEIVED" not in ev:
         raise Exception("AP Settings not received")
     dev[0].wait_connected()
+
+def subscribe_er(location):
+    urls = upnp_get_urls(location)
+    eventurl = urlparse(urls['event_sub_url'])
+    conn = HTTPConnection(urlparse(location).netloc)
+    headers = {"callback": '<http://127.0.0.1:12345/event>',
+               "NT": "upnp:event",
+               "timeout": "Second-1234"}
+    conn.request("SUBSCRIBE", eventurl.path, "\r\n\r\n", headers)
+    resp = conn.getresponse()
+    if resp.status != 200:
+        raise Exception("Unexpected HTTP response: %d" % resp.status)
+    sid = resp.getheader("sid")
+    conn.close()
+    return urls, sid
+
+def set_selected_registrar(location, urls):
+    msg = build_wsc_attr(ATTR_VERSION, '\x10')
+    msg += build_wsc_attr(ATTR_SELECTED_REGISTRAR, '\x01')
+    msg += build_wsc_attr(ATTR_DEV_PASSWORD_ID, '\x00\x00')
+    msg += build_wsc_attr(ATTR_SELECTED_REGISTRAR_CONFIG_METHODS, b'\x01\x08')
+    status = soap_post(location, urlparse(urls['control_url']).path,
+                       "SetSelectedRegistrar", "SetSelectedRegistrar",
+                       {"NewMessage": base64.b64encode(msg).decode()})
+    if status != 200:
+        raise Exception("SetSelectedRegistrar failed: %d" % status)
+
+def check_sel_reg(dev, bssid, expected):
+    for i in range(3):
+        dev.request("BSS_FLUSH 0")
+        dev.scan_for_bss(bssid, freq="2412", force_scan=True)
+        bss = dev.get_bss(bssid)
+        if ("wps_selected_registrar" in bss) == expected:
+            return
+    raise Exception("Unexpected Selected Registrar state for %s (expected %s)" % (bssid, expected))
+
+def test_wps_upnp_multi_bss_unsubscribe(dev, apdev):
+    """WPS UPnP and Selected Registrar update for all BSSs on unsubscribe"""
+    hapd = add_ssdp_ap(apdev[0], AP_UUID)
+    hapd2 = add_ssdp_ap(apdev[1], AP_UUID)
+    location = ssdp_get_location(AP_UUID)
+    urls, sid = subscribe_er(location)
+    set_selected_registrar(location, urls)
+    check_sel_reg(dev[0], hapd.own_addr(), True)
+    check_sel_reg(dev[0], hapd2.own_addr(), True)
+
+    conn = HTTPConnection(urlparse(location).netloc)
+    conn.request("UNSUBSCRIBE", urlparse(urls['event_sub_url']).path,
+                 "\r\n\r\n", {"sid": sid})
+    if conn.getresponse().status != 200:
+        raise Exception("UNSUBSCRIBE failed")
+    check_sel_reg(dev[0], hapd.own_addr(), False)
+    check_sel_reg(dev[0], hapd2.own_addr(), False)
+
+@long_duration_test
+def test_wps_upnp_multi_bss_remove(dev, apdev):
+    """WPS UPnP and BSS removal with an active Selected Registrar timeout"""
+    hapd = add_ssdp_ap(apdev[0], AP_UUID)
+    hapd2 = add_ssdp_ap(apdev[1], AP_UUID)
+    location = ssdp_get_location(AP_UUID)
+    urls, sid = subscribe_er(location)
+    set_selected_registrar(location, urls)
+    hostapd.remove_bss(apdev[1])
+    time.sleep(121)
+    check_alive(hapd, "Selected Registrar timeout")
+    check_sel_reg(dev[0], hapd.own_addr(), False)
+
+def put_wlan_response(location, urls, addr, msg):
+    status = soap_post(location, urlparse(urls['control_url']).path,
+                       "PutWLANResponse", "PutWLANResponse",
+                       {"NewMessage": base64.b64encode(msg).decode(),
+                        "NewWLANEventType": "2",
+                        "NewWLANEventMAC": addr})
+    if status != 200:
+        raise Exception("PutWLANResponse failed: %d" % status)
+
+def test_wps_upnp_er_msg_other_sta(dev, apdev):
+    """WPS UPnP and message from an ER for another station"""
+    hapd = add_ssdp_ap(apdev[0], AP_UUID)
+    location = ssdp_get_location(AP_UUID)
+    urls, sid = subscribe_er(location)
+    set_selected_registrar(location, urls)
+
+    def m2d(uuid_r):
+        msg = build_wsc_attr(ATTR_VERSION, '\x10')
+        msg += build_attr_msg_type(WPS_M2D)
+        msg += build_wsc_attr(ATTR_ENROLLEE_NONCE, 16*b'\x22')
+        msg += build_wsc_attr(ATTR_REGISTRAR_NONCE, 16*b'\x33')
+        msg += build_wsc_attr(ATTR_UUID_R, uuid_r)
+        return msg
+
+    # Two stations that are in process of using WPS
+    enrollee1 = ExtEnrollee(dev[0], hapd, "12345670", 16*b'\x11')
+    enrollee1.start()
+    enrollee2 = ExtEnrollee(dev[1], hapd, "12345670", 16*b'\x55')
+    enrollee2.start()
+
+    # More messages for the first station than what the AP is willing to store
+    enrollee1.send_m1()
+    enrollee1.recv(WPS_M2D)
+    for i in range(30):
+        put_wlan_response(location, urls, enrollee1.addr, m2d(16*b'\x77'))
+    check_alive(hapd, "pending ER messages")
+
+    # The second station starts its protocol run
+    hapd.dump_monitor()
+    enrollee2.send_m1()
+    enrollee2.recv(WPS_M2D)
+    put_wlan_response(location, urls, enrollee2.addr, m2d(16*b'\x88'))
+
+    # Both stations receive only the messages that were sent to them
+    for enrollee, uuid_r in [(enrollee1, 16*b'\x77'),
+                             (enrollee2, 16*b'\x88')]:
+        hapd.dump_monitor()
+        ack, attrs = build_ack(enrollee.msg['eap_identifier'], 16*b'\x22',
+                               enrollee.msg['wsc_attrs'][ATTR_REGISTRAR_NONCE],
+                               eap_code=2)
+        send_wsc_msg(hapd, enrollee.addr, ack)
+        enrollee.recv(WPS_M2D)
+        res = enrollee.msg['wsc_attrs'][ATTR_UUID_R]
+        if res != uuid_r:
+            raise Exception("Unexpected message delivered to %s: %s" % (enrollee.addr, binascii.hexlify(res).decode()))
+
+    hapd.request("SET ext_eapol_frame_io 0")
+    enrollee1.stop()
+    enrollee2.stop()
+
+def test_wps_er_concurrent_enrollees(dev, apdev):
+    """WPS ER and two concurrent Enrollees"""
+    try:
+        start_wps_ap(apdev[0])
+        hapd = hostapd.Hostapd(apdev[0]['ifname'])
+        bssid = hapd.own_addr()
+        start_wps_er(dev[0])
+        dev[0].request("WPS_ER_LEARN " + AP_UUID + " " + AP_PIN)
+        ev = dev[0].wait_event(["WPS-ER-AP-SETTINGS"], timeout=15)
+        if ev is None:
+            raise Exception("AP learn timed out")
+        pins = []
+        for i in range(1, 3):
+            dev[i].scan_for_bss(bssid, freq=2412)
+            pin = dev[i].wps_read_pin()
+            uuid = dev[i].get_status_field("uuid")
+            dev[0].request("WPS_ER_PIN %s %s %s" % (uuid, pin,
+                                                   dev[i].own_addr()))
+            pins.append(pin)
+        time.sleep(0.2)
+        for i in range(1, 3):
+            dev[i].dump_monitor()
+            dev[i].request("WPS_PIN " + bssid + " " + pins[i - 1])
+        for i in range(1, 3):
+            ev = dev[i].wait_event(["WPS-SUCCESS", "WPS-FAIL"], timeout=20)
+            if ev is None or "WPS-SUCCESS" not in ev:
+                raise Exception("Enrollee %d did not report success" % i)
+            dev[i].wait_connected()
+    finally:
+        dev[0].request("WPS_ER_STOP")
