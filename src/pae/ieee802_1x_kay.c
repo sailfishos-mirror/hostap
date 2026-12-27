@@ -1705,6 +1705,20 @@ static void ieee802_1x_kay_init_data_key(struct data_key *pkey)
 }
 
 
+static void
+ieee802_1x_kay_set_secured(struct ieee802_1x_mka_participant *participant)
+{
+	struct ieee802_1x_kay *kay = participant->kay;
+
+	participant->advised_desired = true;
+	kay->authenticated = false;
+	kay->secured = true;
+	kay->failed = false;
+	ieee802_1x_cp_connect_secure(kay->cp);
+	ieee802_1x_cp_sm_step(kay->cp);
+}
+
+
 /**
  * ieee802_1x_kay_decode_dist_sak_body -
  */
@@ -1718,8 +1732,9 @@ ieee802_1x_mka_decode_dist_sak_body(
 	struct ieee802_1x_kay_peer *peer;
 	struct macsec_ciphersuite *cs;
 	size_t body_len;
+	unsigned int idx;
 	struct data_key *sa_key = NULL;
-	int sak_len;
+	size_t sak_len;
 	u8 *wrap_sak;
 	u8 *unwrap_sak;
 	struct ieee802_1x_kay *kay = participant->kay;
@@ -1774,13 +1789,6 @@ ieee802_1x_mka_decode_dist_sak_body(
 		return 0;
 	}
 
-	participant->advised_desired = true;
-	kay->authenticated = false;
-	kay->secured = true;
-	kay->failed = false;
-	ieee802_1x_cp_connect_secure(kay->cp);
-	ieee802_1x_cp_sm_step(kay->cp);
-
 	body = (struct ieee802_1x_mka_dist_sak_body *)mka_msg;
 	ieee802_1x_mka_dump_dist_sak_body(body);
 	dl_list_for_each(sa_key, &participant->sak_list, struct data_key, list)
@@ -1790,6 +1798,7 @@ ieee802_1x_mka_decode_dist_sak_body(
 		    sa_key->key_identifier.kn == be_to_host32(body->kn)) {
 			wpa_printf(MSG_DEBUG,
 				   "KaY: SAK has already been installed - do not set it again");
+			ieee802_1x_kay_set_secured(participant);
 			return 0;
 		}
 	}
@@ -1797,11 +1806,9 @@ ieee802_1x_mka_decode_dist_sak_body(
 	if (body_len == 28) {
 		sak_len = DEFAULT_SA_KEY_LEN;
 		wrap_sak =  body->sak;
-		kay->macsec_csindex = DEFAULT_CS_INDEX;
-		cs = &cipher_suite_tbl[kay->macsec_csindex];
+		idx = DEFAULT_CS_INDEX;
+		cs = &cipher_suite_tbl[idx];
 	} else {
-		unsigned int idx;
-
 		cs = ieee802_1x_kay_get_cipher_suite(participant, body->sak,
 						     &idx);
 		if (!cs) {
@@ -1810,8 +1817,13 @@ ieee802_1x_mka_decode_dist_sak_body(
 			return -1;
 		}
 		sak_len = cs->sak_len;
+		if (body_len < sizeof(body->kn) + CS_ID_LEN + sak_len + 8) {
+			wpa_printf(MSG_ERROR,
+				   "KaY: Too short Distributed SAK parameter set (%zu bytes) for %s",
+				   body_len, cs->name);
+			return -1;
+		}
 		wrap_sak = body->sak + CS_ID_LEN;
-		kay->macsec_csindex = idx;
 	}
 
 	unwrap_sak = os_zalloc(sak_len);
@@ -1848,6 +1860,8 @@ ieee802_1x_mka_decode_dist_sak_body(
 	ieee802_1x_kay_use_data_key(sa_key);
 	dl_list_add(&participant->sak_list, &sa_key->list);
 
+	kay->macsec_csindex = idx;
+	ieee802_1x_kay_set_secured(participant);
 	ieee802_1x_cp_set_ciphersuite(kay->cp, cs->id);
 	ieee802_1x_cp_sm_step(kay->cp);
 	ieee802_1x_cp_set_offset(kay->cp, body->confid_offset);
