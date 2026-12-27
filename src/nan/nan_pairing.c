@@ -2462,10 +2462,15 @@ int nan_pairing_auth_rx(struct nan_data *nan_data,
 			return -1;
 		}
 
+		nan_data->pasn_rx_peer = peer;
 		if (auth_transaction == 2)
-			return nan_pairing_handle_auth_2(nan_data, peer, mgmt,
-							 len);
-		return nan_pairing_handle_auth_3(nan_data, peer, mgmt, len);
+			ret = nan_pairing_handle_auth_2(nan_data, peer, mgmt,
+							len);
+		else
+			ret = nan_pairing_handle_auth_3(nan_data, peer, mgmt,
+							len);
+		nan_data->pasn_rx_peer = NULL;
+		return ret;
 	}
 
 	if (ieee802_11_parse_elems(mgmt->u.auth.variable,
@@ -3543,12 +3548,11 @@ static int nan_pairing_parse_data_element(void *ctx, const u8 *data,
 					  size_t len)
 {
 	struct nan_data *nan_data = ctx;
-	struct nan_peer *peer = NULL;
+	struct nan_peer *peer;
 	const u8 *pos = data;
 	const u8 *end = data + len;
 	u8 peer_nik[NAN_NIK_LEN];
 	u32 nik_lifetime;
-	bool found = false;
 
 	if (!nan_data || !data || len == 0)
 		return -1;
@@ -3556,16 +3560,8 @@ static int nan_pairing_parse_data_element(void *ctx, const u8 *data,
 	wpa_hexdump(MSG_DEBUG, "NAN: parse_data_element: Decrypted data",
 		    data, len);
 
-	/* Find the peer with an active PASN session */
-	dl_list_for_each(peer, &nan_data->peer_list, struct nan_peer, list) {
-		if (peer->pairing.pasn &&
-		    (peer->non_cluster || !nan_data->nan_started)) {
-			found = true;
-			break;
-		}
-	}
-
-	if (!found) {
+	peer = nan_data->pasn_rx_peer;
+	if (!peer || !peer->pairing.pasn) {
 		wpa_printf(MSG_DEBUG,
 			   "NAN: parse_data_element: No peer with active PASN");
 		return -1;

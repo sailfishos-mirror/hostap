@@ -899,6 +899,9 @@ struct nan_data {
 	u8 sched_update_pending:1;
 	struct dl_list peer_list;
 
+	/* Peer whose PASN Authentication frame is being processed */
+	struct nan_peer *pasn_rx_peer;
+
 	u8 ndp_id_counter;
 	u8 next_dialog_token;
 	struct nan_schedule sched;
