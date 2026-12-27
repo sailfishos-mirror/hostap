@@ -748,8 +748,6 @@ int nan_sec_rx(struct nan_data *nan, struct nan_peer *peer,
 	if (gtk_csid != NAN_CS_NONE) {
 		wpa_printf(MSG_DEBUG, "NAN: SEC: Peer GTK CSID=%u", gtk_csid);
 
-		os_memcpy(ndp_sec->peer_gtk_rsc, key->key_rsc,
-			  sizeof(key->key_rsc));
 		ndp_sec->peer_gtk.csid = gtk_csid;
 	}
 
@@ -806,6 +804,13 @@ int nan_sec_rx(struct nan_data *nan, struct nan_peer *peer,
 
 	if (ret)
 		return ret;
+
+	/* The RSC of the GTK is in the message that has the GTK, i.e., m3/m4 */
+	if (ndp_sec->peer_gtk.csid != NAN_CS_NONE &&
+	    (msg->oui_subtype == NAN_SUBTYPE_DATA_PATH_CONFIRM ||
+	     msg->oui_subtype == NAN_SUBTYPE_DATA_PATH_KEY_INSTALL))
+		os_memcpy(ndp_sec->peer_gtk_rsc, key->key_rsc,
+			  sizeof(key->key_rsc));
 
 	instance_id = shared_key_desc->publish_id;
 	if (ndp_sec->i_instance_id && instance_id &&
