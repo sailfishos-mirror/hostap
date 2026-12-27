@@ -828,6 +828,98 @@ def test_nan_idp_link_lost_termination_rejected(dev, apdev, params):
                 raise Exception(f"Session not terminated on the STA: {ev}")
             idp_check_state(sta, None)
 
+@long_duration_test
+def test_nan_idp_setup_timeout(dev, apdev, params):
+    """NAN + IDP test - no response to an IDP request"""
+    with hwsim_nan_radios(count=2) as [wpas1, wpas2]:
+        nan_idp_setup_devices(wpas1, wpas2)
+        with nan_idp_devices(wpas1, wpas2) as (ap, sta):
+            apaddr, staddr = idp_pair(ap, sta)
+            idp_request(ap, sta, staddr)
+            if ap.wpas.wait_event(["IDP-REJECTED"], timeout=70) is None:
+                raise Exception("IDP-REJECTED not seen")
+            if ap.wpas.wait_event(["IDP-TERMINATED"], timeout=1) is None:
+                raise Exception("IDP-TERMINATED not seen")
+            idp_check_state(ap, None)
+
+def idp_wait_ap_up(ap):
+    """Wait for the AP to be up, but without the peer having joined it"""
+    for i in range(500):
+        sessions = get_idp_session_info(ap.wpas)
+        if len(sessions) == 1 and sessions[0]['state'] == "ACTIVE_AP":
+            return
+        time.sleep(0.01)
+    raise Exception(f"AP not up: {sessions}")
+
+@long_duration_test
+def test_nan_idp_setup_timeout_ap(dev, apdev, params):
+    """NAN + IDP test - peer does not join the AP"""
+    with hwsim_nan_radios(count=2) as [wpas1, wpas2]:
+        nan_idp_setup_devices(wpas1, wpas2)
+        with nan_idp_devices(wpas1, wpas2) as (ap, sta):
+            apaddr, staddr = idp_pair(ap, sta)
+            idp_request(ap, sta, staddr)
+            accept_idp_request(sta.wpas, apaddr)
+            idp_wait_ap_up(ap)
+            sta.wpas.request("IDP_FLUSH")
+            ev = ap.wpas.wait_event(["IDP-TERMINATED", "IDP-ESTABLISHED"],
+                                    timeout=70)
+            if ev is None or "IDP-TERMINATED" not in ev:
+                raise Exception(f"Session not terminated on the AP: {ev}")
+            idp_check_state(ap, None)
+
+            # A new session with the same peer can be established and it
+            # remains after the timeout
+            idp_request(ap, sta, staddr)
+            accept_idp_request(sta.wpas, apaddr)
+            idp_wait_established(ap, sta)
+            ev = ap.wpas.wait_event(["IDP-TERMINATED"], timeout=70)
+            if ev is not None:
+                raise Exception("Established session terminated")
+            idp_check_state(ap, "PEER_CONNECTED")
+            idp_check_state(sta, "ACTIVE_STA")
+
+@long_duration_test
+def test_nan_idp_join_during_termination(dev, apdev, params):
+    """NAN + IDP test - peer joins the AP during rejected termination"""
+    with hwsim_nan_radios(count=2) as [wpas1, wpas2]:
+        nan_idp_setup_devices(wpas1, wpas2)
+        with nan_idp_devices(wpas1, wpas2) as (ap, sta):
+            apaddr, staddr = idp_pair(ap, sta)
+            idp_request(ap, sta, staddr)
+            accept_idp_request(sta.wpas, apaddr)
+            idp_wait_ap_up(ap)
+            if "OK" not in ap.wpas.request(f"IDP_TERMINATE peer={staddr}"):
+                raise Exception("IDP_TERMINATE failed")
+            idp_check_state(ap, "TERMINATING_WAIT_RESP")
+            idp_wait_established(ap, sta)
+            res = sta.wpas.request(f"IDP_TERM_RESPONSE peer={apaddr} reject")
+            if "OK" not in res:
+                raise Exception("IDP_TERM_RESPONSE failed")
+            ev = ap.wpas.wait_event(["IDP-TERM-REJECTED", "IDP-TERMINATED"],
+                                    timeout=6)
+            if ev is None or "IDP-TERM-REJECTED" not in ev:
+                raise Exception(f"Rejection not indicated: {ev}")
+            idp_check_state(ap, "PEER_CONNECTED")
+            ev = ap.wpas.wait_event(["IDP-TERMINATED"], timeout=70)
+            if ev is not None:
+                raise Exception("Established session terminated")
+
+def test_nan_idp_request_again(dev, apdev, params):
+    """NAN + IDP test - new request while the previous one is still held"""
+    with hwsim_nan_radios(count=2) as [wpas1, wpas2]:
+        nan_idp_setup_devices(wpas1, wpas2)
+        with nan_idp_devices(wpas1, wpas2) as (ap, sta):
+            apaddr, staddr = idp_pair(ap, sta)
+            idp_request(ap, sta, staddr)
+            ap.wpas.request("IDP_FLUSH")
+            res = ap.wpas.request(f"IDP_REQUEST peer={staddr} role=ap freq=2437")
+            if "OK" not in res:
+                raise Exception("IDP_REQUEST failed")
+            time.sleep(0.5)
+            accept_idp_request(sta.wpas, apaddr)
+            idp_wait_established(ap, sta)
+
 def test_nan_idp_flush_on_idp_iface(dev, apdev, params):
     """NAN + IDP test - IDP_FLUSH on an IDP interface"""
     with hwsim_nan_radios(count=2) as [wpas1, wpas2]:
@@ -841,3 +933,41 @@ def test_nan_idp_flush_on_idp_iface(dev, apdev, params):
             if "OK" not in ap.wpas.request("IDP_FLUSH"):
                 raise Exception("IDP_FLUSH failed")
             idp_check_state(ap, None)
+
+def test_nan_idp_unexpected_pasn_frame(dev, apdev, params):
+    """NAN + IDP test - unexpected PASN frame during negotiation"""
+    with hwsim_nan_radios(count=2) as [wpas1, wpas2]:
+        nan_idp_setup_devices(wpas1, wpas2)
+        with nan_idp_devices(wpas1, wpas2) as (ap, sta):
+            apaddr, staddr = idp_pair(ap, sta)
+            idp_request(ap, sta, staddr)
+
+            # PASN frame 3 while waiting for frame 2
+            frame = "b0000000" + apaddr.replace(':', '') + \
+                staddr.replace(':', '') + ap.cluster_id.replace(':', '') + \
+                "0000" + "070003000000"
+            ap.wpas.request("SET ext_mgmt_frame_handling 1")
+            res = ap.wpas.request("MGMT_RX_PROCESS freq=2437 datarate=0 ssi_signal=-30 frame=" + frame)
+            ap.wpas.request("SET ext_mgmt_frame_handling 0")
+            if "OK" not in res:
+                raise Exception("MGMT_RX_PROCESS failed")
+            ev = ap.wpas.wait_event(["IDP-REJECTED", "IDP-TERMINATED"],
+                                    timeout=0.2)
+            if ev is not None:
+                raise Exception("Unexpected PASN frame processed: " + ev)
+            accept_idp_request(sta.wpas, apaddr)
+            idp_wait_established(ap, sta)
+
+def test_nan_idp_pairing_during_session(dev, apdev, params):
+    """NAN + IDP test - new pairing with the peer of an IDP session"""
+    with hwsim_nan_radios(count=2) as [wpas1, wpas2]:
+        nan_idp_setup_devices(wpas1, wpas2)
+        with nan_idp_devices(wpas1, wpas2) as (ap, sta):
+            idp_establish(ap, sta)
+            pid, sid, _, _ = nan_sync_discovery(ap, sta, "test_service2",
+                                                pssi="aabbccdd",
+                                                sssi="ddbbccaa",
+                                                unsolicited=0, timeout=5)
+            run_nan_pairing(sta, ap, pid, sid, "SAE", password="password123")
+            idp_check_state(ap, "PEER_CONNECTED")
+            idp_check_state(sta, "ACTIVE_STA")
