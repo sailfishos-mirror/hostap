@@ -474,6 +474,7 @@ int nan_pairing_abort(struct nan_data *nan_data, const u8 *peer_addr)
 	struct nan_peer *peer;
 	int cipher;
 	struct wpabuf *extra_ies;
+	bool paired;
 	int ret = -1;
 
 	peer = nan_get_peer(nan_data, peer_addr);
@@ -498,8 +499,18 @@ int nan_pairing_abort(struct nan_data *nan_data, const u8 *peer_addr)
 		wpa_printf(MSG_DEBUG,
 			   "NAN: Pairing abort: No pending Auth1 frame for peer "
 			   MACSTR, MAC2STR(peer_addr));
-		ret = 0;
-		goto done;
+		nan_pairing_deinit_peer(nan_data, peer, true);
+		return 0;
+	}
+
+	/* Rejecting a new request does not terminate the existing pairing */
+	paired = peer->pairing.flags & NAN_PAIRING_FLAG_PAIRED;
+	if (paired && peer->pairing.pasn) {
+		wpa_printf(MSG_DEBUG,
+			   "NAN: Pairing abort: Discard the pending Auth1 without a response since the NIK exchange is not yet completed");
+		wpabuf_free(peer->pairing.pending_auth1);
+		peer->pairing.pending_auth1 = NULL;
+		return 0;
 	}
 
 	/* The rejected request does not replace the NM-TK of an earlier pairing
@@ -545,11 +556,12 @@ int nan_pairing_abort(struct nan_data *nan_data, const u8 *peer_addr)
 	if (ret < 0) {
 		wpa_printf(MSG_DEBUG,
 			   "NAN: Pairing abort: Failed to send response");
-		nan_clear_peer_schedule(nan_data, peer);
+		if (!paired)
+			nan_clear_peer_schedule(nan_data, peer);
 	}
 
 done:
-	nan_pairing_deinit_peer(nan_data, peer, true);
+	nan_pairing_deinit_peer(nan_data, peer, !paired);
 	return ret;
 }
 
@@ -1966,9 +1978,14 @@ int nan_pairing_pasn_auth_tx_status(struct nan_data *nan, const u8 *data,
 		return -1;
 	}
 
-	/* Pairing was rejected. Clear peer schedule if no active NDPs */
+	/*
+	 * Pairing was rejected. Clear peer schedule if no active NDPs. That
+	 * removes the NM-TK, so keep the schedule if an earlier pairing with
+	 * the peer remains valid.
+	 */
 	if (!peer->pairing.pasn) {
-		if (dl_list_empty(&peer->ndps) && !peer->ndp_setup.ndp)
+		if (!(peer->pairing.flags & NAN_PAIRING_FLAG_PAIRED) &&
+		    dl_list_empty(&peer->ndps) && !peer->ndp_setup.ndp)
 			nan_clear_peer_schedule(nan, peer);
 
 		return 0;
