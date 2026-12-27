@@ -1561,9 +1561,13 @@ ieee802_1x_mka_decode_sak_use_body(
 
 		dl_list_for_each(rxsc, &participant->rxsc_list,
 				 struct receive_sc, list) {
+			/* The reported LPN applies only to the SC on which
+			 * this peer is transmitting. */
+			if (!sci_equal(&rxsc->sci, &peer->sci))
+				continue;
 			dl_list_for_each(rxsa, &rxsc->sa_list,
 					 struct receive_sa, list) {
-				if (sa_key && rxsa->pkey == sa_key) {
+				if (rxsa->pkey == sa_key) {
 					found = true;
 					break;
 				}
