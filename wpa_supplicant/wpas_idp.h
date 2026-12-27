@@ -56,6 +56,7 @@ enum wpas_idp_event {
 	IDP_EVENT_TERM_REQUEST_RX,
 	IDP_EVENT_TERM_RESPONSE_RX,
 	IDP_EVENT_TERM_CONFIRM_RX,
+	IDP_EVENT_TERM_REJECTED_RX,
 	IDP_EVENT_TERM_TIMEOUT,
 	IDP_EVENT_PEER_CONNECTED,
 };
@@ -99,6 +100,7 @@ enum wpas_idp_termination_reason {
  * @handshake_mode: Two-way or three-way termination
  * @request_time: Time the request was sent or received
  * @wait_idp_tx: Defer teardown until the termination response is sent
+ * @prev_state: Session state to restore if the peer rejects the termination
  */
 struct wpas_idp_termination_info {
 	bool termination_in_progress;
@@ -109,6 +111,7 @@ struct wpas_idp_termination_info {
 	u8 handshake_mode;
 	struct os_reltime request_time;
 	bool wait_idp_tx;
+	enum idp_state prev_state;
 };
 
 /**

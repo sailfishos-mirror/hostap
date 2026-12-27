@@ -302,6 +302,11 @@ extern "C" {
  */
 #define IDP_EVENT_TERM_REQUEST "IDP-TERM-REQUEST "
 
+/* IDP-TERM-REJECTED: Peer refused to terminate an IDP session
+ * Format: session=<id> peer=<MAC address>
+ */
+#define IDP_EVENT_TERM_REJECTED "IDP-TERM-REJECTED "
+
 /* NAN Pairing status
  * addr=<peer address> akmp=<SAE|PASN> cipher=<CCMP|GCMP-256>
  * status=<success|failure> [nd_pmk=<hex>]

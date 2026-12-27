@@ -40,6 +40,7 @@
 
 static int wpas_idp_setup_ap(struct wpas_idp_session *session);
 static int wpas_idp_setup_sta(struct wpas_idp_session *session);
+static const char * idp_state_str(enum idp_state state);
 
 
 /*
@@ -1250,6 +1251,11 @@ int wpas_idp_state_machine(struct wpas_idp_session *session,
 			wpa_printf(MSG_DEBUG,
 				   "IDP: Session %u: TERM_WAIT_RESP -> TERMINATING",
 				   session->id);
+		} else if (event == IDP_EVENT_TERM_REJECTED_RX) {
+			session->state = session->termination.prev_state;
+			wpa_printf(MSG_DEBUG,
+				   "IDP: Session %u: TERM_WAIT_RESP -> %s",
+				   session->id, idp_state_str(session->state));
 		} else if (event == IDP_EVENT_TERM_RESPONSE_RX) {
 			/*
 			 * The peer has agreed. Nothing else is waited for even
@@ -2951,6 +2957,7 @@ wpas_idp_initiate_termination(struct wpas_idp_session *session,
 	os_memset(&session->termination, 0, sizeof(session->termination));
 	session->termination.termination_in_progress = true;
 	session->termination.is_initiator = true;
+	session->termination.prev_state = session->state;
 	session->termination.reason = reason;
 	session->termination.handshake_mode = handshake_mode;
 	session->termination.ndp_transition = ndp_transition;
@@ -2998,8 +3005,8 @@ fail:
  */
 static int idp_parse_termination_attr(const u8 *data, size_t len,
 				      enum nan_idp_term_type *type,
-				      u8 *session_id, u8 *handshake_mode,
-				      bool *ndp_transition)
+				      u8 *status, u8 *session_id,
+				      u8 *handshake_mode, bool *ndp_transition)
 {
 	if (len < 3) {
 		wpa_printf(MSG_DEBUG,
@@ -3009,6 +3016,8 @@ static int idp_parse_termination_attr(const u8 *data, size_t len,
 	}
 
 	*type = (enum nan_idp_term_type) (data[0] & NAN_IDP_TERM_TYPE_MASK);
+	*status = (data[0] & NAN_IDP_TERM_STATUS_MASK) >>
+		NAN_IDP_TERM_STATUS_POS;
 	*session_id = data[1];
 	*handshake_mode = (data[2] & NAN_IDP_TERM_INFO_3_WAY) ? 3 : 2;
 	*ndp_transition = (data[2] & NAN_IDP_TERM_INFO_NDP_TRANSITION) != 0;
@@ -3024,7 +3033,7 @@ static int idp_parse_termination_attr(const u8 *data, size_t len,
  * link goes away while there is still something to send it on.
  */
 static int idp_process_termination_response(struct wpas_idp_session *session,
-					    u8 handshake_mode)
+					    u8 status, u8 handshake_mode)
 {
 	struct wpabuf *frame;
 
@@ -3034,6 +3043,20 @@ static int idp_process_termination_response(struct wpas_idp_session *session,
 			   "IDP: Session %u did not ask for termination",
 			   session->id);
 		return -1;
+	}
+
+	if (status == NAN_IDP_TERM_STATUS_REJECTED) {
+		wpa_printf(MSG_INFO,
+			   "IDP: Session %u: " MACSTR " refused to terminate",
+			   session->id, MAC2STR(session->peer_addr));
+		eloop_cancel_timeout(idp_termination_timeout, session, NULL);
+		wpas_idp_state_machine(session, IDP_EVENT_TERM_REJECTED_RX);
+		os_memset(&session->termination, 0,
+			  sizeof(session->termination));
+		wpa_msg(session->wpa_s, MSG_INFO,
+			IDP_EVENT_TERM_REJECTED "session=%u peer=" MACSTR,
+			session->id, MAC2STR(session->peer_addr));
+		return 0;
 	}
 
 	wpa_printf(MSG_INFO, "IDP: Session %u: " MACSTR " agreed to terminate",
@@ -3315,7 +3338,7 @@ static int idp_termination_rx(struct wpa_supplicant *wpa_s, const u8 *src,
 {
 	struct wpas_idp_session *session;
 	enum nan_idp_term_type type;
-	u8 handshake_mode, session_id;
+	u8 handshake_mode, session_id, status;
 	bool ndp_transition;
 	size_t attr_len;
 
@@ -3350,8 +3373,8 @@ static int idp_termination_rx(struct wpa_supplicant *wpa_s, const u8 *src,
 	}
 
 	if (idp_parse_termination_attr(attrs + NAN_ATTR_HDR_LEN, attr_len,
-				       &type, &session_id, &handshake_mode,
-				       &ndp_transition) < 0)
+				       &type, &status, &session_id,
+				       &handshake_mode, &ndp_transition) < 0)
 		return -1;
 
 	/*
@@ -3372,7 +3395,7 @@ static int idp_termination_rx(struct wpa_supplicant *wpa_s, const u8 *src,
 		return idp_process_termination_request(session, handshake_mode,
 						       ndp_transition);
 	case NAN_IDP_TERM_TYPE_RESPONSE:
-		return idp_process_termination_response(session,
+		return idp_process_termination_response(session, status,
 							handshake_mode);
 	case NAN_IDP_TERM_TYPE_CONFIRM:
 		return idp_process_termination_confirm(session);
