@@ -16,6 +16,8 @@
 #include "common/ieee802_11_common.h"
 #include "eapol_auth/eapol_auth_sm.h"
 #include "eapol_auth/eapol_auth_sm_i.h"
+#include "eap_common/eap_wsc_common.h"
+#include "eap_server/eap.h"
 #include "wps/wps.h"
 #include "wps/wps_defs.h"
 #include "wps/wps_dev_attr.h"
@@ -26,6 +28,7 @@
 #include "ap_drv_ops.h"
 #include "beacon.h"
 #include "sta_info.h"
+#include "ieee802_1x.h"
 #include "wps_hostapd.h"
 
 
@@ -1474,6 +1477,32 @@ void hostapd_deinit_wps(struct hostapd_data *hapd)
 }
 
 
+static void hostapd_disable_wps(struct hostapd_data *hapd)
+{
+	struct sta_info *sta;
+
+	/* Stop ongoing protocol runs since those use the WPS context */
+	for (sta = hapd->sta_list; sta; sta = sta->next) {
+		if (!(sta->flags & (WLAN_STA_WPS | WLAN_STA_MAYBE_WPS)) &&
+		    !(sta->eapol_sm &&
+		      eap_server_method_active(sta->eapol_sm->eap,
+					       EAP_VENDOR_WFA,
+					       EAP_VENDOR_TYPE_WSC)))
+			continue;
+		hostapd_drv_sta_deauth(hapd, sta->addr,
+				       WLAN_REASON_PREV_AUTH_NOT_VALID);
+		ap_sta_deauthenticate(hapd, sta,
+				      WLAN_REASON_PREV_AUTH_NOT_VALID);
+		ieee802_1x_free_station(hapd, sta);
+	}
+
+	if (hapd->eap_cfg && hapd->eap_cfg->wps == hapd->wps)
+		hapd->eap_cfg->wps = NULL;
+
+	hostapd_deinit_wps(hapd);
+}
+
+
 void hostapd_update_wps(struct hostapd_data *hapd)
 {
 	struct wps_context *wps = hapd->wps;
@@ -1539,7 +1568,7 @@ void hostapd_update_wps(struct hostapd_data *hapd)
 	if (conf->wps_state)
 		wps_registrar_update_ie(wps->registrar);
 	else
-		hostapd_deinit_wps(hapd);
+		hostapd_disable_wps(hapd);
 }
 
 
@@ -1818,6 +1847,7 @@ static int hostapd_wps_upnp_init(struct hostapd_data *hapd,
 static void hostapd_wps_upnp_deinit(struct hostapd_data *hapd)
 {
 	upnp_wps_device_deinit(hapd->wps_upnp, hapd);
+	hapd->wps_upnp = NULL;
 }
 
 #endif /* CONFIG_WPS_UPNP */

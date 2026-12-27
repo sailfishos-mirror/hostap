@@ -1971,6 +1971,24 @@ const u8 * eap_get_identity(struct eap_sm *sm, size_t *len)
 
 
 /**
+ * eap_server_method_active - Check whether an EAP method has been initialized
+ * @sm: Pointer to EAP state machine allocated with eap_server_sm_init()
+ * @vendor: EAP Vendor-Id (0 = IETF)
+ * @method: EAP type
+ * Returns: Whether the state machine has allocated data for the EAP method
+ *
+ * The method data remains allocated after the completion of the method until the
+ * state machine is restarted or deinitialized.
+ */
+bool eap_server_method_active(struct eap_sm *sm, int vendor,
+			      enum eap_type method)
+{
+	return sm && sm->m && sm->eap_method_priv &&
+		sm->m->vendor == vendor && sm->m->method == method;
+}
+
+
+/**
  * eap_get_serial_num - Get the serial number of user certificate
  * @sm: Pointer to EAP state machine allocated with eap_server_sm_init()
  * Returns: Pointer to the serial number or %NULL if not available
