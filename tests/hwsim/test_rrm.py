@@ -1017,6 +1017,54 @@ def test_rrm_beacon_req_last_frame_indication(dev, apdev):
         if report.last_indication:
             raise Exception("Last Beacon Report Indication subelement present but not requested")
 
+def test_rrm_beacon_req_table_ht_oper(dev, apdev):
+    """Beacon request - beacon table mode and HT Operation element contents"""
+    params = {"ssid": "rrm", "rrm_beacon_report": "1"}
+    hapd = hostapd.add_ap(apdev[0], params)
+    dev[0].connect("rrm", key_mgmt="NONE", scan_freq="2412")
+    addr = dev[0].own_addr()
+    hapd.wait_sta()
+
+    # HT Operation element with the given primary channel and HT parameters:
+    # Secondary Channel Offset above without and with STA Channel Width
+    # allowing any width. In addition, a VHT Operation element indicating
+    # 80 MHz channel width that does not map to any operating class on the
+    # 2.4 GHz band.
+    vht80 = "c005" + "01" + "0300" + "fcff"
+    tests = [(5, 0x01, "", 81), (5, 0x05, "", 83), (1, 0x00, vht80, None)]
+    for chan, ht_param, extra, op_class in tests:
+        ht_oper = "3d16" + "%02x%02x" % (chan, ht_param) + 20 * "00"
+        hapd2 = hostapd.add_ap(apdev[1], {"ssid": "another",
+                                          "channel": str(chan),
+                                          "ieee80211n": "0",
+                                          "vendor_elements": ht_oper + extra})
+        dev[0].request("BSS_FLUSH 0")
+        dev[0].scan_for_bss(apdev[1]['bssid'], freq=2407 + 5 * chan,
+                            force_scan=True)
+
+        token, resp = run_req_beacon(hapd, addr, build_beacon_request(mode=2))
+        reports = {}
+        while True:
+            if resp:
+                ev = resp.pop(0)
+            else:
+                ev = hapd.wait_event(["BEACON-RESP-RX"], timeout=0.5)
+            if ev is None:
+                break
+            report = BeaconReport(binascii.unhexlify(ev.split(' ')[4]))
+            logger.info("Received beacon report: " + str(report))
+            reports[report.bssid_str] = report
+
+        if apdev[0]['bssid'] not in reports:
+            raise Exception("No beacon report for the current BSS")
+        report = reports.get(apdev[1]['bssid'])
+        if op_class is None:
+            if report:
+                raise Exception("Beacon report for a BSS without valid operating class: " + str(report))
+        elif not report or report.opclass != op_class or report.channel != chan:
+            raise Exception("Unexpected beacon report for HT parameters 0x%02x: %s" % (ht_param, str(report)))
+        hostapd.remove_bss(apdev[1])
+
 @remote_compatible
 def test_rrm_beacon_req_table_detail(dev, apdev):
     """Beacon request - beacon table mode - reporting detail"""
