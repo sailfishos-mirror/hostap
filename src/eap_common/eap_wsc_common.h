@@ -21,6 +21,10 @@
 
 #define WSC_FRAGMENT_SIZE 1400
 
+/* Minimum fragment size to allow the first fragment to include at least one
+ * octet of data after the Op-Code, Flags, and Message Length fields */
+#define WSC_MIN_FRAGMENT_SIZE 5
+
 
 struct wpabuf * eap_wsc_build_frag_ack(u8 id, u8 code);
 

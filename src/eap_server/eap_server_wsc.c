@@ -153,6 +153,8 @@ static void * eap_wsc_init(struct eap_sm *sm)
 	}
 	data->fragment_size = sm->cfg->fragment_size > 0 ?
 		sm->cfg->fragment_size : WSC_FRAGMENT_SIZE;
+	if (data->fragment_size < WSC_MIN_FRAGMENT_SIZE)
+		data->fragment_size = WSC_MIN_FRAGMENT_SIZE;
 
 	return data;
 }
