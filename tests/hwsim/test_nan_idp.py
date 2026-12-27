@@ -751,3 +751,93 @@ def test_nan_idp_termination_session_id(dev, apdev, params):
             if "OK" not in res:
                 raise Exception("IDP_TERM_RESPONSE failed")
             idp_check_state(sta, "ACTIVE_STA")
+
+def test_nan_idp_nan_iface_removed(dev, apdev, params):
+    """NAN + IDP test - NAN interface removed during an IDP session"""
+    with hwsim_nan_radios(count=2) as [wpas1, wpas2]:
+        nan_idp_setup_devices(wpas1, wpas2)
+        with NanDevice(wpas1, "nan0") as ap, NanDevice(wpas2, "nan1") as sta:
+            idp_establish(ap, sta)
+        for wpas in (wpas1, wpas2):
+            sessions = get_idp_session_info(wpas)
+            if sessions:
+                raise Exception(f"IDP session not removed: {sessions}")
+        _wait_for_idp_interfaces_removed((wpas1, wpas2))
+
+def test_nan_idp_iface_removed(dev, apdev, params):
+    """NAN + IDP test - IDP interface removed during an IDP session"""
+    with hwsim_nan_radios(count=2) as [wpas1, wpas2]:
+        nan_idp_setup_devices(wpas1, wpas2)
+        with nan_idp_devices(wpas1, wpas2) as (ap, sta):
+            idp_establish(ap, sta)
+            for nan, prefix in ((sta, "nan-sta"), (ap, "nan-ap")):
+                ifname = idp_find_iface(nan, prefix)
+                nan.dev.global_request(f"INTERFACE_REMOVE {ifname}")
+                ev = nan.wpas.wait_event(["IDP-TERMINATED"], timeout=2)
+                if ev is None:
+                    raise Exception(f"IDP-TERMINATED not seen on {nan.ifname}")
+                idp_check_state(nan, None)
+
+def test_nan_idp_link_lost(dev, apdev, params):
+    """NAN + IDP test - STA loses the link"""
+    with hwsim_nan_radios(count=2) as [wpas1, wpas2]:
+        nan_idp_setup_devices(wpas1, wpas2)
+        with nan_idp_devices(wpas1, wpas2) as (ap, sta):
+            apaddr, staddr = idp_establish(ap, sta)
+            wpas_ap = WpaSupplicant(ifname=idp_find_iface(ap, "nan-ap"))
+            addr = sta.dev.get_iface_addr(idp_find_iface(sta, "nan-sta"))
+            wpas_ap.request("DEAUTHENTICATE " + addr)
+            if sta.wpas.wait_event(["IDP-TERMINATED"], timeout=5) is None:
+                raise Exception("IDP-TERMINATED not seen on the STA")
+            idp_check_state(sta, None)
+
+            # The AP does not get a response to the request, so this times out
+            if "OK" not in ap.wpas.request(f"IDP_TERMINATE peer={staddr}"):
+                raise Exception("IDP_TERMINATE failed on the AP")
+            if ap.wpas.wait_event(["IDP-TERMINATED"], timeout=10) is None:
+                raise Exception("IDP-TERMINATED not seen on the AP")
+            idp_check_state(ap, None)
+
+            # A new session with the same peer can be established
+            idp_request(ap, sta, staddr)
+            accept_idp_request(sta.wpas, apaddr)
+            idp_wait_established(ap, sta)
+
+def test_nan_idp_link_lost_termination_rejected(dev, apdev, params):
+    """NAN + IDP test - STA loses the link before termination is rejected"""
+    with hwsim_nan_radios(count=2) as [wpas1, wpas2]:
+        nan_idp_setup_devices(wpas1, wpas2)
+        with nan_idp_devices(wpas1, wpas2) as (ap, sta):
+            apaddr, staddr = idp_establish(ap, sta)
+            wpas_ap = WpaSupplicant(ifname=idp_find_iface(ap, "nan-ap"))
+            addr = sta.dev.get_iface_addr(idp_find_iface(sta, "nan-sta"))
+            if "OK" not in sta.wpas.request(f"IDP_TERMINATE peer={apaddr}"):
+                raise Exception("IDP_TERMINATE failed")
+            if ap.wpas.wait_event(["IDP-TERM-REQUEST"], timeout=5) is None:
+                raise Exception("IDP-TERM-REQUEST not seen")
+            wpas_ap.request("DEAUTHENTICATE " + addr)
+            time.sleep(0.2)
+            res = ap.wpas.request(f"IDP_TERM_RESPONSE peer={staddr} reject")
+            if "OK" not in res:
+                raise Exception("IDP_TERM_RESPONSE failed")
+
+            # There is no link to continue with
+            ev = sta.wpas.wait_event(["IDP-TERM-REJECTED", "IDP-TERMINATED"],
+                                     timeout=2)
+            if ev is None or "IDP-TERMINATED" not in ev:
+                raise Exception(f"Session not terminated on the STA: {ev}")
+            idp_check_state(sta, None)
+
+def test_nan_idp_flush_on_idp_iface(dev, apdev, params):
+    """NAN + IDP test - IDP_FLUSH on an IDP interface"""
+    with hwsim_nan_radios(count=2) as [wpas1, wpas2]:
+        nan_idp_setup_devices(wpas1, wpas2)
+        with nan_idp_devices(wpas1, wpas2) as (ap, sta):
+            idp_establish(ap, sta)
+            wpas_ap = WpaSupplicant(ifname=idp_find_iface(ap, "nan-ap"))
+            if "FAIL" not in wpas_ap.request("IDP_FLUSH"):
+                raise Exception("IDP_FLUSH accepted on the IDP interface")
+            idp_check_state(ap, "PEER_CONNECTED")
+            if "OK" not in ap.wpas.request("IDP_FLUSH"):
+                raise Exception("IDP_FLUSH failed")
+            idp_check_state(ap, None)
