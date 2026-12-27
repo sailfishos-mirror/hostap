@@ -2309,12 +2309,20 @@ fail:
 static int compare_priorities(const struct ieee802_1x_kay_peer *peer,
 			      const struct ieee802_1x_kay_peer *other)
 {
+	int res;
+
 	if (peer->key_server_priority < other->key_server_priority)
 		return -1;
 	if (other->key_server_priority < peer->key_server_priority)
 		return 1;
 
-	return os_memcmp(peer->sci.addr, other->sci.addr, ETH_ALEN);
+	res = os_memcmp(peer->sci.addr, other->sci.addr, ETH_ALEN);
+	if (res)
+		return res;
+
+	/* The port number (in network byte order) is part of the SCI */
+	return os_memcmp(&peer->sci.port, &other->sci.port,
+			 sizeof(peer->sci.port));
 }
 
 
@@ -2365,7 +2373,7 @@ ieee802_1x_kay_elect_key_server(struct ieee802_1x_mka_participant *participant)
 			i_is_key_server = true;
 		} else if (priority_comparison == 0) {
 			wpa_printf(MSG_WARNING,
-				   "KaY: Cannot elect key server between me and peer, duplicate MAC detected");
+				   "KaY: Cannot elect key server between me and peer, duplicate SCI detected");
 			key_server = NULL;
 		}
 	} else if (participant->can_be_key_server) {
