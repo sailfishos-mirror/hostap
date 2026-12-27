@@ -1415,6 +1415,11 @@ static int wps_set_ie(struct wps_registrar *reg)
 		}
 	}
 
+	if (reg->wps->dev.application_ext) {
+		vendor_len += 2 + 2;
+		vendor_len += wpabuf_len(reg->wps->dev.application_ext);
+	}
+
 	beacon = wpabuf_alloc(400 + vendor_len);
 	probe = wpabuf_alloc(500 + vendor_len);
 	if (!beacon || !probe)
