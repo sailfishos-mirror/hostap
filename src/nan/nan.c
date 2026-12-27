@@ -1775,6 +1775,10 @@ bool nan_process_followup(struct nan_data *nan, const u8 *addr, const u8 *buf,
 	struct nan_attrs attrs;
 	bool ret = false;
 
+	/* USD can be used without support for the NAN module */
+	if (!nan)
+		return false;
+
 	if (nan_parse_attrs(nan, buf, len, &attrs)) {
 		wpa_printf(MSG_DEBUG,
 			   "NAN: Follow-up: Failed parsing attributes");
