@@ -502,17 +502,43 @@ static int wps_build_wps_state(struct wps_context *wps, struct wpabuf *msg)
 
 
 #ifdef CONFIG_WPS_UPNP
-static void wps_registrar_free_pending_m2(struct wps_context *wps)
+
+static bool wps_registrar_pending_match(struct wps_data *wps,
+					struct upnp_pending_message *p)
+{
+	return is_zero_ether_addr(wps->peer_addr) ||
+		ether_addr_equal(wps->peer_addr, p->addr);
+}
+
+
+static bool wps_registrar_pending_msgs(struct wps_data *wps)
+{
+	struct upnp_pending_message *p;
+
+	for (p = wps->wps->upnp_msgs; p; p = p->next) {
+		if (wps_registrar_pending_match(wps, p))
+			return true;
+	}
+
+	return false;
+}
+
+
+static void wps_registrar_free_pending(struct wps_data *wps, bool only_m2)
 {
 	struct upnp_pending_message *p, *p2, *prev = NULL;
-	p = wps->upnp_msgs;
+
+	p = wps->wps->upnp_msgs;
 	while (p) {
-		if (p->type == WPS_M2 || p->type == WPS_M2D) {
+		if (wps_registrar_pending_match(wps, p) &&
+		    (!only_m2 || p->type == WPS_M2 || p->type == WPS_M2D)) {
 			if (prev == NULL)
-				wps->upnp_msgs = p->next;
+				wps->wps->upnp_msgs = p->next;
 			else
 				prev->next = p->next;
-			wpa_printf(MSG_DEBUG, "WPS UPnP: Drop pending M2/M2D");
+			wpa_printf(MSG_DEBUG,
+				   "WPS UPnP: Drop pending message (type %d)",
+				   p->type);
 			p2 = p;
 			p = p->next;
 			wpabuf_free(p2->msg);
@@ -523,6 +549,7 @@ static void wps_registrar_free_pending_m2(struct wps_context *wps)
 		p = p->next;
 	}
 }
+
 #endif /* CONFIG_WPS_UPNP */
 
 
@@ -2127,22 +2154,25 @@ struct wpabuf * wps_registrar_get_msg(struct wps_data *wps,
 
 #ifdef CONFIG_WPS_UPNP
 	if (!wps->int_reg && wps->wps->wps_upnp) {
-		struct upnp_pending_message *p, *prev = NULL;
+		struct upnp_pending_message *tmp, *p = NULL;
+		struct upnp_pending_message **pos, **p_pos = NULL;
+
 		if (wps->ext_reg > 1)
-			wps_registrar_free_pending_m2(wps->wps);
-		p = wps->wps->upnp_msgs;
-		/* TODO: check pending message MAC address */
-		while (p && p->next) {
-			prev = p;
-			p = p->next;
+			wps_registrar_free_pending(wps, true);
+
+		/* Find the oldest message for this Enrollee */
+		pos = &wps->wps->upnp_msgs;
+		while ((tmp = *pos)) {
+			if (wps_registrar_pending_match(wps, tmp)) {
+				p = tmp;
+				p_pos = pos;
+			}
+			pos = &tmp->next;
 		}
 		if (p) {
 			wpa_printf(MSG_DEBUG, "WPS: Use pending message from "
 				   "UPnP");
-			if (prev)
-				prev->next = NULL;
-			else
-				wps->wps->upnp_msgs = NULL;
+			*p_pos = p->next;
 			msg = p->msg;
 			switch (p->type) {
 			case WPS_WSC_ACK:
@@ -3088,8 +3118,7 @@ static enum wps_process_res wps_process_wsc_msg(struct wps_data *wps,
 #ifdef CONFIG_WPS_UPNP
 		if (wps->wps->wps_upnp && attr.mac_addr) {
 			/* Remove old pending messages when starting new run */
-			wps_free_pending_msgs(wps->wps->upnp_msgs);
-			wps->wps->upnp_msgs = NULL;
+			wps_registrar_free_pending(wps, false);
 
 			upnp_wps_device_send_wlan_event(
 				wps->wps->wps_upnp, attr.mac_addr,
@@ -3163,7 +3192,7 @@ static enum wps_process_res wps_process_wsc_ack(struct wps_data *wps,
 #ifdef CONFIG_WPS_UPNP
 	if (wps->wps->wps_upnp && wps->ext_reg && wps->state == RECV_M2D_ACK &&
 	    upnp_wps_subscribers(wps->wps->wps_upnp)) {
-		if (wps->wps->upnp_msgs)
+		if (wps_registrar_pending_msgs(wps))
 			return WPS_CONTINUE;
 		wpa_printf(MSG_DEBUG, "WPS: Wait for response from an "
 			   "external Registrar");
@@ -3188,7 +3217,7 @@ static enum wps_process_res wps_process_wsc_ack(struct wps_data *wps,
 #ifdef CONFIG_WPS_UPNP
 		if (wps->wps->wps_upnp &&
 		    upnp_wps_subscribers(wps->wps->wps_upnp)) {
-			if (wps->wps->upnp_msgs)
+			if (wps_registrar_pending_msgs(wps))
 				return WPS_CONTINUE;
 			if (wps->ext_reg == 0)
 				wps->ext_reg = 1;
@@ -3431,9 +3460,9 @@ enum wps_process_res wps_registrar_process_msg(struct wps_data *wps,
 			wps->ext_reg = 2; /* past M2/M2D phase */
 	}
 	if (wps->ext_reg > 1)
-		wps_registrar_free_pending_m2(wps->wps);
+		wps_registrar_free_pending(wps, true);
 	if (wps->wps->wps_upnp && wps->ext_reg &&
-	    wps->wps->upnp_msgs == NULL &&
+	    !wps_registrar_pending_msgs(wps) &&
 	    (op_code == WSC_MSG || op_code == WSC_Done || op_code == WSC_NACK))
 	{
 		struct wps_parse_attr attr;
