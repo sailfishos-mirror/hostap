@@ -134,6 +134,8 @@ static void wps_free_pbc_sessions(struct wps_pbc_session *pbc)
 }
 
 
+#define WPS_MAX_REGISTRAR_DEVICES 100
+
 struct wps_registrar_device {
 	struct wps_registrar_device *next;
 	struct wps_device_data dev;
@@ -343,7 +345,8 @@ static void wps_device_clone_data(struct wps_device_data *dst,
 int wps_device_store(struct wps_registrar *reg,
 		     struct wps_device_data *dev, const u8 *uuid)
 {
-	struct wps_registrar_device *d;
+	struct wps_registrar_device *d, **pos;
+	unsigned int count;
 
 	d = wps_device_get(reg, dev->mac_addr);
 	if (d == NULL) {
@@ -352,6 +355,15 @@ int wps_device_store(struct wps_registrar *reg,
 			return -1;
 		d->next = reg->devices;
 		reg->devices = d;
+
+		/* Remove the oldest entries if there are too many of them */
+		for (count = 0, pos = &d->next; *pos; pos = &(*pos)->next) {
+			if (++count >= WPS_MAX_REGISTRAR_DEVICES) {
+				wps_free_devices(*pos);
+				*pos = NULL;
+				break;
+			}
+		}
 	}
 
 	wps_device_clone_data(&d->dev, dev);
