@@ -2737,6 +2737,13 @@ static void ieee802_1x_participant_timer(void *eloop_ctx, void *timeout_ctx)
 
 			ieee802_1x_cp_connect_pending(kay->cp);
 			ieee802_1x_cp_sm_step(kay->cp);
+
+			/* The CAK from EAP is not used again after this unless
+			 * the same peer returns, so do not leave the
+			 * participant behind forever. */
+			if (participant->mode == EAP_EXCHANGE)
+				participant->mka_life = now +
+					MKA_LOST_PEER_LIFE_TIME / 1000;
 		} else {
 			ieee802_1x_kay_elect_key_server(participant);
 			ieee802_1x_kay_decide_macsec_use(participant);

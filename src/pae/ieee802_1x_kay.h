@@ -24,6 +24,8 @@ struct macsec_init_params;
 #define MKA_BOUNDED_HELLO_TIME	 500
 #define MKA_LIFE_TIME		6000
 #define MKA_SAK_RETIRE_TIME	3000
+/* Not defined in the standard; used only with a CAK derived from EAP */
+#define MKA_LOST_PEER_LIFE_TIME	300000
 
 /**
  * struct ieee802_1x_mka_ki - Key Identifier (KI)
