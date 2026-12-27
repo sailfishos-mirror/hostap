@@ -934,6 +934,26 @@ static bool nan_ndp_is_ndl_counter_confirm(const struct nan_peer *peer,
 }
 
 
+/* The Type field of the NDP/NDPE attribute is determined by the NAF subtype */
+static bool nan_ndp_type_matches_subtype(u8 type, u8 subtype)
+{
+	switch (type) {
+	case NAN_NDP_TYPE_REQUEST:
+		return subtype == NAN_SUBTYPE_DATA_PATH_REQUEST;
+	case NAN_NDP_TYPE_RESPONSE:
+		return subtype == NAN_SUBTYPE_DATA_PATH_RESPONSE;
+	case NAN_NDP_TYPE_CONFIRM:
+		return subtype == NAN_SUBTYPE_DATA_PATH_CONFIRM;
+	case NAN_NDP_TYPE_SECURITY_INSTALL:
+		return subtype == NAN_SUBTYPE_DATA_PATH_KEY_INSTALL;
+	case NAN_NDP_TYPE_TERMINATE:
+		return subtype == NAN_SUBTYPE_DATA_PATH_TERMINATION;
+	}
+
+	return false;
+}
+
+
 /**
  * nan_ndp_handle_ndp_attr - Handle NDP attribute and update local state
  * @nan: NAN module context from nan_init()
@@ -1024,6 +1044,13 @@ int nan_ndp_handle_ndp_attr(struct nan_data *nan, struct nan_peer *peer,
 
 	wpa_printf(MSG_DEBUG, "NAN: NDP: attr: type=0x%x, status=0x%x",
 		   type, status);
+
+	if (!nan_ndp_type_matches_subtype(type, msg->oui_subtype)) {
+		wpa_printf(MSG_DEBUG,
+			   "NAN: NDP: attr: Type %u does not match NAF subtype %u",
+			   type, msg->oui_subtype);
+		return -1;
+	}
 
 	switch (type) {
 	case NAN_NDP_TYPE_REQUEST:
