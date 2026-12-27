@@ -62,6 +62,11 @@ struct nan_data * nan_init(const struct nan_config *cfg)
 		return NULL;
 	}
 
+	dl_list_init(&nan->peer_list);
+	dl_list_init(&nan->self_nik_list);
+	dl_list_init(&nan->peer_nik_list);
+	dl_list_init(&nan->group_nik_list);
+
 #ifdef CONFIG_PASN
 	nan->initiator_pmksa = pasn_initiator_pmksa_cache_init();
 	nan->responder_pmksa = pasn_responder_pmksa_cache_init();
@@ -72,11 +77,6 @@ struct nan_data * nan_init(const struct nan_config *cfg)
 		return NULL;
 	}
 #endif /* CONFIG_PASN */
-
-	dl_list_init(&nan->peer_list);
-	dl_list_init(&nan->self_nik_list);
-	dl_list_init(&nan->peer_nik_list);
-	dl_list_init(&nan->group_nik_list);
 
 	wpa_printf(MSG_DEBUG, "NAN: Initialized");
 
