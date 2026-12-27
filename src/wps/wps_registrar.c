@@ -2304,7 +2304,7 @@ struct wpabuf * wps_registrar_get_msg(struct wps_data *wps,
 		break;
 	}
 
-	if (*op_code == WSC_MSG && msg) {
+	if (msg && *op_code == WSC_MSG) {
 		/* Save a copy of the last message for Authenticator derivation
 		 */
 		wpabuf_free(wps->last_msg);
