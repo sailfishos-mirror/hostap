@@ -96,6 +96,11 @@ static void * eap_wsc_init(struct eap_sm *sm)
 		return NULL;
 	}
 
+	if (!sm->cfg->wps) {
+		wpa_printf(MSG_INFO, "EAP-WSC: WPS not enabled");
+		return NULL;
+	}
+
 	data = os_zalloc(sizeof(*data));
 	if (data == NULL)
 		return NULL;
@@ -106,7 +111,7 @@ static void * eap_wsc_init(struct eap_sm *sm)
 	cfg.wps = sm->cfg->wps;
 	cfg.registrar = registrar;
 	if (registrar) {
-		if (!sm->cfg->wps || !sm->cfg->wps->registrar) {
+		if (!sm->cfg->wps->registrar) {
 			wpa_printf(MSG_INFO, "EAP-WSC: WPS Registrar not "
 				   "initialized");
 			os_free(data);
