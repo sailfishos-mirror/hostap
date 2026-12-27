@@ -334,32 +334,6 @@ static int wired_send_eapol(void *priv, const u8 *addr,
 }
 
 
-static void * wired_driver_hapd_init(struct hostapd_data *hapd,
-				     struct wpa_init_params *params)
-{
-	struct wpa_driver_wired_data *drv;
-
-	drv = os_zalloc(sizeof(struct wpa_driver_wired_data));
-	if (drv == NULL) {
-		wpa_printf(MSG_INFO,
-			   "Could not allocate memory for wired driver data");
-		return NULL;
-	}
-
-	drv->common.ctx = hapd;
-	os_strlcpy(drv->common.ifname, params->ifname,
-		   sizeof(drv->common.ifname));
-	drv->use_pae_group_addr = params->use_pae_group_addr;
-
-	if (wired_init_sockets(drv, params->own_addr)) {
-		os_free(drv);
-		return NULL;
-	}
-
-	return drv;
-}
-
-
 static void wired_driver_hapd_deinit(void *priv)
 {
 	struct wpa_driver_wired_data *drv = priv;
@@ -375,6 +349,34 @@ static void wired_driver_hapd_deinit(void *priv)
 	}
 
 	os_free(drv);
+}
+
+
+static void * wired_driver_hapd_init(struct hostapd_data *hapd,
+				     struct wpa_init_params *params)
+{
+	struct wpa_driver_wired_data *drv;
+
+	drv = os_zalloc(sizeof(struct wpa_driver_wired_data));
+	if (drv == NULL) {
+		wpa_printf(MSG_INFO,
+			   "Could not allocate memory for wired driver data");
+		return NULL;
+	}
+
+	drv->common.ctx = hapd;
+	drv->common.sock = -1;
+	drv->dhcp_sock = -1;
+	os_strlcpy(drv->common.ifname, params->ifname,
+		   sizeof(drv->common.ifname));
+	drv->use_pae_group_addr = params->use_pae_group_addr;
+
+	if (wired_init_sockets(drv, params->own_addr)) {
+		wired_driver_hapd_deinit(drv);
+		return NULL;
+	}
+
+	return drv;
 }
 
 
