@@ -171,8 +171,9 @@ void wps_deinit(struct wps_data *data)
 		if (data->registrar)
 			wps_registrar_invalidate_pin(data->wps->registrar,
 						     data->uuid_e);
-	} else if (data->registrar)
+	} else if (data->registrar && data->pin_locked) {
 		wps_registrar_unlock_pin(data->wps->registrar, data->uuid_e);
+	}
 
 	wpabuf_clear_free(data->dh_privkey);
 	wpabuf_free(data->dh_pubkey_e);
