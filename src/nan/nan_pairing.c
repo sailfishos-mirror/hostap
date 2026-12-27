@@ -1687,6 +1687,30 @@ static void nan_pairing_done(struct nan_data *nan_data, struct nan_peer *peer)
 		return;
 	}
 
+	/* For SAE AKMP, NPK was already derived inside the PASN module and
+	 * stored in pasn->pmk. For PASN AKMP, derive NPK here and configure it
+	 * to the PASN module. The NPK will be stored alongside the peer's NIK
+	 * when the NIK is received from the peer.
+	 */
+	if (pasn_get_akmp(pasn) == WPA_KEY_MGMT_PASN) {
+		wpa_printf(MSG_DEBUG,
+			   "NAN: Pairing: Derive NPK after PASN pairing");
+
+		ret = nan_crypto_derive_npk(pasn->ptk.kdk, pasn->ptk.kdk_len,
+					    peer->pairing.pairing_csid,
+					    initiator_nmi, responder_nmi, npk,
+					    sizeof(npk));
+		if (ret) {
+			wpa_printf(MSG_DEBUG,
+				   "NAN: Pairing: Failed to derive NPK");
+			return;
+		}
+
+		os_memcpy(pasn->pmk, npk, NAN_NPK_LEN);
+		pasn->pmk_len = NAN_NPK_LEN;
+		forced_memzero(npk, sizeof(npk));
+	}
+
 	/* Store the peer NIK received in the PASN Encrypted Data element. */
 	if (nan_peer_no_shared_cluster(nan_data, peer->nmi_addr) &&
 	    peer->pairing.peer_nik_valid) {
@@ -1698,28 +1722,6 @@ static void nan_pairing_done(struct nan_data *nan_data, struct nan_peer *peer)
 			peer->pairing.peer_nik_lifetime, pasn_get_akmp(pasn),
 			pasn->pmk, pasn->pmk_len);
 	}
-
-	/* For SAE AKMP, NPK was already derived inside the PASN module and
-	 * stored in pasn->pmk. For PASN AKMP, derive NPK here and configure it
-	 * to the PASN module. The NPK will be stored alongside the peer's NIK
-	 * when the NIK is received from the peer.
-	 */
-	if (pasn_get_akmp(pasn) != WPA_KEY_MGMT_PASN)
-		return;
-
-	wpa_printf(MSG_DEBUG, "NAN: Pairing: Derive NPK after PASN pairing");
-
-	ret = nan_crypto_derive_npk(pasn->ptk.kdk, pasn->ptk.kdk_len,
-				    peer->pairing.pairing_csid,
-				    initiator_nmi, responder_nmi, npk,
-				    sizeof(npk));
-	if (ret) {
-		wpa_printf(MSG_DEBUG, "NAN: Pairing: Failed to derive NPK");
-		return;
-	}
-
-	os_memcpy(pasn->pmk, npk, NAN_NPK_LEN);
-	pasn->pmk_len = NAN_NPK_LEN;
 }
 
 
