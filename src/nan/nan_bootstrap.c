@@ -204,6 +204,8 @@ static void nan_bootstrap_timeout(void *eloop_data, void *user_ctx)
 	struct nan_peer *peer = user_ctx;
 	struct wpabuf *attr;
 	struct wpabuf *pbea;
+	int handle = peer->bootstrap.handle;
+	u8 req_instance_id = peer->bootstrap.req_instance_id;
 
 	wpa_printf(MSG_DEBUG, "NAN: Bootstrap: timeout. status=%u",
 		   peer->bootstrap.status);
@@ -212,45 +214,23 @@ static void nan_bootstrap_timeout(void *eloop_data, void *user_ctx)
 	if (!attr) {
 		wpa_printf(MSG_DEBUG,
 			   "NAN: Bootstrap: Failed to build attribute");
-
-		nan_bootstrap_reset(nan, peer);
-
-		nan->cfg->bootstrap_completed(nan->cfg->cb_ctx, peer->nmi_addr,
-					      0, false,
-					      NAN_REASON_UNSPECIFIED_REASON,
-					      -1, 0);
-		return;
+		goto fail;
 	}
 
-	pbea = nan_bootstrap_build_pbea(nan, peer->bootstrap.handle);
+	pbea = nan_bootstrap_build_pbea(nan, handle);
 	attr = wpabuf_concat(attr, pbea);
 	if (!attr) {
 		wpa_printf(MSG_DEBUG,
 			   "NAN: Bootstrap: Failed to allocate combined buffer");
-		nan_bootstrap_reset(nan, peer);
-
-		nan->cfg->bootstrap_completed(nan->cfg->cb_ctx, peer->nmi_addr,
-					      0, false,
-					      NAN_REASON_UNSPECIFIED_REASON,
-					      peer->bootstrap.handle,
-					      peer->bootstrap.req_instance_id);
-		return;
+		goto fail;
 	}
 
 	if (nan->cfg->transmit_followup(nan->cfg->cb_ctx, peer->nmi_addr, attr,
-					peer->bootstrap.handle,
-					peer->bootstrap.req_instance_id,
-					peer->freq)) {
+					handle, req_instance_id, peer->freq)) {
 		wpa_printf(MSG_DEBUG,
 			   "NAN: Bootstrap: Failed to transmit followup");
-
-		nan_bootstrap_reset(nan, peer);
-
-		nan->cfg->bootstrap_completed(nan->cfg->cb_ctx, peer->nmi_addr,
-					      0, false,
-					      NAN_REASON_UNSPECIFIED_REASON,
-					      peer->bootstrap.handle,
-					      peer->bootstrap.req_instance_id);
+		wpabuf_free(attr);
+		goto fail;
 	}
 
 	wpabuf_free(attr);
@@ -259,6 +239,13 @@ static void nan_bootstrap_timeout(void *eloop_data, void *user_ctx)
 	if (peer->bootstrap.status != NAN_PBA_STATUS_COMEBACK)
 		eloop_register_timeout(0, NAN_BOOTSTRAP_RETRY_TIMEOUT_US,
 				       nan_bootstrap_timeout, nan, peer);
+	return;
+
+fail:
+	nan_bootstrap_reset(nan, peer);
+	nan->cfg->bootstrap_completed(nan->cfg->cb_ctx, peer->nmi_addr,
+				      0, false, NAN_REASON_UNSPECIFIED_REASON,
+				      handle, req_instance_id);
 }
 
 
