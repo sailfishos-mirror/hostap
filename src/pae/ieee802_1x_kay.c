@@ -2585,6 +2585,7 @@ ieee802_1x_participant_send_mkpdu(
 
 	if (ieee802_1x_kay_encode_mkpdu(participant, buf)) {
 		wpa_printf(MSG_ERROR, "KaY: encode MKPDU fail");
+		wpabuf_free(buf);
 		return -1;
 	}
 
