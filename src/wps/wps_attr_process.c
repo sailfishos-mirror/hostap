@@ -10,6 +10,7 @@
 
 #include "common.h"
 #include "crypto/sha256.h"
+#include "common/wpa_common.h"
 #include "wps_i.h"
 
 
@@ -238,6 +239,21 @@ static int wps_workaround_cred_key(struct wps_credential *cred)
 		wpa_hexdump_ascii_key(MSG_INFO, "WPS: Network Key",
 				      cred->key, cred->key_len);
 		return -1;
+	}
+
+	if ((cred->auth_type & (WPS_AUTH_WPAPSK | WPS_AUTH_WPA2PSK)) &&
+	    cred->key_len == 2 * PMK_LEN) {
+		u8 psk[PMK_LEN];
+		int ret;
+
+		/* The maximum passphrase length is 63, so this must be a PSK */
+		ret = hexstr2bin((const char *) cred->key, psk, PMK_LEN);
+		forced_memzero(psk, sizeof(psk));
+		if (ret) {
+			wpa_printf(MSG_INFO,
+				   "WPS: Reject credential with invalid WPA/WPA2-Personal PSK");
+			return -1;
+		}
 	}
 
 	return 0;
