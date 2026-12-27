@@ -1092,6 +1092,25 @@ static enum wps_process_res wps_process_m2d(struct wps_data *wps,
 }
 
 
+static bool wps_ap_setup_locked(struct wps_data *wps)
+{
+	/*
+	 * AP Setup may have been locked due to failures in other sessions after
+	 * this session was started. Do not reveal whether the AP PIN used by
+	 * the Registrar was correct in such a case.
+	 */
+	if (!wps->wps->ap || !wps->wps->ap_setup_locked ||
+	    wps->wps->ap_setup_locked == 2)
+		return false;
+
+	wpa_printf(MSG_DEBUG,
+		   "WPS: AP Setup is locked - refuse to continue with a Registrar");
+	wps->config_error = WPS_CFG_SETUP_LOCKED;
+	wps->state = SEND_WSC_NACK;
+	return true;
+}
+
+
 static enum wps_process_res wps_process_m4(struct wps_data *wps,
 					   const struct wpabuf *msg,
 					   struct wps_parse_attr *attr)
@@ -1115,6 +1134,9 @@ static enum wps_process_res wps_process_m4(struct wps_data *wps,
 		wps->state = SEND_WSC_NACK;
 		return WPS_CONTINUE;
 	}
+
+	if (wps_ap_setup_locked(wps))
+		return WPS_CONTINUE;
 
 	decrypted = wps_decrypt_encr_settings(wps, attr->encr_settings,
 					      attr->encr_settings_len);
@@ -1168,6 +1190,9 @@ static enum wps_process_res wps_process_m6(struct wps_data *wps,
 		wps->state = SEND_WSC_NACK;
 		return WPS_CONTINUE;
 	}
+
+	if (wps_ap_setup_locked(wps))
+		return WPS_CONTINUE;
 
 	decrypted = wps_decrypt_encr_settings(wps, attr->encr_settings,
 					      attr->encr_settings_len);
