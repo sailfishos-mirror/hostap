@@ -15,6 +15,8 @@ int ieee802_1x_alloc_kay_sm_hapd(struct hostapd_data *hapd,
 				 struct sta_info *sta);
 void * ieee802_1x_notify_create_actor_hapd(struct hostapd_data *hapd,
 					   struct sta_info *sta);
+void ieee802_1x_notify_delete_actor_hapd(struct hostapd_data *hapd,
+					 struct sta_info *sta);
 void ieee802_1x_dealloc_kay_sm_hapd(struct hostapd_data *hapd);
 
 void * ieee802_1x_create_preshared_mka_hapd(struct hostapd_data *hapd,
@@ -33,6 +35,12 @@ ieee802_1x_notify_create_actor_hapd(struct hostapd_data *hapd,
 				    struct sta_info *sta)
 {
 	return NULL;
+}
+
+static inline void
+ieee802_1x_notify_delete_actor_hapd(struct hostapd_data *hapd,
+				    struct sta_info *sta)
+{
 }
 
 static inline void ieee802_1x_dealloc_kay_sm_hapd(struct hostapd_data *hapd)

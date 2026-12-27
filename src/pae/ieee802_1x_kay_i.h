@@ -146,6 +146,7 @@ struct ieee802_1x_mka_participant {
 
 	struct data_key *new_key;
 	u32 retry_count;
+	u8 peer_addr[ETH_ALEN]; /* EAP peer; only with mode == EAP_EXCHANGE */
 
 	struct ieee802_1x_kay *kay;
 };

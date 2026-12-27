@@ -465,7 +465,7 @@ void * ieee802_1x_notify_create_actor_hapd(struct hostapd_data *hapd,
 	wpa_hexdump(MSG_DEBUG, "Derived CKN", ckn->name, ckn->len);
 
 	res = ieee802_1x_kay_create_mka(hapd->kay, ckn, cak, 0, EAP_EXCHANGE,
-					true);
+					true, sta->addr);
 
 fail:
 	bin_clear_free(msk, sizeof(*msk));
@@ -473,6 +473,13 @@ fail:
 	bin_clear_free(cak, sizeof(*cak));
 
 	return res;
+}
+
+
+void ieee802_1x_notify_delete_actor_hapd(struct hostapd_data *hapd,
+					 struct sta_info *sta)
+{
+	ieee802_1x_kay_delete_peer_mka(hapd->kay, sta->addr);
 }
 
 
@@ -510,7 +517,8 @@ void * ieee802_1x_create_preshared_mka_hapd(struct hostapd_data *hapd,
 	ckn->len = hapd->conf->mka_ckn_len;
 	os_memcpy(ckn->name, hapd->conf->mka_ckn, ckn->len);
 
-	res = ieee802_1x_kay_create_mka(hapd->kay, ckn, cak, 0, PSK, true);
+	res = ieee802_1x_kay_create_mka(hapd->kay, ckn, cak, 0, PSK, true,
+					NULL);
 	if (res)
 		goto free_cak;
 
