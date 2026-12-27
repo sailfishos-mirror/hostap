@@ -1067,8 +1067,10 @@ static int hostapd_wps_set_vendor_ext(struct hostapd_data *hapd,
 		wps->dev.vendor_ext[i] =
 			wpabuf_dup(hapd->conf->wps_vendor_ext[i]);
 		if (wps->dev.vendor_ext[i] == NULL) {
-			while (--i >= 0)
+			while (--i >= 0) {
 				wpabuf_free(wps->dev.vendor_ext[i]);
+				wps->dev.vendor_ext[i] = NULL;
+			}
 			return -1;
 		}
 	}
