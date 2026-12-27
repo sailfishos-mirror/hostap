@@ -567,6 +567,63 @@ def test_nan_pairing_many_peers(dev, apdev, params):
         nan_hold_frames(pub, False)
         nan_check_followup(pub, sub, pid, sid)
 
+def test_nan_bootstrap_comeback_without_method(dev, apdev, params):
+    """NAN bootstrap comeback request without a method"""
+    seen = []
+
+    def modify(frame):
+        attr = nan_attr(frame, ATTR_NPBA) if nan_is_sdf(frame) else None
+        if not attr:
+            return None
+        pos, alen = attr
+        # Request with Status Comeback
+        if frame[pos + 1] != 0x21:
+            return None
+        frame[pos + alen - 2:pos + alen] = b"\x00\x00"
+        seen.append(frame)
+        return [frame]
+
+    with hwsim_nan_radios() as (wpas1, wpas2), \
+         NanDevice(wpas1, "nan0") as pub, NanDevice(wpas2, "nan1") as sub:
+        pid, sid, paddr, saddr = nan_pre_bootstrap(pub, sub, pmb=0x4)
+        nan_hold_frames(pub)
+        sub.bootstrap(paddr, sid, pid, 0x40)
+        if nan_filter(pub, ["NAN-BOOTSTRAP-REQUEST"], modify) is None:
+            raise Exception("NAN-BOOTSTRAP-REQUEST not seen")
+        ev = nan_filter(pub, ["NAN-BOOTSTRAP-SUCCESS"], modify, timeout=3)
+        nan_hold_frames(pub, False)
+        if not seen:
+            raise Exception("Comeback request not seen")
+        if ev is not None:
+            raise Exception("Bootstrapping accepted without authorization")
+
+def test_nan_pkbst_other_method_not_accepted(dev, apdev):
+    """NAN PKBST peer requesting another bootstrapping method"""
+    with hwsim_nan_radios() as (wpas1, wpas2), \
+         NanDevice(wpas1, "nan0") as pub, NanDevice(wpas2, "nan1") as sub:
+        method = 1
+        pkbst_config(pub, method, self_pkr=PKR_A, self_isk=ISK_A,
+                     peer_pkr=PKR_B)
+        pkbst_config(sub, method, self_pkr=PKR_B, self_isk=ISK_B,
+                     peer_pkr=PKR_A)
+        paddr = pub.wpas.own_addr()
+        pid = pub.publish("test_service", ssi="aabbccdd", unsolicited=0,
+                          pbm=0x4, extended_pbm=method)
+        sid = sub.subscribe("test_service", ssi="ddbbccaa",
+                            extended_pbm=method)
+        if sub.wpas.wait_event(["NAN-DISCOVERY-RESULT"], timeout=2) is None:
+            raise Exception("NAN-DISCOVERY-RESULT not seen")
+        if pub.wpas.wait_event(["NAN-REPLIED"], timeout=2) is None:
+            raise Exception("NAN-REPLIED not seen")
+
+        sub.bootstrap(paddr, sid, pid, 0x40)
+        ev = pub.wpas.wait_event(["NAN-BOOTSTRAP-REQUEST",
+                                  "NAN-BOOTSTRAP-SUCCESS"], timeout=2)
+        if ev is None:
+            raise Exception("No bootstrapping event")
+        if "NAN-BOOTSTRAP-REQUEST" not in ev:
+            raise Exception("Bootstrapping accepted without authorization")
+
 def nan_mark_non_cluster(nan, cmd, sdf):
     """Process an SDF that has A3 from another cluster"""
     # Only services that are not bound to a cluster accept the frame. Block the
@@ -634,3 +691,98 @@ def run_nan_pairing_non_cluster(auth, password=None):
         # The default PASN PMK is "PMKz" padded with zeros
         if pmk[0].startswith("504d4b7a00000000"):
             raise Exception("Default PASN PMK stored as the NPK")
+
+def test_nan_pkbst_mutual_downgrade(dev, apdev):
+    """NAN PKBST mutual mode and PKBST methods changed during pairing"""
+    sdf = []
+    done = []
+
+    def modify(frame):
+        if nan_is_sdf(frame) and not sdf:
+            # PBEA without any extended bootstrapping methods
+            pbea = struct.pack("<BHBH", ATTR_PBEA, 3, 0x01, 0)
+            sdf.append(nan_unprotected_group(frame) + pbea)
+        if nan_auth_seq(frame) == 3 and sdf and not done:
+            done.append(True)
+            return [sdf[0], frame]
+        return None
+
+    with hwsim_nan_radios() as (wpas1, wpas2), \
+         NanDevice(wpas1, "nan0") as pub, NanDevice(wpas2, "nan1") as sub:
+        method = 2
+        pkbst_config(pub, method, self_pkr=PKR_A, self_isk=ISK_A,
+                     peer_pkr=PKR_B)
+        # The subscriber does not have the private key of its record
+        pkbst_config(sub, method, self_pkr=PKR_B, self_isk=ISK_A,
+                     peer_pkr=PKR_A)
+        pid, sid = pkbst_discover_bootstrap(pub, sub, method)
+
+        nan_hold_frames(pub)
+        sub.subscribe("other_service", active=1, extended_pbm=method)
+        end = time.monotonic() + 3
+        while not sdf and time.monotonic() < end:
+            nan_filter(pub, ["NAN-REPLIED"], modify, timeout=0.6)
+        if not sdf:
+            raise Exception("SDF not seen")
+        pub.pairing_request(sub, sid, pid, "SAE", responder=True,
+                            password="unused")
+        sub.pairing_request(pub, sid, pid, "SAE", password="unused")
+        ev = nan_filter(pub, ["NAN-PAIRING-STATUS"], modify)
+        nan_hold_frames(pub, False)
+        if not done:
+            raise Exception("PASN frame 3 not seen")
+        if ev is None:
+            raise Exception("Pairing result not seen")
+        if "status=success" in ev:
+            raise Exception("Pairing completed without the private key")
+
+def test_nan_pkbst_mode_changed(dev, apdev):
+    """NAN PKBST mode changed by an unprotected frame during pairing"""
+    sdf = []
+    done = []
+
+    def modify(frame):
+        if nan_is_sdf(frame) and not sdf:
+            # PBEA without any extended bootstrapping methods
+            pbea = struct.pack("<BHBH", ATTR_PBEA, 3, 0x01, 0)
+            sdf.append(nan_unprotected_group(frame) + pbea)
+        if nan_auth_seq(frame) == 2 and sdf and not done:
+            done.append(True)
+            return [sdf[0], frame]
+        return None
+
+    with hwsim_nan_radios() as (wpas1, wpas2), \
+         NanDevice(wpas1, "nan0") as pub, NanDevice(wpas2, "nan1") as sub:
+        method = 2
+        for nan in (pub, sub):
+            nan.set("npk_caching", "1")
+            nan.set("pairing_verification", "1")
+        pkbst_config(pub, method, self_pkr=PKR_A, self_isk=ISK_A,
+                     peer_pkr=PKR_B)
+        pkbst_config(sub, method, self_pkr=PKR_B, self_isk=ISK_B,
+                     peer_pkr=PKR_A)
+        pid, sid = pkbst_discover_bootstrap(pub, sub, method)
+
+        nan_hold_frames(sub)
+        pub.publish("other_service", extended_pbm=method)
+        end = time.monotonic() + 3
+        while not sdf and time.monotonic() < end:
+            nan_filter(sub, ["NAN-DISCOVERY-RESULT"], modify, timeout=0.6)
+        if not sdf:
+            raise Exception("SDF not seen")
+        pub.pairing_request(sub, sid, pid, "SAE", responder=True,
+                            password="unused")
+        sub.pairing_request(pub, sid, pid, "SAE", password="unused")
+        ev = nan_filter(sub, ["NAN-PAIRING-STATUS"], modify)
+        nan_hold_frames(sub, False)
+        if not done:
+            raise Exception("PASN frame 2 not seen")
+        if ev is None or "status=success" not in ev:
+            raise Exception(f"Pairing failed on subscriber: {ev}")
+        ev = pub.wpas.wait_event(["NAN-PAIRING-STATUS"], timeout=5)
+        if ev is None or "status=success" not in ev:
+            raise Exception(f"Pairing failed on publisher: {ev}")
+
+        # NIKs are not exchanged when using PKBST
+        if pub.wpas.wait_event(["NAN-NIK-RECEIVED"], timeout=2) is not None:
+            raise Exception("NIK sent after PKBST pairing")
