@@ -317,6 +317,19 @@ static void macsec_qca_deinit(void *priv)
 }
 
 
+static void macsec_qca_hapd_deinit(void *priv)
+{
+	struct macsec_qca_data *drv = priv;
+
+	if (drv->common.sock >= 0) {
+		eloop_unregister_read_sock(drv->common.sock);
+		close(drv->common.sock);
+	}
+
+	os_free(drv);
+}
+
+
 static void * macsec_qca_hapd_init(struct hostapd_data *hapd,
 				   struct wpa_init_params *params)
 {
@@ -338,29 +351,17 @@ static void * macsec_qca_hapd_init(struct hostapd_data *hapd,
 	}
 
 	drv->common.ctx = hapd;
+	drv->common.sock = -1;
 	os_strlcpy(drv->common.ifname, params->ifname,
 		   sizeof(drv->common.ifname));
 	drv->use_pae_group_addr = params->use_pae_group_addr;
 
 	if (macsec_qca_init_sockets(drv, params->own_addr)) {
-		os_free(drv);
+		macsec_qca_hapd_deinit(drv);
 		return NULL;
 	}
 
 	return drv;
-}
-
-
-static void macsec_qca_hapd_deinit(void *priv)
-{
-	struct macsec_qca_data *drv = priv;
-
-	if (drv->common.sock >= 0) {
-		eloop_unregister_read_sock(drv->common.sock);
-		close(drv->common.sock);
-	}
-
-	os_free(drv);
 }
 
 
