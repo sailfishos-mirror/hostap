@@ -836,6 +836,11 @@ int fils_rmsk_to_pmk(int akmp, const u8 *rmsk, size_t rmsk_len,
 	size_t num_elem;
 	int res;
 
+	if (!rmsk || !rmsk_len) {
+		wpa_printf(MSG_DEBUG, "FILS: No rMSK available");
+		return -1;
+	}
+
 	/* PMK = HMAC-Hash(SNonce || ANonce, rMSK [ || DHss ]) */
 	wpa_printf(MSG_DEBUG, "FILS: rMSK to PMK derivation");
 
