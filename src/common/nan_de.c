@@ -914,24 +914,22 @@ static size_t nan_de_sdf_attrs_put(struct wpabuf *buf, struct nan_de *de,
 	    (srv->type == NAN_DE_SUBSCRIBE &&
 	     srv->subscribe.randomize_service_id)) {
 		ctrl |= NAN_SRV_CTRL_SERVICE_ID_RANDOMIZATION;
-		if (buf || has_zero_rsid) {
-			rsia_len = 1 + 1 + 1;
-			de->cb.rsia_get_rsids(de->cb.ctx, srv->service_id,
-					      irsa_tag_tlv, irsa_tag_tlv_len,
-					      &rsid_num, &rsid_list,
-					      &rsid_list_len, is_unicast,
-					      &zero_rsid);
-			if (has_zero_rsid && zero_rsid)
-				*has_zero_rsid = true;
-			rsia_len += rsid_list_len;
-			if (!buf) {
-				os_free(rsid_list);
-				rsid_list = NULL;
-			}
-		} else {
-			rsia_len = 1 + 1 + 1 + 6; /* Estimated RSID size */
+		rsia_len = 1 + 1 + 1;
+		de->cb.rsia_get_rsids(de->cb.ctx, srv->service_id,
+				      irsa_tag_tlv, irsa_tag_tlv_len,
+				      &rsid_num, &rsid_list, &rsid_list_len,
+				      is_unicast, &zero_rsid);
+		if (has_zero_rsid && zero_rsid)
+			*has_zero_rsid = true;
+		rsia_len += rsid_list_len;
+		if (!buf) {
+			os_free(rsid_list);
+			rsid_list = NULL;
 		}
 	}
+
+	if (rsia_len)
+		len += NAN_ATTR_HDR_LEN + rsia_len;
 
 	len += NAN_ATTR_HDR_LEN + sda_len;
 
