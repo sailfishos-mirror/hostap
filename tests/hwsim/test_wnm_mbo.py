@@ -449,6 +449,31 @@ def test_wnm_bss_tm_query_candidates(dev, apdev):
     if info[hapd2.own_addr()][1:] != (81, 1, 6):
         raise Exception("Unexpected information for the non-HT BSS: " + str(info))
 
+def test_wnm_bss_tm_query_candidates_ht_sta_width(dev, apdev):
+    """WNM BSS TM Query candidate list and HT STA Channel Width"""
+    # Use HT40 to avoid roaming to the other BSS based on throughput estimate
+    hapd = start_ap(apdev[0], {"ht_capab": "[HT40+]"})
+    dev[0].flush_scan_cache()
+    id = dev[0].connect(WNM_SSID, key_mgmt="NONE", scan_freq="2412",
+                        bssid=hapd.own_addr())
+    hapd.wait_sta()
+    dev[0].set_network(id, "bssid", "")
+
+    # HT Operation element for primary channel 5 with the given HT parameters:
+    # Secondary Channel Offset above without and with STA Channel Width
+    # allowing any width and Secondary Channel Offset below with STA Channel
+    # Width allowing any width.
+    for ht_param, op_class in [(0x01, 81), (0x05, 83), (0x07, 84)]:
+        ht_oper = "3d16" + "05" + "%02x" % ht_param + 20 * "00"
+        hapd2 = start_ap(apdev[1], {"channel": "5", "ieee80211n": "0",
+                                    "vendor_elements": ht_oper})
+        dev[0].request("BSS_FLUSH 0")
+        info = get_query_candidates(dev[0], hapd, "2412,2432",
+                                    [hapd.own_addr(), hapd2.own_addr()])
+        if info[hapd2.own_addr()][1:] != (op_class, 5, 7):
+            raise Exception("Unexpected information for HT parameters 0x%02x: %s" % (ht_param, str(info)))
+        hostapd.remove_bss(apdev[1])
+
 def test_wnm_bss_tm_query_candidates_vht(dev, apdev):
     """WNM BSS TM Query and candidate list contents with VHT80"""
     hapd = None
