@@ -2137,6 +2137,21 @@ int wpas_wps_er_learn(struct wpa_supplicant *wpa_s, const char *uuid,
 }
 
 
+static bool wpas_wps_network_uses_wep(struct wpa_ssid *ssid)
+{
+#ifdef CONFIG_WEP
+	int i;
+
+	for (i = 0; i < NUM_WEP_KEYS; i++) {
+		if (ssid->wep_key_len[i])
+			return true;
+	}
+#endif /* CONFIG_WEP */
+
+	return false;
+}
+
+
 static int wpas_wps_network_to_cred(struct wpa_ssid *ssid,
 				    struct wps_credential *cred)
 {
@@ -2167,9 +2182,14 @@ static int wpas_wps_network_to_cred(struct wpa_ssid *ssid,
 			forced_memzero(psk, sizeof(psk));
 		} else
 			return -1;
-	} else {
+	} else if ((ssid->key_mgmt & WPA_KEY_MGMT_NONE) &&
+		   !wpas_wps_network_uses_wep(ssid)) {
 		cred->auth_type = WPS_AUTH_OPEN;
 		cred->encr_type = WPS_ENCR_NONE;
+	} else {
+		wpa_printf(MSG_DEBUG,
+			   "WPS: Network profile cannot be provisioned using WPS");
+		return -1;
 	}
 
 	return 0;
