@@ -53,7 +53,7 @@ struct wps_data * wps_init(const struct wps_config *cfg)
 		data->dev_pw_id = cfg->dev_pw_id;
 		data->dev_password = os_memdup(cfg->pin, cfg->pin_len);
 		if (data->dev_password == NULL) {
-			os_free(data);
+			wps_deinit(data);
 			return NULL;
 		}
 		data->dev_password_len = cfg->pin_len;
@@ -78,7 +78,7 @@ struct wps_data * wps_init(const struct wps_config *cfg)
 			os_memdup(wpabuf_head(cfg->wps->ap_nfc_dev_pw),
 				  wpabuf_len(cfg->wps->ap_nfc_dev_pw));
 		if (data->dev_password == NULL) {
-			os_free(data);
+			wps_deinit(data);
 			return NULL;
 		}
 		data->dev_password_len = wpabuf_len(cfg->wps->ap_nfc_dev_pw);
@@ -94,7 +94,7 @@ struct wps_data * wps_init(const struct wps_config *cfg)
 		bin_clear_free(data->dev_password, data->dev_password_len);
 		data->dev_password = (u8 *) os_strdup("00000000");
 		if (data->dev_password == NULL) {
-			os_free(data);
+			wps_deinit(data);
 			return NULL;
 		}
 		data->dev_password_len = 8;
@@ -125,9 +125,7 @@ struct wps_data * wps_init(const struct wps_config *cfg)
 			os_memdup(cfg->new_ap_settings,
 				  sizeof(*data->new_ap_settings));
 		if (data->new_ap_settings == NULL) {
-			bin_clear_free(data->dev_password,
-				       data->dev_password_len);
-			os_free(data);
+			wps_deinit(data);
 			return NULL;
 		}
 	}
@@ -187,7 +185,7 @@ void wps_deinit(struct wps_data *data)
 	wps_device_data_free(&data->peer_dev);
 	bin_clear_free(data->new_ap_settings, sizeof(*data->new_ap_settings));
 	dh5_free(data->dh_ctx);
-	os_free(data);
+	bin_clear_free(data, sizeof(*data));
 }
 
 
