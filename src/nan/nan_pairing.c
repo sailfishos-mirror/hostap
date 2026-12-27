@@ -3326,8 +3326,8 @@ nan_pairing_build_nika(struct nan_data *nan_data, const struct nan_peer *peer,
 	/* Length covers the bytes written after the length byte itself. */
 	*len_ptr = wpabuf_len(buf) - initial_len;
 
-	wpa_hexdump_buf(MSG_DEBUG, "NAN: NIKA wrapped data (before encryption)",
-			buf);
+	wpa_hexdump_buf_key(MSG_DEBUG,
+			    "NAN: NIKA wrapped data (before encryption)", buf);
 	return buf;
 }
 
@@ -3557,8 +3557,8 @@ static int nan_pairing_parse_data_element(void *ctx, const u8 *data,
 	if (!nan_data || !data || len == 0)
 		return -1;
 
-	wpa_hexdump(MSG_DEBUG, "NAN: parse_data_element: Decrypted data",
-		    data, len);
+	wpa_hexdump_key(MSG_DEBUG, "NAN: parse_data_element: Decrypted data",
+			data, len);
 
 	peer = nan_data->pasn_rx_peer;
 	if (!peer || !peer->pairing.pasn) {
