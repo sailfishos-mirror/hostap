@@ -2692,9 +2692,10 @@ bool nan_pairing_followup_rx(struct nan_data *nan_data, const u8 *peer_addr,
 	key_data = nan_crypto_decrypt_key_data(pasn->ptk.kek, pasn->ptk.kek_len,
 					       pos, key_data_len);
 	if (!key_data) {
+		/* The frame could have been sent by anyone */
 		wpa_printf(MSG_DEBUG,
 			   "NAN: Pairing: Failed to decrypt key data in follow-up frame");
-		goto fail;
+		return false;
 	}
 
 	if (wpa_parse_kde_ies(wpabuf_head(key_data), wpabuf_len(key_data),
