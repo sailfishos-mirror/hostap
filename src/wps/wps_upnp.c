@@ -575,12 +575,16 @@ static void upnp_wps_device_send_event(struct upnp_wps_device_sm *sm)
 void subscription_destroy(struct subscription *s)
 {
 	struct upnp_wps_device_interface *iface;
+	bool was_sel_reg = s->selected_registrar;
+
 	wpa_printf(MSG_DEBUG, "WPS UPnP: Destroy subscription %p", s);
 	subscr_addr_free_all(s);
 	wps_upnp_event_delete_all(s);
+	s->selected_registrar = 0;
 	dl_list_for_each(iface, &s->sm->interfaces,
 			 struct upnp_wps_device_interface, list)
-		upnp_er_remove_notification(iface->wps->registrar, s);
+		upnp_er_remove_notification(iface->wps->registrar, s,
+					    was_sel_reg);
 	os_free(s);
 }
 
