@@ -1574,6 +1574,7 @@ static int wpas_idp_setup_ap(struct wpas_idp_session *session)
 		iface_wpa_s->current_ssid = NULL;
 		goto fail_remove;
 	}
+	session->network_id = ssid_conf->id;
 
 	wpa_printf(MSG_INFO, "IDP: AP started on interface '%s'",
 		   iface_wpa_s->ifname);
@@ -2720,8 +2721,8 @@ static void idp_complete_termination(struct wpas_idp_session *session)
 	 * leave stale configuration for a peer that is no longer connected.
 	 */
 	if (session->network_id >= 0 && session->group_wpa_s) {
-		if (wpa_config_remove_network(session->group_wpa_s->conf,
-					      session->network_id) < 0)
+		if (wpa_supplicant_remove_network(session->group_wpa_s,
+						  session->network_id) < 0)
 			wpa_printf(MSG_DEBUG,
 				   "IDP: Session %u: network %d already gone",
 				   session->id, session->network_id);

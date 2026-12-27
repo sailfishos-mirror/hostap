@@ -168,7 +168,7 @@ struct wpas_idp_session {
 	u8 nd_pmk[PMK_LEN];
 	bool nd_pmk_valid;
 
-	/* Network ID used by the STA */
+	/* Network ID of the network profile added for the session */
 	int network_id;
 
 	/* Negotiated channel parameters */
