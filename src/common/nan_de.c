@@ -3507,7 +3507,7 @@ static bool nan_de_rx_sda(struct nan_de *de, const u8 *peer_addr, const u8 *a3,
 					continue;
 			} else {
 				wpa_printf(MSG_DEBUG,
-					   "NAN: Follow-up Requestor Instance ID %u has no matching local service; delivering to service ID %u",
+					   "NAN: Follow-up Requestor Instance ID %u does not match a local service for this Service ID and Cluster ID; delivering to service ID %u",
 					   req_instance_id, srv->id);
 			}
 		}
