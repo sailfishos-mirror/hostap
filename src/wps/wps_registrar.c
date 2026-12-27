@@ -1414,6 +1414,8 @@ static int wps_get_dev_password(struct wps_data *wps)
 	} else {
 		pin = wps_registrar_get_pin(wps->wps->registrar, wps->uuid_e,
 					    &pin_len);
+		if (pin)
+			wps->pin_locked = true;
 		if (pin && wps->dev_pw_id >= 0x10) {
 			wpa_printf(MSG_DEBUG, "WPS: No match for OOB Device "
 				   "Password ID, but PIN found");

@@ -97,6 +97,12 @@ struct wps_data {
 	size_t new_psk_len;
 
 	int wps_pin_revealed;
+
+	/**
+	 * pin_locked - Whether this session locked a PIN in the Registrar
+	 */
+	bool pin_locked;
+
 	struct wps_credential cred;
 
 	struct wps_device_data peer_dev;
