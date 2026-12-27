@@ -761,6 +761,8 @@ static void wpa_supplicant_wps_event_er_ap_add(struct wpa_supplicant *wpa_s,
 {
 	char uuid_str[100];
 	char dev_type[WPS_DEV_TYPE_BUFSIZE];
+	char *friendly_name, *manuf, *model_descr, *model_name;
+	char *manuf_url, *model_url;
 
 	uuid_bin2str(ap->uuid, uuid_str, sizeof(uuid_str));
 	if (ap->pri_dev_type)
@@ -769,15 +771,29 @@ static void wpa_supplicant_wps_event_er_ap_add(struct wpa_supplicant *wpa_s,
 	else
 		dev_type[0] = '\0';
 
+	friendly_name = mask_ctrl_chars(ap->friendly_name);
+	manuf = mask_ctrl_chars(ap->manufacturer);
+	model_descr = mask_ctrl_chars(ap->model_description);
+	model_name = mask_ctrl_chars(ap->model_name);
+	manuf_url = mask_ctrl_chars(ap->manufacturer_url);
+	model_url = mask_ctrl_chars(ap->model_url);
+
 	wpa_msg(wpa_s, MSG_INFO, WPS_EVENT_ER_AP_ADD "%s " MACSTR
 		" pri_dev_type=%s wps_state=%d |%s|%s|%s|%s|%s|%s|",
 		uuid_str, MAC2STR(ap->mac_addr), dev_type, ap->wps_state,
-		ap->friendly_name ? ap->friendly_name : "",
-		ap->manufacturer ? ap->manufacturer : "",
-		ap->model_description ? ap->model_description : "",
-		ap->model_name ? ap->model_name : "",
-		ap->manufacturer_url ? ap->manufacturer_url : "",
-		ap->model_url ? ap->model_url : "");
+		friendly_name ? friendly_name : "",
+		manuf ? manuf : "",
+		model_descr ? model_descr : "",
+		model_name ? model_name : "",
+		manuf_url ? manuf_url : "",
+		model_url ? model_url : "");
+
+	os_free(friendly_name);
+	os_free(manuf);
+	os_free(model_descr);
+	os_free(model_name);
+	os_free(manuf_url);
+	os_free(model_url);
 }
 
 
@@ -795,6 +811,7 @@ static void wpa_supplicant_wps_event_er_enrollee_add(
 {
 	char uuid_str[100];
 	char dev_type[WPS_DEV_TYPE_BUFSIZE];
+	char *dev_name, *manuf, *model_name, *model_number, *serial;
 
 	uuid_bin2str(enrollee->uuid, uuid_str, sizeof(uuid_str));
 	if (enrollee->pri_dev_type)
@@ -803,16 +820,28 @@ static void wpa_supplicant_wps_event_er_enrollee_add(
 	else
 		dev_type[0] = '\0';
 
+	dev_name = mask_ctrl_chars(enrollee->dev_name);
+	manuf = mask_ctrl_chars(enrollee->manufacturer);
+	model_name = mask_ctrl_chars(enrollee->model_name);
+	model_number = mask_ctrl_chars(enrollee->model_number);
+	serial = mask_ctrl_chars(enrollee->serial_number);
+
 	wpa_msg(wpa_s, MSG_INFO, WPS_EVENT_ER_ENROLLEE_ADD "%s " MACSTR
 		" M1=%d config_methods=0x%x dev_passwd_id=%d pri_dev_type=%s "
 		"|%s|%s|%s|%s|%s|",
 		uuid_str, MAC2STR(enrollee->mac_addr), enrollee->m1_received,
 		enrollee->config_methods, enrollee->dev_passwd_id, dev_type,
-		enrollee->dev_name ? enrollee->dev_name : "",
-		enrollee->manufacturer ? enrollee->manufacturer : "",
-		enrollee->model_name ? enrollee->model_name : "",
-		enrollee->model_number ? enrollee->model_number : "",
-		enrollee->serial_number ? enrollee->serial_number : "");
+		dev_name ? dev_name : "",
+		manuf ? manuf : "",
+		model_name ? model_name : "",
+		model_number ? model_number : "",
+		serial ? serial : "");
+
+	os_free(dev_name);
+	os_free(manuf);
+	os_free(model_name);
+	os_free(model_number);
+	os_free(serial);
 }
 
 
@@ -1486,18 +1515,36 @@ static void wpas_wps_pin_needed_cb(void *ctx, const u8 *uuid_e,
 	char uuid[40], txt[400];
 	int len;
 	char devtype[WPS_DEV_TYPE_BUFSIZE];
+	char *dev_name, *manuf, *model_name, *model_number, *serial;
+
 	if (uuid_bin2str(uuid_e, uuid, sizeof(uuid)))
 		return;
+
+	dev_name = mask_ctrl_chars(dev->device_name);
+	manuf = mask_ctrl_chars(dev->manufacturer);
+	model_name = mask_ctrl_chars(dev->model_name);
+	model_number = mask_ctrl_chars(dev->model_number);
+	serial = mask_ctrl_chars(dev->serial_number);
+
 	wpa_printf(MSG_DEBUG, "WPS: PIN needed for UUID-E %s", uuid);
 	len = os_snprintf(txt, sizeof(txt), "WPS-EVENT-PIN-NEEDED %s " MACSTR
 			  " [%s|%s|%s|%s|%s|%s]",
-			  uuid, MAC2STR(dev->mac_addr), dev->device_name,
-			  dev->manufacturer, dev->model_name,
-			  dev->model_number, dev->serial_number,
+			  uuid, MAC2STR(dev->mac_addr),
+			  dev_name ? dev_name : "",
+			  manuf ? manuf : "",
+			  model_name ? model_name : "",
+			  model_number ? model_number : "",
+			  serial ? serial : "",
 			  wps_dev_type_bin2str(dev->pri_dev_type, devtype,
 					       sizeof(devtype)));
 	if (!os_snprintf_error(sizeof(txt), len))
 		wpa_printf(MSG_INFO, "%s", txt);
+
+	os_free(dev_name);
+	os_free(manuf);
+	os_free(model_name);
+	os_free(model_number);
+	os_free(serial);
 }
 
 
