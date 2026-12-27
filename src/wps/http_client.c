@@ -14,6 +14,10 @@
 #include "httpread.h"
 #include "http_client.h"
 
+#ifndef MSG_NOSIGNAL
+#define MSG_NOSIGNAL 0
+#endif /* MSG_NOSIGNAL */
+
 
 #define HTTP_CLIENT_TIMEOUT_SEC 30
 
@@ -94,7 +98,8 @@ static void http_client_tx_ready(int sock, void *eloop_ctx, void *sock_ctx)
 		   (unsigned long) wpabuf_len(c->req),
 		   (unsigned long) send_len);
 
-	res = send(c->sd, wpabuf_head_u8(c->req) + c->req_pos, send_len, 0);
+	res = send(c->sd, wpabuf_head_u8(c->req) + c->req_pos, send_len,
+		   MSG_NOSIGNAL);
 	if (res < 0) {
 		wpa_printf(MSG_DEBUG, "HTTP: Failed to send buffer: %s",
 			   strerror(errno));
