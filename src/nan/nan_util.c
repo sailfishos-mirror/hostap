@@ -1582,8 +1582,10 @@ struct bitfield * nan_avail_entries_to_bf(struct nan_data *nan,
 			struct bitfield *tmp_bf;
 
 			tmp_bf = bitfield_union(res_bf, avail_bf);
-			if (!tmp_bf)
+			if (!tmp_bf) {
+				bitfield_free(avail_bf);
 				goto fail;
+			}
 
 			bitfield_free(res_bf);
 			bitfield_free(avail_bf);
