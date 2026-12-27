@@ -948,9 +948,8 @@ static const u8 * wps_registrar_get_pin(struct wps_registrar *reg,
 			if (pin->wildcard_uuid == 1 ||
 			    pin->wildcard_uuid == 2) {
 				wpa_printf(MSG_DEBUG, "WPS: Found a wildcard "
-					   "PIN. Assigned it for this UUID-E");
+					   "PIN");
 				wildcard = 1;
-				os_memcpy(pin->uuid, uuid, WPS_UUID_LEN);
 				found = pin;
 				break;
 			}
@@ -971,8 +970,12 @@ static const u8 * wps_registrar_get_pin(struct wps_registrar *reg,
 	}
 	*pin_len = found->pin_len;
 	found->flags |= PIN_LOCKED;
-	if (wildcard)
+	if (wildcard) {
+		wpa_printf(MSG_DEBUG,
+			   "WPS: Assigned the wildcard PIN for this UUID-E");
+		os_memcpy(found->uuid, uuid, WPS_UUID_LEN);
 		found->wildcard_uuid++;
+	}
 	return found->pin;
 }
 
