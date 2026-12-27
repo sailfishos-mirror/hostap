@@ -9469,6 +9469,8 @@ static void wpa_supplicant_deinit_iface(struct wpa_supplicant *wpa_s,
 	if (wpa_s == wpa_s->parent)
 		wpas_p2p_group_remove(wpa_s, "*");
 
+	wpas_idp_iface_removed(wpa_s);
+
 	iface = global->ifaces;
 	while (iface) {
 		if (iface->p2pdev == wpa_s)

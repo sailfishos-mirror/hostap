@@ -287,9 +287,14 @@ void wpas_idp_sta_authorized(struct wpa_supplicant *wpa_s,
 			     const u8 *sta_mac);
 #ifdef CONFIG_NAN_IDP
 void wpas_idp_event(struct wpa_supplicant *wpa_s, enum wpa_event_type event);
+void wpas_idp_iface_removed(struct wpa_supplicant *wpa_s);
 #else /* CONFIG_NAN_IDP */
 static inline void wpas_idp_event(struct wpa_supplicant *wpa_s,
 				  enum wpa_event_type event)
+{
+}
+
+static inline void wpas_idp_iface_removed(struct wpa_supplicant *wpa_s)
 {
 }
 #endif /* CONFIG_NAN_IDP */

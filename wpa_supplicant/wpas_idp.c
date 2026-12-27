@@ -1930,6 +1930,7 @@ static void wpas_idp_drv_if_remove(struct wpa_supplicant *wpa_s,
 void wpas_idp_remove_interface(struct wpa_supplicant *wpa_s,
 			       struct wpas_idp_session *session)
 {
+	struct wpa_supplicant *group_wpa_s;
 	char ifname[IFNAMSIZ];
 
 	if (!wpa_s || !session || !session->group_wpa_s ||
@@ -1941,8 +1942,11 @@ void wpas_idp_remove_interface(struct wpa_supplicant *wpa_s,
 
 	os_strlcpy(ifname, session->iface_name, sizeof(ifname));
 
-	wpa_supplicant_remove_iface(wpa_s->global, session->group_wpa_s, 0);
+	/* wpas_idp_iface_removed() must not process this as an external
+	 * removal */
+	group_wpa_s = session->group_wpa_s;
 	session->group_wpa_s = NULL;
+	wpa_supplicant_remove_iface(wpa_s->global, group_wpa_s, 0);
 
 	wpas_idp_drv_if_remove(wpa_s, ifname);
 
@@ -2745,6 +2749,51 @@ static void idp_schedule_teardown(struct wpas_idp_session *session)
 {
 	eloop_cancel_timeout(idp_deferred_teardown, session, NULL);
 	eloop_register_timeout(0, 0, idp_deferred_teardown, session, NULL);
+}
+
+
+/**
+ * wpas_idp_iface_removed - Release IDP sessions that use a removed interface
+ * @wpa_s: Interface that is being removed
+ *
+ * Sessions are stored in the global context and would otherwise be left with
+ * pointers to a freed interface.
+ */
+void wpas_idp_iface_removed(struct wpa_supplicant *wpa_s)
+{
+	struct wpas_idp_info *idp = wpa_s->global->idp;
+	struct wpas_idp_session *session, *tmp;
+
+	if (!idp)
+		return;
+
+	dl_list_for_each_safe(session, tmp, &idp->sessions,
+			      struct wpas_idp_session, list) {
+		if (session->wpa_s == wpa_s) {
+			wpa_printf(MSG_DEBUG,
+				   "IDP: Session %u: interface %s removed",
+				   session->id, wpa_s->ifname);
+			if (session->group_wpa_s != wpa_s)
+				wpas_idp_remove_interface(wpa_s, session);
+			if (session->pending_iface_name[0])
+				wpas_idp_drv_if_remove(
+					wpa_s, session->pending_iface_name);
+			wpas_idp_free_session(session);
+		} else if (session->group_wpa_s == wpa_s) {
+			wpa_printf(MSG_DEBUG,
+				   "IDP: Session %u: IDP interface %s removed",
+				   session->id, wpa_s->ifname);
+			session->group_wpa_s = NULL;
+			/* The netdev is removed as part of the teardown */
+			os_strlcpy(session->pending_iface_name,
+				   session->iface_name,
+				   sizeof(session->pending_iface_name));
+			session->iface_name[0] = '\0';
+			session->state = IDP_STATE_TERMINATING;
+			session->termination.reason = IDP_TERM_REASON_FAILURE;
+			idp_schedule_teardown(session);
+		}
+	}
 }
 
 
