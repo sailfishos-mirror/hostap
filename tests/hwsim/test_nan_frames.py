@@ -624,6 +624,49 @@ def test_nan_pkbst_other_method_not_accepted(dev, apdev):
         if "NAN-BOOTSTRAP-REQUEST" not in ev:
             raise Exception("Bootstrapping accepted without authorization")
 
+def test_nan_subscribe_invalid_srf(dev, apdev, params):
+    """NAN subscribe with invalid SRF MAC address list"""
+    with hwsim_nan_radios(count=1) as [wpas1], \
+         NanDevice(wpas1, "nan0") as nan:
+        for val in ("zz", "0", "0011223344", "00112233445q"):
+            res = nan.wpas.request("NAN_SUBSCRIBE service_name=test sync=1 active=1 srf_include=1 srf_mac_list=" + val)
+            if "FAIL" not in res:
+                raise Exception(f"Invalid srf_mac_list={val} accepted")
+        if "PONG" not in nan.wpas.request("PING"):
+            raise Exception("PING failed")
+
+def test_nan_usd_followup_pairing_attrs(dev, apdev):
+    """NAN USD Follow-up with pairing attributes when NAN is not supported"""
+    check_nan_usd_capab(dev[0])
+    res = dev[0].request("NAN_PUBLISH service_name=_test srv_proto_type=2 ssi=6677 ttl=10")
+    if "FAIL" in res:
+        raise Exception("NAN_PUBLISH failed")
+    service_id = hashlib.sha256(b"_test").digest()[0:6]
+    pid = int(res)
+    addr = binascii.unhexlify(dev[0].own_addr().replace(':', ''))
+    hdr = b"\xd0\x00\x00\x00" + addr + b"\x02\x00\x00\x00\x00\x01" + \
+        b"\x50\x6f\x9a\x01\x00\x00" + b"\x00\x00" + \
+        b"\x04\x09\x50\x6f\x9a\x13"
+    # Follow-up with Service Info
+    sda = service_id + struct.pack("BBB", 1, pid, 0x12) + b"\x02\xaa\xbb"
+    npba = b"\x01\x01\x00\x01\x00"
+    skda = b"\x01" + 95 * b"\x00"
+    if "OK" not in dev[0].request("SET ext_mgmt_frame_handling 1"):
+        raise Exception("Could not set ext_mgmt_frame_handling")
+    try:
+        for attr_id, body in ((ATTR_NPBA, npba), (ATTR_SKDA, skda)):
+            frame = hdr
+            for i, b in ((ATTR_SDA, sda), (attr_id, body)):
+                frame += struct.pack("<BH", i, len(b)) + b
+            res = dev[0].request("MGMT_RX_PROCESS freq=2437 datarate=0 ssi_signal=-30 frame=" + frame.hex())
+            if "OK" not in res:
+                raise Exception("MGMT_RX_PROCESS failed")
+            if "PONG" not in dev[0].request("PING"):
+                raise Exception("PING failed")
+    finally:
+        dev[0].request("SET ext_mgmt_frame_handling 0")
+    dev[0].request("NAN_CANCEL_PUBLISH publish_id=%d" % pid)
+
 def nan_mark_non_cluster(nan, cmd, sdf):
     """Process an SDF that has A3 from another cluster"""
     # Only services that are not bound to a cluster accept the frame. Block the
