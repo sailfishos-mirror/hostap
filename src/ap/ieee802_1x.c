@@ -200,6 +200,8 @@ static void ieee802_1x_ml_set_sta_authorized(struct hostapd_data *hapd,
 void ieee802_1x_set_sta_authorized(struct hostapd_data *hapd,
 				   struct sta_info *sta, int authorized)
 {
+	if (!authorized)
+		ieee802_1x_notify_delete_actor_hapd(hapd, sta);
 	ieee802_1x_set_authorized(hapd, sta, authorized, false);
 	ieee802_1x_ml_set_sta_authorized(hapd, sta, !!authorized);
 }
@@ -1546,6 +1548,8 @@ void ieee802_1x_free_station(struct hostapd_data *hapd, struct sta_info *sta)
 		os_free(sta->pending_eapol_rx);
 		sta->pending_eapol_rx = NULL;
 	}
+
+	ieee802_1x_notify_delete_actor_hapd(hapd, sta);
 
 	if (!sm)
 		return;

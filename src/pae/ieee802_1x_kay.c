@@ -3821,7 +3821,8 @@ struct ieee802_1x_mka_participant *
 ieee802_1x_kay_create_mka(struct ieee802_1x_kay *kay,
 			  const struct mka_key_name *ckn,
 			  const struct mka_key *cak, u32 life,
-			  enum mka_created_mode mode, bool is_authenticator)
+			  enum mka_created_mode mode, bool is_authenticator,
+			  const u8 *peer_addr)
 {
 	struct ieee802_1x_mka_participant *participant;
 	unsigned int usecs;
@@ -3982,6 +3983,8 @@ ieee802_1x_kay_create_mka(struct ieee802_1x_kay *kay,
 			usecs / 1000000;
 	}
 	participant->mode = mode;
+	if (peer_addr)
+		os_memcpy(participant->peer_addr, peer_addr, ETH_ALEN);
 
 	return participant;
 
@@ -4047,6 +4050,51 @@ ieee802_1x_kay_delete_mka(struct ieee802_1x_kay *kay, struct mka_key_name *ckn)
 	ieee802_1x_kay_deinit_transmit_sc(participant, participant->txsc);
 
 	bin_clear_free(participant, sizeof(*participant));
+}
+
+
+/**
+ * ieee802_1x_kay_delete_peer_mka - Remove participants of an EAP peer
+ * @kay: Pointer to KaY allocated with ieee802_1x_kay_init()
+ * @peer_addr: MAC address of the peer in the EAP authentication
+ *
+ * This is used to terminate the MACsec connection when the peer is not
+ * authorized anymore. Participants using a pre-shared CAK are not affected.
+ */
+void ieee802_1x_kay_delete_peer_mka(struct ieee802_1x_kay *kay,
+				    const u8 *peer_addr)
+{
+	struct ieee802_1x_mka_participant *participant;
+	bool found, removed = false, in_use = false;
+
+	if (!kay)
+		return;
+
+	do {
+		found = false;
+		dl_list_for_each(participant, &kay->participant_list,
+				 struct ieee802_1x_mka_participant, list) {
+			if (participant->mode == EAP_EXCHANGE &&
+			    ether_addr_equal(participant->peer_addr,
+					     peer_addr)) {
+				found = true;
+				break;
+			}
+		}
+		if (found) {
+			wpa_printf(MSG_DEBUG,
+				   "KaY: Remove participant for EAP peer "
+				   MACSTR, MAC2STR(peer_addr));
+			if (participant ==
+			    ieee802_1x_kay_get_principal_participant(kay))
+				in_use = true;
+			ieee802_1x_kay_delete_mka(kay, &participant->ckn);
+			removed = true;
+		}
+	} while (found);
+
+	if (removed)
+		ieee802_1x_kay_connection_lost(kay, in_use);
 }
 
 

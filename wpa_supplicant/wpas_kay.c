@@ -357,7 +357,7 @@ void * ieee802_1x_notify_create_actor(struct wpa_supplicant *wpa_s,
 	wpa_hexdump(MSG_DEBUG, "Derived CKN", ckn->name, ckn->len);
 
 	res = ieee802_1x_kay_create_mka(wpa_s->kay, ckn, cak, 0,
-					EAP_EXCHANGE, false);
+					EAP_EXCHANGE, false, peer_addr);
 
 fail:
 	bin_clear_free(msk, sizeof(*msk));
@@ -398,7 +398,8 @@ void * ieee802_1x_create_preshared_mka(struct wpa_supplicant *wpa_s,
 	ckn->len = ssid->mka_ckn_len;
 	os_memcpy(ckn->name, ssid->mka_ckn, ckn->len);
 
-	res = ieee802_1x_kay_create_mka(wpa_s->kay, ckn, cak, 0, PSK, false);
+	res = ieee802_1x_kay_create_mka(wpa_s->kay, ckn, cak, 0, PSK, false,
+					NULL);
 	if (res)
 		goto free_cak;
 

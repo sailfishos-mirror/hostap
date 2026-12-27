@@ -254,9 +254,11 @@ ieee802_1x_kay_create_mka(struct ieee802_1x_kay *kay,
 			  const struct mka_key_name *ckn,
 			  const struct mka_key *cak,
 			  u32 life, enum mka_created_mode mode,
-			  bool is_authenticator);
+			  bool is_authenticator, const u8 *peer_addr);
 void ieee802_1x_kay_delete_mka(struct ieee802_1x_kay *kay,
 			       struct mka_key_name *ckn);
+void ieee802_1x_kay_delete_peer_mka(struct ieee802_1x_kay *kay,
+				    const u8 *peer_addr);
 void ieee802_1x_kay_mka_participate(struct ieee802_1x_kay *kay,
 				    struct mka_key_name *ckn,
 				    bool status);
