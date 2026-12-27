@@ -400,6 +400,7 @@ static int macsec_drv_macsec_deinit(void *priv)
 
 	if (drv->ctx.sk)
 		nl_socket_free(drv->ctx.sk);
+	drv->ctx.sk = NULL;
 
 	return 0;
 }
