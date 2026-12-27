@@ -566,3 +566,71 @@ def test_nan_pairing_many_peers(dev, apdev, params):
             nan_process_frame(pub, 2437, frame)
         nan_hold_frames(pub, False)
         nan_check_followup(pub, sub, pid, sid)
+
+def nan_mark_non_cluster(nan, cmd, sdf):
+    """Process an SDF that has A3 from another cluster"""
+    # Only services that are not bound to a cluster accept the frame. Block the
+    # listen operations of the service since the devices would not be able to
+    # receive the PASN frames during those.
+    if "FAIL" in nan.wpas.request("RADIO_WORK add block-listen timeout=30"):
+        raise Exception("RADIO_WORK add failed")
+    if nan.wpas.wait_event(["EXT-RADIO-WORK-START"], timeout=2) is None:
+        raise Exception("Radio work not started")
+    res = nan.wpas.request(cmd + " service_name=test_service")
+    if "FAIL" in res:
+        raise Exception("Could not add unsynchronized service")
+    sdf = bytearray(sdf)
+    sdf[20:22] = b"\xfe\xfe"
+    # Requestor Instance ID that is not for a specific service
+    sda = nan_attr(sdf, ATTR_SDA)
+    sdf[sda[0] + 7] = 0
+    nan_hold_frames(nan)
+    nan_process_frame(nan, 2437, sdf)
+    nan_hold_frames(nan, False)
+
+def test_nan_pairing_non_cluster(dev, apdev, params):
+    """NAN pairing with a password and a peer not in the same cluster"""
+    run_nan_pairing_non_cluster("SAE", password="password123")
+
+def test_nan_pairing_non_cluster_opportunistic(dev, apdev, params):
+    """NAN opportunistic pairing with a peer not in the same cluster"""
+    run_nan_pairing_non_cluster("PASN")
+
+def run_nan_pairing_non_cluster(auth, password=None):
+    sdf = {}
+
+    with hwsim_nan_radios() as (wpas1, wpas2), \
+         NanDevice(wpas1, "nan0") as pub, NanDevice(wpas2, "nan1") as sub:
+        for nan in (pub, sub):
+            nan.set("npk_caching", "1")
+            nan.set("pairing_verification", "1")
+            _nan_schedule_config(nan, (2437, "0e000000"))
+            nan_hold_frames(nan)
+        pid = pub.publish("test_service", ssi="aabbccdd", unsolicited=0)
+        sid = sub.subscribe("test_service", ssi="ddbbccaa")
+        for nan, event in ((pub, "NAN-REPLIED"),
+                           (sub, "NAN-DISCOVERY-RESULT")):
+            def modify(frame):
+                if nan_is_sdf(frame):
+                    sdf[nan] = bytes(frame)
+                return None
+            if nan_filter(nan, [event], modify) is None:
+                raise Exception(event + " not seen")
+            nan_hold_frames(nan, False)
+        nan_mark_non_cluster(pub, "NAN_PUBLISH unsolicited=0", sdf[pub])
+        nan_mark_non_cluster(sub, "NAN_SUBSCRIBE", sdf[sub])
+
+        for nan, peer, resp in ((pub, sub, True), (sub, pub, False)):
+            nan.pairing_request(peer, sid, pid, auth, responder=resp,
+                                password=password)
+        pmk = []
+        for nan in (pub, sub):
+            ev = nan.wpas.wait_event(["NAN-NIK-RECEIVED"], timeout=5)
+            if ev is None:
+                raise Exception(f"NIK not received on {nan.ifname}")
+            pmk.append(split_nan_event(ev)['pmk'])
+        if pmk[0] != pmk[1]:
+            raise Exception("NPK mismatch")
+        # The default PASN PMK is "PMKz" padded with zeros
+        if pmk[0].startswith("504d4b7a00000000"):
+            raise Exception("Default PASN PMK stored as the NPK")
