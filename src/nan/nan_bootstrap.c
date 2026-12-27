@@ -714,6 +714,7 @@ static int nan_bootstrap_request_pkbst(struct nan_data *nan,
 	peer->bootstrap.handle = handle;
 	peer->bootstrap.req_instance_id = req_instance_id;
 
+	wpabuf_free(peer->bootstrap.npba);
 	peer->bootstrap.npba = nan_bootstrap_build_npba(peer);
 	pbea = nan_bootstrap_build_pbea(nan, handle);
 	if (peer->bootstrap.npba)
@@ -860,6 +861,7 @@ int nan_bootstrap_request(struct nan_data *nan, int handle,
 	peer->bootstrap.handle = handle;
 	peer->bootstrap.req_instance_id = req_instance_id;
 
+	wpabuf_free(peer->bootstrap.npba);
 	peer->bootstrap.npba = nan_bootstrap_build_npba(peer);
 	if (!peer->bootstrap.npba) {
 		nan_bootstrap_reset(nan, peer);
