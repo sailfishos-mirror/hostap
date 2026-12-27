@@ -143,6 +143,16 @@ static int hapd_set_receive_lowest_pn(void *priv, struct receive_sa *sa)
 }
 
 
+static int hapd_set_offload(void *priv, u8 offload)
+{
+	struct hostapd_data *hapd = priv;
+
+	if (!hapd->driver->set_offload)
+		return -1;
+	return hapd->driver->set_offload(hapd->drv_priv, offload);
+}
+
+
 static unsigned int conf_offset_val(enum confidentiality_offset co)
 {
 	switch (co) {
@@ -319,6 +329,7 @@ int ieee802_1x_alloc_kay_sm_hapd(struct hostapd_data *hapd,
 	kay_ctx->enable_protect_frames = hapd_enable_protect_frames;
 	kay_ctx->enable_encrypt = hapd_enable_encrypt;
 	kay_ctx->set_replay_protect = hapd_set_replay_protect;
+	kay_ctx->set_offload = hapd_set_offload;
 	kay_ctx->set_current_cipher_suite = hapd_set_current_cipher_suite;
 	kay_ctx->enable_controlled_port = hapd_enable_controlled_port;
 	kay_ctx->get_receive_lowest_pn = hapd_get_receive_lowest_pn;
