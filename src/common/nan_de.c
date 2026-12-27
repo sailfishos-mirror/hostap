@@ -104,6 +104,9 @@ struct nan_de_service {
 	/* For synchronized Publish - Service Update Indicator in the SDEA,
 	 * incremented on every UpdatePublish */
 	u8 srv_upd_indic;
+	/* The Publish uses the Service Update Indicator, so it is kept also
+	 * after an update clears the service specific info */
+	bool srv_upd_indic_used;
 
 	/* Bootstrapping methods */
 	u16 pbm;
@@ -876,7 +879,8 @@ static size_t nan_de_sdf_attrs_put(struct wpabuf *buf, struct nan_de *de,
 	}
 
 	srv_upd_indic = srv->type == NAN_DE_PUBLISH && srv->sync &&
-		type == NAN_SRV_CTRL_PUBLISH && ssi && wpabuf_len(ssi);
+		type == NAN_SRV_CTRL_PUBLISH &&
+		((ssi && wpabuf_len(ssi)) || srv->srv_upd_indic_used);
 
 	/* Proxy attribute, proxy attribute length, and NMI address */
 	if (srv->publish.orig_id)
@@ -4080,6 +4084,9 @@ int nan_de_update_publish(struct nan_de *de, int publish_id,
 	if (!srv || srv->type != NAN_DE_PUBLISH)
 		return -1;
 
+	/* A synchronized Publish with SSI uses the Service Update Indicator */
+	if (srv->sync && srv->ssi && wpabuf_len(srv->ssi))
+		srv->srv_upd_indic_used = true;
 	wpabuf_free(srv->ssi);
 	srv->ssi = NULL;
 	if (ssi) {

@@ -598,6 +598,77 @@ def test_nan_sync_ssi_placement(dev, apdev, params):
         if ssi in sda:
             raise Exception("SSI %s unexpectedly seen in SDA Service Info" % ssi)
 
+def _nan_held_publish(wpas, paddr, instance_id, timeout=3):
+    """Wait for a Publish SDF from paddr held by the external frame handling
+    and return whether the instance has Service Info in the SDA or the SDEA,
+    and its Service Update Indicator (None if not included)."""
+    addr = bytes.fromhex(paddr.replace(':', ''))
+    end = time.time() + timeout
+    while time.time() < end:
+        _, frame = _nan_held_sdf(wpas, timeout=end - time.time())
+        if frame[10:16] != addr:
+            continue
+        sda = sdea = None
+        pos = 30
+        while pos + 3 <= len(frame):
+            alen = frame[pos + 1] | (frame[pos + 2] << 8)
+            body = frame[pos + 3:pos + 3 + alen]
+            if frame[pos] == 0x03 and len(body) >= 9 and \
+               body[6] == instance_id:
+                sda = body
+            elif frame[pos] == 0x0e and len(body) >= 3 and \
+                 body[0] == instance_id:
+                sdea = body
+            pos += 3 + alen
+        # Service Control Type: Publish
+        if sda is None or sda[8] & 0x03 != 0:
+            continue
+        # Service Info Present
+        ssi = bool(sda[8] & 0x10)
+        sui = None
+        if sdea:
+            ctrl = sdea[1] | (sdea[2] << 8)
+            pos = 3
+            # Range Limit Present
+            if ctrl & 0x0100:
+                pos += 4
+            # Service Update Indicator Present
+            if ctrl & 0x0200:
+                sui = sdea[pos]
+                pos += 1
+            # Service Info Length and Service Info
+            if len(sdea) > pos:
+                ssi = True
+        return ssi, sui
+    raise Exception("Publish SDF not seen")
+
+def test_nan_sync_publish_update_no_ssi(dev, apdev, params):
+    """NAN synchronized Publish Service Update Indicator after clearing SSI"""
+    with hwsim_nan_radios(count=2) as [wpas1, wpas2], \
+        NanDevice(wpas1, "nan0") as pub, NanDevice(wpas2, "nan1") as sub:
+        pid, _, paddr, _ = nan_sync_discovery(pub, sub, "test_service",
+                                              pssi="aabbccdd",
+                                              sssi="ddbbccaa", active=0)
+
+        sub.wpas.request("SET ext_mgmt_frame_handling 1")
+        try:
+            ssi, sui = _nan_held_publish(sub.wpas, paddr, int(pid))
+            if not ssi or sui != 0:
+                raise Exception(f"Unexpected Publish SDF: ssi={ssi} sui={sui}")
+
+            if "OK" not in pub.wpas.request(f"NAN_UPDATE_PUBLISH publish_id={pid}"):
+                raise Exception("NAN_UPDATE_PUBLISH failed")
+
+            # Skip a Publish SDF sent before the update
+            ssi, sui = _nan_held_publish(sub.wpas, paddr, int(pid))
+            if ssi:
+                ssi, sui = _nan_held_publish(sub.wpas, paddr, int(pid))
+            # The update that cleared the SSI is indicated
+            if ssi or sui != 1:
+                raise Exception(f"Unexpected Publish SDF after the update: ssi={ssi} sui={sui}")
+        finally:
+            sub.wpas.request("SET ext_mgmt_frame_handling 0")
+
 def test_nan_sync_active_subscribe(dev, apdev, params):
     """NAN synchronized active subscribe and solicited publish"""
     with hwsim_nan_radios(count=2) as [wpas1, wpas2], \
