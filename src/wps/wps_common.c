@@ -359,7 +359,8 @@ struct wpabuf * wps_get_oob_cred(struct wps_context *wps, int rf_band,
 	struct wps_data data;
 	struct wpabuf *plain;
 
-	plain = wpabuf_alloc(500);
+	plain = wpabuf_alloc(500 +
+			     wps_registrar_extra_cred_len(wps->registrar));
 	if (plain == NULL) {
 		wpa_printf(MSG_ERROR, "WPS: Failed to allocate memory for OOB "
 			   "credential");

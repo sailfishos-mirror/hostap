@@ -228,6 +228,7 @@ void wps_registrar_selected_registrar_changed(struct wps_registrar *reg,
 const u8 * wps_authorized_macs(struct wps_registrar *reg, size_t *count);
 int wps_registrar_pbc_overlap(struct wps_registrar *reg,
 			      const u8 *addr, const u8 *uuid_e);
+size_t wps_registrar_extra_cred_len(struct wps_registrar *reg);
 void wps_registrar_remove_nfc_pw_token(struct wps_registrar *reg,
 				       struct wps_nfc_pw_token *token);
 int wps_cb_new_psk(struct wps_registrar *reg, const u8 *mac_addr,
