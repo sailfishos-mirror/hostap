@@ -277,6 +277,22 @@ static void wps_registrar_remove_authorized_mac(struct wps_registrar *reg,
 }
 
 
+static void wps_registrar_replace_pbc(struct wps_registrar *reg)
+{
+	if (!reg->pbc)
+		return;
+
+	wpa_printf(MSG_DEBUG,
+		   "WPS: Stop PBC mode since another method was enabled");
+	eloop_cancel_timeout(wps_registrar_pbc_timeout, reg, NULL);
+	reg->pbc = 0;
+	os_memset(reg->p2p_dev_addr, 0, ETH_ALEN);
+	wps_registrar_remove_authorized_mac(reg,
+					    (u8 *) "\xff\xff\xff\xff\xff\xff");
+	wps_pbc_disable_event(reg->wps);
+}
+
+
 static void wps_free_devices(struct wps_registrar_device *dev)
 {
 	struct wps_registrar_device *prev;
@@ -819,8 +835,8 @@ int wps_registrar_add_pin(struct wps_registrar *reg, const u8 *addr,
 		   timeout);
 	wpa_hexdump(MSG_DEBUG, "WPS: UUID", uuid, WPS_UUID_LEN);
 	wpa_hexdump_ascii_key(MSG_DEBUG, "WPS: PIN", pin, pin_len);
+	wps_registrar_replace_pbc(reg);
 	reg->selected_registrar = 1;
-	reg->pbc = 0;
 	if (addr)
 		wps_registrar_add_authorized_mac(reg, addr);
 	else
@@ -3741,8 +3757,8 @@ int wps_registrar_add_nfc_pw_token(struct wps_registrar *reg,
 
 	dl_list_add(&reg->nfc_pw_tokens, &token->list);
 
+	wps_registrar_replace_pbc(reg);
 	reg->selected_registrar = 1;
-	reg->pbc = 0;
 	wps_registrar_add_authorized_mac(reg,
 					 (u8 *) "\xff\xff\xff\xff\xff\xff");
 	wps_registrar_selected_registrar_changed(reg, pw_id);
