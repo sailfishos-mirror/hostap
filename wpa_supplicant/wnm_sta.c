@@ -979,7 +979,10 @@ static int wnm_nei_rep_add_bss(struct wpa_supplicant *wpa_s,
 	if (chanwidth == CHAN_WIDTH_UNKNOWN)
 		chanwidth = CHAN_WIDTH_20_NOHT; /* No HT/VHT/HE/EHT */
 	ht_oper = (struct ieee80211_ht_operation *) elems.ht_operation;
-	if (ht_oper) {
+	/* The Secondary Channel Offset field is used only if the STA Channel
+	 * Width field allows any channel width (i.e., not only 20 MHz). */
+	if (ht_oper &&
+	    (ht_oper->ht_param & HT_INFO_HT_PARAM_STA_CHNL_WIDTH)) {
 		u8 sec_chan_offset = ht_oper->ht_param &
 			HT_INFO_HT_PARAM_SECONDARY_CHNL_OFF_MASK;
 
