@@ -669,8 +669,9 @@ static int wpas_nan_add_ndi_sta(struct wpa_supplicant *wpa_s,
 		wpa_printf(MSG_INFO,
 			   "NAN: Failed to set authorize for NDI station");
 		wpas_nan_remove_ndi_keys(ndi_wpa_s, peer_ndi);
-		wpas_nan_remove_ndi_gtk(ndi_wpa_s, params->peer_gtk->id,
-					peer_ndi);
+		if (params->peer_gtk)
+			wpas_nan_remove_ndi_gtk(ndi_wpa_s, params->peer_gtk->id,
+						peer_ndi);
 		goto remove_sta;
 	}
 
