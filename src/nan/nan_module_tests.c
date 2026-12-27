@@ -2023,6 +2023,15 @@ static int nan_test_tbm_convert(void)
 	if (nan_test_tbm_convert_one("32 TU slots", &src, 0, 0x0000000c))
 		return -1;
 
+	/* Bitmap octet covers more time than the 128 TU period */
+	os_memset(&src, 0, sizeof(src));
+	src.duration = 1;
+	src.period = 1;
+	src.len = 1;
+	src.bitmap[0] = 0x22;
+	if (nan_test_tbm_convert_one("short period", &src, 0, 0x0c0c0c0c))
+		return -1;
+
 	/* 16 TU slots to 32 TU slots, which need both 16 TU slots */
 	nan_test_set_tbm(&src, 0x0000001c);
 	if (nan_test_tbm_convert_one("to 32 TU slots", &src, 1, 0x00000002))
