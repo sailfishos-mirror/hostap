@@ -188,6 +188,8 @@ void wps_upnp_event_send_stop_all(struct upnp_wps_device_sm *sm);
 int upnp_er_set_selected_registrar(struct wps_registrar *reg,
 				   struct subscription *s,
 				   const struct wpabuf *msg);
+void upnp_er_remove_registrar(struct dl_list *subscriptions,
+			      struct wps_registrar *reg);
 void upnp_er_remove_notification(struct wps_registrar *reg,
 				 struct subscription *s, bool was_sel_reg);
 

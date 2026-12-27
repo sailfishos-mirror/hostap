@@ -1156,9 +1156,12 @@ void upnp_wps_device_deinit(struct upnp_wps_device_sm *sm, void *priv)
 		wpa_printf(MSG_DEBUG, "WPS UPnP: Deinitializing last instance "
 			   "- free global device instance");
 		upnp_wps_device_stop(sm);
-	} else
+	} else {
 		upnp_wps_free_subscriptions(&sm->subscriptions,
 					    iface->wps->registrar);
+		upnp_er_remove_registrar(&sm->subscriptions,
+					 iface->wps->registrar);
+	}
 	dl_list_del(&iface->list);
 
 	while ((peer = dl_list_first(&iface->peers, struct upnp_wps_peer,
