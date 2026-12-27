@@ -552,6 +552,9 @@ void ieee802_1x_cp_connect_pending(void *cp_ctx)
 	struct ieee802_1x_cp_sm *sm = cp_ctx;
 
 	sm->connect = PENDING;
+	/* There are no live peers. A SAK that has not yet been taken into use
+	 * must not be used when the connection is established again. */
+	sm->new_sak = false;
 }
 
 
