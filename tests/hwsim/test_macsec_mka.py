@@ -9,6 +9,7 @@ logger = logging.getLogger()
 import binascii
 import os
 import select
+import signal
 import socket
 import struct
 import subprocess
@@ -17,7 +18,8 @@ import time
 import hostapd
 import hwsim_utils
 from wpasupplicant import WpaSupplicant
-from utils import HwsimSkip, fail_test, wait_fail_trigger
+from utils import (HwsimSkip, fail_test, long_duration_test,
+                   wait_fail_trigger)
 from test_macsec import (add_veth, add_wpas_interfaces, cleanup_macsec,
                          cleanup_macsec_hostapd, log_ip_macsec, macsec_tx_an,
                          set_mka_eap_config, set_mka_psk_config,
@@ -758,3 +760,286 @@ def test_mka_create_failure(dev, apdev, params):
             raise Exception("MACsec link not added")
     finally:
         cleanup_macsec()
+
+def add_mka_bridge(count=2):
+    """Connect veth0 and veth1 (and veth2) through a bridge
+
+    This allows the connection between the devices to be broken without the
+    link state changing.
+    """
+    subprocess.check_call(["brctl", "addbr", "brveth"])
+    with open("/sys/devices/virtual/net/brveth/bridge/group_fwd_mask",
+              "w") as f:
+        f.write("8")
+    for i in range(count):
+        try:
+            subprocess.check_call(["ip", "link", "add", "veth%d" % i,
+                                   "type", "veth",
+                                   "peer", "name", "vethbr%d" % i])
+        except subprocess.CalledProcessError:
+            raise HwsimSkip("veth not supported (kernel CONFIG_VETH)")
+        for ifname in ["veth%d" % i, "vethbr%d" % i]:
+            subprocess.check_call(["ip", "link", "set", ifname, "up"])
+        subprocess.check_call(["brctl", "addif", "brveth", "vethbr%d" % i])
+    subprocess.check_call(["ip", "link", "set", "brveth", "up"])
+
+def set_mka_bridge_port(idx, connected):
+    subprocess.check_call(["brctl", "addif" if connected else "delif",
+                           "brveth", "vethbr%d" % idx])
+
+def cleanup_mka_bridge():
+    cleanup_macsec_hostapd()
+    subprocess.call(["ip", "link", "del", "veth1"],
+                    stderr=open('/dev/null', 'w'))
+    subprocess.call(["ip", "link", "set", "brveth", "down"])
+    subprocess.call(["brctl", "delbr", "brveth"])
+
+def start_macsec_eap(bridge=False, eap_psk=False):
+    if bridge:
+        add_mka_bridge()
+    else:
+        add_veth_up()
+    wpas = add_wpas_interfaces(count=1)[0]
+    set_mka_eap_config(wpas, mka_priority=100, eap_psk=eap_psk)
+    hapd = start_hostapd_dut(eap=True)
+    wait_mka_done([wpas], hostapd=True)
+    return wpas, hapd
+
+def check_macsec_traffic(wpas, hapd):
+    hwsim_utils.test_connectivity(wpas, hapd, ifname1=macsec_ifname(wpas),
+                                  ifname2=macsec_ifname(hapd), send_len=1400)
+
+def wait_macsec_traffic(wpas, hapd, timeout=15):
+    for i in range(timeout):
+        time.sleep(1)
+        try:
+            check_macsec_traffic(wpas, hapd)
+            return
+        except Exception as e:
+            logger.info("No connectivity yet: " + str(e))
+    log_ip_macsec()
+    raise Exception("No connectivity over MACsec")
+
+def test_mka_eap_connection_break(dev, apdev, params):
+    """MKA with EAP and short break in connection"""
+    try:
+        wpas, hapd = start_macsec_eap(bridge=True)
+        check_macsec_traffic(wpas, hapd)
+        time.sleep(5)
+        set_mka_bridge_port(0, False)
+        for i in range(20):
+            time.sleep(0.5)
+            if wpas.get_status_field("live_peers") == "0":
+                break
+        else:
+            raise Exception("Live peer not removed")
+        # Allow hostapd to remove its peer
+        time.sleep(1)
+        set_mka_bridge_port(0, True)
+        wait_mka_done([wpas], hostapd=True)
+        time.sleep(1)
+        log_ip_macsec()
+        check_macsec_traffic(wpas, hapd)
+    finally:
+        cleanup_mka_bridge()
+
+def wpas_pids():
+    """Get process IDs of the wpa_supplicant process used for wired devices"""
+    pids = []
+    for pid in [int(p) for p in os.listdir("/proc") if p.isdigit()]:
+        try:
+            with open("/proc/%d/cmdline" % pid, "rb") as f:
+                args = f.read().split(b'\0')
+        except OSError:
+            continue
+        if os.path.basename(args[0]) == b"wpa_supplicant" and \
+           b"/tmp/wpas-wlan5" in args:
+            pids.append(pid)
+    return pids
+
+def test_mka_eap_supplicant_suspended(dev, apdev, params):
+    """MKA with EAP and supplicant suspended for a while"""
+    pids = wpas_pids()
+    if not pids:
+        raise Exception("Could not find the wpa_supplicant process")
+    try:
+        wpas, hapd = start_macsec_eap()
+        check_macsec_traffic(wpas, hapd)
+        for duration in [10, 40]:
+            for pid in pids:
+                os.kill(pid, signal.SIGSTOP)
+            try:
+                time.sleep(duration)
+            finally:
+                for pid in pids:
+                    os.kill(pid, signal.SIGCONT)
+            # Allow the supplicant to notice that the connection was lost
+            time.sleep(5)
+            wait_mka_done([wpas], hostapd=True)
+            wait_macsec_traffic(wpas, hapd)
+    finally:
+        cleanup_macsec_hostapd()
+
+@long_duration_test
+def test_mka_eap_participant_removed(dev, apdev, params):
+    """MKA with EAP and participant removed after losing the peer"""
+    try:
+        wpas, hapd = start_macsec_eap(bridge=True)
+        set_mka_bridge_port(0, False)
+        time.sleep(290)
+        if not wpas.get_status_field("ckn"):
+            raise Exception("Participant removed too early")
+        time.sleep(30)
+        if wpas.get_status_field("ckn"):
+            raise Exception("Participant not removed")
+        set_mka_bridge_port(0, True)
+        wpas.dump_monitor()
+        wpas.request("LOGOFF")
+        wpas.request("LOGON")
+        wpas.request("REASSOCIATE")
+        wait_mka_done([wpas], hostapd=True)
+        if "participant_idx=1" in wpas.request("STATUS"):
+            raise Exception("Unexpected additional participant")
+        time.sleep(1)
+        check_macsec_traffic(wpas, hapd)
+    finally:
+        cleanup_mka_bridge()
+
+def test_mka_eap_sta_removed(dev, apdev, params):
+    """MKA with EAP and STA removed by the authenticator"""
+    try:
+        wpas, hapd = start_macsec_eap(bridge=True)
+        check_macsec_traffic(wpas, hapd)
+        if count_macsec_links() != 2:
+            raise Exception("Unexpected number of MACsec links")
+        # Do not allow frames from the supplicant to have impact on this
+        set_mka_bridge_port(0, False)
+        if "OK" not in hapd.request("DEAUTHENTICATE " + wpas.own_addr()):
+            raise Exception("DEAUTHENTICATE failed")
+        time.sleep(0.5)
+        if count_macsec_links() != 1:
+            log_ip_macsec()
+            raise Exception("MACsec still enabled for a removed STA")
+        set_mka_bridge_port(0, True)
+        wpas.request("REASSOCIATE")
+        time.sleep(10)
+        wait_mka_done([wpas], hostapd=True)
+        time.sleep(1)
+        check_macsec_traffic(wpas, hapd)
+    finally:
+        cleanup_mka_bridge()
+
+def test_mka_eap_new_participant(dev, apdev, params):
+    """MKA with EAP and new participant while peer has not removed the old one"""
+    try:
+        wpas, hapd = start_macsec_eap()
+        check_macsec_traffic(wpas, hapd)
+        for i in range(6):
+            # Cover different timing compared to the previous MKPDU
+            time.sleep(8 + 0.35 * i)
+            ckn = wpas.get_status_field("ckn")
+            # EAPOL-Logoff that the supplicant did not send
+            send_eapol("veth0", wpas.own_addr(), 2)
+            time.sleep(25)
+            log_ip_macsec()
+            if wpas.get_status_field("ckn") == ckn:
+                raise Exception("No new participant")
+            wait_mka_done([wpas], hostapd=True)
+            if "participant_idx=1" in wpas.request("STATUS"):
+                raise Exception("Old participant not removed")
+            check_macsec_traffic(wpas, hapd)
+    finally:
+        cleanup_macsec_hostapd()
+
+def test_mka_eap_two_sta(dev, apdev, params):
+    """MKA with EAP and connection of another STA being lost"""
+    try:
+        add_mka_bridge(count=3)
+        wpas = WpaSupplicant(global_iface='/tmp/wpas-wlan5')
+        wpas.interface_add("veth0", driver="macsec_linux")
+        wpas2 = WpaSupplicant(global_iface='/tmp/wpas-wlan5')
+        wpas2.interface_add("veth2", driver="macsec_linux")
+        set_mka_eap_config(wpas, mka_priority=100)
+        hapd = start_hostapd_dut(eap=True)
+        wait_mka_done([wpas], hostapd=True)
+        time.sleep(1)
+        check_macsec_traffic(wpas, hapd)
+
+        # Only the most recent STA can use the connection since there is only
+        # a single transmit SA. The other one needs to be able to continue once
+        # that STA is not connected anymore.
+        for i in range(3):
+            if i == 0:
+                set_mka_eap_config(wpas2, mka_priority=100)
+            else:
+                set_mka_bridge_port(2, True)
+                wpas2.request("RECONNECT")
+            wait_macsec_traffic(wpas2, hapd, timeout=20)
+            set_mka_bridge_port(2, False)
+            if i == 1:
+                # Peer is lost without the STA being removed
+                time.sleep(8)
+            else:
+                hapd.request("DEAUTHENTICATE " + wpas2.own_addr())
+            wpas2.request("DISCONNECT")
+            wait_macsec_traffic(wpas, hapd)
+            if wpas.get_status_field("Secured") != "Yes":
+                raise Exception("Connection not secured")
+            time.sleep(5)
+            check_macsec_traffic(wpas, hapd)
+    finally:
+        WpaSupplicant(global_iface='/tmp/wpas-wlan5',
+                      monitor=False).interface_remove("veth2")
+        cleanup_mka_bridge()
+        subprocess.call(["ip", "link", "del", "veth2"],
+                        stderr=open('/dev/null', 'w'))
+
+def test_mka_eap_reauth_failure(dev, apdev, params):
+    """MKA with EAP and failing reauthentication"""
+    try:
+        wpas, hapd = start_macsec_eap(eap_psk=True)
+        check_macsec_traffic(wpas, hapd)
+        wpas.set_network(0, "password", "ff23456789abcdef0123456789abcdef")
+        wpas.dump_monitor()
+        hapd.dump_monitor()
+        hapd.request("EAPOL_REAUTH " + wpas.own_addr())
+        ev = hapd.wait_event(["CTRL-EVENT-EAP-FAILURE"], timeout=10)
+        if ev is None:
+            raise Exception("EAP failure not reported")
+        time.sleep(0.1)
+        if count_macsec_links() > 1:
+            raise Exception("MACsec still enabled after EAP failure")
+        # Allow the supplicant to notice that the peer is gone
+        time.sleep(8)
+        for i in range(10):
+            time.sleep(1)
+            if wpas.get_status_field("Secured") == "Yes" or \
+               count_macsec_links() > 1:
+                raise Exception("Connection still secured")
+    finally:
+        cleanup_macsec_hostapd()
+
+def test_mka_eap_reauth_status(dev, apdev, params):
+    """MKA with EAP and STATUS after reauthentication"""
+    try:
+        wpas, hapd = start_macsec_eap()
+        wpas.dump_monitor()
+        hapd.request("EAPOL_REAUTH " + wpas.own_addr())
+        if wpas.wait_event(["CTRL-EVENT-EAP-SUCCESS"], timeout=15) is None:
+            raise Exception("EAP reauthentication did not succeed")
+        for i in range(20):
+            time.sleep(1)
+            if wpas.get_status_field("Secured") != "Yes":
+                raise Exception("Not secured after reauthentication")
+            if wpas.get_status_field("Failed") != "No":
+                raise Exception("Failed after reauthentication")
+        check_macsec_traffic(wpas, hapd)
+    finally:
+        cleanup_macsec_hostapd()
+
+def send_eapol(ifname, addr, packet_type):
+    s = socket.socket(socket.AF_PACKET, socket.SOCK_RAW)
+    s.bind((ifname, 0))
+    s.send(PAE_GROUP_ADDR + binascii.unhexlify(addr.replace(':', '')) +
+           struct.pack('>HBBH', ETH_P_PAE, 1, packet_type, 0))
+    s.close()
