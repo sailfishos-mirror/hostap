@@ -2416,7 +2416,7 @@ int wpas_idp_list(struct wpa_supplicant *wpa_s, char *buf, size_t buflen)
 /**
  * wpas_idp_flush - Drop every IDP session and held request
  * @wpa_s: Interface holding the NAN context
- * Returns: 0
+ * Returns: 0 on success, -1 if @wpa_s is an interface to be removed
  *
  * Remove all IDP sessions and pending requests without notifying peers.
  * Intended for local cleanup and testing rather than normal session
@@ -2432,9 +2432,19 @@ int wpas_idp_flush(struct wpa_supplicant *wpa_s)
 	if (!idp)
 		return 0;
 
+	dl_list_for_each(session, &idp->sessions, struct wpas_idp_session,
+			 list) {
+		if (session->wpa_s != wpa_s && session->group_wpa_s == wpa_s) {
+			wpa_printf(MSG_INFO,
+				   "IDP: Cannot flush sessions on the IDP interface %s",
+				   wpa_s->ifname);
+			return -1;
+		}
+	}
+
 	dl_list_for_each_safe(session, stmp, &idp->sessions,
 			      struct wpas_idp_session, list) {
-		wpas_idp_remove_interface(wpa_s, session);
+		wpas_idp_remove_interface(session->wpa_s, session);
 		wpas_idp_free_session(session);
 		sessions++;
 	}
