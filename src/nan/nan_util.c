@@ -640,6 +640,8 @@ int nan_get_chan_bm(struct nan_data *nan, const struct nan_sched_chan *chan,
 }
 
 
+#define NAN_AVAIL_MAX_CHAN_ENTRIES 15
+
 static void nan_add_pot_avail_entry(struct nan_data *nan,
 				    struct nan_chan_entry *entries,
 				    unsigned int n_entries, u8 pref,
@@ -656,6 +658,14 @@ static void nan_add_pot_avail_entry(struct nan_data *nan,
 
 	if (!n_entries)
 		return;
+
+	/* The Number of Entries subfield has only four bits */
+	while (n_entries > NAN_AVAIL_MAX_CHAN_ENTRIES) {
+		nan_add_pot_avail_entry(nan, entries,
+					NAN_AVAIL_MAX_CHAN_ENTRIES, pref, buf);
+		entries += NAN_AVAIL_MAX_CHAN_ENTRIES;
+		n_entries -= NAN_AVAIL_MAX_CHAN_ENTRIES;
+	}
 
 	/* The number of channel entries can be too big for the buffer */
 	if (wpabuf_tailroom(buf) < 2 + 2 + 1 + n_entries * 4) {
