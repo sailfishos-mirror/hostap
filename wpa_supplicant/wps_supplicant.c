@@ -2158,8 +2158,13 @@ static int wpas_wps_network_to_cred(struct wpa_ssid *ssid,
 				return -1;
 			os_memcpy(cred->key, ssid->passphrase, cred->key_len);
 		} else if (ssid->psk_set) {
-			cred->key_len = 32;
-			os_memcpy(cred->key, ssid->psk, 32);
+			char psk[2 * PMK_LEN + 1];
+
+			/* PSK is encoded as a hexstring in Network Key */
+			wpa_snprintf_hex(psk, sizeof(psk), ssid->psk, PMK_LEN);
+			cred->key_len = 2 * PMK_LEN;
+			os_memcpy(cred->key, psk, 2 * PMK_LEN);
+			forced_memzero(psk, sizeof(psk));
 		} else
 			return -1;
 	} else {
