@@ -2728,7 +2728,14 @@ static enum wps_process_res wps_process_m1(struct wps_data *wps,
 		} else if (token) {
 			wpa_printf(MSG_DEBUG, "WPS: Found matching NFC "
 				   "Password Token (no peer PK hash)");
-			wps->nfc_pw_token = token;
+			/*
+			 * This token can be used in multiple protocol runs, so
+			 * use a copy of it for this session to avoid issues if
+			 * the token is removed or replaced during the session.
+			 */
+			wps->nfc_pw_token = os_memdup(token, sizeof(*token));
+			if (!wps->nfc_pw_token)
+				return WPS_FAILURE;
 		} else if (wps->dev_pw_id >= 0x10 &&
 			   wps->wps->ap_nfc_dev_pw_id == wps->dev_pw_id &&
 			   wps->wps->ap_nfc_dev_pw) {
@@ -3790,12 +3797,11 @@ void wps_registrar_remove_nfc_pw_token(struct wps_registrar *reg,
 	wps_registrar_selected_registrar_changed(reg, 0);
 
 	/*
-	 * Free the NFC password token if it was used only for a single protocol
-	 * run. The static handover case uses the same password token multiple
-	 * times, so do not free that case here.
+	 * This is either a token that was used only for a single protocol run
+	 * and that was already removed from the list of tokens or a copy of
+	 * a static handover token that remains in that list.
 	 */
-	if (token->peer_pk_hash_known)
-		os_free(token);
+	bin_clear_free(token, sizeof(*token));
 }
 
 #endif /* CONFIG_WPS_NFC */
