@@ -1043,3 +1043,92 @@ def send_eapol(ifname, addr, packet_type):
     s.send(PAE_GROUP_ADDR + binascii.unhexlify(addr.replace(':', '')) +
            struct.pack('>HBBH', ETH_P_PAE, 1, packet_type, 0))
     s.close()
+
+def send_eapol_start(ifname, addr):
+    send_eapol(ifname, addr, 1)
+
+def run_mka_hostapd_unknown_sta(wpas, hapd):
+    ifname = macsec_ifname(hapd)
+    ifindex = socket.if_nametoindex(ifname)
+    mi = wpas.get_status_field("mi")
+    keys = wpas.get_status_field("Number of Keys Received")
+    for i in range(3):
+        send_eapol_start("veth0", "02:00:00:00:03:%02x" % i)
+        time.sleep(1)
+    log_ip_macsec()
+    if ifname != macsec_ifname(hapd) or \
+       ifindex != socket.if_nametoindex(ifname):
+        raise Exception("MACsec interface was removed")
+    check_macsec_traffic(wpas, hapd)
+    time.sleep(7)
+    if wpas.get_status_field("mi") != mi or \
+       wpas.get_status_field("Number of Keys Received") != keys:
+        raise Exception("MKA connection was re-established")
+
+def test_mka_hostapd_unknown_sta(dev, apdev, params):
+    """MKA in hostapd and frames from unknown STAs"""
+    try:
+        add_veth_up()
+        wpas = add_wpas_interfaces(count=1)[0]
+        set_mka_psk_config(wpas, mka_priority=100)
+        hapd = start_hostapd_dut(mka_priority="1")
+        wait_mka_done([wpas], hostapd=True)
+        run_mka_hostapd_unknown_sta(wpas, hapd)
+    finally:
+        cleanup_macsec_hostapd()
+
+def test_mka_hostapd_unknown_sta_eap(dev, apdev, params):
+    """MKA in hostapd and frames from unknown STAs (EAP)"""
+    try:
+        wpas, hapd = start_macsec_eap()
+        run_mka_hostapd_unknown_sta(wpas, hapd)
+    finally:
+        cleanup_macsec_hostapd()
+
+def test_mka_hostapd_reload(dev, apdev, params):
+    """MKA in hostapd and CAK changed with configuration reload"""
+    try:
+        add_veth_up()
+        wpas = add_wpas_interfaces(count=1)[0]
+        set_mka_psk_config(wpas, mka_priority=100)
+        hapd = start_hostapd_dut(mka_priority="1")
+        wait_mka_done([wpas], hostapd=True)
+        hapd.set("mka_cak", 16 * "22")
+        if "OK" not in hapd.request("RELOAD"):
+            raise Exception("RELOAD failed")
+        time.sleep(15)
+        if wpas.get_status_field("live_peers") != "0":
+            raise Exception("Old CAK still in use")
+        hapd.set("mka_cak", CAK)
+        if "OK" not in hapd.request("RELOAD"):
+            raise Exception("RELOAD failed")
+        wait_mka_done([wpas], hostapd=True)
+        time.sleep(1)
+        check_macsec_traffic(wpas, hapd)
+    finally:
+        cleanup_macsec_hostapd()
+
+def test_mka_hostapd_no_interface(dev, apdev, params):
+    """hostapd macsec_linux driver and interface that does not exist"""
+    hglobal = hostapd.HostapdGlobal()
+    conf = os.path.join(params['logdir'], "mka_hostapd_no_interface.conf")
+    with open(conf, "w") as f:
+        f.write("driver=macsec_linux\n")
+        f.write("interface=nomacsec0\n")
+        f.write("macsec_policy=1\n")
+        f.write("mka_cak=%s\n" % CAK)
+        f.write("mka_ckn=%s\n" % CKN)
+    try:
+        add_veth_up()
+        for i in range(3):
+            res = hglobal.request("ADD bss_config=nomacsec0:" + conf)
+            logger.info("ADD: " + res)
+            if "OK" in res:
+                raise Exception("Interface added unexpectedly")
+            send_eapol_start("veth0", "02:00:00:00:04:%02x" % i)
+            time.sleep(0.1)
+            if "PONG" not in hglobal.request("PING"):
+                raise Exception("No response to PING")
+    finally:
+        hglobal.remove("nomacsec0")
+        subprocess.call(["ip", "link", "del", "veth0"])
