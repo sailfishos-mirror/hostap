@@ -37,7 +37,8 @@ from test_ap_wps import ATTR_ASSOC_STATE, ATTR_AUTH_TYPE, ATTR_CONFIG_ERROR, \
     ssdp_get_location, ssdp_send_msearch, start_wps_ap, \
     start_wps_er, upnp_get_urls, wps_er_start, \
     wps_ext_eap_identity_req, wps_ext_eap_identity_resp, \
-    wsc_dev_pw_hash, wsc_dh_init, wsc_dh_kdf
+    wps_run_ap_settings_proto, wsc_dev_pw_hash, wsc_dh_init, \
+    wsc_dh_kdf
 
 AP_UUID = "27ea801a-9e5c-4e73-bd82-f89cbcd10d7e"
 AP_PIN = "12345670"
@@ -918,3 +919,108 @@ def test_wps_er_ctrl_chars(dev, apdev):
             raise Exception("Control characters not masked: " + ev)
     finally:
         dev[0].request("WPS_ER_STOP")
+
+def test_wps_ap_settings_invalid_psk(dev, apdev):
+    """WPS and AP Settings with invalid 64-character Network Key"""
+    ap_settings = build_wsc_attr(ATTR_NETWORK_INDEX, '\x01')
+    ap_settings += build_wsc_attr(ATTR_SSID, "test")
+    ap_settings += build_wsc_attr(ATTR_AUTH_TYPE, '\x00\x20')
+    ap_settings += build_wsc_attr(ATTR_ENCR_TYPE, '\x00\x08')
+    ap_settings += build_wsc_attr(ATTR_NETWORK_KEY, 63*'1' + 'q')
+    ap_settings += build_wsc_attr(ATTR_MAC_ADDR, binascii.unhexlify(apdev[0]['bssid'].replace(':', '')))
+    wps_run_ap_settings_proto(dev, apdev, ap_settings, False)
+
+def test_wps_ap_settings_psk(dev, apdev):
+    """WPS and AP Settings with PSK as Network Key"""
+    ap_settings = build_wsc_attr(ATTR_NETWORK_INDEX, '\x01')
+    ap_settings += build_wsc_attr(ATTR_SSID, "test")
+    ap_settings += build_wsc_attr(ATTR_AUTH_TYPE, '\x00\x20')
+    ap_settings += build_wsc_attr(ATTR_ENCR_TYPE, '\x00\x08')
+    ap_settings += build_wsc_attr(ATTR_NETWORK_KEY, 32*'aF')
+    ap_settings += build_wsc_attr(ATTR_MAC_ADDR, binascii.unhexlify(apdev[0]['bssid'].replace(':', '')))
+    wps_run_ap_settings_proto(dev, apdev, ap_settings, True)
+
+def test_wps_config_token_from_network(dev, apdev):
+    """WPS NFC configuration token from a network profile"""
+    psk = 32*"a5"
+    id = dev[0].add_network()
+    dev[0].set_network_quoted(id, "ssid", "psk")
+    dev[0].set_network(id, "psk", psk)
+    dev[0].set_network(id, "key_mgmt", "WPA-PSK")
+    dev[0].set_network(id, "proto", "RSN")
+    dev[0].set_network(id, "pairwise", "CCMP")
+    token = dev[0].request("WPS_NFC_CONFIG_TOKEN WPS %d" % id)
+    if "FAIL" in token:
+        raise Exception("Failed to generate configuration token")
+    key = build_wsc_attr(ATTR_NETWORK_KEY, psk)
+    if key not in binascii.unhexlify(token.strip()):
+        raise Exception("PSK not included in hexstring format")
+
+    id = dev[0].add_network()
+    dev[0].set_network_quoted(id, "ssid", "open")
+    dev[0].set_network(id, "key_mgmt", "NONE")
+    if "FAIL" in dev[0].request("WPS_NFC_CONFIG_TOKEN WPS %d" % id):
+        raise Exception("Failed to generate configuration token (open)")
+
+    tests = [("SAE", "sae_password"), ("WPA-EAP", "identity")]
+    for key_mgmt, field in tests:
+        id = dev[0].add_network()
+        dev[0].set_network_quoted(id, "ssid", "secure")
+        dev[0].set_network(id, "key_mgmt", key_mgmt)
+        dev[0].set_network_quoted(id, field, "something")
+        if "FAIL" not in dev[0].request("WPS_NFC_CONFIG_TOKEN WPS %d" % id):
+            raise Exception("Configuration token generated for " + key_mgmt)
+    dev[0].request("REMOVE_NETWORK all")
+
+def test_wps_long_extra_cred(dev, apdev, params):
+    """WPS with long extra_cred"""
+    fname = params['prefix'] + ".extra_cred"
+    with open(fname, "wb") as f:
+        # Unknown attribute to increase the length of the data
+        f.write(build_wsc_attr(0x1fff, 1500 * b'\x00'))
+    hapd = hostapd.add_ap(apdev[0], ap_params(extra_cred=fname))
+    bssid = hapd.own_addr()
+    dev[0].scan_for_bss(bssid, freq=2412)
+    hapd.request("WPS_PBC")
+    dev[0].request("WPS_PBC " + bssid)
+    ev = dev[0].wait_event(["WPS-SUCCESS", "WPS-FAIL"], timeout=30)
+    check_alive(hapd, "long extra_cred")
+    if ev is None or "WPS-SUCCESS" not in ev:
+        raise Exception("WPS provisioning failed")
+    dev[0].wait_connected()
+
+    if "FAIL" in hapd.request("WPS_NFC_CONFIG_TOKEN WPS"):
+        raise Exception("Failed to generate configuration token")
+    check_alive(hapd, "configuration token")
+
+def test_wps_long_application_ext(dev, apdev):
+    """WPS with long application extension"""
+    ext = 16*'11' + 600*'22'
+    hapd = hostapd.add_ap(apdev[0], ap_params(wps_application_ext=ext))
+    check_alive(hapd, "long wps_application_ext")
+    dev[0].scan_for_bss(hapd.own_addr(), freq=2412)
+
+def test_wps_small_fragment_size(dev, apdev):
+    """WPS and too small fragment size"""
+    hapd = hostapd.add_ap(apdev[0], ap_params(fragment_size="1"))
+    bssid = hapd.own_addr()
+    dev[0].scan_for_bss(bssid, freq=2412)
+    try:
+        for val in ["1", "3", "4"]:
+            hapd.set("fragment_size", val)
+            dev[0].request("SET wps_fragment_size " + val)
+            hapd.request("WPS_PBC")
+            dev[0].request("WPS_PBC " + bssid)
+            # There may not be enough EAP round trips available to complete
+            # this, so check only that the attempt is processed.
+            dev[0].wait_event(["WPS-SUCCESS", "WPS-FAIL",
+                               "CTRL-EVENT-EAP-FAILURE"], timeout=10)
+            check_alive(hapd, "hostapd")
+            check_alive(dev[0], "wpa_supplicant")
+            dev[0].request("WPS_CANCEL")
+            hapd.request("WPS_CANCEL")
+            dev[0].request("DISCONNECT")
+            dev[0].request("ABORT_SCAN")
+            dev[0].dump_monitor()
+    finally:
+        dev[0].request("SET wps_fragment_size 0")
