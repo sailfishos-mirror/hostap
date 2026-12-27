@@ -897,6 +897,14 @@ static const char * web_get_action(struct http_request *req,
 }
 
 
+static bool web_action_match(const char *name, const char *action,
+			     size_t action_len)
+{
+	return os_strlen(name) == action_len &&
+		os_strncasecmp(name, action, action_len) == 0;
+}
+
+
 /* Given that we have received a header w/ POST, act upon it
  *
  * Format of POST (case-insensitive):
@@ -939,14 +947,14 @@ static void web_connection_parse_post(struct upnp_wps_device_sm *sm,
 	if (action == NULL)
 		goto bad;
 
-	if (!os_strncasecmp("GetDeviceInfo", action, action_len))
+	if (web_action_match("GetDeviceInfo", action, action_len))
 		ret = web_process_get_device_info(sm, &reply, &replyname);
-	else if (!os_strncasecmp("PutMessage", action, action_len))
+	else if (web_action_match("PutMessage", action, action_len))
 		ret = web_process_put_message(sm, data, &reply, &replyname);
-	else if (!os_strncasecmp("PutWLANResponse", action, action_len))
+	else if (web_action_match("PutWLANResponse", action, action_len))
 		ret = web_process_put_wlan_response(sm, data, &reply,
 						    &replyname);
-	else if (!os_strncasecmp("SetSelectedRegistrar", action, action_len))
+	else if (web_action_match("SetSelectedRegistrar", action, action_len))
 		ret = web_process_set_selected_registrar(sm, cli, data, &reply,
 							 &replyname);
 	else
