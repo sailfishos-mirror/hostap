@@ -796,3 +796,14 @@ def test_nan_usd_solicited_publisher_hostapd(dev, apdev):
         raise Exception("NAN_CANCEL_SUBSCRIBE failed")
     if "OK" not in hapd.request("NAN_CANCEL_PUBLISH publish_id=" + id1):
         raise Exception("NAN_CANCEL_PUBLISH failed")
+
+def test_nan_usd_randomized_service_id(dev):
+    """NAN USD and request for Service ID randomization"""
+    check_nan_usd_capab(dev[0])
+    # This is rejected in builds that do not support randomization
+    for cmd in ("NAN_PUBLISH service_name=_test ttl=2 randomized_service_id=1",
+                "NAN_SUBSCRIBE service_name=_test ttl=2 active=1 randomized_service_id=1"):
+        dev[0].request(cmd)
+        time.sleep(0.5)
+        if "PONG" not in dev[0].request("PING"):
+            raise Exception("PING failed")
