@@ -479,7 +479,7 @@ static void httpread_read_handler(int sd, void *eloop_ctx, void *sock_ctx)
 	 */
 	if (nread == 0)
 		goto get_more;
-	if (!h->got_body) {
+	if (!h->got_body && !h->in_trailer) {
 		/* Here to get (more of) body */
 		/* ensure we have enough room for worst case for body
 		 * plus a null termination character
