@@ -1304,11 +1304,11 @@ static int wpas_wps_start_dev_pw(struct wpa_supplicant *wpa_s,
 	if (!p2p_group)
 		ssid->pbss = 2;
 	if (ssid_val) {
-		ssid->ssid = os_malloc(ssid_len);
-		if (ssid->ssid) {
-			os_memcpy(ssid->ssid, ssid_val, ssid_len);
+		os_free(ssid->ssid);
+		ssid->ssid_len = 0;
+		ssid->ssid = os_memdup(ssid_val, ssid_len);
+		if (ssid->ssid)
 			ssid->ssid_len = ssid_len;
-		}
 	}
 	if (peer_pubkey_hash) {
 		os_memcpy(hash, " pkhash=", 8);
