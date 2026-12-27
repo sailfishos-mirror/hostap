@@ -3366,12 +3366,17 @@ int nan_handle_ndp_setup(struct nan_data *nan, struct nan_ndp_params *params)
 		/* Use the ND-PMK derived during pairing when no PMK was
 		 * supplied. */
 		if (os_memcmp(params->sec.pmk, zero_pmk, PMK_LEN) == 0) {
-			if (peer->pairing.nd_pmk_valid)
+			if (peer->pairing.nd_pmk_valid) {
 				os_memcpy(params->sec.pmk, peer->pairing.nd_pmk,
 					  PMK_LEN);
-			else
-				wpa_printf(MSG_DEBUG,
+			} else if (params->type == NAN_NDP_ACTION_REQ ||
+				   (params->type == NAN_NDP_ACTION_RESP &&
+				    params->u.resp.status !=
+				    NAN_NDP_STATUS_REJECTED)) {
+				wpa_printf(MSG_INFO,
 					   "NAN: Paired peer, no ND-PMK available");
+				return -1;
+			}
 		}
 	} else if (NAN_CS_IS_PASN(params->sec.csid)) {
 		wpa_printf(MSG_DEBUG,
