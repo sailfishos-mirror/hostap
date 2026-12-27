@@ -765,7 +765,10 @@ int wpas_get_op_chan_phy(int freq, const u8 *ies, size_t ies_len,
 	}
 
 	ht_oper = (struct ieee80211_ht_operation *) elems.ht_operation;
-	if (ht_oper) {
+	/* The Secondary Channel Offset field is used only if the STA Channel
+	 * Width field allows any channel width (i.e., not only 20 MHz). */
+	if (ht_oper &&
+	    (ht_oper->ht_param & HT_INFO_HT_PARAM_STA_CHNL_WIDTH)) {
 		u8 sec_chan_offset = ht_oper->ht_param &
 			HT_INFO_HT_PARAM_SECONDARY_CHNL_OFF_MASK;
 		if (sec_chan_offset == HT_INFO_HT_PARAM_SECONDARY_CHNL_ABOVE)
@@ -776,7 +779,7 @@ int wpas_get_op_chan_phy(int freq, const u8 *ies, size_t ies_len,
 	}
 
 	if (ieee80211_chaninfo_to_channel(freq, chanwidth, sec_chan, op_class,
-					  chan) == NUM_HOSTAPD_MODES) {
+					  chan) < 0) {
 		wpa_printf(MSG_DEBUG,
 			   "Cannot determine operating class and channel");
 		return -1;
