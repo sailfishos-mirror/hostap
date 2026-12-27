@@ -5507,12 +5507,16 @@ def test_nan_sched_nego_reject_immutable(dev, apdev, params):
                                            immutable="5180:0f000000"):
             raise Exception("Immutable Schedule outside the schedule accepted")
 
+@long_duration_test
 @country_US
 def test_nan_sched_nego_timeout(dev, apdev, params):
     """NAN NDL Schedule Setup Handshake without a Response"""
+    # The NDP has no traffic for longer than the default max idle period
+    # while the subscriber waits for the Response
+    config = {"max_ndl_idle_period": "0"}
     with hwsim_nan_radios() as (wpas1, wpas2), \
-         NanDevice(wpas1, "nan0", "ndi0") as pub, \
-         NanDevice(wpas2, "nan1", "ndi1") as sub:
+         NanDevice(wpas1, "nan0", "ndi0", config=config) as pub, \
+         NanDevice(wpas2, "nan1", "ndi1", config=config) as sub:
         paddr, saddr, ndp_id, init_ndi = _nan_sched_nego_setup(pub, sub)
 
         # The publisher does not process the Request
@@ -5521,7 +5525,7 @@ def test_nan_sched_nego_timeout(dev, apdev, params):
             raise Exception("NAN_SCHED_UPDATE failed")
         if "FAIL" not in _nan_sched_update(sub, paddr, qos="4:65535"):
             raise Exception("Second NAN_SCHED_UPDATE accepted")
-        _nan_sched_nego_done(sub, paddr, True, "timeout", timeout=5)
+        _nan_sched_nego_done(sub, paddr, True, "timeout", timeout=35)
         pub.wpas.request("SET ext_mgmt_frame_handling 0")
         ev = pub.wpas.wait_event(["NAN-SCHEDULE-NEGOTIATION-DONE"],
                                  timeout=0.1)
@@ -5533,6 +5537,35 @@ def test_nan_sched_nego_timeout(dev, apdev, params):
             raise Exception("NAN_SCHED_UPDATE failed")
         _nan_sched_nego_done(sub, paddr, True, "accepted")
         _nan_sched_nego_done(pub, saddr, False, "accepted")
+
+@country_US
+def test_nan_sched_nego_late_response(dev, apdev, params):
+    """NAN NDL Schedule Setup Handshake with a late Schedule Response"""
+    with hwsim_nan_radios() as (wpas1, wpas2), \
+         NanDevice(wpas1, "nan0", "ndi0") as pub, \
+         NanDevice(wpas2, "nan1", "ndi1") as sub:
+        paddr, saddr, ndp_id, init_ndi = _nan_sched_nego_setup(pub, sub)
+
+        # The publisher applies the proposal when its Response is
+        # acknowledged, so the subscriber waits for the Response even
+        # when it is processed only seconds later
+        sub.wpas.request("SET ext_mgmt_frame_handling 1")
+        try:
+            if "OK" not in _nan_sched_update(sub, paddr, qos="4:65535"):
+                raise Exception("NAN_SCHED_UPDATE failed")
+            freq, resp = _nan_held_sched_naf(sub.wpas, 11)
+            _nan_sched_nego_done(pub, saddr, False, "accepted")
+            time.sleep(3)
+            ev = sub.wpas.wait_event(["NAN-SCHEDULE-NEGOTIATION-DONE"],
+                                     timeout=0.1)
+            if ev is not None:
+                raise Exception("Handshake ended before the Response: " + ev)
+            _nan_process_frame(sub.wpas, freq, resp)
+        finally:
+            sub.wpas.request("SET ext_mgmt_frame_handling 0")
+        _nan_sched_nego_done(sub, paddr, True, "accepted")
+
+        _nan_test_connectivity(pub, sub)
 
 @country_US
 def test_nan_sched_nego_secure(dev, apdev, params):

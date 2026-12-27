@@ -2643,6 +2643,11 @@ bool nan_sched_keeps_immutable(struct nan_data *nan,
  * the NDL schedule setup (Wi-Fi Aware R5, 6.2.3, NDL Schedule Update). The
  * local schedule is not changed by the handshake, and the NDL stays in its
  * NDC, as the device has a single NDC.
+ *
+ * The NAFs are transmitted when the peer is available. A local timeout while
+ * the peer completes the handshake would leave the devices with different NDL
+ * requirements, so the handshake waits as long as an NDP setup waits for the
+ * Response to its Request.
  */
 
 static void nan_sched_nego_timeout(void *eloop_ctx, void *timeout_ctx);
@@ -2973,7 +2978,7 @@ static int nan_sched_nego_rx_req(struct nan_data *nan, struct nan_peer *peer,
 	/* The proposal is applied once the peer has received an acceptance */
 	nego->status = status;
 	nego->state = NAN_SCHED_NEGO_RES_SENT;
-	eloop_register_timeout(NAN_NDP_SETUP_TIMEOUT_SHORT, 0,
+	eloop_register_timeout(NAN_NDP_SETUP_TIMEOUT_LONG, 0,
 			       nan_sched_nego_timeout, nan, peer);
 	return 0;
 }
@@ -3123,7 +3128,7 @@ static int nan_sched_nego_rx_resp(struct nan_data *nan, struct nan_peer *peer,
 	/* The counter proposal is applied once the peer has the Confirm */
 	nego->state = NAN_SCHED_NEGO_CON_SENT;
 	eloop_cancel_timeout(nan_sched_nego_timeout, nan, peer);
-	eloop_register_timeout(NAN_NDP_SETUP_TIMEOUT_SHORT, 0,
+	eloop_register_timeout(NAN_NDP_SETUP_TIMEOUT_LONG, 0,
 			       nan_sched_nego_timeout, nan, peer);
 	return 0;
 }
@@ -3279,7 +3284,7 @@ void nan_sched_nego_tx_status(struct nan_data *nan, struct nan_peer *peer,
 
 	if (nego->state == NAN_SCHED_NEGO_REQ_SENT) {
 		/* Wait for the Response */
-		eloop_register_timeout(NAN_NDP_SETUP_TIMEOUT_SHORT, 0,
+		eloop_register_timeout(NAN_NDP_SETUP_TIMEOUT_LONG, 0,
 				       nan_sched_nego_timeout, nan, peer);
 		return;
 	}
@@ -3372,7 +3377,7 @@ int nan_sched_negotiate(struct nan_data *nan, const u8 *peer_nmi,
 	}
 
 	nego->state = NAN_SCHED_NEGO_REQ_SENT;
-	eloop_register_timeout(NAN_NDP_SETUP_TIMEOUT_SHORT, 0,
+	eloop_register_timeout(NAN_NDP_SETUP_TIMEOUT_LONG, 0,
 			       nan_sched_nego_timeout, nan, peer);
 	return 0;
 }
