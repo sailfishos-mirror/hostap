@@ -112,6 +112,8 @@ static void wps_free_pins(struct dl_list *pins)
 }
 
 
+#define WPS_MAX_PBC_SESSIONS 100
+
 struct wps_pbc_session {
 	struct wps_pbc_session *next;
 	u8 addr[ETH_ALEN];
@@ -359,6 +361,41 @@ int wps_device_store(struct wps_registrar *reg,
 }
 
 
+static void wps_registrar_limit_pbc_sessions(struct wps_registrar *reg)
+{
+	struct wps_pbc_session *pbc, *pbc2, **pos, **remove = NULL;
+	unsigned int count = 0;
+
+	for (pos = &reg->pbc_sessions; *pos; pos = &(*pos)->next) {
+		count++;
+		remove = pos;
+	}
+	if (count <= WPS_MAX_PBC_SESSIONS)
+		return;
+
+	/*
+	 * Remove an entry for an Enrollee that has multiple entries, if there
+	 * is one, to avoid being able to hide session overlap by filling the
+	 * list with a single UUID-E. If there is no such Enrollee, remove the
+	 * oldest entry since the remaining ones result in overlap.
+	 */
+	for (pbc = reg->pbc_sessions; pbc; pbc = pbc->next) {
+		for (pos = &pbc->next; *pos; pos = &(*pos)->next) {
+			if (os_memcmp(pbc->uuid_e, (*pos)->uuid_e,
+				      WPS_UUID_LEN) == 0) {
+				remove = pos;
+				goto found;
+			}
+		}
+	}
+
+found:
+	pbc2 = *remove;
+	*remove = pbc2->next;
+	os_free(pbc2);
+}
+
+
 static void wps_registrar_add_pbc_session(struct wps_registrar *reg,
 					  const u8 *addr, const u8 *uuid_e)
 {
@@ -408,6 +445,8 @@ static void wps_registrar_add_pbc_session(struct wps_registrar *reg,
 		prev = pbc;
 		pbc = pbc->next;
 	}
+
+	wps_registrar_limit_pbc_sessions(reg);
 }
 
 
