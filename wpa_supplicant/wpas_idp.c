@@ -691,6 +691,12 @@ static void idp_parse_attributes(const u8 *attrs, size_t attrs_len,
 
 		switch (id) {
 		case NAN_ATTR_IDP_ID:
+			if (!idp_id_present &&
+			    session->role == WPAS_IDP_ROLE_AP) {
+				wpa_printf(MSG_DEBUG,
+					   "IDP: Ignore IDP ID attribute from the STA");
+				break;
+			}
 			if (len < ETH_ALEN + 1) {
 				wpa_printf(MSG_DEBUG,
 					   "IDP: Too short IDP ID attribute");
