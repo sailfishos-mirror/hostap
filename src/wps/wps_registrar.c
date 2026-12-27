@@ -3699,12 +3699,20 @@ int wps_registrar_get_info(struct wps_registrar *reg, const u8 *addr,
 	int len = 0, ret;
 	char uuid[40];
 	char devtype[WPS_DEV_TYPE_BUFSIZE];
+	char *dev_name, *manuf, *model_name, *model_number, *serial;
 
 	d = wps_device_get(reg, addr);
 	if (d == NULL)
 		return 0;
 	if (uuid_bin2str(d->uuid, uuid, sizeof(uuid)))
 		return 0;
+
+	/* These strings were received from the Enrollee */
+	dev_name = mask_ctrl_chars(d->dev.device_name);
+	manuf = mask_ctrl_chars(d->dev.manufacturer);
+	model_name = mask_ctrl_chars(d->dev.model_name);
+	model_number = mask_ctrl_chars(d->dev.model_number);
+	serial = mask_ctrl_chars(d->dev.serial_number);
 
 	ret = os_snprintf(buf + len, buflen - len,
 			  "wpsUuid=%s\n"
@@ -3717,11 +3725,16 @@ int wps_registrar_get_info(struct wps_registrar *reg, const u8 *addr,
 			  uuid,
 			  wps_dev_type_bin2str(d->dev.pri_dev_type, devtype,
 					       sizeof(devtype)),
-			  d->dev.device_name ? d->dev.device_name : "",
-			  d->dev.manufacturer ? d->dev.manufacturer : "",
-			  d->dev.model_name ? d->dev.model_name : "",
-			  d->dev.model_number ? d->dev.model_number : "",
-			  d->dev.serial_number ? d->dev.serial_number : "");
+			  dev_name ? dev_name : "",
+			  manuf ? manuf : "",
+			  model_name ? model_name : "",
+			  model_number ? model_number : "",
+			  serial ? serial : "");
+	os_free(dev_name);
+	os_free(manuf);
+	os_free(model_name);
+	os_free(model_number);
+	os_free(serial);
 	if (os_snprintf_error(buflen - len, ret))
 		return len;
 	len += ret;
