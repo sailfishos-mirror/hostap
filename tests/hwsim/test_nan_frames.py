@@ -368,3 +368,201 @@ def test_nan_dp_unprotected_request_paired(dev, apdev, params):
             raise Exception("Data Path Request not seen")
         if ev is not None:
             raise Exception("Unprotected Data Path Request processed")
+
+def run_nan_pairing_auth_modify(nan_rx, pub, sub, event, modify):
+    """Pair the devices with frames received by nan_rx processed in modify()"""
+    for nan in (pub, sub):
+        # Keep alive would keep the NMI station and the NM-TK in place
+        nan.set("default_ka", "0")
+        _nan_schedule_config(nan, (2437, "0e000000"))
+    pid, sid, paddr, saddr = nan_sync_discovery(pub, sub, "test_service",
+                                                pssi="aabbccdd",
+                                                sssi="ddbbccaa",
+                                                unsolicited=0)
+    nan_hold_frames(nan_rx)
+    for nan, peer, resp in ((pub, sub, True), (sub, pub, False)):
+        nan.pairing_request(peer, sid, pid, "SAE", responder=resp,
+                            password="password123")
+    ev = nan_filter(nan_rx, [event], modify)
+    nan_hold_frames(nan_rx, False)
+    if ev is None:
+        raise Exception(event + " not seen")
+    return pid, sid, saddr, ev
+
+def run_nan_pairing_replayed_auth1(npk_caching):
+    """Reject a new pairing request after having completed pairing"""
+    auth = {}
+
+    def modify(frame):
+        seq = nan_auth_seq(frame)
+        if seq:
+            auth[seq] = bytearray(frame)
+        return None
+
+    with hwsim_nan_radios() as (wpas1, wpas2), \
+         NanDevice(wpas1, "nan0") as pub, NanDevice(wpas2, "nan1") as sub:
+        if npk_caching:
+            for nan in (pub, sub):
+                nan.set("npk_caching", "1")
+                nan.set("pairing_verification", "1")
+        event = "NAN-NIK-RECEIVED" if npk_caching else "NAN-PAIRING-STATUS"
+        pid, sid, saddr, ev = run_nan_pairing_auth_modify(pub, pub, sub, event,
+                                                          modify)
+        if not npk_caching and "status=success" not in ev:
+            raise Exception("Pairing failed on publisher")
+        ev = sub.wpas.wait_event([event], timeout=5)
+        if ev is None:
+            raise Exception(event + " not seen on subscriber")
+        if not npk_caching and "status=success" not in ev:
+            raise Exception("Pairing failed on subscriber")
+        nan_check_followup(pub, sub, pid, sid)
+
+        nan_hold_frames(pub)
+        nan_process_frame(pub, 2437, auth[1])
+        nan_hold_frames(pub, False)
+
+        ev = pub.wpas.wait_event(["NAN-PAIRING-STATUS",
+                                  "NAN-PAIRING-REQUEST"], timeout=0.5)
+        if ev is None or "NAN-PAIRING-REQUEST" not in ev:
+            raise Exception(f"New pairing request not indicated: {ev}")
+        if "OK" not in pub.pair_abort(saddr):
+            raise Exception("NAN_PAIR_ABORT failed")
+        # Wait for the TX status of the possible rejection
+        time.sleep(0.1)
+
+        # The existing pairing has to remain valid
+        nan_check_followup(pub, sub, pid, sid)
+
+def run_nan_pairing_forged_auth(forge, initiator=False, new_request=False):
+    """Forged PASN frame between completed pairing and the NIK exchange"""
+    auth = {}
+    done = []
+
+    def modify(frame):
+        seq = nan_auth_seq(frame)
+        if seq:
+            auth[seq] = bytearray(frame)
+        if done or not nan_is_sdf(frame) or not nan_attr(frame, ATTR_SKDA):
+            return None
+        done.append(True)
+        return [forge(auth), frame]
+
+    with hwsim_nan_radios() as (wpas1, wpas2), \
+         NanDevice(wpas1, "nan0") as pub, NanDevice(wpas2, "nan1") as sub:
+        for nan in (pub, sub):
+            nan.set("npk_caching", "1")
+            nan.set("pairing_verification", "1")
+        pid, sid, saddr, _ = run_nan_pairing_auth_modify(
+            sub if initiator else pub, pub, sub, "NAN-NIK-RECEIVED", modify)
+        if not done:
+            raise Exception("Follow-up frame with NIK not seen")
+        if new_request:
+            # The indicated request can be rejected after the NIK exchange
+            if "OK" not in pub.pair_abort(saddr):
+                raise Exception("NAN_PAIR_ABORT failed")
+            time.sleep(0.1)
+        nan_check_followup(pub, sub, pid, sid)
+
+def test_nan_pairing_forged_auth3(dev, apdev, params):
+    """NAN pairing and invalid PASN frame 3 after completed pairing"""
+    def forge(auth):
+        frame = auth[3]
+        frame[-1] ^= 0x01
+        return frame
+
+    run_nan_pairing_forged_auth(forge)
+
+def test_nan_pairing_forged_auth2(dev, apdev, params):
+    """NAN pairing and unexpected PASN frame 2 after completed pairing"""
+    def forge(auth):
+        frame = auth[2]
+        # Status code: unspecified failure
+        frame[28] = 1
+        return frame
+
+    run_nan_pairing_forged_auth(forge, initiator=True)
+
+def test_nan_pairing_forged_auth1(dev, apdev, params):
+    """NAN pairing and repeated PASN frame 1 after completed pairing"""
+    run_nan_pairing_forged_auth(lambda auth: auth[1], new_request=True)
+
+def test_nan_pairing_replayed_auth1(dev, apdev, params):
+    """NAN pairing and rejected PASN frame 1 after completed pairing"""
+    run_nan_pairing_replayed_auth1(npk_caching=False)
+
+def test_nan_pairing_replayed_auth1_nik(dev, apdev, params):
+    """NAN pairing and rejected PASN frame 1 after completed NIK exchange"""
+    run_nan_pairing_replayed_auth1(npk_caching=True)
+
+def test_nan_pairing_forged_nik_followup(dev, apdev, params):
+    """NAN pairing and a forged Follow-up frame during the NIK exchange"""
+    seen = []
+
+    def modify(frame):
+        if seen or not nan_is_sdf(frame):
+            return None
+        attr = nan_attr(frame, ATTR_SKDA)
+        if not attr:
+            return None
+        pos, alen = attr
+        bad = bytearray(frame)
+        for i in range(alen - 24, alen):
+            bad[pos + i] ^= 0xff
+        bad = nan_unprotected_group(bad)
+        seen.append(bad)
+        return [bad, frame]
+
+    with hwsim_nan_radios() as (wpas1, wpas2), \
+         NanDevice(wpas1, "nan0") as pub, NanDevice(wpas2, "nan1") as sub:
+        for nan in (pub, sub):
+            nan.set("npk_caching", "1")
+            nan.set("pairing_verification", "1")
+            _nan_schedule_config(nan, (2437, "0e000000"))
+        pid, sid, paddr, saddr = nan_sync_discovery(pub, sub, "test_service",
+                                                    pssi="aabbccdd",
+                                                    sssi="ddbbccaa",
+                                                    unsolicited=0)
+        nan_hold_frames(pub)
+        for nan, peer, resp in ((pub, sub, True), (sub, pub, False)):
+            nan.pairing_request(peer, sid, pid, "SAE", responder=resp,
+                                password="password123")
+        ev = nan_filter(pub, ["NAN-NIK-RECEIVED"], modify)
+        nan_hold_frames(pub, False)
+        if not seen:
+            raise Exception("Follow-up frame with NIK not seen")
+        if ev is None:
+            raise Exception("NIK not received")
+        nan_check_followup(pub, sub, pid, sid)
+
+def test_nan_pairing_many_peers(dev, apdev, params):
+    """NAN pairing maintained when receiving frames from many devices"""
+    seen = []
+
+    def modify(frame):
+        if nan_is_sdf(frame):
+            seen.append(frame)
+        return None
+
+    with hwsim_nan_radios() as (wpas1, wpas2), \
+         NanDevice(wpas1, "nan0") as pub, NanDevice(wpas2, "nan1") as sub:
+        for nan in (pub, sub):
+            _nan_schedule_config(nan, (2437, "0e000000"))
+        nan_hold_frames(pub)
+        pid = pub.publish("test_service", ssi="aabbccdd", unsolicited=0)
+        sid = sub.subscribe("test_service", ssi="ddbbccaa")
+        ev = nan_filter(pub, ["NAN-REPLIED"], modify)
+        nan_hold_frames(pub, False)
+        if ev is None:
+            raise Exception("NAN-REPLIED not seen")
+        if sub.wpas.wait_event(["NAN-DISCOVERY-RESULT"], timeout=2) is None:
+            raise Exception("NAN-DISCOVERY-RESULT not seen")
+        run_nan_pairing(sub, pub, pid, sid, "SAE", "password123")
+        nan_check_followup(pub, sub, pid, sid)
+
+        nan_hold_frames(pub)
+        frame = seen[-1]
+        for i in range(40):
+            frame[10:16] = struct.pack(">HI", 0x0200, i + 1)
+            nan_process_frame(pub, 2437, frame)
+        nan_hold_frames(pub, False)
+        nan_check_followup(pub, sub, pid, sid)
