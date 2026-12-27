@@ -34,6 +34,14 @@
 #define IDP_PMKSA_LIFETIME 43200
 #define IDP_PMKSA_REAUTH_THRESHOLD (IDP_PMKSA_LIFETIME * 70 / 100)
 
+/*
+ * Seconds to wait for the session to be established. This needs to cover the
+ * time for the user of the peer device to accept the request and for the STA to
+ * find the AP. In the AP role, the wait for the peer to join is started once
+ * the AP is up.
+ */
+#define IDP_SETUP_TIMEOUT_SEC 60
+
 /* Seconds to wait for a peer to respond a step of the termination exchange */
 #define IDP_TERM_RESPONSE_TIMEOUT_SEC 5
 
@@ -274,6 +282,7 @@ static void idp_failure_teardown(void *eloop_ctx, void *timeout_ctx);
 static void idp_term_request_timeout(void *eloop_ctx, void *timeout_ctx);
 static void idp_deferred_teardown(void *eloop_ctx, void *timeout_ctx);
 static void idp_schedule_teardown(struct wpas_idp_session *session);
+static void idp_setup_timeout(void *eloop_ctx, void *timeout_ctx);
 
 
 /**
@@ -303,6 +312,7 @@ static void wpas_idp_free_session(struct wpas_idp_session *session)
 	eloop_cancel_timeout(idp_failure_teardown, session, NULL);
 	eloop_cancel_timeout(idp_term_request_timeout, session, NULL);
 	eloop_cancel_timeout(idp_deferred_teardown, session, NULL);
+	eloop_cancel_timeout(idp_setup_timeout, session, NULL);
 
 	os_free(session->pending_termination);
 	session->pending_termination = NULL;
@@ -1093,6 +1103,10 @@ int wpas_idp_state_machine(struct wpas_idp_session *session,
 	case IDP_STATE_NONE:
 		if (event == IDP_EVENT_INIT) {
 			session->state = IDP_STATE_NEGOTIATING;
+			eloop_cancel_timeout(idp_setup_timeout, session, NULL);
+			eloop_register_timeout(IDP_SETUP_TIMEOUT_SEC, 0,
+					       idp_setup_timeout, session,
+					       NULL);
 			wpa_printf(MSG_DEBUG,
 				   "IDP: Session %u: NONE -> NEGOTIATING",
 				   session->id);
@@ -1161,6 +1175,10 @@ int wpas_idp_state_machine(struct wpas_idp_session *session,
 	case IDP_STATE_CONFIGURING_AP:
 		if (event == IDP_EVENT_AP_UP) {
 			session->state = IDP_STATE_ACTIVE_AP;
+			eloop_cancel_timeout(idp_setup_timeout, session, NULL);
+			eloop_register_timeout(IDP_SETUP_TIMEOUT_SEC, 0,
+					       idp_setup_timeout, session,
+					       NULL);
 			wpa_printf(MSG_DEBUG,
 				   "IDP: Session %u: CONFIGURING_AP -> ACTIVE_AP",
 				   session->id);
@@ -1176,6 +1194,7 @@ int wpas_idp_state_machine(struct wpas_idp_session *session,
 	case IDP_STATE_CONFIGURING_STA:
 		if (event == IDP_EVENT_STA_CONNECTED) {
 			session->state = IDP_STATE_ACTIVE_STA;
+			eloop_cancel_timeout(idp_setup_timeout, session, NULL);
 			wpa_printf(MSG_DEBUG,
 				   "IDP: Session %u: CONFIGURING_STA -> ACTIVE_STA",
 				   session->id);
@@ -1191,6 +1210,7 @@ int wpas_idp_state_machine(struct wpas_idp_session *session,
 	case IDP_STATE_ACTIVE_AP:
 		if (event == IDP_EVENT_PEER_CONNECTED) {
 			session->state = IDP_STATE_PEER_CONNECTED;
+			eloop_cancel_timeout(idp_setup_timeout, session, NULL);
 			wpa_printf(MSG_DEBUG,
 				   "IDP: Session %u: ACTIVE_AP -> PEER_CONNECTED",
 				   session->id);
@@ -1216,6 +1236,10 @@ int wpas_idp_state_machine(struct wpas_idp_session *session,
 			wpa_printf(MSG_DEBUG,
 				   "IDP: Session %u: ACTIVE_AP -> TERMINATING",
 				   session->id);
+			if (event == IDP_EVENT_FAILURE)
+				eloop_register_timeout(0, 0,
+						       idp_failure_teardown,
+						       session, NULL);
 		}
 		break;
 	case IDP_STATE_ACTIVE_STA:
@@ -1257,6 +1281,14 @@ int wpas_idp_state_machine(struct wpas_idp_session *session,
 			wpa_printf(MSG_DEBUG,
 				   "IDP: Session %u: TERM_WAIT_RESP -> %s",
 				   session->id, idp_state_str(session->state));
+		} else if (event == IDP_EVENT_PEER_CONNECTED) {
+			/* Restored if the peer rejects the termination */
+			session->termination.prev_state =
+				IDP_STATE_PEER_CONNECTED;
+			eloop_cancel_timeout(idp_setup_timeout, session, NULL);
+			wpas_notify_idp_established(
+				session->wpa_s, "ap", session->peer_addr,
+				session->connected_sta_mac_addr);
 		} else if (event == IDP_EVENT_TERM_RESPONSE_RX) {
 			/*
 			 * The peer has agreed. Nothing else is waited for even
@@ -2612,7 +2644,9 @@ void wpas_idp_sta_authorized(struct wpa_supplicant *wpa_s, const u8 *sta_mac)
 			 struct wpas_idp_session, list) {
 		if (session->group_wpa_s != wpa_s ||
 		    session->role != WPAS_IDP_ROLE_AP ||
-		    session->state != IDP_STATE_ACTIVE_AP)
+		    (session->state != IDP_STATE_ACTIVE_AP &&
+		     (session->state != IDP_STATE_TERM_WAIT_RESP ||
+		      session->termination.prev_state != IDP_STATE_ACTIVE_AP)))
 			continue;
 
 		wpa_printf(MSG_DEBUG,
@@ -2766,6 +2800,31 @@ static void idp_failure_teardown(void *eloop_ctx, void *timeout_ctx)
 
 	session->termination.reason = IDP_TERM_REASON_FAILURE;
 	idp_complete_termination(session);
+}
+
+
+/*
+ * idp_setup_timeout - The session was not established in time
+ *
+ * The peer may have been out of range or one of the PASN frames may have been
+ * lost, or the STA did not manage to connect to the AP. A termination exchange
+ * that was started in the AP role before the peer joined removes the session
+ * unless the peer rejects the termination, so check again after that.
+ */
+static void idp_setup_timeout(void *eloop_ctx, void *timeout_ctx)
+{
+	struct wpas_idp_session *session = eloop_ctx;
+
+	if (session->state == IDP_STATE_TERM_WAIT_RESP ||
+	    session->state == IDP_STATE_TERM_WAIT_CONFIRM) {
+		eloop_register_timeout(IDP_TERM_RESPONSE_TIMEOUT_SEC, 0,
+				       idp_setup_timeout, session, NULL);
+		return;
+	}
+
+	wpa_printf(MSG_INFO, "IDP: Session %u: setup with " MACSTR
+		   " timed out", session->id, MAC2STR(session->peer_addr));
+	wpas_idp_state_machine(session, IDP_EVENT_FAILURE);
 }
 
 
