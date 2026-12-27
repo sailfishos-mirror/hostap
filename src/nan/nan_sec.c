@@ -74,15 +74,17 @@ static int nan_sec_rx_m1_verify(const struct nan_attrs *attrs)
 static int nan_sec_parse_csia(const u8 *csia, size_t csia_len, u8 *instance_id,
 			      u8 *capab, u8 *csid, u8 *gtk_csid)
 {
-	const struct nan_cipher_suite_info *cs_info =
-		(const struct nan_cipher_suite_info *) csia;
-	const u8 *cs_buf = cs_info->cs;
+	const struct nan_cipher_suite_info *cs_info;
+	const u8 *cs_buf;
 	const struct nan_cipher_suite *cs;
 
 	if (!csia || csia_len < sizeof(*cs_info)) {
 		wpa_printf(MSG_DEBUG, "NAN: SEC: Invalid CSIA attribute");
 		return -1;
 	}
+
+	cs_info = (const struct nan_cipher_suite_info *) csia;
+	cs_buf = cs_info->cs;
 
 	*instance_id = 0;
 	*capab = cs_info->capab;
