@@ -52,9 +52,8 @@ static int nan_pairing_parse_data_element(void *ctx, const u8 *data,
 /* PKBST identity confirmation applies to pairing setup using SAE */
 static bool nan_pairing_pkbst_setup(struct nan_peer *peer)
 {
-	return peer->bootstrap.pkbst_mode != NAN_PKBST_MODE_NONE &&
-		!(peer->pairing.flags & NAN_PAIRING_FLAG_NPK_VERIFICATION) &&
-		peer->pairing.pasn && peer->pairing.pasn->sae.tmp;
+	return peer->pairing.pasn &&
+		peer->pairing.pkbst_mode != NAN_PKBST_MODE_NONE;
 }
 
 
@@ -942,6 +941,7 @@ static int nan_pairing_pasn_initialize(struct nan_data *nan_data,
 		}
 	}
 
+	pairing->pkbst_mode = NAN_PKBST_MODE_NONE;
 	pasn = pairing->pasn;
 	pasn_set_own_addr(pasn, nan_data->cfg->nmi_addr);
 	pasn_set_peer_addr(pasn, peer->nmi_addr);
@@ -1000,6 +1000,7 @@ static int nan_pairing_pasn_initialize(struct nan_data *nan_data,
 			res = nan_pairing_set_password(pasn, pkbst_pw,
 						       sizeof(pkbst_pw));
 			forced_memzero(pkbst_pw, sizeof(pkbst_pw));
+			pairing->pkbst_mode = peer->bootstrap.pkbst_mode;
 		} else if (password) {
 			res = nan_pairing_set_password(pasn,
 						       (const u8 *) password,
@@ -1332,7 +1333,7 @@ static void nan_pairing_add_pkbst_irsa(struct nan_data *nan,
 	bool is_publisher =
 		peer->pairing.self_pairing_role == NAN_PAIRING_ROLE_RESPONDER;
 
-	if (peer->bootstrap.pkbst_mode == NAN_PKBST_MODE_NONE ||
+	if (peer->pairing.pkbst_mode == NAN_PKBST_MODE_NONE ||
 	    nan_irsa_get_nonce_tag_tlv(nan, nonce, &tags, &tags_len,
 					is_publisher) < 0 ||
 	    !tags_len || wpabuf_tailroom(buf) < 3 + 1 + sizeof(nonce) +
@@ -1375,7 +1376,7 @@ static void nan_pairing_cache_pik(struct nan_data *nan, struct nan_peer *peer)
 	 */
 	if (!nan->pik_cache || !nan->cfg->pairing_cfg.pik_caching ||
 	    !peer->pairing.pairing_cfg.pik_caching ||
-	    peer->bootstrap.pkbst_mode == NAN_PKBST_MODE_NONE ||
+	    peer->pairing.pkbst_mode == NAN_PKBST_MODE_NONE ||
 	    cached_pik ||
 	    (peer->pairing.flags & NAN_PAIRING_FLAG_NPK_VERIFICATION) ||
 	    (pasn_get_akmp(pasn) == WPA_KEY_MGMT_SAE && !pasn->sae.tmp) ||
@@ -1772,7 +1773,7 @@ static int nan_send_nik(struct nan_data *nan_data, struct nan_peer *peer,
 		return 0;
 	}
 
-	if (peer->bootstrap.pkbst_mode != NAN_PKBST_MODE_NONE) {
+	if (peer->pairing.pkbst_mode != NAN_PKBST_MODE_NONE) {
 		wpa_printf(MSG_DEBUG,
 			   "NAN: Pairing: PKBST pairing, don't send NIK");
 		return 0;
@@ -2294,7 +2295,7 @@ static int nan_pairing_handle_auth_3(struct nan_data *nan_data,
 	} else {
 		/* Mutual PKBST: the initiator confirms its identity in M3 */
 		if (nan_pairing_pkbst_setup(peer) &&
-		    peer->bootstrap.pkbst_mode == NAN_PKBST_MODE_MUTUAL) {
+		    peer->pairing.pkbst_mode == NAN_PKBST_MODE_MUTUAL) {
 			struct wpabuf *key_auth;
 
 			key_auth = nan_pairing_get_key_auth(mgmt, len);
@@ -3297,7 +3298,7 @@ static int nan_pairing_add_fkce(struct nan_data *nan, struct nan_peer *peer)
 	int ret = -1;
 
 	if (!nan_pairing_pkbst_setup(peer) ||
-	    (!responder && peer->bootstrap.pkbst_mode != NAN_PKBST_MODE_MUTUAL))
+	    (!responder && peer->pairing.pkbst_mode != NAN_PKBST_MODE_MUTUAL))
 		return 0;
 
 	init_nmi = responder ? peer->nmi_addr : nan->cfg->nmi_addr;

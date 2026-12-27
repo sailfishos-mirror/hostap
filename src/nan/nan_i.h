@@ -766,6 +766,8 @@ struct nan_pairing_peer_data {
 	char *psi_pairing_name;
 	enum nan_cipher_suite_id pairing_csid;
 	int pairing_akmp;
+	/* PKBST mode of the password used in the ongoing PASN exchange */
+	enum nan_pkbst_mode pkbst_mode;
 	u8 npkid[PMKID_LEN];
 	bool npkid_valid;
 	u8 peer_nik[NAN_NIK_LEN];
