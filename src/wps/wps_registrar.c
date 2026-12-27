@@ -1946,6 +1946,12 @@ static int wps_build_ap_settings(struct wps_data *wps, struct wpabuf *msg)
 }
 
 
+size_t wps_registrar_extra_cred_len(struct wps_registrar *reg)
+{
+	return reg && reg->extra_cred ? wpabuf_len(reg->extra_cred) : 0;
+}
+
+
 static struct wpabuf * wps_build_ap_cred(struct wps_data *wps)
 {
 	struct wpabuf *msg, *plain;
@@ -1979,6 +1985,7 @@ static struct wpabuf * wps_build_m2(struct wps_data *wps)
 {
 	struct wpabuf *msg;
 	int config_in_m2 = 0;
+	size_t extra_len;
 
 	if (random_get_bytes(wps->nonce_r, WPS_NONCE_LEN) < 0)
 		return NULL;
@@ -1987,7 +1994,8 @@ static struct wpabuf * wps_build_m2(struct wps_data *wps)
 	wpa_hexdump(MSG_DEBUG, "WPS: UUID-R", wps->uuid_r, WPS_UUID_LEN);
 
 	wpa_printf(MSG_DEBUG, "WPS: Building Message M2");
-	msg = wpabuf_alloc(1000);
+	extra_len = wps_registrar_extra_cred_len(wps->wps->registrar);
+	msg = wpabuf_alloc(1000 + extra_len);
 	if (msg == NULL)
 		return NULL;
 
@@ -2023,7 +2031,8 @@ static struct wpabuf * wps_build_m2(struct wps_data *wps)
 		 * public key was validated. There is no need to validate Device
 		 * Password in this case.
 		 */
-		struct wpabuf *plain = wpabuf_alloc(500);
+		struct wpabuf *plain = wpabuf_alloc(500 + extra_len);
+
 		if (plain == NULL ||
 		    wps_build_cred(wps, plain) ||
 		    wps_build_key_wrap_auth(wps, plain) ||
@@ -2165,14 +2174,16 @@ static struct wpabuf * wps_build_m6(struct wps_data *wps)
 static struct wpabuf * wps_build_m8(struct wps_data *wps)
 {
 	struct wpabuf *msg, *plain;
+	size_t extra_len;
 
 	wpa_printf(MSG_DEBUG, "WPS: Building Message M8");
 
-	plain = wpabuf_alloc(500);
+	extra_len = wps_registrar_extra_cred_len(wps->wps->registrar);
+	plain = wpabuf_alloc(500 + extra_len);
 	if (plain == NULL)
 		return NULL;
 
-	msg = wpabuf_alloc(1000);
+	msg = wpabuf_alloc(1000 + extra_len);
 	if (msg == NULL) {
 		wpabuf_free(plain);
 		return NULL;
