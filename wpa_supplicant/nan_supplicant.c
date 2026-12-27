@@ -658,7 +658,7 @@ static int wpas_nan_remove_ndi_local_gtk(struct wpa_supplicant *wpa_s)
 	}
 
 	wpa_s->ndi_gtk.id = 0;
-	os_memset(&wpa_s->ndi_gtk, 0, sizeof(wpa_s->ndi_gtk));
+	forced_memzero(&wpa_s->ndi_gtk, sizeof(wpa_s->ndi_gtk));
 	return 0;
 }
 
@@ -5144,7 +5144,7 @@ fail:
 	wpabuf_free(ssi_buf);
 	os_free(interface_id);
 	str_clear_free(pwd_decoded);
-	forced_memzero(ndp.sec.pmk, sizeof(ndp.sec.pmk));
+	forced_memzero(&ndp.sec, sizeof(ndp.sec));
 
 	return ret;
 }
@@ -5470,7 +5470,7 @@ fail:
 	wpabuf_free(ssi_buf);
 	os_free(interface_id);
 	str_clear_free(pwd_decoded);
-	forced_memzero(ndp.sec.pmk, sizeof(ndp.sec.pmk));
+	forced_memzero(&ndp.sec, sizeof(ndp.sec));
 
 	return ret;
 }

@@ -1278,7 +1278,7 @@ void nan_ndp_setup_reset(struct nan_data *nan, struct nan_peer *peer)
 	os_free(peer->ndp_setup.ssi);
 	os_free(peer->ndp_setup.ndp);
 
-	os_memset(&peer->ndp_setup, 0, sizeof(peer->ndp_setup));
+	forced_memzero(&peer->ndp_setup, sizeof(peer->ndp_setup));
 	nan_ndp_set_state(nan, &peer->ndp_setup, NAN_NDP_STATE_NONE);
 }
 

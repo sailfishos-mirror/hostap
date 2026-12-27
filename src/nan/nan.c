@@ -287,7 +287,7 @@ static void nan_del_peer(struct nan_data *nan, struct nan_peer *peer)
 	nan_pairing_deinit_peer(nan, peer, true);
 	if (peer->peer_pkr.valid)
 		nan_remove_nik(nan, peer->peer_pkr.iik, NAN_NIK_TYPE_PEER);
-	os_free(peer);
+	bin_clear_free(peer, sizeof(*peer));
 }
 
 
