@@ -1468,7 +1468,7 @@ static int nan_parse_peer_ulw(const struct nan_attrs *attrs,
 		const struct nan_unaligned_sched *ulw;
 
 		ulw = (const struct nan_unaligned_sched *) cur->data;
-		if (!max_seq_id_valid || ulw->seq_id > max_seq_id) {
+		if (!max_seq_id_valid || (s8) (ulw->seq_id - max_seq_id) > 0) {
 			max_seq_id = ulw->seq_id;
 			max_seq_id_valid = true;
 		}
@@ -1479,7 +1479,8 @@ static int nan_parse_peer_ulw(const struct nan_attrs *attrs,
 		const struct nan_unaligned_sched *ulw =
 			(const struct nan_unaligned_sched *) attr->ptr;
 
-		if (max_seq_id_valid && ulw->seq_id <= max_seq_id) {
+		if (max_seq_id_valid &&
+		    (s8) (ulw->seq_id - max_seq_id) <= 0) {
 			wpa_printf(MSG_DEBUG,
 				   "NAN: Skip old ULW entry with seq_id=%u",
 				   ulw->seq_id);
