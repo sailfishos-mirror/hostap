@@ -1750,6 +1750,9 @@ static int hostapd_wps_probe_req_rx(void *ctx, const u8 *addr, const u8 *da,
 
 #ifdef CONFIG_WPS_UPNP
 
+/* Maximum number of pending messages from external Registrars */
+#define MAX_UPNP_PENDING_MSGS 20
+
 static int hostapd_rx_req_put_wlan_response(
 	void *priv, enum upnp_wps_wlanevent_type ev_type,
 	const u8 *mac_addr, const struct wpabuf *msg,
@@ -1757,7 +1760,8 @@ static int hostapd_rx_req_put_wlan_response(
 {
 	struct hostapd_data *hapd = priv;
 	struct sta_info *sta;
-	struct upnp_pending_message *p;
+	struct upnp_pending_message *p, **pos;
+	unsigned int count;
 
 	wpa_printf(MSG_DEBUG, "WPS UPnP: PutWLANResponse ev_type=%d mac_addr="
 		   MACSTR, ev_type, MAC2STR(mac_addr));
@@ -1811,9 +1815,24 @@ static int hostapd_rx_req_put_wlan_response(
 		return -1;
 	os_memcpy(p->addr, sta->addr, ETH_ALEN);
 	p->msg = wpabuf_dup(msg);
+	if (!p->msg) {
+		os_free(p);
+		return -1;
+	}
 	p->type = msg_type;
 	p->next = hapd->wps->upnp_msgs;
 	hapd->wps->upnp_msgs = p;
+
+	/* Drop the oldest messages if there are too many pending ones */
+	for (count = 0, pos = &p->next; *pos; pos = &(*pos)->next) {
+		if (++count >= MAX_UPNP_PENDING_MSGS) {
+			wpa_printf(MSG_DEBUG,
+				   "WPS UPnP: Drop oldest pending messages");
+			wps_free_pending_msgs(*pos);
+			*pos = NULL;
+			break;
+		}
+	}
 
 	return eapol_auth_eap_pending_cb(sta->eapol_sm, sta->eapol_sm->eap);
 }
