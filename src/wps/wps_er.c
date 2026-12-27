@@ -911,7 +911,7 @@ static struct wpabuf * wps_er_soap_hdr(const struct wpabuf *msg,
 		encoded_len = 0;
 	}
 
-	buf = wpabuf_alloc(1000 + encoded_len);
+	buf = wpabuf_alloc(1000 + os_strlen(path) + encoded_len);
 	if (buf == NULL) {
 		os_free(encoded);
 		return NULL;
