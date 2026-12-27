@@ -1030,16 +1030,20 @@ def test_rrm_beacon_req_table_ht_oper(dev, apdev):
     # allowing any width. In addition, combinations that do not map to any
     # operating class on the 2.4 GHz band: secondary channel below channel 1,
     # secondary channel above channel 10, and a VHT Operation element
-    # indicating 80 MHz channel width.
+    # indicating 80 MHz channel width. Finally, a non-HT BSS without any
+    # HT/VHT/HE/EHT Operation element.
     vht80 = "c005" + "01" + "0300" + "fcff"
     tests = [(5, 0x01, "", 81), (5, 0x05, "", 83), (1, 0x00, vht80, None),
-             (1, 0x07, "", None), (10, 0x05, "", None)]
+             (1, 0x07, "", None), (10, 0x05, "", None), (6, None, "", 81)]
     for chan, ht_param, extra, op_class in tests:
-        ht_oper = "3d16" + "%02x%02x" % (chan, ht_param) + 20 * "00"
-        hapd2 = hostapd.add_ap(apdev[1], {"ssid": "another",
-                                          "channel": str(chan),
-                                          "ieee80211n": "0",
-                                          "vendor_elements": ht_oper + extra})
+        ht_oper = ""
+        if ht_param is not None:
+            ht_oper = "3d16" + "%02x%02x" % (chan, ht_param) + 20 * "00"
+        params = {"ssid": "another", "channel": str(chan),
+                  "ieee80211n": "0"}
+        if ht_oper or extra:
+            params["vendor_elements"] = ht_oper + extra
+        hapd2 = hostapd.add_ap(apdev[1], params)
         dev[0].request("BSS_FLUSH 0")
         dev[0].scan_for_bss(apdev[1]['bssid'], freq=2407 + 5 * chan,
                             force_scan=True)
@@ -1064,7 +1068,7 @@ def test_rrm_beacon_req_table_ht_oper(dev, apdev):
             if report:
                 raise Exception("Beacon report for a BSS without valid operating class: " + str(report))
         elif not report or report.opclass != op_class or report.channel != chan:
-            raise Exception("Unexpected beacon report for HT parameters 0x%02x: %s" % (ht_param, str(report)))
+            raise Exception("Unexpected beacon report for HT parameters %s: %s" % (str(ht_param), str(report)))
         hostapd.remove_bss(apdev[1])
 
 @remote_compatible
