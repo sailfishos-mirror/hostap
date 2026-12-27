@@ -112,10 +112,10 @@ bool wpas_idp_pasn_is_idp_auth_frame(const u8 *frame_body,
 
 
 /**
- * wpas_idp_pasn_has_session_for_peer - Check for an IDP session with a peer
+ * wpas_idp_pasn_has_session_for_peer - Check for an IDP session waiting for M3
  * @wpa_s: wpa_supplicant structure
  * @peer_addr: Peer NAN management interface address
- * Returns: Whether a session exists
+ * Returns: Whether a session that is waiting for PASN M3 exists
  *
  * PASN M3 carries no NAN element, so it cannot be recognised by its contents
  * the way M1 and M2 are. Routing it relies on already having a session with
@@ -124,7 +124,12 @@ bool wpas_idp_pasn_is_idp_auth_frame(const u8 *frame_body,
 bool wpas_idp_pasn_has_session_for_peer(struct wpa_supplicant *wpa_s,
 					const u8 *peer_addr)
 {
-	return wpas_idp_get_session_by_peer(wpa_s, peer_addr);
+	struct wpas_idp_session *session;
+
+	session = wpas_idp_get_session_by_peer(wpa_s, peer_addr);
+
+	return session && session->pasn_ctx &&
+		session->pasn_ctx->state == IDP_PASN_M2_SENT;
 }
 
 
@@ -1042,7 +1047,7 @@ static int idp_pasn_rx_m2(struct wpa_supplicant *wpa_s,
 		return -1;
 	ctx = session->pasn_ctx;
 
-	if (!ctx->is_initiator) {
+	if (ctx->state != IDP_PASN_M1_SENT) {
 		wpa_printf(MSG_DEBUG,
 			   "IDP-PASN: Ignore unexpected PASN M2 from " MACSTR,
 			   MAC2STR(mgmt->sa));
@@ -1123,7 +1128,7 @@ static int idp_pasn_rx_m3(struct wpa_supplicant *wpa_s,
 		return -1;
 	ctx = session->pasn_ctx;
 
-	if (ctx->is_initiator) {
+	if (ctx->state != IDP_PASN_M2_SENT) {
 		wpa_printf(MSG_DEBUG,
 			   "IDP-PASN: Ignore unexpected PASN M3 from " MACSTR,
 			   MAC2STR(mgmt->sa));
