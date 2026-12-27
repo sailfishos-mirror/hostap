@@ -1844,7 +1844,7 @@ ieee802_1x_mka_decode_dist_sak_body(
 	if (aes_unwrap(participant->kek.key, participant->kek.len,
 		       sak_len >> 3, wrap_sak, unwrap_sak)) {
 		wpa_printf(MSG_ERROR, "KaY: AES unwrap failed");
-		os_free(unwrap_sak);
+		bin_clear_free(unwrap_sak, sak_len);
 		return -1;
 	}
 	wpa_hexdump_key(MSG_DEBUG, "\tAES Key Unwrap of SAK.:",
@@ -1852,7 +1852,7 @@ ieee802_1x_mka_decode_dist_sak_body(
 
 	sa_key = os_zalloc(sizeof(*sa_key));
 	if (!sa_key) {
-		os_free(unwrap_sak);
+		bin_clear_free(unwrap_sak, sak_len);
 		return -1;
 	}
 
@@ -2172,7 +2172,7 @@ static void ieee802_1x_kay_deinit_data_key(struct data_key *pkey)
 	if (pkey->user > 1)
 		return;
 
-	os_free(pkey->key);
+	bin_clear_free(pkey->key, pkey->key_len);
 	os_free(pkey);
 }
 
@@ -2265,7 +2265,7 @@ ieee802_1x_kay_generate_new_sak(struct ieee802_1x_mka_participant *participant)
 		goto fail;
 	}
 	wpa_hexdump_key(MSG_DEBUG, "KaY: generated new SAK", key, key_len);
-	os_free(context);
+	bin_clear_free(context, ctx_len);
 	context = NULL;
 
 	sa_key = os_zalloc(sizeof(*sa_key));
@@ -2311,8 +2311,8 @@ ieee802_1x_kay_generate_new_sak(struct ieee802_1x_mka_participant *participant)
 	return 0;
 
 fail:
-	os_free(key);
-	os_free(context);
+	bin_clear_free(key, key_len);
+	bin_clear_free(context, ctx_len);
 	return -1;
 }
 
@@ -3951,10 +3951,7 @@ ieee802_1x_kay_delete_mka(struct ieee802_1x_kay *kay, struct mka_key_name *ckn)
 		ieee802_1x_kay_deinit_receive_sc(participant, rxsc);
 	ieee802_1x_kay_deinit_transmit_sc(participant, participant->txsc);
 
-	os_memset(&participant->cak, 0, sizeof(participant->cak));
-	os_memset(&participant->kek, 0, sizeof(participant->kek));
-	os_memset(&participant->ick, 0, sizeof(participant->ick));
-	os_free(participant);
+	bin_clear_free(participant, sizeof(*participant));
 }
 
 
