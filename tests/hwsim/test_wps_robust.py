@@ -4,6 +4,7 @@
 # This software may be distributed under the terms of the BSD license.
 # See README for more details.
 
+import binascii
 import logging
 logger = logging.getLogger()
 import socket
@@ -15,9 +16,20 @@ from urllib.parse import urlparse
 import hostapd
 from utils import *
 import test_ap_wps as ap_wps
-from test_ap_wps import WPSAPHTTPServer, add_ssdp_ap, gen_upnp_info, \
-    run_wps_er_proto_test, ssdp_get_location, ssdp_send_msearch, \
-    upnp_get_urls, wps_er_start
+from test_ap_wps import ATTR_CONFIG_ERROR, ATTR_ENROLLEE_NONCE, ATTR_E_HASH1, \
+    ATTR_E_HASH2, ATTR_E_SNONCE1, ATTR_E_SNONCE2, ATTR_MAC_ADDR, \
+    ATTR_PUBLIC_KEY, ATTR_REGISTRAR_NONCE, ATTR_R_HASH1, \
+    ATTR_R_HASH2, ATTR_R_SNONCE1, ATTR_R_SNONCE2, ATTR_VERSION, \
+    WPSAPHTTPServer, WPS_M1, WPS_M2, WPS_M2D, WPS_M3, WPS_M4, \
+    WPS_M5, WPS_M6, WPS_M7, WPS_M8, WPS_WSC_DONE, WSC_Done, \
+    WSC_MSG, WSC_NACK, WSC_Start, add_ssdp_ap, \
+    build_attr_authenticator, build_attr_encr_settings, \
+    build_attr_msg_type, build_eap_wsc, build_m1, build_m2, \
+    build_wsc_attr, gen_upnp_info, get_wsc_msg, recv_wsc_msg, \
+    run_wps_er_proto_test, send_wsc_msg, ssdp_get_location, \
+    ssdp_send_msearch, upnp_get_urls, wps_er_start, \
+    wps_ext_eap_identity_req, wps_ext_eap_identity_resp, \
+    wsc_dev_pw_hash, wsc_dh_init, wsc_dh_kdf
 
 AP_UUID = "27ea801a-9e5c-4e73-bd82-f89cbcd10d7e"
 AP_PIN = "12345670"
@@ -159,3 +171,312 @@ def test_wps_er_long_control_url(dev, apdev):
     """WPS ER and long controlURL"""
     run_wps_er_proto_test(dev[0], WPSAPHTTPServerLongURL)
     check_alive(dev[0], "long controlURL")
+
+class ExtRegistrar:
+    """External Registrar (STA) implementation using a STA for association"""
+    def __init__(self, dev, hapd, pin):
+        self.dev = dev
+        self.hapd = hapd
+        self.pin = pin
+        self.addr = dev.own_addr()
+        self.bssid = hapd.own_addr()
+
+    def recv(self, msg_type):
+        self.msg, self.attrs, self.raw = recv_wsc_msg(self.hapd, WSC_MSG,
+                                                      msg_type)
+
+    def send(self, msg_type, attrs, snonce):
+        msg = build_wsc_attr(ATTR_VERSION, '\x10')
+        msg += build_attr_msg_type(msg_type)
+        msg += build_wsc_attr(ATTR_ENROLLEE_NONCE, self.e_nonce)
+        msg += attrs
+        msg += build_attr_encr_settings(self.authkey, self.keywrapkey, snonce)
+        msg += build_attr_authenticator(self.authkey, self.raw, msg)
+        send_wsc_msg(self.hapd, self.addr,
+                     build_eap_wsc(2, self.msg['eap_identifier'], msg))
+
+    def to_m3(self):
+        self.dev.scan_for_bss(self.bssid, freq=2412)
+        self.hapd.dump_monitor()
+        self.hapd.request("SET ext_eapol_frame_io 1")
+        self.dev.request("SET ext_eapol_frame_io 1")
+        self.dev.request("WPS_REG " + self.bssid + " " + self.pin)
+        wps_ext_eap_identity_req(self.dev, self.hapd, self.bssid)
+        wps_ext_eap_identity_resp(self.hapd, self.dev, self.addr)
+
+        self.recv(WPS_M1)
+        self.e_nonce = self.attrs[ATTR_ENROLLEE_NONCE]
+        e_pk = self.attrs[ATTR_PUBLIC_KEY]
+        r_nonce = 16*b'\x44'
+        own_private, r_pk = wsc_dh_init()
+        self.authkey, self.keywrapkey = \
+            wsc_dh_kdf(e_pk, own_private, self.attrs[ATTR_MAC_ADDR],
+                       self.e_nonce, r_nonce)
+        self.r_s1, self.r_s2, self.r_hash1, self.r_hash2 = \
+            wsc_dev_pw_hash(self.authkey, self.pin, e_pk, r_pk)
+        m2, raw = build_m2(self.authkey, self.raw, self.msg['eap_identifier'],
+                           self.e_nonce, r_nonce, 16*b'\x33', r_pk, eap_code=2)
+        send_wsc_msg(self.hapd, self.addr, m2)
+        self.recv(WPS_M3)
+        self.hapd.request("SET ext_eapol_frame_io 0")
+
+    def send_m4(self):
+        self.send(WPS_M4,
+                  build_wsc_attr(ATTR_R_HASH1, self.r_hash1) +
+                  build_wsc_attr(ATTR_R_HASH2, self.r_hash2),
+                  build_wsc_attr(ATTR_R_SNONCE1, self.r_s1))
+
+    def send_m6(self):
+        self.send(WPS_M6, b'', build_wsc_attr(ATTR_R_SNONCE2, self.r_s2))
+
+def expect_setup_locked(hapd, txt):
+    # Skip possible retransmissions of the last message
+    for i in range(10):
+        msg = get_wsc_msg(hapd)
+        if msg['wsc_opcode'] == WSC_NACK:
+            break
+        if msg['wsc_msg_type'] in [WPS_M5, WPS_M7]:
+            raise Exception("AP verified AP PIN while locked: " + txt)
+    if msg['wsc_opcode'] != WSC_NACK:
+        raise Exception("No WSC_NACK seen: " + txt)
+    if msg['wsc_attrs'][ATTR_CONFIG_ERROR] != b'\x00\x0f':
+        raise Exception("Unexpected configuration error: " + txt)
+
+def run_wps_ap_pin_parallel(dev, apdev, m6):
+    hapd = hostapd.add_ap(apdev[0], ap_params(ap_pin=AP_PIN))
+    bssid = hapd.own_addr()
+
+    # Bring a session with the correct AP PIN to the point where the next
+    # message would verify a half of the AP PIN.
+    er = ExtRegistrar(dev[1], hapd, AP_PIN)
+    er.to_m3()
+    if m6:
+        hapd.request("SET ext_eapol_frame_io 1")
+        er.send_m4()
+        for i in range(5):
+            msg = get_wsc_msg(hapd)
+            if msg['wsc_msg_type'] == WPS_M5:
+                break
+        if msg['wsc_msg_type'] != WPS_M5:
+            raise Exception("No M5 received")
+        er.msg = msg
+        er.raw = msg['raw_attrs']
+        hapd.request("SET ext_eapol_frame_io 0")
+
+    # Lock the AP setup with another station
+    dev[0].scan_for_bss(bssid, freq=2412)
+    for i in range(3):
+        dev[0].dump_monitor()
+        dev[0].request("WPS_REG " + bssid + " 11111111")
+        ev = dev[0].wait_event(["WPS-FAIL"], timeout=10)
+        if ev is None:
+            raise Exception("WPS failure not reported")
+        dev[0].request("WPS_CANCEL")
+        dev[0].wait_disconnected()
+    ev = hapd.wait_event(["WPS-AP-SETUP-LOCKED"], timeout=5)
+    if ev is None:
+        raise Exception("AP setup not locked")
+
+    # The ongoing session must not be able to continue
+    hapd.dump_monitor()
+    hapd.request("SET ext_eapol_frame_io 1")
+    if m6:
+        er.send_m6()
+        expect_setup_locked(hapd, "M6")
+    else:
+        er.send_m4()
+        expect_setup_locked(hapd, "M4")
+
+def test_wps_ap_pin_lock_ongoing_m4(dev, apdev):
+    """WPS AP PIN lockout and an ongoing session at M4"""
+    run_wps_ap_pin_parallel(dev, apdev, False)
+
+def test_wps_ap_pin_lock_ongoing_m6(dev, apdev):
+    """WPS AP PIN lockout and an ongoing session at M6"""
+    run_wps_ap_pin_parallel(dev, apdev, True)
+
+class ExtEnrollee:
+    """External Enrollee implementation using a STA for association"""
+    def __init__(self, dev, hapd, pin, uuid_e, manufacturer=''):
+        self.dev = dev
+        self.hapd = hapd
+        self.pin = pin
+        self.uuid_e = uuid_e
+        self.manufacturer = manufacturer
+        self.addr = dev.own_addr()
+        self.bssid = hapd.own_addr()
+
+    def start(self):
+        """Connect and wait for WSC_Start"""
+        self.dev.scan_for_bss(self.bssid, freq=2412)
+        self.hapd.dump_monitor()
+        self.dev.dump_monitor()
+        self.hapd.request("SET ext_eapol_frame_io 1")
+        self.dev.request("SET ext_eapol_frame_io 1")
+        self.dev.request("WPS_PIN " + self.bssid + " " + self.pin)
+        wps_ext_eap_identity_req(self.dev, self.hapd, self.bssid)
+        wps_ext_eap_identity_resp(self.hapd, self.dev, self.addr)
+
+        msg = get_wsc_msg(self.hapd)
+        if msg['wsc_opcode'] != WSC_Start:
+            raise Exception("Unexpected Op-Code for WSC/Start")
+        self.msg = msg
+
+    def send_m1(self):
+        mac_addr = binascii.unhexlify(self.addr.replace(':', ''))
+        e_nonce = 16*b'\x22'
+        self.own_private, self.e_pk = wsc_dh_init()
+        m1, raw = build_m1(self.msg['eap_identifier'], self.uuid_e, mac_addr,
+                           e_nonce, self.e_pk, manufacturer=self.manufacturer,
+                           config_methods='\x00\x08')
+        send_wsc_msg(self.hapd, self.addr, m1)
+
+    def to_m2(self):
+        """Send M1 and return whether M2 (instead of M2D) was received"""
+        self.start()
+        self.send_m1()
+        self.msg = get_wsc_msg(self.hapd)
+        self.attrs = self.msg['wsc_attrs']
+        self.hapd.request("SET ext_eapol_frame_io 0")
+        if self.msg['wsc_msg_type'] == WPS_M2D:
+            return False
+        if self.msg['wsc_msg_type'] != WPS_M2:
+            raise Exception("Unexpected response to M1")
+        self.authkey, self.keywrapkey = \
+            wsc_dh_kdf(self.attrs[ATTR_PUBLIC_KEY], self.own_private,
+                       binascii.unhexlify(self.addr.replace(':', '')),
+                       16*b'\x22', self.attrs[ATTR_REGISTRAR_NONCE])
+        return True
+
+    def send_m3(self):
+        e_s1, e_s2, e_hash1, e_hash2 = \
+            wsc_dev_pw_hash(self.authkey, self.pin, self.e_pk,
+                            self.attrs[ATTR_PUBLIC_KEY])
+        msg = build_wsc_attr(ATTR_VERSION, '\x10')
+        msg += build_attr_msg_type(WPS_M3)
+        msg += build_wsc_attr(ATTR_REGISTRAR_NONCE,
+                              self.attrs[ATTR_REGISTRAR_NONCE])
+        msg += build_wsc_attr(ATTR_E_HASH1, e_hash1)
+        msg += build_wsc_attr(ATTR_E_HASH2, e_hash2)
+        msg += build_attr_authenticator(self.authkey, self.msg['raw_attrs'],
+                                        msg)
+        send_wsc_msg(self.hapd, self.addr,
+                     build_eap_wsc(2, self.msg['eap_identifier'], msg))
+        self.e_s1 = e_s1
+        self.e_s2 = e_s2
+
+    def recv(self, msg_type):
+        for i in range(5):
+            self.msg = get_wsc_msg(self.hapd)
+            if self.msg['wsc_msg_type'] == msg_type:
+                return
+        raise Exception("Expected message %d not received" % msg_type)
+
+    def send(self, msg_type, encr):
+        msg = build_wsc_attr(ATTR_VERSION, '\x10')
+        msg += build_attr_msg_type(msg_type)
+        msg += build_wsc_attr(ATTR_REGISTRAR_NONCE,
+                              self.attrs[ATTR_REGISTRAR_NONCE])
+        msg += build_attr_encr_settings(self.authkey, self.keywrapkey, encr)
+        msg += build_attr_authenticator(self.authkey, self.msg['raw_attrs'],
+                                        msg)
+        send_wsc_msg(self.hapd, self.addr,
+                     build_eap_wsc(2, self.msg['eap_identifier'], msg))
+
+    def complete(self):
+        """Complete the exchange after M2"""
+        self.hapd.dump_monitor()
+        self.hapd.request("SET ext_eapol_frame_io 1")
+        self.send_m3()
+        self.recv(WPS_M4)
+        self.send(WPS_M5, build_wsc_attr(ATTR_E_SNONCE1, self.e_s1))
+        self.recv(WPS_M6)
+        self.send(WPS_M7, build_wsc_attr(ATTR_E_SNONCE2, self.e_s2))
+        self.recv(WPS_M8)
+        msg = build_wsc_attr(ATTR_VERSION, '\x10')
+        msg += build_attr_msg_type(WPS_WSC_DONE)
+        msg += build_wsc_attr(ATTR_ENROLLEE_NONCE, 16*b'\x22')
+        msg += build_wsc_attr(ATTR_REGISTRAR_NONCE,
+                              self.attrs[ATTR_REGISTRAR_NONCE])
+        # The STA entry is removed soon after the end of the exchange, so do
+        # not wait for anything here.
+        send_wsc_msg(self.hapd, self.addr,
+                     build_eap_wsc(2, self.msg['eap_identifier'], msg,
+                                   opcode=WSC_Done))
+
+    def stop(self):
+        self.dev.request("WPS_CANCEL")
+        self.dev.wait_disconnected()
+        self.dev.request("SET ext_eapol_frame_io 0")
+        # Make sure the session gets terminated on the AP as well
+        self.hapd.request("DEAUTHENTICATE " + self.addr)
+        self.hapd.request("DISASSOCIATE " + self.addr)
+        time.sleep(0.1)
+
+def run_wps_pin_lock(dev, apdev, uuid1, uuid2, pin_uuid):
+    hapd = hostapd.add_ap(apdev[0], ap_params())
+    pin = "12345670"
+    hapd.request("WPS_PIN %s %s" % (pin_uuid, pin))
+
+    enrollee1 = ExtEnrollee(dev[0], hapd, pin, uuid1)
+    if not enrollee1.to_m2():
+        raise Exception("No M2 received for the first Enrollee")
+
+    # The PIN is now in use, so no other session can use it regardless of how
+    # many times that is tried.
+    enrollee2 = ExtEnrollee(dev[1], hapd, pin, uuid2)
+    for i in range(3):
+        if enrollee2.to_m2():
+            raise Exception("PIN used by two concurrent sessions")
+        enrollee2.stop()
+
+    # The first session is able to continue
+    hapd.dump_monitor()
+    hapd.request("SET ext_eapol_frame_io 1")
+    enrollee1.send_m3()
+    for i in range(5):
+        msg = get_wsc_msg(hapd)
+        if msg['wsc_msg_type'] == WPS_M4:
+            break
+    if msg['wsc_msg_type'] != WPS_M4:
+        raise Exception("No M4 received")
+
+    # The PIN has not been fully revealed yet, so a single additional attempt
+    # is allowed after the first session gets terminated.
+    hapd.request("SET ext_eapol_frame_io 0")
+    enrollee1.stop()
+    if not enrollee1.to_m2():
+        raise Exception("PIN was not unlocked at the end of the session")
+    enrollee1.stop()
+
+def test_wps_pin_lock_uuid(dev, apdev):
+    """WPS and concurrent use of a PIN with a specific UUID-E"""
+    run_wps_pin_lock(dev, apdev, 16*b'\x11', 16*b'\x11',
+                     "11111111-1111-1111-1111-111111111111")
+
+def test_wps_pin_lock_wildcard(dev, apdev):
+    """WPS and concurrent use of a wildcard PIN"""
+    run_wps_pin_lock(dev, apdev, 16*b'\x11', 16*b'\x55', "any")
+
+def test_wps_pin_replacing_pbc(dev, apdev):
+    """WPS PIN enabled while PBC mode is active"""
+    hapd = hostapd.add_ap(apdev[0], ap_params())
+    bssid = hapd.own_addr()
+    addr = dev[0].own_addr()
+    hapd.request("WPS_PBC")
+    if "PBC Status: Active" not in hapd.request("WPS_GET_STATUS"):
+        raise Exception("PBC status not shown correctly")
+    pin = dev[0].wps_read_pin()
+    hapd.request("WPS_PIN any " + pin + " 100 " + addr)
+    ev = hapd.wait_event(["WPS-PBC-DISABLE"], timeout=1)
+    if ev is None:
+        raise Exception("PBC mode was not disabled")
+    if "PBC Status: Disabled" not in hapd.request("WPS_GET_STATUS"):
+        raise Exception("PBC status not updated")
+    dev[0].scan_for_bss(bssid, freq=2412, force_scan=True)
+    bss = dev[0].get_bss(bssid)
+    if addr.replace(':', '') + 5 * "ffffffffffff" in bss['ie'] or \
+       "ffffffffffff" in bss['ie']:
+        raise Exception("All stations still authorized")
+    dev[0].request("WPS_PIN " + bssid + " " + pin)
+    dev[0].wait_connected(timeout=30)
