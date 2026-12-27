@@ -2416,6 +2416,15 @@ int nan_pairing_auth_rx(struct nan_data *nan_data,
 			return -1;
 		}
 
+		/* The PASN data is still needed for the NIK exchange */
+		if (peer->pairing.flags & NAN_PAIRING_FLAG_PAIRED) {
+			wpa_printf(MSG_DEBUG,
+				   "NAN: Pairing: Ignore Authentication frame %u after completed pairing with "
+				   MACSTR, auth_transaction,
+				   MAC2STR(mgmt->sa));
+			return -1;
+		}
+
 		if (status_code != WLAN_STATUS_SUCCESS) {
 			struct pasn_data *pasn = peer->pairing.pasn;
 
@@ -2474,7 +2483,13 @@ int nan_pairing_auth_rx(struct nan_data *nan_data,
 		return -1;
 	}
 
-	if (!peer->pairing.pasn) {
+	/*
+	 * An Authentication frame from an already paired peer is not protected,
+	 * so it is a new pairing request, which must not have an impact on the
+	 * existing keys before it has been accepted.
+	 */
+	if (!peer->pairing.pasn ||
+	    (peer->pairing.flags & NAN_PAIRING_FLAG_PAIRED)) {
 		if (status_code == WLAN_STATUS_SUCCESS &&
 		    auth_transaction == 1) {
 			struct nan_cipher_suite cs;
@@ -2597,6 +2612,7 @@ bool nan_pairing_followup_rx(struct nan_data *nan_data, const u8 *peer_addr,
 	const struct nan_key_lifetime_kde *lifetime_kde;
 	const u8 *pos;
 	struct wpabuf *key_data = NULL;
+	struct wpabuf *pending_auth1;
 	u16 key_data_len, key_info;
 	bool ret = false;
 	u16 lifetime_bitmap;
@@ -2719,7 +2735,14 @@ bool nan_pairing_followup_rx(struct nan_data *nan_data, const u8 *peer_addr,
 
 	ret = true;
 fail:
+	/*
+	 * A new pairing request that was received during the NIK exchange has
+	 * already been indicated, so it can still be accepted or rejected.
+	 */
+	pending_auth1 = peer->pairing.pending_auth1;
+	peer->pairing.pending_auth1 = NULL;
 	nan_pairing_deinit_peer(nan_data, peer, !ret);
+	peer->pairing.pending_auth1 = pending_auth1;
 	wpabuf_free(key_data);
 	return ret;
 }
