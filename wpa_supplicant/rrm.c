@@ -759,10 +759,8 @@ int wpas_get_op_chan_phy(int freq, const u8 *ies, size_t ies_len,
 		return -1;
 
 	chanwidth = get_operation_channel_width(&elems);
-	if (chanwidth == CHAN_WIDTH_UNKNOWN) {
-		wpa_printf(MSG_DEBUG, "Cannot determine channel width");
-		return -1;
-	}
+	if (chanwidth == CHAN_WIDTH_UNKNOWN)
+		chanwidth = CHAN_WIDTH_20_NOHT; /* No HT/VHT/HE/EHT */
 
 	ht_oper = (struct ieee80211_ht_operation *) elems.ht_operation;
 	/* The Secondary Channel Offset field is used only if the STA Channel
