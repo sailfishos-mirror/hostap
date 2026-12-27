@@ -1482,6 +1482,9 @@ void hostapd_update_wps(struct hostapd_data *hapd)
 	if (!wps)
 		return;
 
+	wps->ap_settings = conf->ap_settings;
+	wps->ap_settings_len = conf->ap_settings_len;
+
 #ifdef CONFIG_WPS_UPNP
 	wps->friendly_name = conf->friendly_name;
 	wps->manufacturer_url = conf->manufacturer_url;
