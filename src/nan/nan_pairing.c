@@ -1067,7 +1067,9 @@ static int nan_pairing_pasn_initialize(struct nan_data *nan_data,
 			   pasn->kek_len);
 	}
 
-	if (auth_mode != NAN_PASN_AUTH_MODE_PASN) {
+	/* The KEK in PASN capability is needed for all non-cluster pairing */
+	if (auth_mode != NAN_PASN_AUTH_MODE_PASN ||
+	    peer->non_cluster || !nan_data->nan_started) {
 		rsnxe = nan_pairing_generate_rsnxe(pasn->akmp,
 						   peer->non_cluster ||
 						   !nan_data->nan_started);
