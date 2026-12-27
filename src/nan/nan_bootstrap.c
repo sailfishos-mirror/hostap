@@ -354,7 +354,8 @@ static void nan_bootstrap_handle_rx_request(struct nan_data *nan,
 	peer->bootstrap.initiator = true;
 	peer->bootstrap.dialog_token = dialog_token;
 	peer->bootstrap.requested_pbm = nan_complement_pbm(pbm);
-	pkbst_request = peer->bootstrap.extended_pbm &&
+	/* The method of a PKBST request is included only in the PBEA */
+	pkbst_request = pbm == 0 && peer->bootstrap.extended_pbm &&
 		peer->bootstrap.pkbst_mode != NAN_PKBST_MODE_NONE;
 	peer->bootstrap.in_progress = true;
 	peer->bootstrap.handle = handle;
