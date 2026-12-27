@@ -2574,7 +2574,7 @@ int nan_de_subscribe(struct nan_de *de, const char *service_name,
 			srv->srf_bf_idx = params->srf_bf_idx;
 		} else {
 			srv->srf = wpabuf_parse_bin(params->srf_mac_list);
-			if (wpabuf_len(srv->srf) % ETH_ALEN) {
+			if (srv->srf && wpabuf_len(srv->srf) % ETH_ALEN) {
 				wpa_printf(MSG_INFO,
 					   "NAN: Invalid SRF MAC list length");
 				goto fail;
