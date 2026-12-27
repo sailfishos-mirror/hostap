@@ -1024,7 +1024,7 @@ static void nan_peer_dump_info(const struct nan_peer_info *info)
 		for (i = 0; i < entry->n_band_chan; i++) {
 			struct nan_band_chan *bc = &entry->band_chan[i];
 
-			if (entry->type == NAN_TYPE_BAND)
+			if (entry->band_chan_type == NAN_TYPE_BAND)
 				wpa_printf(MSG_DEBUG,
 					   "NAN: band: %u", bc->u.band_id);
 			else
