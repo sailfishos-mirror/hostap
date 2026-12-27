@@ -22,6 +22,9 @@
 #include "wps_er.h"
 
 
+#define WPS_ER_MAX_AP 100
+#define WPS_ER_MAX_STA_PER_AP 100
+
 static void wps_er_deinit_finish(void *eloop_data, void *user_ctx);
 static void wps_er_ap_timeout(void *eloop_data, void *user_ctx);
 static void wps_er_sta_timeout(void *eloop_data, void *user_ctx);
@@ -647,6 +650,12 @@ void wps_er_ap_add(struct wps_er *er, const u8 *uuid, struct in_addr *addr,
 		return;
 	}
 
+	if (dl_list_len(&er->ap) >= WPS_ER_MAX_AP) {
+		wpa_printf(MSG_DEBUG,
+			   "WPS ER: Too many AP entries - ignore new AP");
+		return;
+	}
+
 	ap = os_zalloc(sizeof(*ap));
 	if (ap == NULL)
 		return;
@@ -753,6 +762,28 @@ static void wps_er_sta_timeout(void *eloop_data, void *user_ctx)
 }
 
 
+static int wps_er_limit_sta_entries(struct wps_er_ap *ap)
+{
+	struct wps_er_sta *sta, *oldest = NULL;
+
+	if (dl_list_len(&ap->sta) < WPS_ER_MAX_STA_PER_AP)
+		return 0;
+
+	/* New entries are added to the beginning of the list */
+	dl_list_for_each(sta, &ap->sta, struct wps_er_sta, list) {
+		if (!sta->wps && !sta->http)
+			oldest = sta;
+	}
+	if (!oldest)
+		return -1;
+
+	wpa_printf(MSG_DEBUG, "WPS ER: Remove oldest STA entry");
+	dl_list_del(&oldest->list);
+	wps_er_sta_free(oldest);
+	return 0;
+}
+
+
 static struct wps_er_sta * wps_er_add_sta_data(struct wps_er_ap *ap,
 					       const u8 *addr,
 					       struct wps_parse_attr *attr,
@@ -771,6 +802,9 @@ static struct wps_er_sta * wps_er_add_sta_data(struct wps_er_ap *ap,
 		 * may have been ongoing at the time ER subscribed for events.
 		 */
 		if (!probe_req && !m1)
+			return NULL;
+
+		if (wps_er_limit_sta_entries(ap) < 0)
 			return NULL;
 
 		sta = os_zalloc(sizeof(*sta));
