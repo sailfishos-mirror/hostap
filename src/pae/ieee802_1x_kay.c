@@ -1142,7 +1142,6 @@ static int ieee802_1x_mka_decode_live_peer_body(
 	const u8 *peer_msg, size_t msg_len)
 {
 	const struct ieee802_1x_mka_hdr *hdr;
-	struct ieee802_1x_kay_peer *peer;
 	size_t body_len;
 	size_t i;
 	bool is_included;
@@ -1179,13 +1178,14 @@ static int ieee802_1x_mka_decode_live_peer_body(
 		if (!is_included)
 			continue;
 
-		peer = ieee802_1x_kay_get_peer(participant, peer_mi->mi);
-		if (peer) {
-			peer->mn = peer_mn;
-		} else if (!ieee802_1x_kay_create_potential_peer(
-				participant, peer_mi->mi, peer_mn)) {
+		/* Do not update the MN of an already known peer since that
+		 * value is used for detecting replayed MKPDUs and the value
+		 * reported by another peer can be older or newer than the one
+		 * in the last MKPDU received from the peer itself. */
+		if (!ieee802_1x_kay_get_peer(participant, peer_mi->mi) &&
+		    !ieee802_1x_kay_create_potential_peer(
+			    participant, peer_mi->mi, peer_mn))
 			return -1;
-		}
 	}
 
 	return 0;
