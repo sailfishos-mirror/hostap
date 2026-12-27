@@ -223,6 +223,7 @@ static void hostapd_clear_old_bss(struct hostapd_data *bss)
 	 * allow them to use the BSS anymore.
 	 */
 	hostapd_flush_old_stations(bss, WLAN_REASON_PREV_AUTH_NOT_VALID);
+	ieee802_1x_dealloc_kay_sm_hapd(bss);
 #ifdef CONFIG_WEP
 	hostapd_broadcast_wep_clear(bss);
 #endif /* CONFIG_WEP */

@@ -279,7 +279,10 @@ int ieee802_1x_alloc_kay_sm_hapd(struct hostapd_data *hapd,
 	struct ieee802_1x_kay *res = NULL;
 	enum macsec_policy policy;
 
-	ieee802_1x_dealloc_kay_sm_hapd(hapd);
+	/* KaY is shared by all STAs, so do not drop the existing MACsec
+	 * connections when a frame from a new address is received. */
+	if (hapd->kay)
+		return 0;
 
 	if (!hapd->conf || hapd->conf->macsec_policy == 0)
 		return 0;
@@ -466,6 +469,10 @@ void * ieee802_1x_create_preshared_mka_hapd(struct hostapd_data *hapd,
 	void *res = NULL;
 
 	if ((hapd->conf->mka_psk_set & MKA_PSK_SET) != MKA_PSK_SET)
+		goto end;
+
+	/* The participant for the pre-shared CAK is used for all peers */
+	if (hapd->kay)
 		goto end;
 
 	ckn = os_zalloc(sizeof(*ckn));
