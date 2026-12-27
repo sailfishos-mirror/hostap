@@ -271,6 +271,7 @@ static void idp_termination_timeout(void *eloop_ctx, void *timeout_ctx);
 static void idp_term_response_tx_done(void *eloop_ctx, void *timeout_ctx);
 static void idp_failure_teardown(void *eloop_ctx, void *timeout_ctx);
 static void idp_term_request_timeout(void *eloop_ctx, void *timeout_ctx);
+static void idp_deferred_teardown(void *eloop_ctx, void *timeout_ctx);
 
 
 /**
@@ -299,6 +300,7 @@ static void wpas_idp_free_session(struct wpas_idp_session *session)
 	eloop_cancel_timeout(idp_term_response_tx_done, session, NULL);
 	eloop_cancel_timeout(idp_failure_teardown, session, NULL);
 	eloop_cancel_timeout(idp_term_request_timeout, session, NULL);
+	eloop_cancel_timeout(idp_deferred_teardown, session, NULL);
 
 	os_free(session->pending_termination);
 	session->pending_termination = NULL;
@@ -2614,6 +2616,7 @@ static void idp_complete_termination(struct wpas_idp_session *session)
 	eloop_cancel_timeout(idp_term_response_tx_done, session, NULL);
 	eloop_cancel_timeout(idp_failure_teardown, session, NULL);
 	eloop_cancel_timeout(idp_term_request_timeout, session, NULL);
+	eloop_cancel_timeout(idp_deferred_teardown, session, NULL);
 
 	wpas_idp_pasn_deinit(session->pasn_ctx);
 	session->pasn_ctx = NULL;
@@ -2722,6 +2725,26 @@ static void idp_failure_teardown(void *eloop_ctx, void *timeout_ctx)
 
 	session->termination.reason = IDP_TERM_REASON_FAILURE;
 	idp_complete_termination(session);
+}
+
+
+static void idp_deferred_teardown(void *eloop_ctx, void *timeout_ctx)
+{
+	idp_complete_termination(eloop_ctx);
+}
+
+
+/*
+ * idp_schedule_teardown - Tear the session down from the event loop
+ *
+ * The teardown removes the IDP interface. Termination frames can be received on
+ * that interface and control interface commands can be issued on it, so the
+ * interface must not be removed before their handlers have returned.
+ */
+static void idp_schedule_teardown(struct wpas_idp_session *session)
+{
+	eloop_cancel_timeout(idp_deferred_teardown, session, NULL);
+	eloop_register_timeout(0, 0, idp_deferred_teardown, session, NULL);
 }
 
 
@@ -2977,7 +3000,7 @@ static int idp_process_termination_response(struct wpas_idp_session *session,
 	}
 
 	wpas_idp_state_machine(session, IDP_EVENT_TERM_RESPONSE_RX);
-	idp_complete_termination(session);
+	idp_schedule_teardown(session);
 
 	return 0;
 }
@@ -3048,12 +3071,12 @@ static int idp_term_response_accept(struct wpas_idp_session *session)
 		return 0;
 	}
 
-	idp_complete_termination(session);
+	idp_schedule_teardown(session);
 
 	return 0;
 
 tear_down:
-	idp_complete_termination(session);
+	idp_schedule_teardown(session);
 
 	return -1;
 }
@@ -3211,7 +3234,7 @@ static int idp_process_termination_confirm(struct wpas_idp_session *session)
 
 	eloop_cancel_timeout(idp_termination_timeout, session, NULL);
 	wpas_idp_state_machine(session, IDP_EVENT_TERM_CONFIRM_RX);
-	idp_complete_termination(session);
+	idp_schedule_teardown(session);
 
 	return 0;
 }
@@ -3246,7 +3269,8 @@ static int idp_termination_rx(struct wpa_supplicant *wpa_s, const u8 *src,
 	}
 
 	/* The link is already going away; a further frame changes nothing */
-	if (session->termination_completed)
+	if (session->termination_completed ||
+	    eloop_is_timeout_registered(idp_deferred_teardown, session, NULL))
 		return 0;
 
 	if (attrs_len < NAN_ATTR_HDR_LEN ||
