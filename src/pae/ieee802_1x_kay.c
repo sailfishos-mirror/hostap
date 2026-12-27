@@ -841,6 +841,19 @@ ieee802_1x_mka_decode_basic_body(struct ieee802_1x_kay *kay, const u8 *mka_msg,
 		return NULL;
 	}
 
+	/* The SCI identifies the transmitter uniquely within the CA. An MKPDU
+	 * with my own SCI is either a copy of a frame that I sent (e.g.,
+	 * reflected by the network or by an attacker that does not need to know
+	 * the CAK for this) or from a misconfigured device with the same MAC
+	 * address and port. Neither can be a peer. In particular, do not select
+	 * a new MI based on such a frame since that would make all the real
+	 * peers drop this participant. */
+	if (sci_equal(&body->actor_sci, &kay->actor_sci)) {
+		wpa_printf(MSG_DEBUG,
+			   "KaY: Ignore MKPDU that uses my own SCI");
+		return NULL;
+	}
+
 	/* If the peer's MI is my MI, I will choose new MI */
 	if (os_memcmp(body->actor_mi, participant->mi, MI_LEN) == 0) {
 		if (!reset_participant_mi(participant))
