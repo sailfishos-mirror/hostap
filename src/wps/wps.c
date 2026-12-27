@@ -132,8 +132,10 @@ struct wps_data * wps_init(const struct wps_config *cfg)
 		}
 	}
 
-	if (cfg->peer_addr)
+	if (cfg->peer_addr) {
 		os_memcpy(data->peer_dev.mac_addr, cfg->peer_addr, ETH_ALEN);
+		os_memcpy(data->peer_addr, cfg->peer_addr, ETH_ALEN);
+	}
 	if (cfg->p2p_dev_addr)
 		os_memcpy(data->p2p_dev_addr, cfg->p2p_dev_addr, ETH_ALEN);
 

@@ -108,6 +108,14 @@ struct wps_data {
 	struct wps_device_data peer_dev;
 
 	/**
+	 * peer_addr - MAC address of the peer (Registrar in AP)
+	 *
+	 * This is the address used in the association and all zeros if not
+	 * known.
+	 */
+	u8 peer_addr[ETH_ALEN];
+
+	/**
 	 * config_error - Configuration Error value to be used in NACK
 	 */
 	u16 config_error;
