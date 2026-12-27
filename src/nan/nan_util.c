@@ -1255,11 +1255,12 @@ struct bitfield * nan_tbm_to_bf(const struct nan_time_bitmap *tbm)
 	else
 		period = 128 * (1 << (tbm->period - 1));
 
-	len = tbm->len;
-	if (tbm->len * 8 * slot_duration > period) {
+	/* Number of valid bits in the bitmap */
+	len = tbm->len * 8;
+	if (len * slot_duration > period) {
 		wpa_printf(MSG_DEBUG,
 			   "NAN: Time bitmap length is bigger than duration. Chop it");
-		len = period / slot_duration / 8;
+		len = period / slot_duration;
 	}
 
 	/* The 'base' bitfield holds the original bitmap */
@@ -1291,7 +1292,7 @@ struct bitfield * nan_tbm_to_bf(const struct nan_time_bitmap *tbm)
 	for (iter = 0; iter < max_iter; iter++) {
 		u32 start_slot = tbm->offset + iter * (period / 16);
 
-		for (i = 0;  i < len * 8; i++) {
+		for (i = 0; i < len; i++) {
 			bool slot_set = bitfield_is_set(base, i);
 
 			for (j = 0; j < dur_factor; j++) {
