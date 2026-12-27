@@ -1664,6 +1664,10 @@ static void wps_er_ap_settings_cb(void *ctx, const struct wps_credential *cred)
 const u8 * wps_er_get_sta_uuid(struct wps_er *er, const u8 *addr)
 {
 	struct wps_er_ap *ap;
+
+	if (!er)
+		return NULL;
+
 	dl_list_for_each(ap, &er->ap, struct wps_er_ap, list) {
 		struct wps_er_sta *sta;
 		sta = wps_er_sta_get(ap, addr, NULL);
