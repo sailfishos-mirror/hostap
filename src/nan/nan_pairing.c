@@ -454,8 +454,10 @@ void nan_pairing_deinit_peer(struct nan_data *nan_data, struct nan_peer *peer,
 	}
 	peer->pairing.nm_tk_needed = false;
 	peer->pairing.nm_tk_unconfirmed = false;
-	if (remove_nm_tk)
+	if (remove_nm_tk) {
+		peer->pairing.flags &= ~NAN_PAIRING_FLAG_PAIRED;
 		nan_pairing_clear_nd_pmk(peer);
+	}
 
 	if (!peer->pairing.pasn)
 		return;
