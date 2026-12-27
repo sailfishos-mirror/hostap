@@ -1327,16 +1327,20 @@ int nan_ndl_handle_ndl_attr(struct nan_data *nan, struct nan_peer *peer,
 		   "NAN: NDL: max_idle_period=%u, immutable len=%u",
 		   params.max_idle_period, params.immut_sched_len);
 
-	switch (params.type) {
-	case NAN_NDL_TYPE_REQUEST:
+	if (params.type == NAN_NDL_TYPE_REQUEST &&
+	    msg->oui_subtype == NAN_SUBTYPE_DATA_PATH_REQUEST)
 		return nan_ndl_attr_handle_req(nan, peer, &params);
-	case NAN_NDL_TYPE_RESPONSE:
+	if (params.type == NAN_NDL_TYPE_RESPONSE &&
+	    msg->oui_subtype == NAN_SUBTYPE_DATA_PATH_RESPONSE)
 		return nan_ndl_attr_handle_resp(nan, peer, &params);
-	case NAN_NDL_TYPE_CONFIRM:
+	if (params.type == NAN_NDL_TYPE_CONFIRM &&
+	    msg->oui_subtype == NAN_SUBTYPE_DATA_PATH_CONFIRM)
 		return nan_ndl_attr_handle_conf(nan, peer, &params);
-	default:
-		return -1;
-	}
+
+	wpa_printf(MSG_DEBUG,
+		   "NAN: NDL: Type %u does not match NAF subtype %u",
+		   params.type, msg->oui_subtype);
+	return -1;
 }
 
 
