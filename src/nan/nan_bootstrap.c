@@ -325,7 +325,8 @@ static void nan_bootstrap_handle_rx_request(struct nan_data *nan,
 			   "NAN: Bootstrap: Valid comeback request(pbm=0x%04x) authorized=0x%04x",
 			   pbm, peer->bootstrap.authorized);
 
-		if (peer->bootstrap.authorized == nan_complement_pbm(pbm)) {
+		if (peer->bootstrap.authorized &&
+		    peer->bootstrap.authorized == nan_complement_pbm(pbm)) {
 			wpa_printf(MSG_DEBUG,
 				   "NAN: Bootstrap: Peer bootstrap authorized. Accept.");
 
