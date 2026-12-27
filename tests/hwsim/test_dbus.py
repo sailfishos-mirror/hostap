@@ -6553,6 +6553,7 @@ def test_dbus_nan_usd_publish(dev, apdev):
         def start_publish(self, *args):
             self.publish_id = iface.NANPublish({'srv_name': 'test service',
                                                 'srv_proto_type': 2,
+                                                'freq_list': dbus.Array([2412, 2462], signature='q'),
                                                 'ssi': dbus.ByteArray(b'test')})
             iface.NANUpdatePublish({'publish_id': self.publish_id,
                                     'ssi': dbus.ByteArray(b'new')})
@@ -6598,6 +6599,7 @@ def test_dbus_nan_usd_subscribe(dev, apdev):
         def start_subscribe(self, *args):
             self.subscribe_id = iface.NANSubscribe({'srv_name': 'test service',
                                                     'srv_proto_type': 2,
+                                                    'freq_list': dbus.Array([2412, 2462], signature='q'),
                                                     'ssi': dbus.ByteArray(b'test')})
             return False
 
