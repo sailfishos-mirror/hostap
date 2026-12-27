@@ -1029,7 +1029,7 @@ static void wpas_wps_timeout(void *eloop_ctx, void *timeout_ctx)
 
 static struct wpa_ssid * wpas_wps_add_network(struct wpa_supplicant *wpa_s,
 					      int registrar, const u8 *dev_addr,
-					      const u8 *bssid)
+					      const u8 *bssid, bool p2p_group)
 {
 	struct wpa_ssid *ssid;
 
@@ -1055,10 +1055,8 @@ static struct wpa_ssid * wpas_wps_add_network(struct wpa_supplicant *wpa_s,
 #endif /* CONFIG_P2P */
 
 	if (bssid) {
-#ifndef CONFIG_P2P
 		struct wpa_bss *bss;
 		int count = 0;
-#endif /* CONFIG_P2P */
 
 		os_memcpy(ssid->bssid, bssid, ETH_ALEN);
 		ssid->bssid_set = 1;
@@ -1068,7 +1066,9 @@ static struct wpa_ssid * wpas_wps_add_network(struct wpa_supplicant *wpa_s,
 		 * provisioning is started, so better not filter the AP based
 		 * on the current SSID in the scan results.
 		 */
-#ifndef CONFIG_P2P
+		if (p2p_group)
+			return ssid;
+
 		dl_list_for_each(bss, &wpa_s->bss, struct wpa_bss, list) {
 			if (!ether_addr_equal(bssid, bss->bssid))
 				continue;
@@ -1091,7 +1091,6 @@ static struct wpa_ssid * wpas_wps_add_network(struct wpa_supplicant *wpa_s,
 			ssid->ssid = NULL;
 			ssid->ssid_len = 0;
 		}
-#endif /* CONFIG_P2P */
 	}
 
 	return ssid;
@@ -1184,7 +1183,7 @@ int wpas_wps_start_pbc(struct wpa_supplicant *wpa_s, const u8 *bssid,
 	}
 #endif /* CONFIG_AP */
 	wpas_clear_wps(wpa_s);
-	ssid = wpas_wps_add_network(wpa_s, 0, NULL, bssid);
+	ssid = wpas_wps_add_network(wpa_s, 0, NULL, bssid, p2p_group);
 	if (ssid == NULL)
 		return -1;
 	ssid->temporary = 1;
@@ -1261,7 +1260,7 @@ static int wpas_wps_start_dev_pw(struct wpa_supplicant *wpa_s,
 	wpas_clear_wps(wpa_s);
 	if (bssid && is_zero_ether_addr(bssid))
 		bssid = NULL;
-	ssid = wpas_wps_add_network(wpa_s, 0, dev_addr, bssid);
+	ssid = wpas_wps_add_network(wpa_s, 0, dev_addr, bssid, p2p_group);
 	if (ssid == NULL) {
 		wpa_printf(MSG_DEBUG, "WPS: Could not add network");
 		return -1;
@@ -1426,7 +1425,7 @@ int wpas_wps_start_reg(struct wpa_supplicant *wpa_s, const u8 *bssid,
 	if (!pin)
 		return -1;
 	wpas_clear_wps(wpa_s);
-	ssid = wpas_wps_add_network(wpa_s, 1, NULL, bssid);
+	ssid = wpas_wps_add_network(wpa_s, 1, NULL, bssid, false);
 	if (ssid == NULL)
 		return -1;
 	ssid->temporary = 1;
