@@ -747,7 +747,15 @@ static int macsec_drv_get_receive_lowest_pn(void *priv, struct receive_sa *sa)
 
 	err = do_dump(drv, 0xff, mka_sci_u64(&sa->sc->sci), sa->an,
 		      &sa->lowest_pn);
-	wpa_printf(MSG_DEBUG, DRV_PREFIX "%s: result %d", __func__,
+	/* The kernel reports the next expected PN and accepts frames that are
+	 * within the replay window from that. */
+	if (drv->replay_protect) {
+		if (sa->lowest_pn > drv->replay_window)
+			sa->lowest_pn -= drv->replay_window;
+		else
+			sa->lowest_pn = 1;
+	}
+	wpa_printf(MSG_DEBUG, DRV_PREFIX "%s: result %u", __func__,
 		   sa->lowest_pn);
 
 	return err;
@@ -767,10 +775,20 @@ static int macsec_drv_set_receive_lowest_pn(void *priv, struct receive_sa *sa)
 	struct nl_msg *msg;
 	struct nlattr *nest;
 	int ret = -1;
+	u32 next_pn = sa->lowest_pn;
+
+	/* The kernel determines the lowest acceptable PN by subtracting the
+	 * replay window from the next expected PN. */
+	if (drv->replay_protect) {
+		if (next_pn > UINT32_MAX - drv->replay_window)
+			next_pn = UINT32_MAX;
+		else
+			next_pn += drv->replay_window;
+	}
 
 	wpa_printf(MSG_DEBUG,
-		   DRV_PREFIX "%s: set_receive_lowest_pn -> %d: %d",
-		   drv->ifname, sa->an, sa->next_pn);
+		   DRV_PREFIX "%s: set_receive_lowest_pn -> %d: %u (next_pn=%u)",
+		   drv->ifname, sa->an, sa->lowest_pn, next_pn);
 
 	msg = msg_prepare(MACSEC_CMD_UPD_RXSA, ctx, drv->ifi);
 	if (!msg)
@@ -784,7 +802,7 @@ static int macsec_drv_set_receive_lowest_pn(void *priv, struct receive_sa *sa)
 		goto nla_put_failure;
 
 	NLA_PUT_U8(msg, MACSEC_SA_ATTR_AN, sa->an);
-	NLA_PUT_U32(msg, MACSEC_SA_ATTR_PN, sa->next_pn);
+	NLA_PUT_U32(msg, MACSEC_SA_ATTR_PN, next_pn);
 
 	nla_nest_end(msg, nest);
 
