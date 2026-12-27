@@ -280,14 +280,18 @@ static int nan_sec_rx_m2(struct nan_data *nan, struct nan_peer *peer,
 		wpa_printf(MSG_DEBUG, "NAN: SEC: TODO: m2 key data");
 
 	/* Verify MIC */
-	if (msg->len < 24)
+	if (msg->len < 24) {
+		forced_memzero(&tptk, sizeof(tptk));
 		return -1;
+	}
 	ret = nan_sec_key_mic_ver(nan, (const u8 *) &msg->mgmt->u,
 				  msg->len - 24, key,
 				  tptk.kck, tptk.kck_len,
 				  ndp_sec->i_csid);
-	if (ret)
+	if (ret) {
+		forced_memzero(&tptk, sizeof(tptk));
 		return ret;
+	}
 
 	/* MIC is verified; save PTK */
 	os_memcpy(&ndp_sec->ptk, &tptk, sizeof(tptk));
@@ -313,6 +317,11 @@ static int nan_sec_rx_m3(struct nan_data *nan, struct nan_peer *peer,
 
 	if (peer->ndp_setup.state != NAN_NDP_STATE_CON_RECV) {
 		wpa_printf(MSG_DEBUG, "NAN: SEC: Not expecting m3");
+		return -1;
+	}
+
+	if (!ndp_sec->ptk.kck_len) {
+		wpa_printf(MSG_DEBUG, "NAN: SEC: No PTK to verify m3");
 		return -1;
 	}
 
@@ -388,6 +397,11 @@ static int nan_sec_rx_m4(struct nan_data *nan, struct nan_peer *peer,
 
 	if (peer->ndp_setup.state != NAN_NDP_STATE_DONE) {
 		wpa_printf(MSG_DEBUG, "NAN: SEC: Not expecting m4");
+		return -1;
+	}
+
+	if (!ndp_sec->ptk.kck_len) {
+		wpa_printf(MSG_DEBUG, "NAN: SEC: No PTK to verify m4");
 		return -1;
 	}
 

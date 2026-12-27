@@ -878,6 +878,8 @@ int nan_ndp_handle_ndp_attr(struct nan_data *nan, struct nan_peer *peer,
 	u8 type, status;
 	int ret;
 	bool protected;
+	enum nan_ndp_state prev_state;
+	enum nan_ndp_status prev_status;
 
 	if (!msg || !peer || (!msg->attrs.ndp && !msg->attrs.ndpe))
 		return -1;
@@ -929,6 +931,9 @@ int nan_ndp_handle_ndp_attr(struct nan_data *nan, struct nan_peer *peer,
 		return -1;
 	}
 
+	prev_state = peer->ndp_setup.state;
+	prev_status = peer->ndp_setup.status;
+
 	switch (type) {
 	case NAN_NDP_TYPE_REQUEST:
 		ret = nan_ndp_attr_handle_req(nan, peer, ndp_attr,
@@ -955,14 +960,24 @@ int nan_ndp_handle_ndp_attr(struct nan_data *nan, struct nan_peer *peer,
 		return -1;
 	}
 
-	/* Error or no security.. We are done. */
-	if (ret || !peer->ndp_setup.sec.present ||
-	    peer->ndp_setup.status == NAN_NDP_STATUS_REJECTED)
-		return ret;
+	/* No security.. We are done. */
+	if (!ret && (!peer->ndp_setup.sec.present ||
+		     peer->ndp_setup.status == NAN_NDP_STATUS_REJECTED))
+		return 0;
 
-	ret = nan_sec_rx(nan, peer, msg);
-	if (ret)
+	if (!ret)
+		ret = nan_sec_rx(nan, peer, msg);
+	if (ret) {
+		/*
+		 * The frame could have been sent by anyone, so continue to wait
+		 * for the one from the peer.
+		 */
+		if (type != NAN_NDP_TYPE_REQUEST && peer->ndp_setup.ndp) {
+			nan_ndp_set_state(nan, &peer->ndp_setup, prev_state);
+			peer->ndp_setup.status = prev_status;
+		}
 		return ret;
+	}
 
 	/* Processing of confirm is successful, so to the overall status is
 	 * success. */
