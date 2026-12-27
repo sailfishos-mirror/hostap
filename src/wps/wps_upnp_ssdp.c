@@ -398,8 +398,10 @@ static void msearchreply_state_machine_handler(void *eloop_data,
 		   a->state, inet_ntoa(a->client.sin_addr),
 		   ntohs(a->client.sin_port));
 	msg = next_advertisement(sm, a, &islast);
-	if (msg == NULL)
+	if (msg == NULL) {
+		msearchreply_state_machine_stop(a);
 		return;
+	}
 
 	/*
 	 * Send it on the multicast socket to avoid having to set up another
