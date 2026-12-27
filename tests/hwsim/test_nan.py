@@ -5877,6 +5877,55 @@ def test_nan_sched_nego_compliant_unacceptable(dev, apdev, params):
         if ev is None or "peer=" + paddr not in ev:
             raise Exception(f"NAN-NDP-DISCONNECTED not seen on subscriber: {ev}")
 
+@country_US
+def test_nan_sched_nego_repeated_request(dev, apdev, params):
+    """NAN NDL Schedule Setup Handshake with a repeated Schedule Request"""
+    with hwsim_nan_radios() as (wpas1, wpas2), \
+         NanDevice(wpas1, "nan0", "ndi0") as pub, \
+         NanDevice(wpas2, "nan1", "ndi1") as sub:
+        paddr, saddr, ndp_id, init_ndi = _nan_sched_nego_setup(pub, sub)
+
+        pub.wpas.request("SET ext_mgmt_frame_handling 1")
+        sub.wpas.request("SET ext_mgmt_frame_handling 1")
+        try:
+            if "OK" not in _nan_sched_update(sub, paddr, qos="4:65535",
+                                             ndc="5180:00100000"):
+                raise Exception("NAN_SCHED_UPDATE failed")
+            freq, req = _nan_held_sched_naf(pub.wpas, 10)
+            _nan_process_frame(pub.wpas, freq, req)
+
+            # The counter proposal is acknowledged, so the publisher waits
+            # for the Confirm
+            freq, resp = _nan_held_sched_naf(sub.wpas, 11)
+            ndl = _nan_naf_attr(resp, 0x14)
+            # Type Response with Status Continued
+            if resp[ndl + 1] != 0x01:
+                raise Exception("Schedule Response is not a counter proposal")
+            time.sleep(0.2)
+
+            # The same Request again, with the dialog token of the handshake
+            _nan_process_frame(pub.wpas, freq, req)
+            end = time.time() + 1
+            while time.time() < end:
+                ev = sub.wpas.wait_event(["MGMT-RX"],
+                                         timeout=max(0.1, end - time.time()))
+                if ev is None:
+                    break
+                frame = ev.split(' ')[-1]
+                if frame[0:2] == "d0" and frame[50:62] == "09506f9a180b":
+                    raise Exception("Repeated Schedule Request was answered: " + ev)
+
+            # The subscriber accepts the counter proposal in the Confirm
+            pub.wpas.request("SET ext_mgmt_frame_handling 0")
+            _nan_process_frame(sub.wpas, freq, resp)
+        finally:
+            pub.wpas.request("SET ext_mgmt_frame_handling 0")
+            sub.wpas.request("SET ext_mgmt_frame_handling 0")
+        _nan_sched_nego_done(sub, paddr, True, "accepted")
+        _nan_sched_nego_done(pub, saddr, False, "accepted")
+
+        _nan_test_connectivity(pub, sub)
+
 def _nan_dp_accept_no_counter(resp, init, pid, sid, raddr, iaddr, ndc=None,
                               resp_ndc=None):
     """Request an NDP and verify that it connects without a counter"""

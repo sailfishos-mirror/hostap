@@ -2921,6 +2921,20 @@ static int nan_sched_nego_rx_req(struct nan_data *nan, struct nan_peer *peer,
 	enum nan_reason reason = NAN_REASON_RESERVED;
 	enum nan_ndl_status status;
 
+	/*
+	 * As the responder of the handshake in progress, a Request with its
+	 * dialog token is a retransmission of the Request that is being
+	 * answered. A rejection would have the same dialog token, so its TX
+	 * status could be taken as that of the Response, and the peer could
+	 * take it as the result of the handshake.
+	 */
+	if (nego->state != NAN_SCHED_NEGO_IDLE && !nego->initiator &&
+	    params->dialog_token == nego->dialog_token) {
+		wpa_printf(MSG_DEBUG, "NAN: Repeated Schedule Request from "
+			   MACSTR " - ignore", MAC2STR(peer->nmi_addr));
+		return 0;
+	}
+
 	if (ndl->state != NAN_NDL_STATE_DONE)
 		reason = NAN_REASON_NDL_UNACCEPTABLE;
 	else if (nego->state != NAN_SCHED_NEGO_IDLE || peer->ndp_setup.ndp ||
