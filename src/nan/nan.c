@@ -2167,12 +2167,15 @@ static void nan_ndp_disconnected(struct nan_data *nan, struct nan_peer *peer,
 static int nan_action_rx_ndp(struct nan_data *nan, struct nan_peer *peer,
 			     struct nan_msg *msg, enum nan_subtype resp_oui)
 {
+	bool in_setup = peer->ndp_setup.ndp != NULL;
 	int ret;
 
 	ret = nan_ndp_handle_ndp_attr(nan, peer, msg);
 	if (ret) {
 		if (ret > 0)
 			ret = 0;
+		else if (!in_setup && peer->ndp_setup.ndp)
+			nan_ndp_setup_stop(nan, peer);
 		return ret;
 	}
 
