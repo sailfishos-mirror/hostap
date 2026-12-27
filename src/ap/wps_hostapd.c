@@ -2215,6 +2215,9 @@ int hostapd_wps_nfc_report_handover(struct hostapd_data *hapd,
 	struct wps_parse_attr attr;
 	u16 dev_pw_id;
 
+	if (!hapd->wps)
+		return -1;
+
 	/*
 	 * Enrollee/station is always initiator of the NFC connection handover,
 	 * so use the request message here to find Enrollee public key hash.
@@ -2357,6 +2360,9 @@ int hostapd_wps_nfc_token_enable(struct hostapd_data *hapd)
 
 void hostapd_wps_nfc_token_disable(struct hostapd_data *hapd)
 {
+	if (!hapd->wps)
+		return;
+
 	wpa_printf(MSG_DEBUG, "WPS: Disable NFC token for AP interface %s",
 		   hapd->conf->iface);
 	hostapd_wps_nfc_clear(hapd->wps);
