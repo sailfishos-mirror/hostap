@@ -290,6 +290,8 @@ void eap_sm_notify_cached(struct eap_sm *sm);
 void eap_sm_pending_cb(struct eap_sm *sm);
 int eap_sm_method_pending(struct eap_sm *sm);
 const u8 * eap_get_identity(struct eap_sm *sm, size_t *len);
+bool eap_server_method_active(struct eap_sm *sm, int vendor,
+			      enum eap_type method);
 const char * eap_get_serial_num(struct eap_sm *sm);
 const char * eap_get_method(struct eap_sm *sm);
 const char * eap_get_imsi(struct eap_sm *sm);
