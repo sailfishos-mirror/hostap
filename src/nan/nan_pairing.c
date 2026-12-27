@@ -416,14 +416,8 @@ static void nan_pairing_clear_nd_pmk(struct nan_peer *peer)
 }
 
 
-void nan_pairing_deinit_peer(struct nan_data *nan_data, struct nan_peer *peer,
-			     bool remove_nm_tk)
+static void nan_pairing_clear_setup_info(struct nan_peer *peer)
 {
-	wpabuf_free(peer->pairing.pending_auth1);
-	peer->pairing.pending_auth1 = NULL;
-	wpabuf_free(peer->pairing.peer_key_auth);
-	peer->pairing.peer_key_auth = NULL;
-
 	os_free(peer->pairing.psi_locale);
 	peer->pairing.psi_locale = NULL;
 	os_free(peer->pairing.psi_vendor_name);
@@ -432,6 +426,17 @@ void nan_pairing_deinit_peer(struct nan_data *nan_data, struct nan_peer *peer,
 	peer->pairing.psi_model_name = NULL;
 	os_free(peer->pairing.psi_pairing_name);
 	peer->pairing.psi_pairing_name = NULL;
+}
+
+
+void nan_pairing_deinit_peer(struct nan_data *nan_data, struct nan_peer *peer,
+			     bool remove_nm_tk)
+{
+	wpabuf_free(peer->pairing.pending_auth1);
+	peer->pairing.pending_auth1 = NULL;
+	wpabuf_free(peer->pairing.peer_key_auth);
+	peer->pairing.peer_key_auth = NULL;
+	nan_pairing_clear_setup_info(peer);
 
 	/* Remove the NM-TK from the driver only when the pairing did not
 	 * complete successfully. On the success path the key must remain
@@ -2006,11 +2011,7 @@ int nan_pairing_pasn_auth_tx_status(struct nan_data *nan, const u8 *data,
 				   "NAN: Pairing: Failed to derive ND PMK");
 		}
 
-		os_free(peer->pairing.psi_locale);
-		os_free(peer->pairing.psi_vendor_name);
-		os_free(peer->pairing.psi_model_name);
-		os_free(peer->pairing.psi_pairing_name);
-
+		nan_pairing_clear_setup_info(peer);
 		nan_pairing_parse_setup_info(
 			peer->bootstrap.pairing_setup_info,
 			peer->bootstrap.pairing_setup_info_len,
@@ -2333,6 +2334,7 @@ static int nan_pairing_handle_auth_3(struct nan_data *nan_data,
 		}
 	}
 
+	nan_pairing_clear_setup_info(peer);
 	nan_pairing_parse_setup_info(peer->bootstrap.pairing_setup_info,
 				     peer->bootstrap.pairing_setup_info_len,
 				     &peer->pairing.psi_locale,
