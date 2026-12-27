@@ -642,3 +642,112 @@ def test_nan_idp_3way_termination_sta_initiates(dev, apdev, params):
                 raise Exception("Session not terminated on subscriber")
 
             logger.info("=== Test Completed Successfully ===")
+
+def idp_pair(pub, sub):
+    """Discover a service and pair the devices"""
+    for nan in (pub, sub):
+        nan.set("npk_caching", "1")
+        nan.set("pairing_verification", "1")
+    pid, sid, paddr, saddr = nan_sync_discovery(pub, sub, "test_service",
+                                                pssi="aabbccdd",
+                                                sssi="ddbbccaa",
+                                                unsolicited=0)
+    run_nan_pairing(sub, pub, pid, sid, "SAE", password="password123")
+    pub.cancel_publish(pid)
+    sub.cancel_subscribe(sid)
+    time.sleep(0.5)
+    return paddr, saddr
+
+def idp_request(ap, sta, staddr):
+    """Request an IDP connection as the AP"""
+    res = ap.wpas.request(f"IDP_REQUEST peer={staddr} role=ap freq=2437")
+    if "OK" not in res:
+        raise Exception("IDP_REQUEST failed")
+    if wait_idp_pending_accept(sta.wpas, timeout=5) is None:
+        raise Exception("IDP-REQUEST not seen")
+
+def idp_wait_established(ap, sta):
+    for nan in (sta, ap):
+        ev = nan.wpas.wait_event(["IDP-ESTABLISHED", "IDP-REJECTED",
+                                  "IDP-TERMINATED"], timeout=30)
+        if ev is None or "IDP-ESTABLISHED" not in ev:
+            raise Exception(f"IDP not established on {nan.ifname}: {ev}")
+
+def idp_establish(ap, sta):
+    """Pair the devices and establish an IDP link between them"""
+    apaddr, staddr = idp_pair(ap, sta)
+    idp_request(ap, sta, staddr)
+    accept_idp_request(sta.wpas, apaddr)
+    idp_wait_established(ap, sta)
+    return apaddr, staddr
+
+def idp_check_state(nan, state):
+    sessions = get_idp_session_info(nan.wpas)
+    if state is None:
+        if sessions:
+            raise Exception(f"Unexpected session on {nan.ifname}: {sessions}")
+    elif len(sessions) != 1 or sessions[0]['state'] != state:
+        raise Exception(f"Unexpected session state on {nan.ifname}: {sessions}")
+
+def idp_find_iface(nan, prefix):
+    for ifname in _idp_interfaces(nan.dev):
+        if ifname.startswith(prefix):
+            return ifname
+    raise Exception(f"No {prefix} interface found")
+
+def test_nan_idp_termination_rejected(dev, apdev, params):
+    """NAN + IDP test - termination request rejected by the peer"""
+    with hwsim_nan_radios(count=2) as [wpas1, wpas2]:
+        nan_idp_setup_devices(wpas1, wpas2)
+        with nan_idp_devices(wpas1, wpas2) as (ap, sta):
+            apaddr, staddr = idp_establish(ap, sta)
+
+            if "OK" not in ap.wpas.request(f"IDP_TERMINATE peer={staddr}"):
+                raise Exception("IDP_TERMINATE failed")
+            if sta.wpas.wait_event(["IDP-TERM-REQUEST"], timeout=5) is None:
+                raise Exception("IDP-TERM-REQUEST not seen")
+            res = sta.wpas.request(f"IDP_TERM_RESPONSE peer={apaddr} reject")
+            if "OK" not in res:
+                raise Exception("IDP_TERM_RESPONSE failed")
+            ev = ap.wpas.wait_event(["IDP-TERM-REJECTED", "IDP-TERMINATED"],
+                                    timeout=6)
+            if ev is None or "IDP-TERM-REJECTED" not in ev:
+                raise Exception(f"Rejection not indicated: {ev}")
+            idp_check_state(ap, "PEER_CONNECTED")
+            idp_check_state(sta, "ACTIVE_STA")
+
+            # The link can still be terminated
+            sta.wpas.dump_monitor()
+            evs = terminate_idp_session(ap.wpas, sta.wpas, staddr)
+            if None in evs:
+                raise Exception("IDP-TERMINATED not seen")
+            idp_check_state(ap, None)
+            idp_check_state(sta, None)
+
+def test_nan_idp_termination_session_id(dev, apdev, params):
+    """NAN + IDP test - termination frame with incorrect Session ID"""
+    with hwsim_nan_radios(count=2) as [wpas1, wpas2]:
+        nan_idp_setup_devices(wpas1, wpas2)
+        with nan_idp_devices(wpas1, wpas2) as (ap, sta):
+            apaddr, staddr = idp_establish(ap, sta)
+            sess_id = int(get_idp_negotiated_session_id(sta.wpas))
+            hdr = "d0000000" + staddr.replace(':', '') + \
+                apaddr.replace(':', '') + ap.cluster_id.replace(':', '') + \
+                "0000" + "0409506f9a1811"
+
+            for val in (0, (sess_id + 1) % 256, sess_id):
+                frame = hdr + "500300" + "00%02x00" % val
+                sta.wpas.request("SET ext_mgmt_frame_handling 1")
+                res = sta.wpas.request("MGMT_RX_PROCESS freq=2437 datarate=0 ssi_signal=-30 frame=" + frame)
+                sta.wpas.request("SET ext_mgmt_frame_handling 0")
+                if "OK" not in res:
+                    raise Exception("MGMT_RX_PROCESS failed")
+                ev = sta.wpas.wait_event(["IDP-TERM-REQUEST"], timeout=0.2)
+                if val == sess_id and ev is None:
+                    raise Exception("Valid termination request ignored")
+                if val != sess_id and ev is not None:
+                    raise Exception(f"Session ID {val} accepted")
+            res = sta.wpas.request(f"IDP_TERM_RESPONSE peer={apaddr} reject")
+            if "OK" not in res:
+                raise Exception("IDP_TERM_RESPONSE failed")
+            idp_check_state(sta, "ACTIVE_STA")
