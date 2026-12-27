@@ -3931,6 +3931,12 @@ int nan_de_publish(struct nan_de *de, const char *service_name,
 		return -1;
 	}
 
+	if (params->randomize_service_id && !de->cb.rsia_get_rsids) {
+		wpa_printf(MSG_DEBUG,
+			   "NAN: Publish() - Service ID randomization is not supported");
+		return -1;
+	}
+
 	publish_id = nan_de_get_handle(de);
 	if (publish_id < 1)
 		return -1;
@@ -4236,6 +4242,12 @@ int nan_de_subscribe(struct nan_de *de, const char *service_name,
 	if (p2p && params->sync) {
 		wpa_printf(MSG_DEBUG,
 			   "NAN: Subscribe() - P2P is not supported with sync");
+		return -1;
+	}
+
+	if (params->randomize_service_id && !de->cb.rsia_get_rsids) {
+		wpa_printf(MSG_DEBUG,
+			   "NAN: Subscribe() - Service ID randomization is not supported");
 		return -1;
 	}
 
