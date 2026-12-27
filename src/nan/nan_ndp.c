@@ -673,7 +673,8 @@ static int nan_ndp_attr_handle_confirm(struct nan_data *nan,
 			   "NAN: NDP: confirm: While not expecting one");
 
 		if (ndp_setup->state != NAN_NDP_STATE_REQ_RECV ||
-		    ndp_setup->status != NAN_NDP_STATUS_CONTINUED)
+		    ndp_setup->status != NAN_NDP_STATUS_CONTINUED ||
+		    !ndp_setup->responded)
 			return -1;
 
 		/*
