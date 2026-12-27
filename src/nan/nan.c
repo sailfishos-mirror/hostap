@@ -1109,8 +1109,14 @@ void nan_peer_terminate_ndp(struct nan_data *nan, struct nan_peer *peer,
 }
 
 
-static void nan_peer_disconnect_all_ndps(struct nan_data *nan,
-					 struct nan_peer *peer)
+/**
+ * nan_peer_disconnect_all_ndps - Terminate the NDPs and NDP setup with a peer
+ * @nan: NAN module context from nan_init()
+ * @peer: The peer
+ *
+ * Terminating the last NDP resets the NDL with the peer and frees peer->ndl.
+ */
+void nan_peer_disconnect_all_ndps(struct nan_data *nan, struct nan_peer *peer)
 {
 	struct nan_ndp *ndp, *tmp;
 

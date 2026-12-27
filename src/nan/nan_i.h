@@ -1079,6 +1079,7 @@ int nan_sched_nego_rx(struct nan_data *nan, struct nan_peer *peer,
 void nan_sched_nego_tx_status(struct nan_data *nan, struct nan_peer *peer,
 			      const struct ieee80211_mgmt *mgmt, size_t len,
 			      bool acked);
+void nan_peer_disconnect_all_ndps(struct nan_data *nan, struct nan_peer *peer);
 void nan_peer_sched_nego_ended(struct nan_data *nan, struct nan_peer *peer);
 int nan_convert_chan_sched_to_bf(const struct nan_chan_schedule *chan,
 				 struct bitfield **avail_bf, u8 *map_id,

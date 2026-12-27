@@ -5816,6 +5816,34 @@ def test_nan_sched_nego_counter_reject(dev, apdev, params):
 
         _nan_test_connectivity(pub, sub)
 
+@country_US
+def test_nan_sched_nego_compliant_unacceptable(dev, apdev, params):
+    """NAN NDL Schedule Setup Handshake with an unacceptable Compliant Response"""
+    with hwsim_nan_radios() as (wpas1, wpas2), \
+         NanDevice(wpas1, "nan0", "ndi0") as pub, \
+         NanDevice(wpas2, "nan1", "ndi1") as sub:
+        paddr, saddr, ndp_id, init_ndi = _nan_sched_nego_setup(pub, sub)
+
+        sub.wpas.request("SET ext_mgmt_frame_handling 1")
+        try:
+            if "OK" not in _nan_sched_update(sub, paddr, qos="4:65535"):
+                raise Exception("NAN_SCHED_UPDATE failed")
+            freq, resp = _nan_held_sched_naf(sub.wpas, 11)
+            _nan_sched_nego_done(pub, saddr, False, "accepted")
+            ndc = _nan_naf_attr(resp, 0x13)
+            resp[ndc + 5] ^= 0x01
+            _nan_process_frame(sub.wpas, freq, resp)
+        finally:
+            sub.wpas.request("SET ext_mgmt_frame_handling 0")
+        _nan_sched_nego_done(sub, paddr, True, "rejected", 11)
+
+        ev = pub.wpas.wait_event(["NAN-NDP-DISCONNECTED"], timeout=5)
+        if ev is None or "peer=" + saddr not in ev:
+            raise Exception(f"NAN-NDP-DISCONNECTED not seen on publisher: {ev}")
+        ev = sub.wpas.wait_event(["NAN-NDP-DISCONNECTED"], timeout=5)
+        if ev is None or "peer=" + paddr not in ev:
+            raise Exception(f"NAN-NDP-DISCONNECTED not seen on subscriber: {ev}")
+
 def _nan_dp_accept_no_counter(resp, init, pid, sid, raddr, iaddr, ndc=None,
                               resp_ndc=None):
     """Request an NDP and verify that it connects without a counter"""

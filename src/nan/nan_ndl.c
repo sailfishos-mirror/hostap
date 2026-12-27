@@ -3082,11 +3082,21 @@ static int nan_sched_nego_rx_resp(struct nan_data *nan, struct nan_peer *peer,
 		   ": status=%u reason=%u",
 		   MAC2STR(peer->nmi_addr), params->status, reason);
 
-	/* The Compliant Proposal takes effect without a Confirm */
+	/*
+	 * The Compliant Proposal takes effect without a Confirm. The responder
+	 * completed the handshake when it sent it and the initiator cannot
+	 * reject it (Wi-Fi Aware R5, 6.2.3.3), so terminate the NDL instead of
+	 * keeping it with requirements different from those of the peer.
+	 */
 	if (params->status == NAN_NDL_STATUS_ACCEPTED) {
 		if (reason != NAN_REASON_RESERVED) {
+			wpa_printf(MSG_DEBUG,
+				   "NAN: Compliant Schedule Response not acceptable - terminate the NDL with "
+				   MACSTR, MAC2STR(peer->nmi_addr));
+			/* Report first: terminating the NDPs frees the NDL */
 			nan_sched_nego_done(nan, peer, NAN_SCHED_NEGO_REJECTED,
 					    reason);
+			nan_peer_disconnect_all_ndps(nan, peer);
 			return 0;
 		}
 
