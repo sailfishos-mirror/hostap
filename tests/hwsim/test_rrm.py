@@ -1027,11 +1027,13 @@ def test_rrm_beacon_req_table_ht_oper(dev, apdev):
 
     # HT Operation element with the given primary channel and HT parameters:
     # Secondary Channel Offset above without and with STA Channel Width
-    # allowing any width. In addition, a VHT Operation element indicating
-    # 80 MHz channel width that does not map to any operating class on the
-    # 2.4 GHz band.
+    # allowing any width. In addition, combinations that do not map to any
+    # operating class on the 2.4 GHz band: secondary channel below channel 1,
+    # secondary channel above channel 10, and a VHT Operation element
+    # indicating 80 MHz channel width.
     vht80 = "c005" + "01" + "0300" + "fcff"
-    tests = [(5, 0x01, "", 81), (5, 0x05, "", 83), (1, 0x00, vht80, None)]
+    tests = [(5, 0x01, "", 81), (5, 0x05, "", 83), (1, 0x00, vht80, None),
+             (1, 0x07, "", None), (10, 0x05, "", None)]
     for chan, ht_param, extra, op_class in tests:
         ht_oper = "3d16" + "%02x%02x" % (chan, ht_param) + 20 * "00"
         hapd2 = hostapd.add_ap(apdev[1], {"ssid": "another",
