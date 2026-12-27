@@ -16,10 +16,12 @@ from urllib.parse import urlparse
 import hostapd
 from utils import *
 import test_ap_wps as ap_wps
-from test_ap_wps import ATTR_CONFIG_ERROR, ATTR_ENROLLEE_NONCE, ATTR_E_HASH1, \
-    ATTR_E_HASH2, ATTR_E_SNONCE1, ATTR_E_SNONCE2, ATTR_MAC_ADDR, \
-    ATTR_PUBLIC_KEY, ATTR_REGISTRAR_NONCE, ATTR_R_HASH1, \
-    ATTR_R_HASH2, ATTR_R_SNONCE1, ATTR_R_SNONCE2, ATTR_VERSION, \
+from test_ap_wps import ATTR_AUTH_TYPE, ATTR_CONFIG_ERROR, ATTR_ENCR_TYPE, \
+    ATTR_ENROLLEE_NONCE, ATTR_E_HASH1, ATTR_E_HASH2, \
+    ATTR_E_SNONCE1, ATTR_E_SNONCE2, ATTR_MAC_ADDR, \
+    ATTR_NETWORK_INDEX, ATTR_NETWORK_KEY, ATTR_PUBLIC_KEY, \
+    ATTR_REGISTRAR_NONCE, ATTR_R_HASH1, ATTR_R_HASH2, \
+    ATTR_R_SNONCE1, ATTR_R_SNONCE2, ATTR_SSID, ATTR_VERSION, \
     WPSAPHTTPServer, WPS_M1, WPS_M2, WPS_M2D, WPS_M3, WPS_M4, \
     WPS_M5, WPS_M6, WPS_M7, WPS_M8, WPS_WSC_DONE, WSC_Done, \
     WSC_MSG, WSC_NACK, WSC_Start, add_ssdp_ap, \
@@ -480,3 +482,120 @@ def test_wps_pin_replacing_pbc(dev, apdev):
         raise Exception("All stations still authorized")
     dev[0].request("WPS_PIN " + bssid + " " + pin)
     dev[0].wait_connected(timeout=30)
+
+def test_wps_ap_settings_reload(dev, apdev, params):
+    """WPS and ap_settings change with configuration reload"""
+    bssid = apdev[0]['bssid']
+    files = []
+    for i in range(2):
+        data = build_wsc_attr(ATTR_NETWORK_INDEX, b'\x01')
+        data += build_wsc_attr(ATTR_SSID, b"settings-%d" % i)
+        data += build_wsc_attr(ATTR_AUTH_TYPE, b'\x00\x20')
+        data += build_wsc_attr(ATTR_ENCR_TYPE, b'\x00\x08')
+        data += build_wsc_attr(ATTR_NETWORK_KEY, b'passphrase-%d' % i)
+        data += build_wsc_attr(ATTR_MAC_ADDR,
+                               binascii.unhexlify(bssid.replace(':', '')))
+        fname = params['prefix'] + ".ap_settings-%d" % i
+        with open(fname, "wb") as f:
+            f.write(data)
+        files.append(fname)
+
+    hapd = hostapd.add_ap(apdev[0], ap_params(ap_pin=AP_PIN,
+                                              ap_settings=files[0]))
+    hapd.set("ap_settings", files[1])
+    if "OK" not in hapd.request("RELOAD"):
+        raise Exception("RELOAD failed")
+
+    dev[0].scan_for_bss(bssid, freq=2412)
+    # Have the received credential included in the event message
+    dev[0].request("SET wps_cred_processing 1")
+    try:
+        dev[0].request("WPS_REG " + bssid + " " + AP_PIN)
+        ev = dev[0].wait_event(["WPS-CRED-RECEIVED", "WPS-FAIL"], timeout=15)
+        if ev is None or "WPS-CRED-RECEIVED" not in ev:
+            raise Exception("AP Settings not received")
+        if binascii.hexlify(b"settings-1").decode() not in ev:
+            raise Exception("Updated AP Settings not used: " + ev)
+        dev[0].request("WPS_CANCEL")
+    finally:
+        dev[0].request("SET wps_cred_processing 0")
+        dev[0].request("REMOVE_NETWORK all")
+
+def test_wps_disable_on_reload(dev, apdev):
+    """WPS disabled on configuration reload"""
+    hapd = add_ssdp_ap(apdev[0], AP_UUID)
+    ssdp_get_location(AP_UUID)
+    hapd.set("wps_state", "0")
+    if "OK" not in hapd.request("RELOAD"):
+        raise Exception("RELOAD failed")
+    hapd.request("WPS_AP_PIN disable")
+    check_alive(hapd, "AP PIN disable")
+    if "FAIL" not in hapd.request("WPS_PBC"):
+        raise Exception("WPS_PBC accepted with WPS disabled")
+
+def test_wps_disabled_nfc_commands(dev, apdev):
+    """WPS NFC control interface commands with WPS disabled"""
+    hapd = hostapd.add_ap(apdev[0], {"ssid": "test-wps-disabled"})
+    hapd.request("WPS_NFC_TOKEN disable")
+    check_alive(hapd, "NFC token disable")
+    if "FAIL" not in hapd.request("WPS_NFC_TOKEN enable"):
+        raise Exception("NFC token enable accepted")
+    if "FAIL" not in hapd.request("NFC_GET_HANDOVER_SEL NDEF WPS-CR"):
+        raise Exception("NFC handover select accepted")
+    req = dev[0].request("NFC_GET_HANDOVER_REQ NDEF WPS-CR").rstrip()
+    if "FAIL" in req:
+        raise Exception("Failed to generate NFC connection handover request")
+    if "FAIL" not in hapd.request("NFC_REPORT_HANDOVER RESP WPS " + req + " " + req):
+        raise Exception("NFC handover report accepted")
+    check_alive(hapd, "NFC handover report")
+
+def test_wps_disabled_eap_wsc(dev, apdev, params):
+    """EAP-WSC method in EAP user database with WPS disabled"""
+    fname = params['prefix'] + ".eap_user"
+    with open(fname, "w") as f:
+        f.write('"WFA-SimpleConfig-Registrar-1-0"\tWSC\n')
+        f.write('"WFA-SimpleConfig-Enrollee-1-0"\tWSC\n')
+    ap = hostapd.wpa2_eap_params(ssid="test-wps-disabled")
+    ap["eap_server"] = "1"
+    ap["eap_user_file"] = fname
+    for i in ["auth_server_addr", "auth_server_port",
+              "auth_server_shared_secret"]:
+        if i in ap:
+            del ap[i]
+    hapd = hostapd.add_ap(apdev[0], ap)
+    for i in ["Registrar", "Enrollee"]:
+        dev[0].connect("test-wps-disabled", key_mgmt="WPA-EAP", eap="WSC",
+                       identity="WFA-SimpleConfig-%s-1-0" % i,
+                       phase1="pin=12345670", scan_freq="2412",
+                       wait_connect=False)
+        ev = dev[0].wait_event(["CTRL-EVENT-EAP-STARTED"], timeout=10)
+        if ev is None:
+            raise Exception("EAP not started")
+        ev = dev[0].wait_event(["CTRL-EVENT-EAP-FAILURE",
+                                "CTRL-EVENT-DISCONNECTED"], timeout=15)
+        if ev is None:
+            raise Exception("EAP failure not reported")
+        check_alive(hapd, i)
+        dev[0].request("REMOVE_NETWORK all")
+        dev[0].dump_monitor()
+
+def test_wps_er_pin_addr_without_er(dev, apdev):
+    """WPS_ER_PIN with a MAC address without ER running"""
+    if "FAIL" not in dev[0].request("WPS_ER_PIN 02:11:22:33:44:55 12345670"):
+        raise Exception("WPS_ER_PIN accepted without ER")
+    check_alive(dev[0], "WPS_ER_PIN")
+
+def test_wps_nfc_handover_sel_and_registrar(dev, apdev):
+    """WPS AP as an Enrollee after NFC connection handover select"""
+    hapd = hostapd.add_ap(apdev[0], ap_params(ap_pin=AP_PIN))
+    bssid = hapd.own_addr()
+    if "FAIL" in hapd.request("NFC_GET_HANDOVER_SEL NDEF WPS-CR"):
+        raise Exception("Failed to generate NFC connection handover select")
+
+    dev[0].scan_for_bss(bssid, freq=2412)
+    dev[0].request("WPS_REG " + bssid + " " + AP_PIN)
+    ev = dev[0].wait_event(["WPS-CRED-RECEIVED", "WPS-FAIL"], timeout=15)
+    check_alive(hapd, "Registrar after NFC handover")
+    if ev is None or "WPS-CRED-RECEIVED" not in ev:
+        raise Exception("AP Settings not received")
+    dev[0].wait_connected()
