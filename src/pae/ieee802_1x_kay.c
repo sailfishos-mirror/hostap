@@ -2699,10 +2699,12 @@ static void ieee802_1x_participant_timer(void *eloop_ctx, void *timeout_ctx)
 		}
 	}
 
-	if (participant->new_sak && participant->is_key_server) {
-		if (!ieee802_1x_kay_generate_new_sak(participant))
-			participant->to_dist_sak = true;
-
+	/* Keep the request pending if a new SAK cannot be generated yet, e.g.,
+	 * due to MKA Life Time not having elapsed since the previous one. */
+	if (participant->new_sak && participant->is_key_server &&
+	    !dl_list_empty(&participant->live_peers) &&
+	    !ieee802_1x_kay_generate_new_sak(participant)) {
+		participant->to_dist_sak = true;
 		participant->new_sak = false;
 	}
 
