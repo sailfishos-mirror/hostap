@@ -17,25 +17,27 @@ from urllib.parse import urlparse
 import hostapd
 from utils import *
 import test_ap_wps as ap_wps
-from test_ap_wps import ATTR_AUTH_TYPE, ATTR_CONFIG_ERROR, ATTR_DEV_PASSWORD_ID, \
-    ATTR_ENCR_TYPE, ATTR_ENROLLEE_NONCE, ATTR_E_HASH1, \
-    ATTR_E_HASH2, ATTR_E_SNONCE1, ATTR_E_SNONCE2, ATTR_MAC_ADDR, \
-    ATTR_NETWORK_INDEX, ATTR_NETWORK_KEY, ATTR_PUBLIC_KEY, \
-    ATTR_REGISTRAR_NONCE, ATTR_R_HASH1, ATTR_R_HASH2, \
-    ATTR_R_SNONCE1, ATTR_R_SNONCE2, ATTR_SELECTED_REGISTRAR, \
+from test_ap_wps import ATTR_ASSOC_STATE, ATTR_AUTH_TYPE, ATTR_CONFIG_ERROR, \
+    ATTR_CONFIG_METHODS, ATTR_DEV_PASSWORD_ID, ATTR_ENCR_TYPE, \
+    ATTR_ENROLLEE_NONCE, ATTR_E_HASH1, ATTR_E_HASH2, \
+    ATTR_E_SNONCE1, ATTR_E_SNONCE2, ATTR_MAC_ADDR, \
+    ATTR_NETWORK_INDEX, ATTR_NETWORK_KEY, ATTR_PRIMARY_DEV_TYPE, \
+    ATTR_PUBLIC_KEY, ATTR_REGISTRAR_NONCE, ATTR_REQUEST_TYPE, \
+    ATTR_RF_BANDS, ATTR_R_HASH1, ATTR_R_HASH2, ATTR_R_SNONCE1, \
+    ATTR_R_SNONCE2, ATTR_SELECTED_REGISTRAR, \
     ATTR_SELECTED_REGISTRAR_CONFIG_METHODS, ATTR_SSID, \
-    ATTR_UUID_R, ATTR_VERSION, WPSAPHTTPServer, WPS_M1, WPS_M2, \
-    WPS_M2D, WPS_M3, WPS_M4, WPS_M5, WPS_M6, WPS_M7, WPS_M8, \
-    WPS_WSC_DONE, WSC_Done, WSC_MSG, WSC_NACK, WSC_Start, \
-    add_ssdp_ap, build_ack, build_attr_authenticator, \
+    ATTR_UUID_E, ATTR_UUID_R, ATTR_VERSION, WPSAPHTTPServer, \
+    WPS_M1, WPS_M2, WPS_M2D, WPS_M3, WPS_M4, WPS_M5, WPS_M6, \
+    WPS_M7, WPS_M8, WPS_WSC_DONE, WSC_Done, WSC_MSG, WSC_NACK, \
+    WSC_Start, add_ssdp_ap, build_ack, build_attr_authenticator, \
     build_attr_encr_settings, build_attr_msg_type, \
     build_eap_wsc, build_m1, build_m2, build_wsc_attr, \
     gen_upnp_info, get_wsc_msg, recv_wsc_msg, \
-    run_wps_er_proto_test, send_wsc_msg, ssdp_get_location, \
-    ssdp_send_msearch, start_wps_ap, start_wps_er, \
-    upnp_get_urls, wps_er_start, wps_ext_eap_identity_req, \
-    wps_ext_eap_identity_resp, wsc_dev_pw_hash, wsc_dh_init, \
-    wsc_dh_kdf
+    run_wps_er_proto_test, send_wlanevent, send_wsc_msg, \
+    ssdp_get_location, ssdp_send_msearch, start_wps_ap, \
+    start_wps_er, upnp_get_urls, wps_er_start, \
+    wps_ext_eap_identity_req, wps_ext_eap_identity_resp, \
+    wsc_dev_pw_hash, wsc_dh_init, wsc_dh_kdf
 
 AP_UUID = "27ea801a-9e5c-4e73-bd82-f89cbcd10d7e"
 AP_PIN = "12345670"
@@ -758,5 +760,161 @@ def test_wps_er_concurrent_enrollees(dev, apdev):
             if ev is None or "WPS-SUCCESS" not in ev:
                 raise Exception("Enrollee %d did not report success" % i)
             dev[i].wait_connected()
+    finally:
+        dev[0].request("WPS_ER_STOP")
+
+def wsc_probe_req(hapd, addr, uuid_e):
+    bssid = binascii.unhexlify(hapd.own_addr().replace(':', ''))
+    attrs = build_wsc_attr(ATTR_VERSION, '\x10')
+    attrs += build_wsc_attr(ATTR_REQUEST_TYPE, '\x01')
+    attrs += build_wsc_attr(ATTR_CONFIG_METHODS, b'\x00\x80')
+    attrs += build_wsc_attr(ATTR_UUID_E, uuid_e)
+    attrs += build_wsc_attr(ATTR_PRIMARY_DEV_TYPE, 8*'\x00')
+    attrs += build_wsc_attr(ATTR_DEV_PASSWORD_ID, '\x00\x04')
+    ie = b'\x00\x50\xf2\x04' + attrs
+    frame = struct.pack('<HH6s6s6sH', 0x0040, 0, bssid, addr, bssid, 0)
+    frame += b'\x00\x00' + b'\x01\x04\x02\x04\x0b\x16'
+    frame += struct.pack('BB', 221, len(ie)) + ie
+    res = hapd.request("MGMT_RX_PROCESS freq=2412 datarate=0 ssi_signal=-30 frame=" + binascii.hexlify(frame).decode())
+    if "OK" not in res:
+        raise Exception("MGMT_RX_PROCESS failed")
+    # Do not let the pending event messages fill the socket buffer
+    hapd.dump_monitor()
+
+def test_wps_pbc_many_probe_req(dev, apdev):
+    """WPS PBC session overlap detection with a large number of Probe Requests"""
+    hapd = hostapd.add_ap(apdev[0], ap_params())
+    hapd.set("ext_mgmt_frame_handling", "1")
+    # A single Enrollee using multiple addresses does not result in overlap
+    for i in range(250):
+        wsc_probe_req(hapd, b'\x02\x00\x01\x00\x00' + struct.pack('B', i),
+                      16*b'\x11')
+    if "OK" not in hapd.request("WPS_PBC"):
+        raise Exception("WPS_PBC failed")
+    hapd.request("WPS_CANCEL")
+
+    # The second Enrollee must not get hidden by more frames from the first one
+    wsc_probe_req(hapd, b'\x02\x00\x02\x00\x00\x00', 16*b'\x22')
+    for i in range(250):
+        wsc_probe_req(hapd, b'\x02\x00\x03\x00\x00' + struct.pack('B', i),
+                      16*b'\x11')
+    if "FAIL" not in hapd.request("WPS_PBC"):
+        raise Exception("PBC session overlap not detected")
+
+    # Large number of different Enrollees
+    for i in range(250):
+        wsc_probe_req(hapd, b'\x02\x00\x04\x00\x00' + struct.pack('B', i),
+                      15*b'\x33' + struct.pack('B', i))
+    if "FAIL" not in hapd.request("WPS_PBC"):
+        raise Exception("PBC session overlap not detected (2)")
+
+def start_fake_ap(dev):
+    ap_wps.wps_event_url = None
+    server, sock = wps_er_start(dev, WPSAPHTTPServer, max_age=60)
+    for i in range(3):
+        server.handle_request()
+    server.server_close()
+    sock.close()
+    ev = dev.wait_event(["WPS-ER-AP-ADD"], timeout=10)
+    if ev is None:
+        raise Exception("No WPS-ER-AP-ADD event")
+    return urlparse(ap_wps.wps_event_url)
+
+def test_wps_er_many_enrollees(dev, apdev):
+    """WPS ER and a large number of Enrollees"""
+    attrs = build_wsc_attr(ATTR_VERSION, '\x10')
+    attrs += build_wsc_attr(ATTR_REQUEST_TYPE, '\x01')
+    attrs += build_wsc_attr(ATTR_CONFIG_METHODS, b'\x01\x08')
+    attrs += build_wsc_attr(ATTR_UUID_E, 16*b'\x11')
+    attrs += build_wsc_attr(ATTR_PRIMARY_DEV_TYPE, 8*'\x00')
+    attrs += build_wsc_attr(ATTR_RF_BANDS, '\x01')
+    attrs += build_wsc_attr(ATTR_ASSOC_STATE, '\x00\x00')
+    attrs += build_wsc_attr(ATTR_CONFIG_ERROR, '\x00\x00')
+    attrs += build_wsc_attr(ATTR_DEV_PASSWORD_ID, '\x00\x00')
+    try:
+        url = start_fake_ap(dev[0])
+        def probe_req(i):
+            data = b'\x01' + (b'02:00:00:00:01:%02x' % i) + attrs
+            send_wlanevent(url, AP_UUID, data)
+            return dev[0].wait_event(["WPS-ER-ENROLLEE-ADD"], timeout=2)
+        for i in range(120):
+            if probe_req(i) is None:
+                raise Exception("Enrollee %d not added" % i)
+        dev[0].dump_monitor()
+        # The latest entry remains and the oldest one was removed
+        send_wlanevent(url, AP_UUID, b'\x01' + b'02:00:00:00:01:77' + attrs)
+        if dev[0].wait_event(["WPS-ER-ENROLLEE-ADD"], timeout=0.5):
+            raise Exception("The latest entry was not found")
+        if probe_req(0) is None:
+            raise Exception("The oldest entry was not removed")
+    finally:
+        dev[0].request("WPS_ER_STOP")
+
+def test_wps_er_many_aps(dev, apdev):
+    """WPS ER and a large number of APs"""
+    try:
+        dev[0].request("WPS_ER_START ifname=lo")
+        for i in range(1, 151):
+            sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_IF,
+                            socket.inet_aton("127.0.0.1"))
+            sock.bind(("127.0.1.%d" % i, 0))
+            msg = "NOTIFY * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\n"
+            msg += "CACHE-CONTROL: max-age=60\r\n"
+            msg += "LOCATION: http://127.0.1.%d:12345/foo.xml\r\n" % i
+            msg += "NT: urn:schemas-wifialliance-org:device:WFADevice:1\r\n"
+            msg += "NTS: ssdp:alive\r\n"
+            msg += "USN: uuid:27ea801a-9e5c-4e73-bd82-f89cbcd1%04x::urn:schemas-wifialliance-org:device:WFADevice:1\r\n\r\n" % i
+            sock.sendto(msg.encode(), ("239.255.255.250", 1900))
+            sock.close()
+        check_alive(dev[0], "many APs")
+    finally:
+        dev[0].request("WPS_ER_STOP")
+    check_alive(dev[0], "ER stop with many APs")
+
+def test_wps_sta_info_ctrl_chars(dev, apdev):
+    """WPS and control characters in STA information"""
+    hapd = hostapd.add_ap(apdev[0], ap_params())
+    pin = "12345670"
+    hapd.request("WPS_PIN any " + pin)
+    enrollee = ExtEnrollee(dev[0], hapd, pin, 16*b'\x11',
+                           manufacturer="Foo\nflags=[AUTHORIZED]")
+    if not enrollee.to_m2():
+        raise Exception("No M2 received")
+    enrollee.complete()
+    ev = hapd.wait_event(["WPS-REG-SUCCESS"], timeout=5)
+    if ev is None:
+        raise Exception("WPS exchange was not completed")
+    res = hapd.request("STA " + dev[0].own_addr())
+    if "wpsManufacturer=" not in res:
+        raise Exception("Device information not included")
+    if "wpsManufacturer=Foo_flags=[AUTHORIZED]" not in res.splitlines():
+        raise Exception("Control character not masked")
+    enrollee.stop()
+
+class WPSAPHTTPServerCtrlChars(WPSAPHTTPServer):
+    def handle_upnp_info(self):
+        info = gen_upnp_info().decode()
+        hdr, payload = info.split('\r\n\r\n', 1)
+        name = "<friendlyName>WPS Access Point</friendlyName>"
+        # Keep the length of the payload unmodified
+        payload = payload.replace(name,
+                                  "<friendlyName>WPS\nAccess\rPoint</friendlyName>")
+        self.wfile.write((hdr + '\r\n\r\n' + payload).encode())
+
+def test_wps_er_ctrl_chars(dev, apdev):
+    """WPS ER and control characters in AP information"""
+    try:
+        server, sock = wps_er_start(dev[0], WPSAPHTTPServerCtrlChars,
+                                    max_age=15)
+        for i in range(3):
+            server.handle_request()
+        server.server_close()
+        sock.close()
+        ev = dev[0].wait_event(["WPS-ER-AP-ADD"], timeout=10)
+        if ev is None:
+            raise Exception("No WPS-ER-AP-ADD event")
+        if "|WPS_Access_Point|" not in ev:
+            raise Exception("Control characters not masked: " + ev)
     finally:
         dev[0].request("WPS_ER_STOP")
