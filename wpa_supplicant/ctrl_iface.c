@@ -13421,7 +13421,7 @@ static int wpas_ctrl_nan_transmit(struct wpa_supplicant *wpa_s, char *cmd)
 
 		if (os_strncmp(token, "address=", 8) == 0) {
 			if (hwaddr_aton(token + 8, peer_addr) < 0)
-				return -1;
+				goto fail;
 			continue;
 		}
 
