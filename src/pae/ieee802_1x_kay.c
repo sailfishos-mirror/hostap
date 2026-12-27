@@ -6,7 +6,6 @@
  * See README for more details.
  */
 
-#include <time.h>
 #include "includes.h"
 #include "common.h"
 #include "list.h"
@@ -72,6 +71,16 @@ static struct mka_alg mka_alg_tbl[] = {
 	},
 };
 #define MKA_ALG_TABLE_SIZE (ARRAY_SIZE(mka_alg_tbl))
+
+
+/* Lifetimes must not be affected by changes to the system clock */
+static time_t kay_get_time(void)
+{
+	struct os_reltime now;
+
+	os_get_reltime(&now);
+	return now.sec;
+}
 
 
 static int is_ki_equal(struct ieee802_1x_mka_ki *ki1,
@@ -623,7 +632,7 @@ ieee802_1x_kay_create_peer(const u8 *mi, u32 mn)
 
 	os_memcpy(peer->mi, mi, MI_LEN);
 	peer->mn = mn;
-	peer->expire = time(NULL) + MKA_LIFE_TIME / 1000;
+	peer->expire = kay_get_time() + MKA_LIFE_TIME / 1000;
 	peer->sak_used = false;
 	peer->missing_sak_use_count = 0;
 
@@ -712,7 +721,7 @@ ieee802_1x_kay_move_live_peer(struct ieee802_1x_mka_participant *participant,
 	os_memcpy(&peer->sci, &participant->current_peer_sci,
 		  sizeof(peer->sci));
 	peer->mn = mn;
-	peer->expire = time(NULL) + MKA_LIFE_TIME / 1000;
+	peer->expire = kay_get_time() + MKA_LIFE_TIME / 1000;
 
 	wpa_printf(MSG_DEBUG, "KaY: Move potential peer to live peer");
 	ieee802_1x_kay_dump_peer(peer);
@@ -914,7 +923,8 @@ ieee802_1x_mka_decode_basic_body(struct ieee802_1x_kay *kay, const u8 *mka_msg,
 				   "KaY: duplicated SCI detected - maybe active attacker or peer selected new MI - ignore MKPDU");
 			/* Reduce timeout to speed up this process but left the
 			 * chance for old one to prove aliveness. */
-			new_expire = time(NULL) + MKA_HELLO_TIME * 1.5 / 1000;
+			new_expire = kay_get_time() +
+				MKA_HELLO_TIME * 1.5 / 1000;
 			if (peer->expire > new_expire)
 				peer->expire = new_expire;
 			return NULL;
@@ -1901,7 +1911,7 @@ ieee802_1x_mka_decode_dist_sak_body(
 	 * next use sak packet may exceed the threshold of MKA_LIFE_TIME (6 s).
 	 * It will cause an unexpected cleanup (delete SC and SA(s)), so,
 	 * update the expire timeout at dist sak also. */
-	peer->expire = time(NULL) + MKA_LIFE_TIME / 1000;
+	peer->expire = kay_get_time() + MKA_LIFE_TIME / 1000;
 
 	return 0;
 }
@@ -2218,7 +2228,8 @@ ieee802_1x_kay_generate_new_sak(struct ieee802_1x_mka_participant *participant)
 	 * here only check first item and ingore
 	 *   && (!dl_list_empty(&participant->potential_peers))) {
 	 */
-	if ((time(NULL) - kay->dist_time) < MKA_LIFE_TIME / 1000) {
+	if (kay->dist_kn > 1 &&
+	    kay_get_time() - kay->dist_time < MKA_LIFE_TIME / 1000) {
 		wpa_printf(MSG_ERROR,
 			   "KaY: Life time has not elapsed since prior SAK distributed");
 		return -1;
@@ -2312,7 +2323,7 @@ ieee802_1x_kay_generate_new_sak(struct ieee802_1x_mka_participant *participant)
 	if (kay->dist_an > 3)
 		kay->dist_an = 0;
 
-	kay->dist_time = time(NULL);
+	kay->dist_time = kay_get_time();
 
 	return 0;
 
@@ -2625,7 +2636,7 @@ static void ieee802_1x_participant_timer(void *eloop_ctx, void *timeout_ctx)
 	struct ieee802_1x_mka_participant *participant;
 	struct ieee802_1x_kay *kay;
 	struct ieee802_1x_kay_peer *peer, *pre_peer;
-	time_t now = time(NULL);
+	time_t now = kay_get_time();
 	bool lp_changed;
 	bool key_server_removed;
 	struct receive_sc *rxsc, *pre_rxsc;
@@ -3489,7 +3500,7 @@ static int ieee802_1x_kay_decode_mkpdu(struct ieee802_1x_kay *kay,
 
 			/* Only update live peer watchdog after successful
 			 * decode of all parameter sets */
-			peer->expire = time(NULL) + MKA_LIFE_TIME / 1000;
+			peer->expire = kay_get_time() + MKA_LIFE_TIME / 1000;
 		}
 	} else {
 		/* MKPDU is from new or potential peer */
@@ -3793,7 +3804,7 @@ ieee802_1x_kay_create_mka(struct ieee802_1x_kay *kay,
 	wpa_hexdump_key(MSG_DEBUG, "KaY: CAK", participant->cak.key,
 			participant->cak.len);
 	if (life)
-		participant->cak_life = life + time(NULL);
+		participant->cak_life = life + kay_get_time();
 
 	switch (mode) {
 	case EAP_EXCHANGE:
@@ -3907,7 +3918,7 @@ ieee802_1x_kay_create_mka(struct ieee802_1x_kay *kay,
 	 * some peer appears.
 	 */
 	if (mode != PSK) {
-		participant->mka_life = MKA_LIFE_TIME / 1000 + time(NULL) +
+		participant->mka_life = MKA_LIFE_TIME / 1000 + kay_get_time() +
 			usecs / 1000000;
 	}
 	participant->mode = mode;
