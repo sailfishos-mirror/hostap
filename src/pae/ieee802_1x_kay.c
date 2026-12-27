@@ -2662,8 +2662,14 @@ static void ieee802_1x_participant_timer(void *eloop_ctx, void *timeout_ctx)
 			participant->lrx = false;
 			participant->otx = false;
 			participant->orx = false;
-			participant->is_key_server = false;
-			participant->is_elected = false;
+			participant->to_dist_sak = false;
+			participant->new_sak = false;
+			/* There is no election for the EAP authenticator which
+			 * remains as the key server for a returning peer. */
+			if (!participant->is_obliged_key_server) {
+				participant->is_key_server = false;
+				participant->is_elected = false;
+			}
 			kay->authenticated = false;
 			kay->secured = false;
 			kay->failed = false;
