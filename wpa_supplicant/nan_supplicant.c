@@ -2138,7 +2138,7 @@ int wpas_nan_sched_config_map(struct wpa_supplicant *wpa_s, const char *cmd)
 
 	map_id = atoi(cmd + 7);
 
-	if (!map_id || map_id >= MAX_NAN_RADIOS) {
+	if (!map_id || map_id > MAX_NAN_RADIOS) {
 		wpa_printf(MSG_INFO, "NAN: Invalid map_id %d", map_id);
 		return -1;
 	}
@@ -2259,7 +2259,7 @@ int wpas_nan_sched_config_map(struct wpa_supplicant *wpa_s, const char *cmd)
 
 		if (!int_array_includes(shared_freqs,
 					sched_cfg->channels[i].freq)) {
-			if (!unused_freqs_count) {
+			if (unused_freqs_count <= 0) {
 				wpa_printf(MSG_INFO,
 					   "NAN: No unused radio frequency available for freq %d",
 					   sched_cfg->channels[i].freq);
