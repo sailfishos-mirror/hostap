@@ -2057,8 +2057,7 @@ static int wpas_nan_select_channel_params(struct wpa_supplicant *wpa_s,
 	}
 
 	if (nan_select_40mhz_channel(chan, &op_class, &bw) &&
-		wpas_nan_valid_chan(wpa_s, mode, center, bw, op_class,
-				    &center)) {
+	    wpas_nan_valid_chan(wpa_s, mode, chan, bw, op_class, &center)) {
 		*center_freq1 = ieee80211_chan_to_freq(NULL, op_class,
 						       center);
 		*center_freq2 = 0;
