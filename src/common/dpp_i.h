@@ -20,6 +20,7 @@ struct dpp_global {
 	struct dl_list auth; /* struct dpp_authentication */
 	void *cb_ctx;
 	void (*remove_bi)(void *ctx, struct dpp_bootstrap_info *bi);
+	void (*pkex_code_used)(void *ctx, struct dpp_bootstrap_info *own_bi);
 #ifdef CONFIG_DPP2
 	struct dl_list controllers; /* struct dpp_relay_controller */
 	struct dpp_relay_controller *tmp_controller;

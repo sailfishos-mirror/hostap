@@ -5185,6 +5185,7 @@ struct dpp_global * dpp_global_init(struct dpp_global_config *config)
 		return NULL;
 	dpp->cb_ctx = config->cb_ctx;
 	dpp->remove_bi = config->remove_bi;
+	dpp->pkex_code_used = config->pkex_code_used;
 
 	dl_list_init(&dpp->bootstrap);
 	dl_list_init(&dpp->configurator);

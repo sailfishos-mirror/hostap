@@ -293,10 +293,41 @@ static void hostapd_dpp_pkex_clear_code(struct hostapd_data *hapd)
 	hapd->dpp_pkex_code = NULL;
 	os_free(hapd->dpp_pkex_identifier);
 	hapd->dpp_pkex_identifier = NULL;
+#ifdef CONFIG_DPP2
+	if (hapd->iface->interfaces && hapd->iface->interfaces->dpp)
+		dpp_controller_pkex_clear_code(hapd->iface->interfaces->dpp,
+					       hapd->dpp_pkex_bi);
+#endif /* CONFIG_DPP2 */
 }
 
 
 #ifdef CONFIG_DPP2
+
+static int handle_dpp_pkex_code_used(struct hostapd_iface *iface, void *ctx)
+{
+	struct dpp_bootstrap_info *own_bi = ctx;
+	size_t i;
+
+	for (i = 0; i < iface->num_bss; i++) {
+		struct hostapd_data *hapd = iface->bss[i];
+
+		if (hapd->dpp_pkex_bi == own_bi)
+			hostapd_dpp_pkex_clear_code(hapd);
+	}
+
+	return 0;
+}
+
+
+void hostapd_dpp_pkex_code_used(void *ctx, struct dpp_bootstrap_info *own_bi)
+{
+	struct hapd_interfaces *interfaces = ctx;
+
+	hostapd_for_each_interface(interfaces, handle_dpp_pkex_code_used,
+				   own_bi);
+}
+
+
 static int hostapd_dpp_pkex_done(void *ctx, void *conn,
 				 struct dpp_bootstrap_info *peer_bi)
 {

@@ -638,6 +638,8 @@ int dpp_notify_new_qr_code(struct dpp_authentication *auth,
 void dpp_controller_pkex_add(struct dpp_global *dpp,
 			     struct dpp_bootstrap_info *bi,
 			     const char *code, const char *identifier);
+void dpp_controller_pkex_clear_code(struct dpp_global *dpp,
+				    struct dpp_bootstrap_info *bi);
 bool dpp_controller_is_own_pkex_req(struct dpp_global *dpp,
 				    const u8 *buf, size_t len);
 struct dpp_configuration * dpp_configuration_alloc(const char *type);
@@ -838,6 +840,7 @@ struct wpabuf * dpp_build_pb_announcement_resp(struct dpp_bootstrap_info *bi,
 struct dpp_global_config {
 	void *cb_ctx;
 	void (*remove_bi)(void *ctx, struct dpp_bootstrap_info *bi);
+	void (*pkex_code_used)(void *ctx, struct dpp_bootstrap_info *own_bi);
 };
 
 struct dpp_global * dpp_global_init(struct dpp_global_config *config);

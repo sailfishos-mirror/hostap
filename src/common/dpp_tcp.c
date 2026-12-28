@@ -1206,7 +1206,7 @@ static int dpp_controller_rx_pkex_commit_reveal_req(struct dpp_connection *conn,
 	struct dpp_global *dpp = conn->global;
 	struct wpabuf *msg;
 	int res;
-	struct dpp_bootstrap_info *bi;
+	struct dpp_bootstrap_info *bi, *own_bi;
 	bool conn_freed;
 
 	wpa_printf(MSG_DEBUG, "DPP: PKEX Commit-Reveal Request");
@@ -1238,6 +1238,7 @@ static int dpp_controller_rx_pkex_commit_reveal_req(struct dpp_connection *conn,
 		/* The PKEX context was freed with the connection */
 		return 0;
 	}
+	own_bi = pkex->own_bi;
 	bi = dpp_pkex_finish(dpp, pkex, NULL, 0);
 	if (!bi)
 		return -1;
@@ -1246,11 +1247,11 @@ static int dpp_controller_rx_pkex_commit_reveal_req(struct dpp_connection *conn,
 	if (conn->ctrl) {
 		/* Delete PKEX code and identifier on successful completion of
 		 * PKEX. We are not supposed to reuse these without being
-		 * explicitly requested to perform PKEX again. */
-		str_clear_free(conn->ctrl->pkex_code);
-		conn->ctrl->pkex_code = NULL;
-		os_free(conn->ctrl->pkex_identifier);
-		conn->ctrl->pkex_identifier = NULL;
+		 * explicitly requested to perform PKEX again. This applies
+		 * also to the copy that is used with Public Action frames. */
+		dpp_controller_pkex_clear_code(dpp, own_bi);
+		if (dpp->pkex_code_used)
+			dpp->pkex_code_used(dpp->cb_ctx, own_bi);
 	}
 
 	return 0;
@@ -2424,6 +2425,21 @@ void dpp_controller_pkex_add(struct dpp_global *dpp,
 	ctrl->pkex_code = code ? os_strdup(code) : NULL;
 	os_free(ctrl->pkex_identifier);
 	ctrl->pkex_identifier = identifier ? os_strdup(identifier) : NULL;
+}
+
+
+void dpp_controller_pkex_clear_code(struct dpp_global *dpp,
+				    struct dpp_bootstrap_info *bi)
+{
+	struct dpp_controller *ctrl = dpp->controller;
+
+	if (!ctrl || !bi || ctrl->pkex_bi != bi)
+		return;
+
+	str_clear_free(ctrl->pkex_code);
+	ctrl->pkex_code = NULL;
+	os_free(ctrl->pkex_identifier);
+	ctrl->pkex_identifier = NULL;
 }
 
 

@@ -866,6 +866,9 @@ int main(int argc, char *argv[])
 	os_memset(&dpp_conf, 0, sizeof(dpp_conf));
 	dpp_conf.cb_ctx = &interfaces;
 	dpp_conf.remove_bi = hostapd_dpp_remove_bi;
+#ifdef CONFIG_DPP2
+	dpp_conf.pkex_code_used = hostapd_dpp_pkex_code_used;
+#endif /* CONFIG_DPP2 */
 	interfaces.dpp = dpp_global_init(&dpp_conf);
 	if (!interfaces.dpp)
 		return -1;
