@@ -1549,6 +1549,47 @@ int ap_sta_set_vlan(struct hostapd_data *hapd, struct sta_info *sta,
 }
 
 
+/**
+ * ap_sta_copy_vlan - Copy VLAN assignment to a new link STA entry
+ * @hapd: BSS of the new link STA
+ * @sta: New link STA entry that has not yet been assigned to a VLAN
+ * @origin_sta: STA entry of the same non-AP MLD on another link
+ *
+ * This takes a reference to the dynamic VLAN interface similarly to
+ * ap_sta_set_vlan() since that reference is released in ap_free_sta().
+ */
+void ap_sta_copy_vlan(struct hostapd_data *hapd, struct sta_info *sta,
+		      const struct sta_info *origin_sta)
+{
+#ifndef CONFIG_NO_VLAN
+	struct hostapd_vlan *vlan;
+	struct hostapd_data *vlan_bss = hapd;
+
+#ifdef CONFIG_IEEE80211BE
+	if (hapd->conf->mld_ap) {
+		vlan_bss = hostapd_mld_get_first_bss(hapd);
+		if (!vlan_bss)
+			vlan_bss = hapd;
+	}
+#endif /* CONFIG_IEEE80211BE */
+
+	if (!origin_sta->vlan_id)
+		return;
+
+	for (vlan = vlan_bss->conf->vlan; vlan; vlan = vlan->next) {
+		if (vlan->vlan_id == origin_sta->vlan_id) {
+			if (vlan->dynamic_vlan > 0)
+				vlan->dynamic_vlan++;
+			break;
+		}
+	}
+
+	sta->vlan_id = origin_sta->vlan_id;
+	sta->vlan_desc = origin_sta->vlan_desc;
+#endif /* CONFIG_NO_VLAN */
+}
+
+
 static int ap_sta_bind_vlan_helper(struct hostapd_data *hapd,
 				   struct sta_info *sta)
 {
