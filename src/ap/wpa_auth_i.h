@@ -191,6 +191,11 @@ struct wpa_state_machine {
 		u8 peer_addr[ETH_ALEN];
 
 		struct wpa_authenticator *wpa_auth;
+
+		/* Referenced VLAN specific group in wpa_auth. This is NULL if
+		 * no reference is held. The group for the association link is
+		 * in struct wpa_state_machine::group instead. */
+		struct wpa_group *group;
 	} mld_links[MAX_NUM_MLD_LINKS];
 #endif /* CONFIG_IEEE80211BE */
 

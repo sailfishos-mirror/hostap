@@ -65,10 +65,6 @@ static void wpa_group_get(struct wpa_authenticator *wpa_auth,
 			  struct wpa_group *group);
 static void wpa_group_put(struct wpa_authenticator *wpa_auth,
 			  struct wpa_group *group);
-#ifdef CONFIG_IEEE80211BE
-static void wpa_group_put_vlan(struct wpa_authenticator *wpa_auth,
-			       int vlan_id);
-#endif /* CONFIG_IEEE80211BE */
 static int ieee80211w_kde_len(struct wpa_state_machine *sm);
 static u8 * ieee80211w_kde_add(struct wpa_state_machine *sm, u8 *pos);
 static int wpa_group_update_gtk(struct wpa_authenticator *wpa_auth,
@@ -130,24 +126,28 @@ static void wpa_gkeydone_sta(struct wpa_state_machine *sm)
 
 #ifdef CONFIG_IEEE80211BE
 
+static void wpa_link_group_put(struct mld_link *link)
+{
+	if (link->wpa_auth && link->group)
+		wpa_group_put(link->wpa_auth, link->group);
+	link->group = NULL;
+}
+
+
 void wpa_release_link_auth_ref(struct wpa_state_machine *sm, u8 link_id,
 			       bool rejected)
 {
-	struct wpa_authenticator *wpa_auth;
 	struct mld_link *link;
 
 	if (!sm || link_id >= MAX_NUM_MLD_LINKS)
 		return;
 
 	link = &sm->mld_links[link_id];
+	wpa_link_group_put(link);
 	if (link->valid) {
 		link->valid = false;
 		link->rejected = rejected;
-		wpa_auth = link->wpa_auth;
-		if (wpa_auth) {
-			link->wpa_auth = NULL;
-			wpa_group_put_vlan(wpa_auth, sm->group->vlan_id);
-		}
+		link->wpa_auth = NULL;
 		if (!rejected)
 			sm->n_mld_affiliated_links--;
 	}
@@ -1210,13 +1210,12 @@ static void wpa_free_sta_sm(struct wpa_state_machine *sm)
 	os_free(sm->rsnxe);
 	os_free(sm->rsn_selection);
 #ifdef CONFIG_IEEE80211BE
-	for_each_sm_auth(sm, link_id) {
-		struct wpa_authenticator *wpa_auth;
+	for (link_id = 0; link_id < MAX_NUM_MLD_LINKS; link_id++) {
+		struct mld_link *link = &sm->mld_links[link_id];
 
-		wpa_auth = sm->mld_links[link_id].wpa_auth;
-		sm->mld_links[link_id].wpa_auth = NULL;
-		sm->mld_links[link_id].valid = false;
-		wpa_group_put_vlan(wpa_auth, sm->group->vlan_id);
+		wpa_link_group_put(link);
+		link->wpa_auth = NULL;
+		link->valid = false;
 	}
 #endif /* CONFIG_IEEE80211BE */
 	wpa_group_put(sm->wpa_auth, sm->group);
@@ -7363,18 +7362,6 @@ static void wpa_group_put(struct wpa_authenticator *wpa_auth,
 }
 
 
-#ifdef CONFIG_IEEE80211BE
-static void wpa_group_put_vlan(struct wpa_authenticator *wpa_auth,
-			       int vlan_id)
-{
-	struct wpa_group *vlan_group =
-		wpa_select_vlan_wpa_group(wpa_auth->group, vlan_id);
-
-	wpa_group_put(wpa_auth, vlan_group);
-}
-#endif /* CONFIG_IEEE80211BE */
-
-
 /*
  * Add a group that has its references counter set to zero. Caller needs to
  * call wpa_group_get() on the return value to mark the entry in use.
@@ -7516,7 +7503,17 @@ int wpa_auth_sta_set_vlan(struct wpa_state_machine *sm,
 #ifdef CONFIG_IEEE80211BE
 	if (sm->mld_assoc_link_id >= 0 &&
 	    (sm->mld_assoc_link_id != wpa_auth->link_id)) {
-		wpa_group_get(wpa_auth, group);
+		struct mld_link *link = &sm->mld_links[wpa_auth->link_id];
+
+		if (link->wpa_auth != wpa_auth || link->group == group)
+			return 0;
+
+		/* The special first group is not reference counted */
+		if (group != wpa_auth->group)
+			wpa_group_get(wpa_auth, group);
+		wpa_link_group_put(link);
+		if (group != wpa_auth->group)
+			link->group = group;
 		return 0;
 	}
 #endif /* CONFIG_IEEE80211BE */
@@ -8138,11 +8135,13 @@ void wpa_auth_set_ml_info(struct wpa_state_machine *sm,
 			  u8 mld_assoc_link_id, struct mld_info *info)
 {
 #ifdef CONFIG_IEEE80211BE
+	struct mld_link old_links[MAX_NUM_MLD_LINKS];
 	unsigned int link_id;
 
 	if (!sm || !info)
 		return;
 
+	os_memcpy(old_links, sm->mld_links, sizeof(old_links));
 	os_memset(sm->mld_links, 0, sizeof(sm->mld_links));
 	sm->n_mld_affiliated_links = 0;
 
@@ -8190,6 +8189,17 @@ void wpa_auth_set_ml_info(struct wpa_state_machine *sm,
 				   MACSTR " on link id %d",
 				   MAC2STR(sm->wpa_auth->mld_addr),
 				   link_id);
+	}
+
+	/* Maintain the group references for the links that did not change */
+	for (link_id = 0; link_id < MAX_NUM_MLD_LINKS; link_id++) {
+		struct mld_link *sm_link = &sm->mld_links[link_id];
+
+		if (old_links[link_id].group && link_id != mld_assoc_link_id &&
+		    sm_link->wpa_auth == old_links[link_id].wpa_auth)
+			sm_link->group = old_links[link_id].group;
+		else
+			wpa_link_group_put(&old_links[link_id]);
 	}
 
 	wpa_printf(MSG_DEBUG, "WPA_AUTH: MLD: n_mld_affiliated_links=%u",
