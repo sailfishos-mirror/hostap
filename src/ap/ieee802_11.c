@@ -4719,6 +4719,15 @@ static void handle_auth_fils_finish(struct hostapd_data *hapd,
 
 	/* Wrapped Data */
 	if (!pmksa && erp_resp) {
+		if (wpabuf_len(erp_resp) > 254) {
+			wpa_printf(MSG_INFO,
+				   "FILS: Too long EAP message from authentication server (%zu octets)",
+				   wpabuf_len(erp_resp));
+			resp = WLAN_STATUS_UNSPECIFIED_FAILURE;
+			wpabuf_free(data);
+			data = NULL;
+			goto fail;
+		}
 		wpabuf_put_u8(data, WLAN_EID_EXTENSION); /* Element ID */
 		wpabuf_put_u8(data, 1 + wpabuf_len(erp_resp)); /* Length */
 		/* Element ID Extension */
