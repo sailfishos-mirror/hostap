@@ -10,6 +10,7 @@ import logging
 logger = logging.getLogger()
 import socket
 import struct
+import threading
 import time
 
 import hostapd
@@ -28,6 +29,7 @@ DPP_PA_CONFIGURATION_RESULT = 11
 DPP_PA_CONNECTION_STATUS_RESULT = 12
 DPP_PA_PRESENCE_ANNOUNCEMENT = 13
 DPP_PA_RECONFIG_ANNOUNCEMENT = 14
+DPP_PA_RECONFIG_AUTH_REQ = 15
 DPP_PA_RECONFIG_AUTH_RESP = 16
 DPP_PA_RECONFIG_AUTH_CONF = 17
 DPP_PA_PB_PRESENCE_ANNOUNCEMENT = 19
@@ -39,6 +41,7 @@ ATTR_I_PROTOCOL_KEY = 0x1003
 ATTR_WRAPPED_DATA = 0x1004
 ATTR_R_PROTOCOL_KEY = 0x1009
 ATTR_CONFIG_OBJ = 0x100c
+ATTR_CONNECTOR = 0x100d
 ATTR_FINITE_CYCLIC_GROUP = 0x1012
 ATTR_ENROLLEE_NONCE = 0x1014
 ATTR_PROTOCOL_VERSION = 0x1019
@@ -152,6 +155,60 @@ def dpp_tcp_recv(sock):
         data += val
     return data
 
+class DppTcpProxy:
+    """TCP proxy that sends DPP frames of the specified type twice"""
+    def __init__(self, dup_type, port=8908, dst_port=8910):
+        self.dup_type = dup_type
+        self.dst_port = dst_port
+        self.duplicated = 0
+        self.socks = []
+        self.server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        # Other test cases might have changed the default timeout
+        self.server.settimeout(None)
+        self.server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self.server.bind(("127.0.0.1", port))
+        self.server.listen(5)
+        self.start(self.accept)
+
+    def start(self, func, *args):
+        threading.Thread(target=func, args=args, daemon=True).start()
+
+    def accept(self):
+        while True:
+            try:
+                conn, addr = self.server.accept()
+                dst = dpp_tcp_connect(self.dst_port)
+            except OSError:
+                return
+            conn.settimeout(None)
+            dst.settimeout(None)
+            self.socks += [conn, dst]
+            self.start(self.forward, conn, dst)
+            self.start(self.forward, dst, conn)
+
+    def forward(self, src, dst):
+        try:
+            while True:
+                msg = dpp_tcp_recv(src)
+                if msg is None:
+                    break
+                dpp_tcp_send(dst, msg)
+                # Public Action field, OUI, OUI type, Crypto Suite, frame type
+                if len(msg) > 6 and msg[0] == 9 and msg[6] == self.dup_type:
+                    dpp_tcp_send(dst, msg)
+                    self.duplicated += 1
+            dst.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+
+    def close(self):
+        for sock in [self.server] + self.socks:
+            try:
+                sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+            sock.close()
+
 def test_dpp_tcp_conf_resp_before_auth(dev, apdev):
     """DPP over TCP and Configuration Response before authentication"""
     check_dpp_capab(dev[0], min_ver=2)
@@ -257,6 +314,68 @@ def test_dpp_tcp_pkex_code_single_use(dev, apdev):
     finally:
         dev[1].request("DPP_CONTROLLER_STOP")
         dev[1].set("dpp_configurator_params", "", allow_fail=True)
+
+def test_dpp_tcp_pkex_code_reuse_public_action(dev, apdev):
+    """DPP/PKEXv2 code used over TCP and reused with Public Action frames"""
+    run_dpp_pkex_code_reuse(dev, dev[1], tcp_first=True)
+
+def test_dpp_tcp_pkex_code_reuse_public_action_hostapd(dev, apdev):
+    """DPP/PKEXv2 code used over TCP and reused with Public Action frames (hostapd)"""
+    hapd = hostapd.add_ap(apdev[0], {"ssid": "unconfigured", "channel": "6"})
+    run_dpp_pkex_code_reuse(dev, hapd, tcp_first=True)
+
+def test_dpp_pkex_code_reuse_tcp(dev, apdev):
+    """DPP/PKEXv2 code used with Public Action frames and reused over TCP"""
+    run_dpp_pkex_code_reuse(dev, dev[1], tcp_first=False)
+
+def test_dpp_pkex_code_reuse_tcp_hostapd(dev, apdev):
+    """DPP/PKEXv2 code used with Public Action frames and reused over TCP (hostapd)"""
+    hapd = hostapd.add_ap(apdev[0], {"ssid": "unconfigured", "channel": "6"})
+    run_dpp_pkex_code_reuse(dev, hapd, tcp_first=False)
+
+def run_dpp_pkex_code_reuse(dev, responder, tcp_first):
+    for d in [dev[0], dev[2], responder]:
+        check_dpp_capab(d, min_ver=3)
+    try:
+        dpp_controller_pkex(responder, "secret")
+        responder.dpp_listen(2437, role="configurator")
+        dev[0].dpp_pkex_init(identifier=None, code="secret", role="enrollee",
+                             tcp_addr="127.0.0.1" if tcp_first else None)
+        wait_auth_success(responder, dev[0], configurator=responder,
+                          enrollee=dev[0], allow_enrollee_failure=True,
+                          allow_configurator_failure=True)
+        time.sleep(0.5)
+        responder.dump_monitor()
+        responder.dpp_listen(2437, role="configurator")
+        dev[2].dpp_pkex_init(identifier=None, code="secret", role="enrollee",
+                             tcp_addr=None if tcp_first else "127.0.0.1")
+        ev = responder.wait_event(["DPP-AUTH-SUCCESS"], timeout=5)
+        if ev is not None:
+            raise Exception("PKEX code accepted for the second time")
+    finally:
+        responder.request("DPP_CONTROLLER_STOP")
+        responder.request("DPP_STOP_LISTEN")
+        responder.request("SET dpp_configurator_params ")
+
+def test_dpp_tcp_auth_resp_replay(dev, apdev):
+    """DPP over TCP and replayed Authentication Response"""
+    check_dpp_capab(dev[0], min_ver=2)
+    check_dpp_capab(dev[1], min_ver=2)
+    proxy = DppTcpProxy(DPP_PA_AUTHENTICATION_RESP)
+    try:
+        id1 = dev[1].dpp_bootstrap_gen()
+        uri1 = dev[1].request("DPP_BOOTSTRAP_GET_URI %d" % id1)
+        if "OK" not in dev[1].request("DPP_CONTROLLER_START role=enrollee tcp_port=8910"):
+            raise Exception("Failed to start Controller")
+        dev[0].dpp_auth_init(uri=uri1, role="configurator", conf="sta-dpp",
+                             configurator=dev[0].dpp_configurator_add(),
+                             tcp_addr="127.0.0.1")
+        wait_auth_success(dev[1], dev[0], configurator=dev[0], enrollee=dev[1])
+        if proxy.duplicated != 1:
+            raise Exception("Authentication Response not replayed")
+    finally:
+        proxy.close()
+        dev[1].request("DPP_CONTROLLER_STOP")
 
 def test_dpp_tcp_pkex_auth_other_key(dev, apdev):
     """DPP over TCP and PKEX bootstrapping key used without PKEX"""
@@ -956,6 +1075,26 @@ def test_dpp_configurator_ppkey_curve_mismatch(dev, apdev):
     if "FAIL" not in dev[0].request(cmd % (key1, key2)):
         raise Exception("ppKey with mismatching curve accepted")
 
+def test_dpp_configurator_unsupported_curve(dev, apdev):
+    """DPP Configurator with C-sign-key using an unsupported curve"""
+    check_dpp_capab(dev[0], min_ver=2)
+    try:
+        from cryptography.hazmat.primitives import serialization
+        from cryptography.hazmat.primitives.asymmetric import ec
+        from cryptography.hazmat.backends import default_backend
+    except ImportError:
+        raise HwsimSkip("cryptography python module not available")
+    id = dev[0].dpp_configurator_add(curve="prime256v1")
+    ppkey = dev[0].request("DPP_CONFIGURATOR_GET_KEY %d" % id)
+    key = ec.generate_private_key(ec.SECP224R1(), default_backend())
+    der = key.private_bytes(serialization.Encoding.DER,
+                            serialization.PrivateFormat.TraditionalOpenSSL,
+                            serialization.NoEncryption())
+    cmd = "DPP_CONFIGURATOR_ADD key=%s ppkey=%s" % (binascii.hexlify(der).decode(), ppkey)
+    if "FAIL" not in dev[0].request(cmd):
+        raise Exception("C-sign-key with unsupported curve accepted")
+    check_alive(dev[0])
+
 def test_dpp_mud_url_control_char(dev, apdev):
     """DPP MUD URL with control characters"""
     check_dpp_capab(dev[0], min_ver=2)
@@ -1143,6 +1282,125 @@ def test_dpp_reconfig_announcement_other_curve(dev, apdev):
         if ev is None or "DPP-CONF-RECEIVED" not in ev:
             raise Exception("Reconfiguration failed")
         dev[0].wait_connected()
+    finally:
+        dpp_reconfig_cleanup(dev)
+
+def dpp_get_attr(msg, attr):
+    """Get an attribute from a DPP frame received over TCP"""
+    pos = 7
+    while pos + 4 <= len(msg):
+        attr_id, attr_len = struct.unpack('<HH', msg[pos:pos + 4])
+        pos += 4
+        if attr_id == attr:
+            return msg[pos:pos + attr_len]
+        pos += attr_len
+    raise Exception("Attribute 0x%x not found" % attr)
+
+def test_dpp_reconfig_tcp_other_curve(dev, apdev):
+    """DPP reconfiguration over TCP and concurrent use of different curves"""
+    check_dpp_capab(dev[1], min_ver=2)
+    conf_id = dev[1].dpp_configurator_add()
+    csign_hash = dpp_csign_hash(dev[1].request("DPP_CONFIGURATOR_GET_KEY %d" % conf_id))
+    if "OK" not in dev[1].request("DPP_CONTROLLER_START"):
+        raise Exception("Failed to start Controller")
+    socks = []
+    connectors = []
+    try:
+        # The Connector used in the first exchange, which remains pending, must
+        # not be replaced due to the other curve in the second one.
+        for group in [19, 20, 19]:
+            sock = dpp_tcp_connect()
+            socks.append(sock)
+            attrs = reconfig_announcement(csign_hash, group=group)
+            dpp_tcp_send(sock, b'\x09' + dpp_msg(DPP_PA_RECONFIG_ANNOUNCEMENT,
+                                                 attrs))
+            msg = dpp_tcp_recv(sock)
+            if msg is None or msg[6] != DPP_PA_RECONFIG_AUTH_REQ:
+                raise Exception("Reconfig Authentication Request not received")
+            connectors.append(dpp_get_attr(msg, ATTR_CONNECTOR))
+        if connectors[0] == connectors[1]:
+            raise Exception("Same Connector used with different curves")
+        if connectors[0] != connectors[2]:
+            raise Exception("Connector replaced during a pending exchange")
+    finally:
+        for sock in socks:
+            sock.close()
+        dev[1].request("DPP_CONTROLLER_STOP")
+
+def test_dpp_reconfig_relay_auth_resp_replay(dev, apdev):
+    """DPP reconfiguration through Relay and replayed Authentication Response"""
+    proxy = DppTcpProxy(DPP_PA_RECONFIG_AUTH_RESP)
+    try:
+        dpp_reconfig_start(dev, apdev)
+        id1 = dev[1].dpp_bootstrap_gen()
+        pkhash = dpp_bootstrap_info(dev[1], id1, "pkhash")
+        if "OK" not in dev[1].request("DPP_CONTROLLER_START tcp_port=8910"):
+            raise Exception("Failed to start Controller")
+        params = {"ssid": "unconfigured", "channel": "6",
+                  "dpp_controller": "ipaddr=127.0.0.1 pkhash=" + pkhash}
+        relay = hostapd.add_ap(apdev[1], params)
+        check_dpp_capab(relay, min_ver=2)
+        ev = dev[0].wait_event(["DPP-CONF-RECEIVED", "DPP-CONF-FAILED"],
+                               timeout=60)
+        if proxy.duplicated < 1:
+            raise Exception("Reconfig Authentication Response not replayed")
+        if ev is None or "DPP-CONF-RECEIVED" not in ev:
+            raise Exception("Reconfiguration failed")
+        if proxy.duplicated != 1:
+            raise Exception("Reconfiguration did not succeed on the first attempt")
+    finally:
+        proxy.close()
+        dev[1].request("DPP_CONTROLLER_STOP")
+        dpp_reconfig_cleanup(dev)
+
+def test_dpp_reconfig_continue_after_no_auth_conf(dev, apdev):
+    """DPP Reconfig Announcements continue after missing Authentication Confirm"""
+    try:
+        dpp_reconfig_start(dev, apdev)
+        ext_mgmt(dev[0], True)
+        dev[1].dpp_listen(2437)
+        dpp_wait_frame(dev[0], DPP_PA_RECONFIG_AUTH_CONF, freq=2437)
+        ext_mgmt(dev[0], False)
+        dev[1].request("DPP_STOP_LISTEN")
+        dev[0].dump_monitor()
+        dev[1].dump_monitor()
+        ev = dev[0].wait_event(["DPP-TX "], timeout=40)
+        if ev is None or "type=14" not in ev:
+            raise Exception("Reconfig Announcements stopped")
+        dev[1].dpp_listen(2437)
+        ev = dev[0].wait_event(["DPP-CONF-RECEIVED", "DPP-CONF-FAILED"],
+                               timeout=60)
+        if ev is None or "DPP-CONF-RECEIVED" not in ev:
+            raise Exception("Reconfiguration failed")
+        dev[0].wait_connected()
+    finally:
+        dpp_reconfig_cleanup(dev)
+
+def test_dpp_reconfig_auth_req_after_chirp(dev, apdev):
+    """DPP Reconfig Authentication Request after last announcement"""
+    try:
+        dpp_reconfig_start(dev, apdev)
+        dev[0].request("DPP_STOP_CHIRP")
+        ext_mgmt(dev[0], True)
+        dev[1].dpp_listen(2437)
+        time.sleep(0.1)
+        id = dev[0].list_networks()[0]['id']
+        if "OK" not in dev[0].request("DPP_RECONFIG %s iter=1" % id):
+            raise Exception("Failed to start reconfiguration")
+        dev[0].dump_monitor()
+        msg = dpp_wait_frame(dev[0], DPP_PA_RECONFIG_AUTH_REQ, freq=2437)
+        dev[1].request("DPP_STOP_LISTEN")
+        ev = dev[0].wait_event(["DPP-CHIRP-STOPPED"], timeout=30)
+        if ev is None:
+            raise Exception("Announcements not completed")
+        process_frame(dev[0], msg['frame'], 2437)
+        ev = dev[0].wait_event(["DPP-TX "], timeout=2)
+        if ev is None or "type=16" not in ev:
+            raise Exception("Reconfig Authentication Response not sent")
+        ev = dev[0].wait_event(["DPP-TX "], timeout=5)
+        if ev is not None:
+            raise Exception("Unexpected frame sent after the timeout: " + ev)
+        check_alive(dev[0])
     finally:
         dpp_reconfig_cleanup(dev)
 
