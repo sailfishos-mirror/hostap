@@ -4369,15 +4369,6 @@ static void p2p_timeout_wait_peer_idle(struct p2p_data *p2p)
 }
 
 
-static void p2p_timeout_sd_during_find(struct p2p_data *p2p)
-{
-	p2p_dbg(p2p, "Service Discovery Query timeout");
-	if (p2p->sd_peer)
-		p2p->cfg->send_action_done(p2p->cfg->cb_ctx);
-	p2p_sd_query_failed(p2p, true);
-}
-
-
 static void p2p_timeout_prov_disc_during_find(struct p2p_data *p2p)
 {
 	p2p_dbg(p2p, "Provision Discovery Request timeout");
@@ -4537,7 +4528,7 @@ static void p2p_state_timeout(void *eloop_ctx, void *timeout_ctx)
 		p2p_timeout_wait_peer_idle(p2p);
 		break;
 	case P2P_SD_DURING_FIND:
-		p2p_timeout_sd_during_find(p2p);
+		p2p_sd_timeout(p2p);
 		break;
 	case P2P_PROVISIONING:
 		break;
