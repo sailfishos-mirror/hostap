@@ -6,6 +6,7 @@
 
 import logging
 logger = logging.getLogger()
+import binascii
 import os
 import socket
 import struct
@@ -20,6 +21,8 @@ from test_dbus import (TestDbus, prepare_dbus, WPAS_DBUS_SERVICE,
                        WPAS_DBUS_P2P_PEER)
 from test_dpp import check_dpp_capab
 from test_eht import eht_mld_ap_wpa2_params, eht_mld_enable_ap
+from test_ieee8021x_auth import build_802_1x_auth_frame, eapol_start_encap, \
+    mgmt_rx_process, nonce_elem
 
 try:
     import dbus
@@ -250,3 +253,69 @@ def test_security_mld_truncated_sae_commit(dev, apdev):
         if end - start > 1000:
             raise Exception("hostapd memory use increased from %d kB to %d kB" %
                             (start, end))
+
+def test_security_8021x_auth_no_dhss(dev, apdev):
+    """IEEE 802.1X in Authentication frames and failed new exchange"""
+    ssid = "test-security-8021x-auth"
+    params = hostapd.wpa2_eap_params(ssid=ssid)
+    params["wpa_key_mgmt"] = "WPA-EAP-SHA256"
+    params["eap_using_authentication_frames"] = "1"
+    params["assoc_frame_encryption"] = "1"
+    hapd = hostapd.add_ap(apdev[0], params)
+    addr = dev[0].own_addr()
+
+    # RSNE: CCMP, AKM 00-0F-AC:5, MFPC
+    rsne = binascii.unhexlify("30140100000fac040100000fac040100000fac058000")
+    rsnxe = rsnxe_elem([WLAN_RSNX_CAPAB_ASSOC_FRAME_ENCRYPTION,
+                        WLAN_RSNX_CAPAB_802_1X_IN_AUTH_FRAMES])
+    # Diffie-Hellman Parameter element: group 19 and a point that is not on
+    # the curve
+    dh = struct.pack("<BBBH", WLAN_EID_EXTENSION, 1 + 2 + 32,
+                     32, 19) + 32 * b'\xff'
+    invalid = build_802_1x_auth_frame(hapd, addr,
+                                      body=eapol_start_encap() + rsne + rsnxe +
+                                      nonce_elem() + dh)
+
+    # hostapd does not reply to Probe Request frames in this testing mode
+    dev[0].scan_for_bss(hapd.own_addr(), freq=2412)
+    hapd.set("ext_mgmt_frame_handling", "1")
+    dev[0].connect(ssid, key_mgmt="WPA-EAP-SHA256", eap="TLS",
+                   identity="tls user", ca_cert="auth_serv/ca.pem",
+                   client_cert="auth_serv/user.pem",
+                   private_key="auth_serv/user.key", scan_freq="2412",
+                   eap_over_auth_frame="1", wait_connect=False)
+
+    injected = False
+    end = time.time() + 5
+    while time.time() < end:
+        rx = hapd.mgmt_rx(timeout=0.5)
+        if rx is None:
+            if injected:
+                break
+            continue
+        if rx['subtype'] != 11:
+            continue
+        alg, transaction = struct.unpack("<HH", rx['payload'][0:4])
+        if alg != WLAN_AUTH_802_1X:
+            raise Exception("Unexpected authentication algorithm")
+        if transaction == 3 and not injected:
+            logger.info("Inject invalid transaction 1 frame")
+            mgmt_rx_process(hapd, invalid)
+            injected = True
+        mgmt_rx_process(hapd, binascii.hexlify(rx['frame']).decode())
+    if not injected:
+        raise Exception("EAP authentication was not started")
+    if "PONG" not in hapd.request("PING"):
+        raise Exception("hostapd did not survive the Authentication frames")
+
+    # Verify that a new exchange works
+    dev[0].request("REMOVE_NETWORK all")
+    hapd.set("ext_mgmt_frame_handling", "0")
+    hapd.dump_monitor()
+    dev[0].dump_monitor()
+    dev[0].connect(ssid, key_mgmt="WPA-EAP-SHA256", eap="TLS",
+                   identity="tls user", ca_cert="auth_serv/ca.pem",
+                   client_cert="auth_serv/user.pem",
+                   private_key="auth_serv/user.key", scan_freq="2412",
+                   eap_over_auth_frame="1")
+    hapd.wait_sta()
