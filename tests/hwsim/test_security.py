@@ -502,3 +502,54 @@ def run_security_proxyarp_ipv6_addr_limit(dev, apdev):
     ipv6 = [n for n in get_permanent_neighbors("ap-br0") if "2001:db8::" in n]
     if ipv6:
         raise Exception("Neighbor entries not removed after disconnection")
+
+def test_security_mld_tdls_discovery_resp(dev, apdev):
+    """AP MLD connection and large number of TDLS Discovery Response frames"""
+    with HWSimRadio(use_mlo=True) as (hapd_radio, hapd_iface), \
+        HWSimRadio(use_mlo=True) as (wpas_radio, wpas_iface):
+        wpas = WpaSupplicant(global_iface='/tmp/wpas-wlan5')
+        wpas.interface_add(wpas_iface)
+        check_sae_capab(wpas)
+
+        ssid = "mld-tdls"
+        params = eht_mld_ap_wpa2_params(ssid, passphrase="12345678",
+                                        key_mgmt="SAE", mfp="2", pwe='1')
+        hapd = eht_mld_enable_ap(hapd_iface, 0, params)
+        wpas.set("sae_pwe", "1")
+        wpas.connect(ssid, sae_password="12345678", key_mgmt="SAE",
+                     ieee80211w="2", scan_freq="2412")
+        hapd.wait_sta()
+
+        own = wpas.own_addr().replace(':', '')
+        bssid = hapd.own_addr().replace(':', '')
+
+        def disc_resp(i):
+            addr = "0200000100%02x" % i
+            frame = "d0003a01" + own + addr + "ffffffffffff" + "1000"
+            # Public Action - TDLS Discovery Response with Link Identifier
+            frame += "040e" + "01" + "0000" + "6512" + bssid + own + addr
+            cmd = "MGMT_RX_PROCESS freq=2412 datarate=0 ssi_signal=-30 frame="
+            if "OK" not in wpas.request(cmd + frame):
+                raise Exception("MGMT_RX_PROCESS failed")
+
+        def count_peers():
+            count = 0
+            for i in range(200):
+                res = wpas.request("TDLS_LINK_STATUS 02:00:00:01:00:%02x" % i)
+                if "peer not connected" in res:
+                    count += 1
+            return count
+
+        # The unprotected frames are from devices that are not associated with
+        # the AP.
+        wpas.set("ext_mgmt_frame_handling", "1")
+        for i in range(200):
+            disc_resp(i)
+        count = count_peers()
+        logger.info("Number of TDLS peer entries: %d" % count)
+        if "peer not connected" not in wpas.request("TDLS_LINK_STATUS 02:00:00:01:00:c7"):
+            raise Exception("The last discovered peer not included")
+        if count > 50:
+            raise Exception("Too many TDLS peer entries: %d" % count)
+        wpas.set("ext_mgmt_frame_handling", "0")
+        hwsim_utils.test_connectivity(wpas, hapd)
