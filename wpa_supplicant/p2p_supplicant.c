@@ -10133,6 +10133,40 @@ static void wpas_p2p_scan_res_ignore(struct wpa_supplicant *wpa_s,
 }
 
 
+#ifdef CONFIG_PASN
+static bool wpas_p2p_cancel_pasn(struct wpa_supplicant *wpa_s)
+{
+	struct wpa_radio_work *work;
+	struct wpa_p2p_pasn_auth_work *awork;
+
+	wpa_s = wpa_s->global->p2p_init_wpa_s;
+	if (!wpa_s)
+		return false;
+
+	work = radio_work_pending(wpa_s, "p2p-pasn-start-auth");
+	if (!work)
+		return false;
+
+	/*
+	 * The peer is not yet known as the GO Negotiation peer if the work has
+	 * not been started, so remove the authorization explicitly.
+	 */
+	awork = work->ctx;
+	if (awork && !awork->verify)
+		p2p_unauthorize(wpa_s->global->p2p, awork->peer_addr);
+
+	/* The group formation timeout is started with PASN authentication */
+	if (wpa_s->p2p_pasn_auth_work)
+		eloop_cancel_timeout(wpas_p2p_group_formation_timeout,
+				     wpa_s->p2pdev, NULL);
+	wpas_p2p_pasn_cancel_auth_work(wpa_s);
+	wpa_s->p2p_pasn_auth_work = NULL;
+
+	return true;
+}
+#endif /* CONFIG_PASN */
+
+
 int wpas_p2p_cancel(struct wpa_supplicant *wpa_s)
 {
 	struct wpa_global *global = wpa_s->global;
@@ -10158,6 +10192,11 @@ int wpas_p2p_cancel(struct wpa_supplicant *wpa_s)
 
 	if (wpas_p2p_cancel_bootstrap(wpa_s))
 		found = 1;
+
+#ifdef CONFIG_PASN
+	if (wpas_p2p_cancel_pasn(wpa_s))
+		found = 1;
+#endif /* CONFIG_PASN */
 
 	if (wpa_s->scan_res_handler == wpas_p2p_scan_res_join) {
 		wpa_printf(MSG_DEBUG, "P2P: Stop pending scan for join");
