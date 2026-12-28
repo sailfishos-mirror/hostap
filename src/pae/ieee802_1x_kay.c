@@ -1556,7 +1556,10 @@ ieee802_1x_mka_decode_sak_use_body(
 			ieee802_1x_cp_sm_step(kay->cp);
 		}
 	} else if (peer->is_key_server) {
-		if (body->ltx) {
+		/* The key server may have already moved the most recent key to
+		 * be its old key if the earlier MKPDUs were not received or
+		 * were received before the SAK was available. */
+		if (body->lrx ? body->ltx : body->otx) {
 			ieee802_1x_cp_set_servertransmitting(kay->cp, true);
 			ieee802_1x_cp_sm_step(kay->cp);
 		}
