@@ -8424,14 +8424,42 @@ bool wpa_auth_ap_sta_support_pmkid_privacy(struct wpa_state_machine *sm)
 #endif /* CONFIG_PMKSA_PRIVACY */
 
 
-void wpa_reset_assoc_sm_info(struct wpa_state_machine *assoc_sm,
-			     struct wpa_authenticator *wpa_auth,
-			     u8 mld_assoc_link_id)
+int wpa_reset_assoc_sm_info(struct wpa_state_machine *assoc_sm,
+			    struct wpa_authenticator *wpa_auth,
+			    u8 mld_assoc_link_id)
 {
 #ifdef CONFIG_IEEE80211BE
+	struct wpa_group *group;
+
+	if (!assoc_sm)
+		return 0;
+
+	if (assoc_sm->wpa_auth != wpa_auth) {
+		/* Move to using the group (for the same VLAN) from the
+		 * authenticator of the new association link. */
+		for (group = wpa_auth->group; group; group = group->next) {
+			if (group->vlan_id == assoc_sm->group->vlan_id)
+				break;
+		}
+		if (!group)
+			group = wpa_auth_add_group(wpa_auth,
+						   assoc_sm->group->vlan_id);
+		if (!group)
+			return -1;
+
+		wpa_group_get(wpa_auth, group);
+		if (mld_assoc_link_id < MAX_NUM_MLD_LINKS)
+			wpa_link_group_put(
+				&assoc_sm->mld_links[mld_assoc_link_id]);
+		wpa_group_put(assoc_sm->wpa_auth, assoc_sm->group);
+		assoc_sm->group = group;
+	}
+
 	assoc_sm->wpa_auth = wpa_auth;
 	assoc_sm->mld_assoc_link_id = mld_assoc_link_id;
 #endif /* CONFIG_IEEE80211BE */
+
+	return 0;
 }
 
 

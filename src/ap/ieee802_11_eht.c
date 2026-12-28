@@ -1741,8 +1741,16 @@ void hostapd_link_reconf_resp_tx_status(struct hostapd_data *hapd,
 			assoc_sta = new_sta;
 			assoc_hapd = new_hapd;
 			assoc_sta->reconf_req = req_list;
-			wpa_reset_assoc_sm_info(assoc_sta->wpa_sm,
-						assoc_hapd->wpa_auth, i);
+			if (wpa_reset_assoc_sm_info(assoc_sta->wpa_sm,
+						    assoc_hapd->wpa_auth,
+						    i) < 0) {
+				wpa_printf(MSG_INFO,
+					   "MLD: Could not move to the new assoc link; disconnect STA");
+				hostapd_notif_disassoc_mld(assoc_hapd,
+							   assoc_sta,
+							   assoc_sta->addr);
+				return;
+			}
 		}
 
 		if (lsta == assoc_sta) {
