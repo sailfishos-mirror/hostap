@@ -1857,6 +1857,23 @@ hostapd_ml_process_reconf_link(struct hostapd_data *hapd,
 	wpa_auth_set_ml_info(lsta->wpa_sm, lsta->mld_assoc_link_id,
 			     &lsta->mld_info);
 
+	/* Bind the new link STA to the VLAN before the group keys for the link
+	 * are fetched for the response. ap_sta_bind_vlan() does not report
+	 * failures in setting up the group state machine and that would result
+	 * in the group keys of the main BSS being used, so check that
+	 * explicitly. */
+	if (lsta->vlan_id &&
+	    (wpa_auth_sta_set_vlan(lsta->wpa_sm, lhapd->wpa_auth,
+				   lsta->vlan_id) < 0 ||
+	     ap_sta_bind_vlan(lhapd, lsta) < 0)) {
+		wpa_printf(MSG_INFO,
+			   "MLD: Could not bind the added link to VLAN ID %d",
+			   lsta->vlan_id);
+		ap_free_sta(lhapd, lsta);
+		hostapd_ml_clear_link_info(lhapd, assoc_sta->addr, link_id);
+		return WLAN_STATUS_UNSPECIFIED_FAILURE;
+	}
+
 	return WLAN_STATUS_SUCCESS;
 }
 
