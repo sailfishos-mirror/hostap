@@ -936,7 +936,7 @@ sae_commit_skip_fixed_fields(const struct ieee80211_mgmt *mgmt, size_t len,
 			     const u8 *pos, u16 status_code)
 {
 	u16 group;
-	size_t prime_len;
+	size_t prime_len, commit_len;
 	struct crypto_ec *ec;
 
 	if (status_code != WLAN_STATUS_SAE_HASH_TO_ELEMENT)
@@ -964,30 +964,23 @@ sae_commit_skip_fixed_fields(const struct ieee80211_mgmt *mgmt, size_t len,
 		}
 
 		prime_len = dh->prime_len;
+		/* scalar and element */
+		commit_len = 2 * prime_len;
 	} else {
 		prime_len = crypto_ec_prime_len(ec);
+		crypto_ec_deinit(ec);
+		/* scalar and x and y coordinates of the element */
+		commit_len = 3 * prime_len;
 	}
 
 	wpa_printf(MSG_DEBUG, "EHT: SAE scalar length is %zu", prime_len);
 
-	if (len - 2 < prime_len * (ec ? 3 : 2))
-		goto truncated;
-	/* scalar */
-	pos += prime_len;
-
-	if (ec) {
-		pos += prime_len * 2;
-		crypto_ec_deinit(ec);
-	} else {
-		pos += prime_len;
-	}
-
-	if (pos - mgmt->u.auth.variable > (int) len) {
-	truncated:
+	if (len - 2 < commit_len) {
 		wpa_printf(MSG_DEBUG,
 			   "EHT: Too short SAE commit Authentication frame");
 		return NULL;
 	}
+	pos += commit_len;
 
 	wpa_hexdump(MSG_DEBUG, "EHT: SAE: Authentication frame elements",
 		    pos, (int) len - (pos - mgmt->u.auth.variable));
