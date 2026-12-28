@@ -3683,8 +3683,7 @@ int wpa_compare_rsn_ie(int ft_initial_assoc,
  * of two RSN IEs.
  */
 int wpa_compare_rsne_params(const u8 *rsne1, size_t rsne1_len,
-			    const u8 *rsne2, size_t rsne2_len,
-			    bool pqc_sec_prof)
+			    const u8 *rsne2, size_t rsne2_len)
 {
 	struct wpa_ie_data rsn1, rsn2;
 
@@ -3694,15 +3693,6 @@ int wpa_compare_rsne_params(const u8 *rsne1, size_t rsne1_len,
 	if (wpa_parse_wpa_ie_rsn(rsne1, rsne1_len, &rsn1) < 0 ||
 	    wpa_parse_wpa_ie_rsn(rsne2, rsne2_len, &rsn2) < 0)
 		return -1;
-
-	if (pqc_sec_prof) {
-		/* PQC AKMs are not required to be included in the RSNE, so mask
-		 * them out from the comparison below.*/
-		rsn1.key_mgmt &= ~(WPA_KEY_MGMT_PQC_8021X |
-				   WPA_KEY_MGMT_FT_PQC_8021X);
-		rsn2.key_mgmt &= ~(WPA_KEY_MGMT_PQC_8021X |
-				   WPA_KEY_MGMT_FT_PQC_8021X);
-	}
 
 	if (rsn1.proto == rsn2.proto &&
 	    rsn1.pairwise_cipher == rsn2.pairwise_cipher &&
