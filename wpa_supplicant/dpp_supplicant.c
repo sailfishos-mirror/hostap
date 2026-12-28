@@ -57,6 +57,8 @@ static void wpas_dpp_start_gas_client(struct wpa_supplicant *wpa_s);
 static int wpas_dpp_process_conf_obj(void *ctx,
 				     struct dpp_authentication *auth);
 static bool wpas_dpp_tcp_msg_sent(void *ctx, struct dpp_authentication *auth);
+static void wpas_dpp_chirp_pause(struct wpa_supplicant *wpa_s);
+static void wpas_dpp_chirp_resume(struct wpa_supplicant *wpa_s);
 #endif /* CONFIG_DPP2 */
 #ifdef CONFIG_DPP3
 static void wpas_dpp_pb_next(void *eloop_ctx, void *timeout_ctx);
@@ -2593,7 +2595,12 @@ static void wpas_dpp_reconfig_reply_wait_timeout(void *eloop_ctx,
 	struct wpa_supplicant *wpa_s = eloop_ctx;
 	struct dpp_authentication *auth = wpa_s->dpp_auth;
 
-	if (!auth || !auth->reconfig || auth->reconfig_success)
+	if (!auth) {
+		wpas_dpp_chirp_resume(wpa_s);
+		return;
+	}
+
+	if (!auth->reconfig || auth->reconfig_success)
 		return;
 
 	wpa_printf(MSG_DEBUG, "DPP: Reconfig Reply wait timeout");
@@ -2601,6 +2608,7 @@ static void wpas_dpp_reconfig_reply_wait_timeout(void *eloop_ctx,
 	wpas_dpp_listen_stop(wpa_s);
 	dpp_auth_deinit(auth);
 	wpa_s->dpp_auth = NULL;
+	wpas_dpp_chirp_resume(wpa_s);
 }
 
 
@@ -2743,7 +2751,10 @@ wpas_dpp_rx_reconfig_auth_req(struct wpa_supplicant *wpa_s, const u8 *src,
 	os_memcpy(auth->peer_mac_addr, src, ETH_ALEN);
 	wpa_s->dpp_auth = auth;
 
-	wpas_dpp_chirp_stop(wpa_s);
+	/* The request could have been a replayed one, so stop announcements
+	 * completely only once the Reconfig Authentication Confirm frame has
+	 * been received. */
+	wpas_dpp_chirp_pause(wpa_s);
 
 	wpa_msg(wpa_s, MSG_INFO, DPP_EVENT_TX "dst=" MACSTR " freq=%u type=%d",
 		MAC2STR(src), freq, DPP_PA_RECONFIG_AUTH_RESP);
@@ -2753,6 +2764,7 @@ wpas_dpp_rx_reconfig_auth_req(struct wpa_supplicant *wpa_s, const u8 *src,
 				   500, wpas_dpp_tx_status, 0) < 0) {
 		dpp_auth_deinit(wpa_s->dpp_auth);
 		wpa_s->dpp_auth = NULL;
+		wpas_dpp_chirp_resume(wpa_s);
 		return;
 	}
 
@@ -2835,6 +2847,7 @@ wpas_dpp_rx_reconfig_auth_conf(struct wpa_supplicant *wpa_s, const u8 *src,
 		return;
 
 	eloop_cancel_timeout(wpas_dpp_reconfig_reply_wait_timeout, wpa_s, NULL);
+	wpas_dpp_chirp_stop(wpa_s);
 	wpas_dpp_start_gas_client(wpa_s);
 }
 
@@ -5512,6 +5525,40 @@ int wpas_dpp_chirp(struct wpa_supplicant *wpa_s, const char *cmd)
 }
 
 
+static void wpas_dpp_chirp_cancel(struct wpa_supplicant *wpa_s)
+{
+	if (wpa_s->dpp_chirp_listen)
+		wpas_dpp_listen_stop(wpa_s);
+	eloop_cancel_timeout(wpas_dpp_chirp_next, wpa_s, NULL);
+	eloop_cancel_timeout(wpas_dpp_chirp_timeout, wpa_s, NULL);
+	if (wpa_s->scan_res_handler == wpas_dpp_chirp_scan_res_handler) {
+		wpas_abort_ongoing_scan(wpa_s);
+		wpa_s->scan_res_handler = NULL;
+	}
+}
+
+
+static void wpas_dpp_chirp_pause(struct wpa_supplicant *wpa_s)
+{
+	offchannel_send_action_done(wpa_s);
+	wpas_dpp_chirp_cancel(wpa_s);
+	/* Nothing to resume if all iterations have already been completed */
+	wpa_s->dpp_chirp_paused = wpa_s->dpp_chirp_iter > 0;
+}
+
+
+static void wpas_dpp_chirp_resume(struct wpa_supplicant *wpa_s)
+{
+	if (!wpa_s->dpp_chirp_paused)
+		return;
+
+	wpa_printf(MSG_DEBUG, "DPP: Resume chirping");
+	wpa_s->dpp_chirp_paused = false;
+	if (eloop_register_timeout(0, 0, wpas_dpp_chirp_next, wpa_s, NULL) < 0)
+		wpas_dpp_chirp_stop(wpa_s);
+}
+
+
 void wpas_dpp_chirp_stop(struct wpa_supplicant *wpa_s)
 {
 	if (wpa_s->dpp_presence_announcement ||
@@ -5522,18 +5569,13 @@ void wpas_dpp_chirp_stop(struct wpa_supplicant *wpa_s)
 	wpa_s->dpp_chirp_bi = NULL;
 	wpabuf_free(wpa_s->dpp_presence_announcement);
 	wpa_s->dpp_presence_announcement = NULL;
-	if (wpa_s->dpp_chirp_listen)
-		wpas_dpp_listen_stop(wpa_s);
+	wpas_dpp_chirp_cancel(wpa_s);
+	wpa_s->dpp_chirp_paused = false;
+	wpa_s->dpp_chirp_iter = 0;
 	wpa_s->dpp_chirp_listen = 0;
 	wpa_s->dpp_chirp_freq = 0;
 	os_free(wpa_s->dpp_chirp_freqs);
 	wpa_s->dpp_chirp_freqs = NULL;
-	eloop_cancel_timeout(wpas_dpp_chirp_next, wpa_s, NULL);
-	eloop_cancel_timeout(wpas_dpp_chirp_timeout, wpa_s, NULL);
-	if (wpa_s->scan_res_handler == wpas_dpp_chirp_scan_res_handler) {
-		wpas_abort_ongoing_scan(wpa_s);
-		wpa_s->scan_res_handler = NULL;
-	}
 }
 
 
