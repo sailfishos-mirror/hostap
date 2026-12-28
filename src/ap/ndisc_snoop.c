@@ -38,9 +38,21 @@ struct icmpv6_ndmsg {
 #define NEIGHBOR_ADVERTISEMENT	136
 #define SOURCE_LL_ADDR		1
 
-static int sta_ip6addr_add(struct sta_info *sta, struct in6_addr *addr)
+/* Maximum number of IPv6 addresses to track for each STA */
+#define MAX_STA_IP6ADDR		64
+
+static int sta_ip6addr_add(struct hostapd_data *hapd, struct sta_info *sta,
+			   struct in6_addr *addr)
 {
 	struct ip6addr *ip6addr;
+
+	/* Replace the oldest entry if the STA uses too many addresses */
+	if (dl_list_len(&sta->ip6addr) >= MAX_STA_IP6ADDR) {
+		ip6addr = dl_list_first(&sta->ip6addr, struct ip6addr, list);
+		hostapd_drv_br_delete_ip_neigh(hapd, 6, (u8 *) &ip6addr->addr);
+		dl_list_del(&ip6addr->list);
+		os_free(ip6addr);
+	}
 
 	ip6addr = os_zalloc(sizeof(*ip6addr));
 	if (!ip6addr)
@@ -147,7 +159,7 @@ static void handle_ndisc(void *ctx, const u8 *src_addr, const u8 *buf,
 				return;
 			}
 
-			if (sta_ip6addr_add(sta, &saddr))
+			if (sta_ip6addr_add(hapd, sta, &saddr))
 				return;
 		}
 		break;
