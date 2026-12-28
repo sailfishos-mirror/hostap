@@ -179,6 +179,9 @@ void ap_sta_ip6addr_del(struct hostapd_data *hapd, struct sta_info *sta)
 
 void ap_free_sta_pasn(struct hostapd_data *hapd, struct sta_info *sta)
 {
+	/* A pending RADIUS reply cannot be used without the PASN context */
+	sta->flags &= ~WLAN_STA_PENDING_PASN_FILS_ERP;
+
 	if (sta->pasn) {
 		wpa_printf(MSG_DEBUG, "PASN: Free PASN context: " MACSTR,
 			   MAC2STR(sta->addr));

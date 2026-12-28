@@ -6211,6 +6211,11 @@ static void handle_auth(struct hostapd_data *hapd,
 		}
 #endif /* CONFIG_ENC_ASSOC || CONFIG_IEEE8021X_AUTH */
 		sta->flags &= ~WLAN_STA_PENDING_FILS_ERP;
+#ifdef CONFIG_PASN
+		if (auth_alg != WLAN_AUTH_PASN &&
+		    (sta->flags & WLAN_STA_PENDING_PASN_FILS_ERP))
+			ap_free_sta_pasn(hapd, sta);
+#endif /* CONFIG_PASN */
 		sta->ft_over_ds = 0;
 		if ((fc & WLAN_FC_RETRY) &&
 		    sta->last_seq_ctrl != WLAN_INVALID_MGMT_SEQ &&
