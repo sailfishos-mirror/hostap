@@ -173,13 +173,13 @@ void p2p_free_sd_queries(struct p2p_data *p2p)
 }
 
 
-static struct wpabuf * p2p_build_sd_query(u16 update_indic,
+static struct wpabuf * p2p_build_sd_query(u8 dialog_token, u16 update_indic,
 					  struct wpabuf *tlvs)
 {
 	struct wpabuf *buf;
 	u8 *len_pos;
 
-	buf = gas_anqp_build_initial_req(0, 100 + wpabuf_len(tlvs));
+	buf = gas_anqp_build_initial_req(dialog_token, 100 + wpabuf_len(tlvs));
 	if (buf == NULL)
 		return NULL;
 
@@ -307,7 +307,9 @@ int p2p_start_sd(struct p2p_data *p2p, struct p2p_device *dev)
 	p2p_dbg(p2p, "Start Service Discovery with " MACSTR,
 		MAC2STR(dev->info.p2p_device_addr));
 
-	req = p2p_build_sd_query(p2p->srv_update_indic, query->tlvs);
+	p2p->sd_dialog_token = query->dialog_token;
+	req = p2p_build_sd_query(p2p->sd_dialog_token, p2p->srv_update_indic,
+				 query->tlvs);
 	if (req == NULL)
 		return -1;
 
@@ -528,6 +530,12 @@ void p2p_rx_gas_initial_resp(struct p2p_data *p2p, const u8 *sa,
 			MACSTR, MAC2STR(sa));
 		return;
 	}
+	if (len < 1 || data[0] != p2p->sd_dialog_token) {
+		p2p_dbg(p2p, "Ignore GAS Initial Response from " MACSTR
+			" with unexpected dialog token (expected %u)",
+			MAC2STR(sa), p2p->sd_dialog_token);
+		return;
+	}
 	if (p2p->state == P2P_SEARCH) {
 		/* It is possible for the TX status and RX response events to be
 		 * reordered, so assume the request was ACKed if a response is
@@ -548,7 +556,6 @@ void p2p_rx_gas_initial_resp(struct p2p_data *p2p, const u8 *sa,
 	}
 
 	dialog_token = *pos++;
-	/* TODO: check dialog_token match */
 	status_code = WPA_GET_LE16(pos);
 	pos += 2;
 	comeback_delay = WPA_GET_LE16(pos);
@@ -756,6 +763,12 @@ void p2p_rx_gas_comeback_resp(struct p2p_data *p2p, const u8 *sa,
 			MACSTR, MAC2STR(sa));
 		return;
 	}
+	if (len < 1 || data[0] != p2p->sd_dialog_token) {
+		p2p_dbg(p2p, "Ignore GAS Comeback Response from " MACSTR
+			" with unexpected dialog token (expected %u)",
+			MAC2STR(sa), p2p->sd_dialog_token);
+		return;
+	}
 	if (len >= 4 && p2p->sd_rx_resp &&
 	    WPA_GET_LE16(&data[1]) == WLAN_STATUS_SUCCESS &&
 	    (data[3] & 0x7f) == ((p2p->sd_rx_frag_id - 1) & 0x7f)) {
@@ -777,7 +790,6 @@ void p2p_rx_gas_comeback_resp(struct p2p_data *p2p, const u8 *sa,
 	}
 
 	dialog_token = *pos++;
-	/* TODO: check dialog_token match */
 	status_code = WPA_GET_LE16(pos);
 	pos += 2;
 	frag_id = *pos & 0x7f;
@@ -948,6 +960,17 @@ void * p2p_sd_request(struct p2p_data *p2p, const u8 *dst,
 		p2p_free_sd_query(q);
 		return NULL;
 	}
+
+	/*
+	 * Use a different dialog token for each query to be able to ignore a
+	 * delayed response to another query. The same value is used in all
+	 * attempts of the same query, so that a response that is received only
+	 * after the query has been sent again can still be used.
+	 */
+	p2p->sd_last_dialog_token++;
+	if (p2p->sd_last_dialog_token == 0)
+		p2p->sd_last_dialog_token = 1;
+	q->dialog_token = p2p->sd_last_dialog_token;
 
 	q->next = p2p->sd_queries;
 	p2p->sd_queries = q;

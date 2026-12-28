@@ -415,6 +415,8 @@ def _test_p2p_service_discovery_external(dev):
     dev[0].global_request("P2P_SERVICE_UPDATE")
 
     dev[1].global_request("P2P_FLUSH")
+    # Drop possible additional requests for the already completed query
+    dev[0].dump_monitor()
     dev[1].global_request("P2P_SERV_DISC_REQ " + addr0 + " 02000001")
     if not dev[1].discover_peer(addr0, social=True, force_find=True):
         raise Exception("Peer " + addr0 + " not found")

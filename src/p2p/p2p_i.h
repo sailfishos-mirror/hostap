@@ -212,6 +212,7 @@ struct p2p_sd_query {
 	struct p2p_sd_query *next;
 	u8 peer[ETH_ALEN];
 	int for_all_peers;
+	u8 dialog_token;
 	int wsd; /* Wi-Fi Display Service Discovery Request */
 	struct wpabuf *tlvs;
 };
@@ -513,6 +514,8 @@ struct p2p_data {
 	size_t sd_resp_pos; /* Offset in sd_resp */
 	u8 sd_frag_id;
 
+	u8 sd_dialog_token; /* Dialog token of the ongoing SD query */
+	u8 sd_last_dialog_token; /* Last value assigned to an SD query */
 	struct wpabuf *sd_rx_resp; /* Reassembled SD response */
 	u16 sd_rx_update_indic;
 	u8 sd_rx_frag_id; /* Next expected fragment ID */
