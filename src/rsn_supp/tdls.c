@@ -90,6 +90,8 @@ static int wpa_tdls_send_teardown(struct wpa_sm *sm, const u8 *addr,
 				  u16 reason_code);
 
 
+/* Maximum number of discovered peers to track without TDLS setup */
+#define TDLS_MAX_DISCOVERED_PEERS 32
 #define TDLS_MAX_IE_LEN 80
 #define IEEE80211_MAX_SUPP_RATES 32
 
@@ -3196,6 +3198,35 @@ int wpa_tdls_is_external_setup(struct wpa_sm *sm)
 }
 
 
+static bool wpa_tdls_peer_only_discovered(const struct wpa_tdls_peer *peer)
+{
+	return !peer->tpk_in_progress && !peer->tpk_success &&
+		!peer->setup_req_rcvd;
+}
+
+
+static void wpa_tdls_limit_discovered_peers(struct wpa_sm *sm)
+{
+	struct wpa_tdls_peer *peer, *oldest = NULL;
+	unsigned int count = 0;
+
+	/* New entries are added to the beginning of the list */
+	for (peer = sm->tdls; peer; peer = peer->next) {
+		if (wpa_tdls_peer_only_discovered(peer)) {
+			count++;
+			oldest = peer;
+		}
+	}
+
+	if (oldest && count > TDLS_MAX_DISCOVERED_PEERS) {
+		wpa_printf(MSG_DEBUG,
+			   "TDLS: Too many discovered peers - remove the oldest one "
+			   MACSTR, MAC2STR(oldest->addr));
+		wpa_tdls_peer_free(sm, oldest);
+	}
+}
+
+
 int wpa_tdls_process_discovery_response(struct wpa_sm *sm, const u8 *addr,
 					const u8 *buf, size_t len)
 {
@@ -3208,6 +3239,12 @@ int wpa_tdls_process_discovery_response(struct wpa_sm *sm, const u8 *addr,
 
 	wpa_printf(MSG_DEBUG, "TDLS: Process Discovery Response from " MACSTR,
 		   MAC2STR(addr));
+
+	if (sm->tdls_disabled || !sm->tdls_supported) {
+		wpa_printf(MSG_DEBUG,
+			   "TDLS: Ignore Discovery Response - TDLS disabled or unsupported by driver");
+		return -1;
+	}
 
 	if (len < min_req_len) {
 		wpa_printf(MSG_DEBUG, "TDLS Discovery Resp is too short: %zu",
@@ -3245,6 +3282,14 @@ int wpa_tdls_process_discovery_response(struct wpa_sm *sm, const u8 *addr,
 		return -1;
 	}
 
+	if (peer->tpk_in_progress || peer->tpk_success) {
+		/* This frame is not protected, so do not allow it to modify the
+		 * link that is used with an already started TDLS setup. */
+		wpa_printf(MSG_DEBUG,
+			   "TDLS: Ignore Discovery Response from a peer with TDLS setup already started");
+		return 0;
+	}
+
 	peer->mld_link_id = link_id;
 	wpa_printf(MSG_DEBUG, "TDLS: Link identifier BSS: " MACSTR
 		   " , link id: %u", MAC2STR(lnkid->bssid), link_id);
@@ -3255,6 +3300,10 @@ int wpa_tdls_process_discovery_response(struct wpa_sm *sm, const u8 *addr,
 		wpa_printf(MSG_DEBUG, "TDLS: Process the deferred TDLS start");
 		return wpa_tdls_start(sm, addr);
 	}
+
+	/* Anyone within range can send Discovery Response frames with different
+	 * source addresses, so limit the number of stored entries. */
+	wpa_tdls_limit_discovered_peers(sm);
 
 	return 0;
 }
