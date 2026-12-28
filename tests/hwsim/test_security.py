@@ -14,6 +14,7 @@ import subprocess
 import time
 
 import hostapd
+import hwsim_utils
 from hwsim import HWSimRadio
 from utils import *
 from test_dbus import (TestDbus, prepare_dbus, WPAS_DBUS_SERVICE,
@@ -23,6 +24,7 @@ from test_dpp import check_dpp_capab
 from test_eht import eht_mld_ap_wpa2_params, eht_mld_enable_ap
 from test_ieee8021x_auth import build_802_1x_auth_frame, eapol_start_encap, \
     mgmt_rx_process, nonce_elem
+from wpasupplicant import WpaSupplicant
 
 try:
     import dbus
@@ -319,3 +321,112 @@ def test_security_8021x_auth_no_dhss(dev, apdev):
                    private_key="auth_serv/user.key", scan_freq="2412",
                    eap_over_auth_frame="1")
     hapd.wait_sta()
+
+def start_mld_vlan_ap(iface):
+    params = eht_mld_ap_wpa2_params("mld-vlan", key_mgmt="SAE", mfp="2",
+                                    pwe='1')
+    params['sae_password'] = 'pw1|vlanid=1'
+    params['dynamic_vlan'] = "1"
+    hapd0 = eht_mld_enable_ap(iface, 0, params)
+    params['channel'] = '6'
+    hapd1 = eht_mld_enable_ap(iface, 1, params)
+    return hapd0, hapd1
+
+def mld_vlan_connect(iface, hapds, assoc_link):
+    wpas = WpaSupplicant(global_iface='/tmp/wpas-wlan5')
+    wpas.interface_add(iface)
+    check_sae_capab(wpas)
+    wpas.set("sae_pwe", "1")
+    # Both links need to be known to be able to include them in association
+    for hapd, freq in zip(hapds, ["2412", "2437"]):
+        wpas.scan_for_bss(hapd.own_addr(), freq=freq)
+    wpas.connect("mld-vlan", sae_password="pw1", scan_freq="2412 2437",
+                 key_mgmt="SAE", ieee80211w="2",
+                 bssid=hapds[assoc_link].own_addr())
+    if "link_id=%d" % (1 - assoc_link) not in wpas.request("MLO_STATUS"):
+        # mac80211 may refuse to add a link for a STA that is in a VLAN
+        raise HwsimSkip("Kernel does not support multiple links with VLANs")
+    return wpas
+
+def mld_reconf_link(wpas, hapds, link_id, add):
+    op = "add" if add else "delete"
+    if "OK" not in wpas.request("SETUP_LINK_RECONFIG %s=%d" % (op, link_id)):
+        raise Exception("Failed to request link reconfiguration")
+    # The event is on the link that was used for the frame exchange
+    for i in range(50):
+        for hapd in hapds:
+            ev = hapd.wait_event(["CTRL-EVENT-LINK-STA-" +
+                                  ("ADDED" if add else "REMOVED")],
+                                 timeout=0.05)
+            if ev:
+                break
+        if ev:
+            break
+    if ev is None:
+        raise Exception("No link STA event seen for %s=%d" % (op, link_id))
+    if "sta=%s link_id=%d" % (wpas.own_addr(), link_id) not in ev:
+        raise Exception("Unexpected link STA event: " + ev)
+    # Allow the station to process the response
+    time.sleep(0.1)
+
+def mld_rekey_gtk(hapd, stas):
+    # This starts rekeying on all affiliated links of the AP MLD
+    time.sleep(0.1)
+    for wpas in stas:
+        wpas.dump_monitor()
+    if "OK" not in hapd.request("REKEY_GTK"):
+        raise Exception("REKEY_GTK failed")
+    for wpas in stas:
+        ev = wpas.wait_event(["RSN: Group rekeying completed",
+                              "CTRL-EVENT-DISCONNECTED"], timeout=5)
+        if ev is None or "DISCONNECTED" in ev:
+            raise Exception("GTK rekey failed")
+
+def test_security_mld_vlan_remove_assoc_link(dev, apdev):
+    """AP MLD, VLAN, and removal of the association link"""
+    with HWSimRadio(use_mlo=True) as (hapd_radio, hapd_iface), \
+        HWSimRadio(use_mlo=True) as (wpas_radio, wpas_iface):
+        hapd0, hapd1 = start_mld_vlan_ap(hapd_iface)
+        wpas = mld_vlan_connect(wpas_iface, [hapd0, hapd1], 1)
+        hapd1.wait_sta()
+
+        # The group for VLAN 1 on link 1 is referenced only by this STA
+        mld_reconf_link(wpas, [hapd0, hapd1], 1, False)
+        mld_rekey_gtk(hapd0, [wpas])
+        mld_reconf_link(wpas, [hapd0, hapd1], 1, True)
+        mld_rekey_gtk(hapd0, [wpas])
+        mld_reconf_link(wpas, [hapd0, hapd1], 0, False)
+        mld_rekey_gtk(hapd1, [wpas])
+        wpas.request("DISCONNECT")
+        wpas.wait_disconnected()
+        for hapd in [hapd0, hapd1]:
+            if "PONG" not in hapd.request("PING"):
+                raise Exception("hostapd did not survive link removal")
+
+def test_security_mld_vlan_other_sta(dev, apdev):
+    """AP MLD, VLAN, and link reconfiguration affecting another STA"""
+    with HWSimRadio(use_mlo=True) as (hapd_radio, hapd_iface), \
+        HWSimRadio(use_mlo=True) as (wpas_radio, wpas_iface), \
+        HWSimRadio(use_mlo=True) as (wpas_radio2, wpas_iface2):
+        hapd0, hapd1 = start_mld_vlan_ap(hapd_iface)
+        wpas = mld_vlan_connect(wpas_iface, [hapd0, hapd1], 1)
+        hapd1.wait_sta()
+        hwsim_utils.test_connectivity_iface(wpas, hapd1, "brvlan1")
+
+        wpas2 = mld_vlan_connect(wpas_iface2, [hapd0, hapd1], 0)
+        hapd0.wait_sta()
+
+        for i in range(3):
+            mld_reconf_link(wpas2, [hapd0, hapd1], 1, False)
+            mld_reconf_link(wpas2, [hapd0, hapd1], 1, True)
+        mld_rekey_gtk(hapd0, [wpas, wpas2])
+        hwsim_utils.test_connectivity_iface(wpas, hapd1, "brvlan1")
+
+        wpas2.request("DISCONNECT")
+        wpas2.wait_disconnected()
+
+        # The first STA has to remain connected in the VLAN
+        mld_rekey_gtk(hapd0, [wpas])
+        hwsim_utils.test_connectivity_iface(wpas, hapd1, "brvlan1")
+        wpas.request("DISCONNECT")
+        wpas.wait_disconnected()
