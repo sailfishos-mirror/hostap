@@ -3071,8 +3071,22 @@ static void wpas_dpp_pkex_clear_code(struct wpa_supplicant *wpa_s)
 	wpa_s->dpp_pkex_code = NULL;
 	os_free(wpa_s->dpp_pkex_identifier);
 	wpa_s->dpp_pkex_identifier = NULL;
-
+#ifdef CONFIG_DPP2
+	dpp_controller_pkex_clear_code(wpa_s->dpp, wpa_s->dpp_pkex_bi);
+#endif /* CONFIG_DPP2 */
 }
+
+
+#ifdef CONFIG_DPP2
+static void wpas_dpp_pkex_code_used(void *ctx,
+				    struct dpp_bootstrap_info *own_bi)
+{
+	struct wpa_supplicant *wpa_s = ctx;
+
+	if (wpa_s->dpp_pkex_bi == own_bi)
+		wpas_dpp_pkex_clear_code(wpa_s);
+}
+#endif /* CONFIG_DPP2 */
 
 
 #ifdef CONFIG_DPP2
@@ -5011,6 +5025,9 @@ int wpas_dpp_init(struct wpa_supplicant *wpa_s)
 	os_memset(&config, 0, sizeof(config));
 	config.cb_ctx = wpa_s;
 	config.remove_bi = wpas_dpp_remove_bi;
+#ifdef CONFIG_DPP2
+	config.pkex_code_used = wpas_dpp_pkex_code_used;
+#endif /* CONFIG_DPP2 */
 	wpa_s->dpp = dpp_global_init(&config);
 	return wpa_s->dpp ? 0 : -1;
 }
