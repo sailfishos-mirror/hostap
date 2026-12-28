@@ -1069,6 +1069,7 @@ static void pr_process_ranging_capabilities(const u8 *caps, size_t caps_len,
 					    struct pr_capabilities *pr_caps)
 {
 	const u8 *pos;
+	size_t i;
 
 	if (!caps || caps_len < 3 + WPS_DEV_NAME_MAX_LEN) {
 		wpa_printf(MSG_INFO,
@@ -1100,6 +1101,10 @@ static void pr_process_ranging_capabilities(const u8 *caps, size_t caps_len,
 	/* Device Name */
 	os_memset(pr_caps->device_name, 0, WPS_DEV_NAME_MAX_LEN + 1);
 	os_memcpy(pr_caps->device_name, pos, WPS_DEV_NAME_MAX_LEN);
+	for (i = 0; pr_caps->device_name[i]; i++) {
+		if (is_ctrl_char(pr_caps->device_name[i]))
+			pr_caps->device_name[i] = '_';
+	}
 
 	wpa_printf(MSG_DEBUG,
 		   "PR: Device name=%s, edca capability=%x, ntb capability=%x, secure LTF capability=%u, 6GHz=%u",
