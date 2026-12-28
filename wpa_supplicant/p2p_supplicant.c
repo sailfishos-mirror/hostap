@@ -3963,6 +3963,34 @@ static void wpas_p2p2_update_reinvoked_group(struct wpa_supplicant *wpa_s,
 }
 
 
+static bool wpas_p2p_is_joining_group(struct wpa_supplicant *wpa_s,
+				      const u8 *bssid, const u8 *ssid,
+				      size_t ssid_len)
+{
+	struct wpa_supplicant *ifs;
+
+	for (ifs = wpa_s->global->ifaces; ifs; ifs = ifs->next) {
+		const struct p2p_go_neg_results *params = ifs->go_params;
+
+		if (!params || params->role_go ||
+		    !ether_addr_equal(params->peer_interface_addr, bssid) ||
+		    params->ssid_len != ssid_len ||
+		    os_memcmp(params->ssid, ssid, ssid_len) != 0)
+			continue;
+
+		/*
+		 * show_group_started is set between the completion of WPS
+		 * provisioning and the completion of the data connection.
+		 */
+		if (ifs->show_group_started ||
+		    ifs->wpa_state >= WPA_AUTHENTICATING)
+			return true;
+	}
+
+	return false;
+}
+
+
 static void wpas_invitation_received(void *ctx, const u8 *sa, const u8 *bssid,
 				     const u8 *ssid, size_t ssid_len,
 				     const u8 *go_dev_addr, u8 status,
@@ -4021,6 +4049,16 @@ static void wpas_invitation_received(void *ctx, const u8 *sa, const u8 *bssid,
 				go ? P2P_MAX_INITIAL_CONN_WAIT_GO_REINVOKE : 0,
 				1, is_p2p_allow_6ghz(wpa_s->global->p2p), 0,
 				bssid, sa, pmkid, pmk, pmk_len, false, true);
+		} else if (bssid &&
+			   wpas_p2p_is_joining_group(wpa_s, bssid, ssid,
+						     ssid_len)) {
+			/*
+			 * The GO retransmits Invitation Request if it did not
+			 * receive our response. Do not break the already
+			 * started connection by restarting the join operation.
+			 */
+			wpa_printf(MSG_DEBUG,
+				   "P2P: Ignore repeated invitation since already connecting to the group");
 		} else if (bssid) {
 			/*
 			 * Provision Discovery is needed to be able to join the
