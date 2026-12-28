@@ -1339,10 +1339,6 @@ def test_p2p2_cancel_pasn(dev, apdev):
     """P2P2 and P2P_CANCEL during unanswered PASN authentication"""
     p2p2_start(dev)
     p2p2_listen_on_peer_freq(dev[1], dev[0])
-    # Make sure the peer is on the channel since the Authentication frame is
-    # sent again immediately if it is not acknowledged. The start of the listen
-    # operation might be delayed by the previous offchannel operation.
-    time.sleep(1.5)
     # Acknowledge the Authentication frame without replying to it
     dev[1].request("SET ext_mgmt_frame_handling 1")
     try:
@@ -1367,6 +1363,71 @@ def test_p2p2_cancel_pasn(dev, apdev):
     p2p2_auth(dev[1], dev[0])
     p2p2_listen_on_peer_freq(dev[1], dev[0])
     p2p2_connect(dev[0], dev[1])
+    p2p2_check_group_formation(dev)
+
+def test_p2p2_pasn_no_ack(dev, apdev):
+    """P2P2 and PASN authentication without the peer being available"""
+    p2p2_start(dev)
+    dev[1].p2p_stop_find()
+    # Wait for the previous offchannel operation to be completed
+    time.sleep(1.5)
+    dev[0].dump_monitor()
+    start = time.time()
+    p2p2_connect(dev[0], dev[1], provdisc=False)
+    time.sleep(1)
+    if p2p2_pasn_work(dev[0]) is None:
+        raise Exception("PASN stopped too early")
+    ev = dev[0].wait_global_event(["P2P-GROUP-FORMATION-FAILURE"], timeout=15)
+    if ev is None:
+        raise Exception("Group formation failure not reported")
+    duration = time.time() - start
+    logger.info("Failure reported after %.3f seconds" % duration)
+    if duration > 8:
+        raise Exception("PASN retries not limited")
+    if p2p2_pasn_work(dev[0]) is not None:
+        raise Exception("PASN radio work not removed")
+
+    # The failed attempt does not leave the peer authorized
+    time.sleep(1.5)
+    p2p2_check_not_authorized(dev[0], dev[1])
+
+    # A new attempt is possible
+    p2p2_auth(dev[1], dev[0])
+    p2p2_listen_on_peer_freq(dev[1], dev[0])
+    p2p2_connect(dev[0], dev[1])
+    p2p2_check_group_formation(dev)
+
+def test_p2p2_pasn_no_ack_cancel(dev, apdev):
+    """P2P2 and P2P_CANCEL during PASN retries"""
+    p2p2_start(dev)
+    dev[1].p2p_stop_find()
+    time.sleep(1.5)
+    p2p2_connect(dev[0], dev[1], provdisc=False)
+    time.sleep(0.55)
+    if "OK" not in dev[0].global_request("P2P_CANCEL"):
+        raise Exception("P2P_CANCEL failed")
+    # The canceled authentication is not continued with an available peer
+    p2p2_auth(dev[1], dev[0])
+    p2p2_listen_on_peer_freq(dev[1], dev[0])
+    p2p2_check_no_group(dev[1])
+
+def test_p2p2_pasn_peer_available_later(dev, apdev):
+    """P2P2 and PASN authentication with the peer becoming available later"""
+    p2p2_start(dev)
+    p2p2_auth(dev[1], dev[0])
+    p2p2_listen_on_peer_freq(dev[1], dev[0])
+    if "FAIL" in dev[0].global_request("P2P_PROV_DISC " + dev[1].p2p_dev_addr() + " bstrapmethod=1"):
+        raise Exception("P2P_PROV_DISC failed")
+    ev = dev[0].wait_global_event(["P2P-BOOTSTRAP-SUCCESS"], timeout=15)
+    if ev is None:
+        raise Exception("Bootstrapping not completed")
+    dev[1].p2p_stop_find()
+    time.sleep(1.5)
+    p2p2_connect(dev[0], dev[1], provdisc=False)
+    time.sleep(1)
+    if p2p2_pasn_work(dev[0]) is None:
+        raise Exception("PASN not waiting for the peer")
+    p2p2_listen_on_peer_freq(dev[1], dev[0])
     p2p2_check_group_formation(dev)
 
 def test_p2p2_cancel_queued_pasn(dev, apdev):
