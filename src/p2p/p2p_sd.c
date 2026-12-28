@@ -47,6 +47,27 @@ static int wfd_wsd_supported(struct wpabuf *wfd)
 }
 #endif /* CONFIG_WIFI_DISPLAY */
 
+/* Maximum number of attempts for a broadcast SD query that is acknowledged by
+ * the peer, but for which no valid response is received */
+#define P2P_MAX_SD_BCAST_FAILURES 5
+
+
+static void p2p_sd_bcast_query_done(struct p2p_device *dev)
+{
+	/* Update the pending broadcast SD query count for this device */
+	dev->sd_pending_bcast_queries--;
+
+	/*
+	 * If there are no pending broadcast queries for this device, mark it as
+	 * done (-1).
+	 */
+	if (dev->sd_pending_bcast_queries == 0)
+		dev->sd_pending_bcast_queries = -1;
+
+	dev->sd_bcast_failures = 0;
+}
+
+
 struct p2p_sd_query * p2p_pending_sd_req(struct p2p_data *p2p,
 					 struct p2p_device *dev)
 {
@@ -83,9 +104,7 @@ next_bcast:
 			goto found;
 
 		/* Skip a WSD broadcast query that the peer does not support */
-		dev->sd_pending_bcast_queries--;
-		if (dev->sd_pending_bcast_queries == 0)
-			dev->sd_pending_bcast_queries = -1;
+		p2p_sd_bcast_query_done(dev);
 		goto next_bcast;
 	}
 
@@ -108,7 +127,11 @@ static void p2p_decrease_sd_bc_queries(struct p2p_data *p2p, int query_number)
 
 	p2p->num_p2p_sd_queries--;
 	dl_list_for_each(dev, &p2p->devices, struct p2p_device, list) {
-		if (query_number <= dev->sd_pending_bcast_queries - 1) {
+		if (query_number == dev->sd_pending_bcast_queries - 1) {
+			/* This was the next query to be sent to the device or
+			 * the one that is waiting for a response. */
+			p2p_sd_bcast_query_done(dev);
+		} else if (query_number < dev->sd_pending_bcast_queries - 1) {
 			/*
 			 * Query not yet sent to the device and it is to be
 			 * removed, so update the pending count.
@@ -156,6 +179,23 @@ static void p2p_free_sd_query(struct p2p_sd_query *q)
 		return;
 	wpabuf_free(q->tlvs);
 	os_free(q);
+}
+
+
+static void p2p_sd_query_completed(struct p2p_data *p2p)
+{
+	struct p2p_sd_query *q = p2p->sd_query;
+
+	if (q && q->for_all_peers) {
+		p2p_sd_bcast_query_done(p2p->sd_peer);
+	} else if (q) {
+		p2p_dbg(p2p, "Remove completed SD query %p", q);
+		p2p_unlink_sd_query(p2p, q);
+		p2p_free_sd_query(q);
+	}
+
+	p2p->sd_query = NULL;
+	p2p->sd_peer = NULL;
 }
 
 
@@ -493,15 +533,30 @@ void p2p_sd_response(struct p2p_data *p2p, int freq, const u8 *dst,
 }
 
 
-static void p2p_sd_resp_failed(struct p2p_data *p2p)
+void p2p_sd_query_failed(struct p2p_data *p2p, bool timeout)
 {
+	struct p2p_device *dev = p2p->sd_peer;
+
+	if (dev && p2p->sd_query && p2p->sd_query->for_all_peers) {
+		dev->sd_bcast_failures++;
+		if (dev->sd_bcast_failures >= P2P_MAX_SD_BCAST_FAILURES) {
+			p2p_dbg(p2p,
+				"No valid response to broadcast SD query from "
+				MACSTR " - do not try again",
+				MAC2STR(dev->info.p2p_device_addr));
+			p2p_sd_bcast_query_done(dev);
+		}
+	}
+
 	/*
-	 * The query might still be pending for this peer, so do not send it
-	 * again before the next search iteration.
+	 * The query might still be pending for this peer. Do not send it again
+	 * before the next search iteration if the peer replied to it. In case
+	 * of a timeout, the query can be sent again immediately to remain
+	 * available on the channel for a peer that needs more time to reply.
 	 */
-	if (p2p->sd_peer && is_zero_ether_addr(p2p->sd_query_no_ack))
-		os_memcpy(p2p->sd_query_no_ack,
-			  p2p->sd_peer->info.p2p_device_addr, ETH_ALEN);
+	if (!timeout && dev && is_zero_ether_addr(p2p->sd_query_no_ack))
+		os_memcpy(p2p->sd_query_no_ack, dev->info.p2p_device_addr,
+			  ETH_ALEN);
 
 	wpabuf_free(p2p->sd_rx_resp);
 	p2p->sd_rx_resp = NULL;
@@ -644,19 +699,7 @@ void p2p_rx_gas_initial_resp(struct p2p_data *p2p, const u8 *sa,
 	p2p_dbg(p2p, "Service Update Indicator: %u", update_indic);
 	pos += 2;
 
-	p2p->sd_peer = NULL;
-
-	if (p2p->sd_query) {
-		if (!p2p->sd_query->for_all_peers) {
-			struct p2p_sd_query *q;
-			p2p_dbg(p2p, "Remove completed SD query %p",
-				p2p->sd_query);
-			q = p2p->sd_query;
-			p2p_unlink_sd_query(p2p, p2p->sd_query);
-			p2p_free_sd_query(q);
-		}
-		p2p->sd_query = NULL;
-	}
+	p2p_sd_query_completed(p2p);
 
 	if (p2p->cfg->sd_response)
 		p2p->cfg->sd_response(p2p->cfg->cb_ctx, sa, update_indic,
@@ -665,7 +708,7 @@ void p2p_rx_gas_initial_resp(struct p2p_data *p2p, const u8 *sa,
 	return;
 
 fail:
-	p2p_sd_resp_failed(p2p);
+	p2p_sd_query_failed(p2p, false);
 }
 
 
@@ -911,19 +954,7 @@ skip_nqp_header:
 		return;
 	}
 
-	p2p->sd_peer = NULL;
-
-	if (p2p->sd_query) {
-		if (!p2p->sd_query->for_all_peers) {
-			struct p2p_sd_query *q;
-			p2p_dbg(p2p, "Remove completed SD query %p",
-				p2p->sd_query);
-			q = p2p->sd_query;
-			p2p_unlink_sd_query(p2p, p2p->sd_query);
-			p2p_free_sd_query(q);
-		}
-		p2p->sd_query = NULL;
-	}
+	p2p_sd_query_completed(p2p);
 
 	if (p2p->cfg->sd_response)
 		p2p->cfg->sd_response(p2p->cfg->cb_ctx, sa,
@@ -937,7 +968,7 @@ skip_nqp_header:
 	return;
 
 fail:
-	p2p_sd_resp_failed(p2p);
+	p2p_sd_query_failed(p2p, false);
 }
 
 

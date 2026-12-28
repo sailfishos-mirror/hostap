@@ -3674,19 +3674,6 @@ void p2p_sd_query_cb(struct p2p_data *p2p, int success)
 		return;
 	}
 
-	if (p2p->sd_query && p2p->sd_query->for_all_peers) {
-		/* Update the pending broadcast SD query count for this device
-		 */
-		p2p->sd_peer->sd_pending_bcast_queries--;
-
-		/*
-		 * If there are no pending broadcast queries for this device,
-		 * mark it as done (-1).
-		 */
-		if (p2p->sd_peer->sd_pending_bcast_queries == 0)
-			p2p->sd_peer->sd_pending_bcast_queries = -1;
-	}
-
 	/* Wait for response from the peer */
 	p2p_set_state(p2p, P2P_SD_DURING_FIND);
 	p2p_set_timeout(p2p, 0, 200000);
@@ -4385,11 +4372,9 @@ static void p2p_timeout_wait_peer_idle(struct p2p_data *p2p)
 static void p2p_timeout_sd_during_find(struct p2p_data *p2p)
 {
 	p2p_dbg(p2p, "Service Discovery Query timeout");
-	if (p2p->sd_peer) {
+	if (p2p->sd_peer)
 		p2p->cfg->send_action_done(p2p->cfg->cb_ctx);
-		p2p->sd_peer = NULL;
-	}
-	p2p_continue_find(p2p);
+	p2p_sd_query_failed(p2p, true);
 }
 
 
