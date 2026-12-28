@@ -221,6 +221,13 @@ void p2p_clear_timeout(struct p2p_data *p2p)
 }
 
 
+static void p2p_clear_pairing_auth(struct p2p_device *dev)
+{
+	dev->req_bootstrap_method = 0;
+	os_memset(dev->password, 0, sizeof(dev->password));
+}
+
+
 void p2p_go_neg_failed(struct p2p_data *p2p, int status)
 {
 	struct p2p_go_neg_results res;
@@ -242,6 +249,7 @@ void p2p_go_neg_failed(struct p2p_data *p2p, int status)
 	peer->flags &= ~P2P_DEV_PEER_WAITING_RESPONSE;
 	peer->wps_method = WPS_NOT_READY;
 	peer->oob_pw_id = 0;
+	p2p_clear_pairing_auth(peer);
 	wpabuf_free(peer->go_neg_conf);
 	peer->go_neg_conf = NULL;
 	p2p->go_neg_peer = NULL;
@@ -1800,6 +1808,15 @@ const char * p2p_get_pairing_password(struct p2p_data *p2p,
 }
 
 
+bool p2p_bootstrap_requested(struct p2p_data *p2p, const u8 *peer_addr)
+{
+	struct p2p_device *dev;
+
+	dev = p2p_get_device(p2p, peer_addr);
+	return dev && dev->req_bootstrap_method;
+}
+
+
 int p2p_authorize(struct p2p_data *p2p, const u8 *peer_addr,
 		  enum p2p_wps_method wps_method,
 		  int go_intent, const u8 *own_interface_addr,
@@ -2030,6 +2047,7 @@ void p2p_go_complete(struct p2p_data *p2p, struct p2p_device *peer)
 	peer->flags &= ~P2P_DEV_PEER_WAITING_RESPONSE;
 	peer->wps_method = WPS_NOT_READY;
 	peer->oob_pw_id = 0;
+	p2p_clear_pairing_auth(peer);
 	wpabuf_free(peer->go_neg_conf);
 	peer->go_neg_conf = NULL;
 
@@ -3142,6 +3160,8 @@ void p2p_group_formation_failed(struct p2p_data *p2p)
 	p2p_dbg(p2p, "Group Formation failed with " MACSTR,
 		MAC2STR(p2p->go_neg_peer->intended_addr));
 
+	/* A new attempt with this peer needs a new authorization */
+	p2p_unauthorize(p2p, p2p->go_neg_peer->info.p2p_device_addr);
 	p2p_clear_go_neg(p2p);
 }
 
@@ -3370,10 +3390,18 @@ int p2p_unauthorize(struct p2p_data *p2p, const u8 *addr)
 	if (p2p->go_neg_peer == dev) {
 		eloop_cancel_timeout(p2p_go_neg_wait_timeout, p2p, NULL);
 		p2p->go_neg_peer = NULL;
+#ifdef CONFIG_PASN
+		if (dev->p2p2 && dev->pasn) {
+			/* Do not continue an ongoing pairing exchange */
+			wpa_pasn_reset(dev->pasn);
+			dev->role = P2P_ROLE_IDLE;
+		}
+#endif /* CONFIG_PASN */
 	}
 
 	dev->wps_method = WPS_NOT_READY;
 	dev->oob_pw_id = 0;
+	p2p_clear_pairing_auth(dev);
 	dev->flags &= ~P2P_DEV_WAIT_GO_NEG_RESPONSE;
 	dev->flags &= ~P2P_DEV_WAIT_GO_NEG_CONFIRM;
 
@@ -6890,6 +6918,12 @@ static int p2p_pasn_handle_action_wrapper(struct p2p_data *p2p,
 
 			if (!derive_kek) {
 				p2p_dbg(p2p, "KEK-in-PASN not set in RSNXE");
+				goto fail;
+			}
+			if (!dev->req_bootstrap_method) {
+				p2p_dbg(p2p, "Pairing with " MACSTR
+					" has not been authorized",
+					MAC2STR(mgmt->sa));
 				goto fail;
 			}
 			resp = p2p_process_go_neg_req(p2p, mgmt->sa, data + 1,
