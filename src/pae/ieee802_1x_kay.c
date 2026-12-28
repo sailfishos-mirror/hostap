@@ -2629,6 +2629,119 @@ static void ieee802_1x_delete_transmit_sa(struct ieee802_1x_kay *kay,
 
 
 /**
+ * ieee802_1x_kay_connection_lost - Process loss of peers or a participant
+ * @kay: Pointer to KaY allocated with ieee802_1x_kay_init()
+ * @in_use: Whether the connection of the participant that lost its peers or was
+ *	removed was the one in use
+ *
+ * CP and the transmit SC are shared by all the participants, so if another one
+ * still has live peers, its connection needs to be taken into use.
+ */
+static void ieee802_1x_kay_connection_lost(struct ieee802_1x_kay *kay,
+					   bool in_use)
+{
+	struct ieee802_1x_mka_participant *participant;
+
+	if (!ieee802_1x_kay_has_live_peers(kay)) {
+		kay->authenticated = false;
+		kay->secured = false;
+		kay->failed = false;
+		kay->ltx_kn = 0;
+		kay->ltx_an = 0;
+		kay->lrx_kn = 0;
+		kay->lrx_an = 0;
+		kay->otx_kn = 0;
+		kay->otx_an = 0;
+		kay->orx_kn = 0;
+		kay->orx_an = 0;
+		ieee802_1x_cp_connect_pending(kay->cp);
+		ieee802_1x_cp_sm_step(kay->cp);
+		return;
+	}
+
+	if (!in_use)
+		return;
+
+	participant = ieee802_1x_kay_get_principal_participant(kay);
+	if (!participant || !participant->is_key_server ||
+	    dl_list_empty(&participant->live_peers))
+		return;
+
+	wpa_printf(MSG_DEBUG,
+		   "KaY: Take connection of another participant into use");
+	/* The transmit SA in use was for the SAK of the other participant. This
+	 * is processed like any other change of the SAK so that the peers see
+	 * the expected sequence of MACsec SAK Use parameter sets. */
+	participant->to_dist_sak = false;
+	participant->new_sak = true;
+}
+
+
+static void ieee802_1x_kay_remove_live_peer(
+	struct ieee802_1x_mka_participant *participant,
+	struct ieee802_1x_kay_peer *peer)
+{
+	struct receive_sc *rxsc, *pre_rxsc;
+
+	wpa_printf(MSG_DEBUG, "KaY: Live peer removed");
+	ieee802_1x_kay_dump_peer(peer);
+	dl_list_for_each_safe(rxsc, pre_rxsc, &participant->rxsc_list,
+			      struct receive_sc, list) {
+		if (sci_equal(&rxsc->sci, &peer->sci))
+			ieee802_1x_kay_deinit_receive_sc(participant, rxsc);
+	}
+	dl_list_del(&peer->list);
+	os_free(peer);
+}
+
+
+/**
+ * ieee802_1x_kay_live_peers_changed - Process removal of live peer(s)
+ * @participant: Participant from which one or more live peers were removed
+ * @in_use: Whether the connection of this participant was the one in use
+ */
+static void ieee802_1x_kay_live_peers_changed(
+	struct ieee802_1x_mka_participant *participant, bool in_use)
+{
+	struct ieee802_1x_kay *kay = participant->kay;
+	struct transmit_sa *txsa, *pre_txsa;
+
+	if (!dl_list_empty(&participant->live_peers)) {
+		ieee802_1x_kay_elect_key_server(participant);
+		ieee802_1x_kay_decide_macsec_use(participant);
+		return;
+	}
+
+	participant->advised_desired = false;
+	participant->advised_capability = MACSEC_CAP_NOT_IMPLEMENTED;
+	participant->to_use_sak = false;
+	participant->ltx = false;
+	participant->lrx = false;
+	participant->otx = false;
+	participant->orx = false;
+	participant->to_dist_sak = false;
+	participant->new_sak = false;
+	/* There is no election for the EAP authenticator which remains as the
+	 * key server for a returning peer. */
+	if (!participant->is_obliged_key_server) {
+		participant->is_key_server = false;
+		participant->is_elected = false;
+	}
+	dl_list_for_each_safe(txsa, pre_txsa, &participant->txsc->sa_list,
+			      struct transmit_sa, list)
+		ieee802_1x_delete_transmit_sa(kay, txsa);
+
+	ieee802_1x_kay_connection_lost(kay, in_use);
+
+	/* The CAK from EAP is not used again after this unless the same peer
+	 * returns, so do not leave the participant behind forever. */
+	if (participant->mode == EAP_EXCHANGE)
+		participant->mka_life = kay_get_time() +
+			MKA_LOST_PEER_LIFE_TIME / 1000;
+}
+
+
+/**
  * ieee802_1x_participant_timer -
  */
 static void ieee802_1x_participant_timer(void *eloop_ctx, void *timeout_ctx)
@@ -2639,8 +2752,7 @@ static void ieee802_1x_participant_timer(void *eloop_ctx, void *timeout_ctx)
 	time_t now = kay_get_time();
 	bool lp_changed;
 	bool key_server_removed;
-	struct receive_sc *rxsc, *pre_rxsc;
-	struct transmit_sa *txsa, *pre_txsa;
+	bool in_use;
 
 	participant = (struct ieee802_1x_mka_participant *)eloop_ctx;
 	kay = participant->kay;
@@ -2664,22 +2776,12 @@ static void ieee802_1x_participant_timer(void *eloop_ctx, void *timeout_ctx)
 
 	lp_changed = false;
 	key_server_removed = false;
+	in_use = ieee802_1x_kay_get_principal_participant(kay) == participant;
 	dl_list_for_each_safe(peer, pre_peer, &participant->live_peers,
 			      struct ieee802_1x_kay_peer, list) {
 		if (now > peer->expire) {
-			wpa_printf(MSG_DEBUG, "KaY: Live peer removed");
-			ieee802_1x_kay_dump_peer(peer);
-			dl_list_for_each_safe(rxsc, pre_rxsc,
-					      &participant->rxsc_list,
-					      struct receive_sc, list) {
-				if (sci_equal(&rxsc->sci, &peer->sci)) {
-					ieee802_1x_kay_deinit_receive_sc(
-						participant, rxsc);
-				}
-			}
 			key_server_removed |= peer->is_key_server;
-			dl_list_del(&peer->list);
-			os_free(peer);
+			ieee802_1x_kay_remove_live_peer(participant, peer);
 			lp_changed = true;
 		}
 	}
@@ -2703,55 +2805,8 @@ static void ieee802_1x_participant_timer(void *eloop_ctx, void *timeout_ctx)
 				   "KaY: Update MI on key server removal");
 	}
 
-	if (lp_changed) {
-		if (dl_list_empty(&participant->live_peers)) {
-			participant->advised_desired = false;
-			participant->advised_capability =
-				MACSEC_CAP_NOT_IMPLEMENTED;
-			participant->to_use_sak = false;
-			participant->ltx = false;
-			participant->lrx = false;
-			participant->otx = false;
-			participant->orx = false;
-			participant->to_dist_sak = false;
-			participant->new_sak = false;
-			/* There is no election for the EAP authenticator which
-			 * remains as the key server for a returning peer. */
-			if (!participant->is_obliged_key_server) {
-				participant->is_key_server = false;
-				participant->is_elected = false;
-			}
-			kay->authenticated = false;
-			kay->secured = false;
-			kay->failed = false;
-			kay->ltx_kn = 0;
-			kay->ltx_an = 0;
-			kay->lrx_kn = 0;
-			kay->lrx_an = 0;
-			kay->otx_kn = 0;
-			kay->otx_an = 0;
-			kay->orx_kn = 0;
-			kay->orx_an = 0;
-			dl_list_for_each_safe(txsa, pre_txsa,
-					      &participant->txsc->sa_list,
-					      struct transmit_sa, list) {
-				ieee802_1x_delete_transmit_sa(kay, txsa);
-			}
-
-			ieee802_1x_cp_connect_pending(kay->cp);
-			ieee802_1x_cp_sm_step(kay->cp);
-
-			/* The CAK from EAP is not used again after this unless
-			 * the same peer returns, so do not leave the
-			 * participant behind forever. */
-			if (participant->mode == EAP_EXCHANGE)
-				participant->mka_life = now +
-					MKA_LOST_PEER_LIFE_TIME / 1000;
-		} else {
-			ieee802_1x_kay_elect_key_server(participant);
-			ieee802_1x_kay_decide_macsec_use(participant);
-		}
-	}
+	if (lp_changed)
+		ieee802_1x_kay_live_peers_changed(participant, in_use);
 
 	dl_list_for_each_safe(peer, pre_peer, &participant->potential_peers,
 			      struct ieee802_1x_kay_peer, list) {
@@ -3004,7 +3059,7 @@ int ieee802_1x_kay_create_sas(struct ieee802_1x_kay *kay,
 			      struct ieee802_1x_mka_ki *lki)
 {
 	struct data_key *sa_key, *latest_sak;
-	struct ieee802_1x_mka_participant *principal;
+	struct ieee802_1x_mka_participant *principal, *participant;
 	struct receive_sc *rxsc;
 	struct receive_sa *rxsa;
 	struct transmit_sa *txsa;
@@ -3042,9 +3097,14 @@ int ieee802_1x_kay_create_sas(struct ieee802_1x_kay *kay,
 		secy_create_receive_sa(kay, rxsa);
 	}
 
-	while ((txsa = lookup_txsa_by_an(principal->txsc, latest_sak->an)) !=
-	       NULL)
-		ieee802_1x_delete_transmit_sa(kay, txsa);
+	/* All participants share the same transmit SC in SecY, so the AN could
+	 * have been used previously by another participant. */
+	dl_list_for_each(participant, &kay->participant_list,
+			 struct ieee802_1x_mka_participant, list) {
+		while ((txsa = lookup_txsa_by_an(participant->txsc,
+						 latest_sak->an)))
+			ieee802_1x_delete_transmit_sa(kay, txsa);
+	}
 
 	txsa = ieee802_1x_kay_init_transmit_sa(principal->txsc, latest_sak->an,
 					       latest_sak->next_pn ?
