@@ -10,6 +10,7 @@ import os
 import time
 import logging
 logger = logging.getLogger()
+import select
 import socket
 import struct
 import subprocess
@@ -1535,3 +1536,128 @@ def test_pasn_ltf_keyseed_required_no_ap_secure_ltf(dev, apdev):
     run_pasn_ltf_keyseed_required(apdev,
                                   ap_secure_ltf=False, sta_secure_ltf=True,
                                   expected_status=1)
+
+def test_pasn_fils_sha256_reject(dev, apdev, params):
+    """PASN FILS authentication using SHA-256 and rejected ERP"""
+    check_pasn_capab(dev[0])
+    hapd = pasn_fils_setup(dev[0], apdev, params, "FILS-SHA256")
+    er = hostapd.Hostapd("as-erp")
+    if "OK" not in er.request("ERP_FLUSH"):
+        raise Exception("ERP_FLUSH failed")
+
+    dev[0].flush_scan_cache()
+    dev[0].scan(type="ONLY", freq=2412)
+    cmd = "PASN_START bssid=%s akmp=FILS-SHA256 cipher=CCMP group=19 nid=0" % hapd.own_addr()
+    if "OK" not in dev[0].request(cmd):
+        raise Exception("Failed to start PASN authentication")
+    ev = dev[0].wait_event(["PASN-AUTH-STATUS"], timeout=5)
+    if ev is None:
+        raise Exception("PASN: PASN-AUTH-STATUS not seen")
+    if "status=0" in ev:
+        raise Exception("PASN completed after rejected ERP")
+    if hapd.get_ptksa(dev[0].own_addr(), "CCMP"):
+        raise Exception("PTKSA stored after rejected ERP")
+    time.sleep(0.1)
+    if not hapd.ping():
+        raise Exception("hostapd not running")
+
+def test_pasn_fils_sha256_sta_failure(dev, apdev, params):
+    """PASN FILS authentication using SHA-256 and STA failure before ERP result"""
+    check_pasn_capab(dev[0])
+    hapd = pasn_fils_setup(dev[0], apdev, params, "FILS-SHA256")
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as ap, \
+         socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as server:
+        # Relay between the AP and the RADIUS server
+        ap.bind(("127.0.0.1", 18141))
+        ap.settimeout(5)
+        server.settimeout(5)
+        hapd.disable()
+        hapd.set("auth_server_port", "18141")
+        hapd.set("auth_server_shared_secret", "radius")
+        hapd.enable()
+
+        dev[0].flush_scan_cache()
+        dev[0].scan_for_bss(hapd.own_addr(), freq=2412)
+        cmd = "PASN_START bssid=%s akmp=FILS-SHA256 cipher=CCMP group=19 nid=0" % hapd.own_addr()
+        if "OK" not in dev[0].request(cmd):
+            raise Exception("Failed to start PASN authentication")
+        req, addr = ap.recvfrom(4096)
+
+        # The third PASN frame with a failure status code
+        bssid = hapd.own_addr().replace(':', '')
+        sta = dev[0].own_addr().replace(':', '')
+        frame = "b0000000" + bssid + sta + bssid + "f0ff" + "070003000100"
+        hapd.set("ext_mgmt_frame_handling", "1")
+        if "OK" not in hapd.request("MGMT_RX_PROCESS freq=2412 datarate=0 ssi_signal=-30 frame=" + frame):
+            raise Exception("MGMT_RX_PROCESS failed")
+
+        server.sendto(req, ("127.0.0.1", 18128))
+        resp = server.recv(4096)
+        if resp[0] != 2:
+            raise Exception("No Access-Accept from the RADIUS server")
+        ap.sendto(resp, addr)
+        time.sleep(0.1)
+        if not hapd.ping():
+            raise Exception("hostapd not running")
+        hapd.set("ext_mgmt_frame_handling", "0")
+
+def test_pasn_fils_sha256_no_reply(dev, apdev, params):
+    """PASN FILS authentication using SHA-256 without ERP reply"""
+    check_pasn_capab(dev[0])
+    hapd = pasn_fils_setup(dev[0], apdev, params, "FILS-SHA256")
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as ap, \
+         socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as server:
+        # Relay between the AP and the RADIUS server
+        ap.bind(("127.0.0.1", 18141))
+        ap.settimeout(5)
+        server.connect(("127.0.0.1", 18128))
+        hapd.disable()
+        hapd.set("auth_server_port", "18141")
+        hapd.set("auth_server_shared_secret", "radius")
+        hapd.enable()
+
+        dropped = []
+        def pasn_without_reply():
+            dev[0].flush_scan_cache()
+            dev[0].scan_for_bss(hapd.own_addr(), freq=2412)
+            cmd = "PASN_START bssid=%s akmp=FILS-SHA256 cipher=CCMP group=19 nid=0" % hapd.own_addr()
+            if "OK" not in dev[0].request(cmd):
+                raise Exception("Failed to start PASN authentication")
+            while True:
+                req = ap.recv(4096)
+                if req not in dropped:
+                    dropped.append(req)
+                    break
+            ev = dev[0].wait_event(["PASN-AUTH-STATUS"], timeout=5)
+            if ev is None:
+                raise Exception("PASN: PASN-AUTH-STATUS not seen")
+
+        # Another PASN exchange after an Open System Authentication frame
+        pasn_without_reply()
+        bssid = hapd.own_addr().replace(':', '')
+        sta = dev[0].own_addr().replace(':', '')
+        frame = "b0000000" + bssid + sta + bssid + "f0ff" + "000001000000"
+        hapd.set("ext_mgmt_frame_handling", "1")
+        if "OK" not in hapd.request("MGMT_RX_PROCESS freq=2412 datarate=0 ssi_signal=-30 frame=" + frame):
+            raise Exception("MGMT_RX_PROCESS failed")
+        hapd.set("ext_mgmt_frame_handling", "0")
+        check_pasn_akmp_cipher(dev[0], hapd, "PASN", "CCMP")
+
+        # Connection with EAP
+        pasn_without_reply()
+        dev[0].request("ERP_FLUSH")
+        dev[0].dump_monitor()
+        dev[0].request("RECONNECT")
+        for i in range(500):
+            for s in select.select([ap, server], [], [], 0.01)[0]:
+                if s == server:
+                    ap.sendto(server.recv(4096), addr)
+                    continue
+                msg, addr = ap.recvfrom(4096)
+                if msg not in dropped:
+                    server.send(msg)
+            if dev[0].wait_event(["CTRL-EVENT-CONNECTED"], timeout=0.01):
+                break
+        else:
+            raise Exception("Connection with EAP failed after PASN")
+        hapd.wait_sta()
