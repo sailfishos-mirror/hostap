@@ -76,6 +76,7 @@ struct eap_over_auth_data {
 	int cipher;
 	u16 group;
 	u16 auth_transaction;
+	bool in_progress; /* Transaction 1 accepted, exchange not completed */
 	u8 snonce[WPA_NONCE_LEN];
 	u8 anonce[WPA_NONCE_LEN];
 	u8 *rsnxe;
