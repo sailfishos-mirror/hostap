@@ -524,6 +524,11 @@ int wpa_ft_mic(int key_mgmt, const u8 *kck, size_t kck_len, const u8 *sta_addr,
 	       const u8 *rsnxe, size_t rsnxe_len,
 	       const struct wpabuf *extra,
 	       u8 *mic);
+int wpa_ft_msg2_mic(int key_mgmt, const u8 *kck, size_t kck_len,
+		    const u8 *fto_addr, const u8 *ftr_addr,
+		    const u8 *rsne, size_t rsne_len,
+		    const u8 *rsnxe, size_t rsnxe_len,
+		    const u8 *body, size_t body_len, u8 *mic);
 int wpa_derive_pmk_r0(const u8 *xxkey, size_t xxkey_len,
 		      const u8 *ssid, size_t ssid_len,
 		      const u8 *mdid, const u8 *r0kh_id, size_t r0kh_id_len,

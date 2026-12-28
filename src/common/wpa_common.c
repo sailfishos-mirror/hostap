@@ -1128,6 +1128,39 @@ int fils_key_auth_sk(const u8 *ick, size_t ick_len, const u8 *snonce,
 
 
 #ifdef CONFIG_IEEE80211R
+
+static int wpa_ft_mic_vector(int key_mgmt, const u8 *kck, size_t kck_len,
+			     size_t num_elem, const u8 *addr[],
+			     const size_t *len, u8 *mic)
+{
+	u8 hash[SHA512_MAC_LEN];
+	int res = -1;
+
+#ifdef CONFIG_SHA512
+	if (kck_len == 32)
+		res = hmac_sha512_vector(kck, kck_len, num_elem, addr, len,
+					 hash);
+#endif /* CONFIG_SHA512 */
+#ifdef CONFIG_SHA384
+	if (kck_len == 24)
+		res = hmac_sha384_vector(kck, kck_len, num_elem, addr, len,
+					 hash);
+#endif /* CONFIG_SHA384 */
+	if (kck_len == 16 && key_mgmt == WPA_KEY_MGMT_FT_SAE_EXT_KEY)
+		res = hmac_sha256_vector(kck, kck_len, num_elem, addr, len,
+					 hash);
+	else if (kck_len == 16)
+		res = omac1_aes_128_vector(kck, num_elem, addr, len, hash);
+
+	if (!res)
+		os_memcpy(mic, hash, kck_len);
+
+	forced_memzero(hash, sizeof(hash));
+
+	return res ? -1 : 0;
+}
+
+
 int wpa_ft_mic(int key_mgmt, const u8 *kck, size_t kck_len, const u8 *sta_addr,
 	       const u8 *ap_addr, u8 transaction_seqnum,
 	       const u8 *mdie, size_t mdie_len,
@@ -1143,7 +1176,6 @@ int wpa_ft_mic(int key_mgmt, const u8 *kck, size_t kck_len, const u8 *sta_addr,
 	size_t i, num_elem = 0;
 	u8 zero_mic[32];
 	size_t mic_len, fte_fixed_len;
-	int res;
 
 	if (kck_len == 16) {
 		mic_len = 16;
@@ -1225,41 +1257,66 @@ int wpa_ft_mic(int key_mgmt, const u8 *kck, size_t kck_len, const u8 *sta_addr,
 
 	for (i = 0; i < num_elem; i++)
 		wpa_hexdump(MSG_MSGDUMP, "FT: MIC data", addr[i], len[i]);
-	res = -1;
-#ifdef CONFIG_SHA512
-	if (kck_len == 32) {
-		u8 hash[SHA512_MAC_LEN];
 
-		if (hmac_sha512_vector(kck, kck_len, num_elem, addr, len, hash))
-			return -1;
-		os_memcpy(mic, hash, 32);
-		res = 0;
-	}
-#endif /* CONFIG_SHA384 */
-#ifdef CONFIG_SHA384
-	if (kck_len == 24) {
-		u8 hash[SHA384_MAC_LEN];
-
-		if (hmac_sha384_vector(kck, kck_len, num_elem, addr, len, hash))
-			return -1;
-		os_memcpy(mic, hash, 24);
-		res = 0;
-	}
-#endif /* CONFIG_SHA384 */
-	if (kck_len == 16 && key_mgmt == WPA_KEY_MGMT_FT_SAE_EXT_KEY) {
-		u8 hash[SHA256_MAC_LEN];
-
-		if (hmac_sha256_vector(kck, kck_len, num_elem, addr, len, hash))
-			return -1;
-		os_memcpy(mic, hash, 16);
-		res = 0;
-	}
-	if (kck_len == 16 && key_mgmt != WPA_KEY_MGMT_FT_SAE_EXT_KEY &&
-	    omac1_aes_128_vector(kck, num_elem, addr, len, mic) == 0)
-		res = 0;
-
-	return res;
+	return wpa_ft_mic_vector(key_mgmt, kck, kck_len, num_elem, addr, len,
+				 mic);
 }
+
+
+#ifdef CONFIG_ENC_ASSOC
+/**
+ * wpa_ft_msg2_mic - Calculate the MIC of the second FT protocol message
+ * @key_mgmt: Negotiated FT AKM
+ * @kck: PTK-KCK
+ * @kck_len: Length of the KCK in octets
+ * @fto_addr: FTO MAC address
+ * @ftr_addr: FTR MAC address
+ * @rsne: RSNE in the Beacon frames of the FTR (including the header)
+ * @rsne_len: Length of the RSNE
+ * @rsnxe: RSNXE in the Beacon frames of the FTR (including the header)
+ * @rsnxe_len: Length of the RSNXE
+ * @body: Frame Body of the second message with the FTE MIC field set to 0
+ * @body_len: Length of the Frame Body
+ * @mic: Buffer for the MIC (kck_len octets)
+ * Returns: 0 on success, -1 on failure
+ *
+ * See IEEE Std 802.11bi-2026, 12.16.8.2 (FT protocol)
+ */
+int wpa_ft_msg2_mic(int key_mgmt, const u8 *kck, size_t kck_len,
+		    const u8 *fto_addr, const u8 *ftr_addr,
+		    const u8 *rsne, size_t rsne_len,
+		    const u8 *rsnxe, size_t rsnxe_len,
+		    const u8 *body, size_t body_len, u8 *mic)
+{
+	const u8 *addr[5];
+	size_t len[5];
+	size_t num_elem = 0;
+
+	if (!rsne)
+		return -1;
+
+	addr[num_elem] = fto_addr;
+	len[num_elem++] = ETH_ALEN;
+	addr[num_elem] = ftr_addr;
+	len[num_elem++] = ETH_ALEN;
+	addr[num_elem] = rsne;
+	len[num_elem++] = rsne_len;
+
+	/* The AP may omit the RSNXE when using RSN overriding */
+	if (rsnxe) {
+		addr[num_elem] = rsnxe;
+		len[num_elem++] = rsnxe_len;
+	}
+
+	addr[num_elem] = body;
+	len[num_elem++] = body_len;
+
+	wpa_hexdump(MSG_MSGDUMP, "FT: Message 2 MIC body", body, body_len);
+
+	return wpa_ft_mic_vector(key_mgmt, kck, kck_len, num_elem, addr, len,
+				 mic);
+}
+#endif /* CONFIG_ENC_ASSOC */
 
 
 static int wpa_ft_parse_ftie(const u8 *ie, size_t ie_len,
