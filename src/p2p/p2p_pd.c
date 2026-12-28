@@ -2331,6 +2331,16 @@ int p2p_set_req_bootstrap_method(struct p2p_data *p2p, const u8 *peer_addr,
 
 	dev->p2p2 = 1;
 	dev->req_bootstrap_method = bootstrap;
+
+	/*
+	 * Do not use a password from an earlier request with opportunistic
+	 * bootstrapping. For other methods, the old password is left in place
+	 * until a new one is provided to avoid allowing the peer to pair
+	 * without a password.
+	 */
+	if (bootstrap == P2P_PBMA_OPPORTUNISTIC)
+		forced_memzero(dev->password, sizeof(dev->password));
+
 	return 0;
 }
 
