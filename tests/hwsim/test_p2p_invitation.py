@@ -5,7 +5,9 @@
 # See README for more details.
 
 from remotehost import remote_compatible
+import binascii
 import logging
+import time
 logger = logging.getLogger()
 
 import hwsim_utils
@@ -129,15 +131,21 @@ def start_go_invite_auth(dev):
 def drop_p2p_public_action(dev, subtypes):
     # Wait for a P2P Public Action frame that was not processed due to
     # ext_mgmt_frame_handling=1 and restore normal processing after that.
-    for i in range(100):
-        rx = dev.mgmt_rx()
+    # Process all other frames normally since the GO needs to be able to reply
+    # to Probe Request frames for the peer to be able to find the group. The
+    # peer might need multiple scan iterations for that, so there can be long
+    # periods without any received frames.
+    end = time.monotonic() + 20
+    while time.monotonic() < end:
+        rx = dev.mgmt_rx(timeout=1)
         if rx is None:
-            break
+            continue
         if rx['subtype'] == 13 and \
            rx['payload'][0:6] == b'\x04\x09\x50\x6f\x9a\x09' and \
            rx['payload'][6] in subtypes:
             dev.set("ext_mgmt_frame_handling", "0")
             return
+        dev.request("MGMT_RX_PROCESS freq={} datarate={} ssi_signal={} frame={}".format(rx['freq'], rx['datarate'], rx['ssi_signal'], binascii.hexlify(rx['frame']).decode()))
     raise Exception("P2P Public Action frame not received")
 
 def finish_go_invite_auth(dev):
