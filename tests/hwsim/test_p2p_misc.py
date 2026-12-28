@@ -1314,6 +1314,85 @@ def test_p2p2_cancel_bootstrapping_comeback(dev, apdev):
     p2p2_connect(dev[0], dev[1])
     p2p2_check_group_formation(dev)
 
+def p2p2_pasn_work(dev):
+    for w in dev.request("RADIO_WORK show").splitlines():
+        if w.startswith("p2p-pasn-start-auth@"):
+            return w
+    return None
+
+def p2p2_check_not_authorized(dev, peer):
+    """Verify that a request from the peer needs a new authorization"""
+    dev.dump_monitor()
+    p2p2_listen_on_peer_freq(dev, peer)
+    p2p2_connect(peer, dev)
+    ev = dev.wait_global_event(["P2P-BOOTSTRAP-REQUEST", "P2P-GO-NEG-SUCCESS",
+                                "P2P-GROUP-STARTED"], timeout=10)
+    if ev is None:
+        raise Exception("Bootstrap request not reported")
+    if "P2P-BOOTSTRAP-REQUEST" not in ev:
+        raise Exception("Old authorization accepted: " + ev)
+    peer.global_request("P2P_CANCEL")
+    peer.dump_monitor()
+    dev.p2p_stop_find()
+
+def test_p2p2_cancel_pasn(dev, apdev):
+    """P2P2 and P2P_CANCEL during unanswered PASN authentication"""
+    p2p2_start(dev)
+    p2p2_listen_on_peer_freq(dev[1], dev[0])
+    # Make sure the peer is on the channel since the Authentication frame is
+    # sent again immediately if it is not acknowledged. The start of the listen
+    # operation might be delayed by the previous offchannel operation.
+    time.sleep(1.5)
+    # Acknowledge the Authentication frame without replying to it
+    dev[1].request("SET ext_mgmt_frame_handling 1")
+    try:
+        p2p2_connect(dev[0], dev[1], provdisc=False)
+        msg = dev[1].mgmt_rx(timeout=10)
+        if msg is None:
+            raise Exception("Authentication frame not received")
+        before = p2p2_pasn_work(dev[0])
+        res = dev[0].global_request("P2P_CANCEL")
+        after = p2p2_pasn_work(dev[0])
+    finally:
+        dev[1].request("SET ext_mgmt_frame_handling 0")
+    if before is None or ":1:" not in before:
+        raise Exception("PASN radio work not started")
+    if "OK" not in res:
+        raise Exception("P2P_CANCEL failed")
+    if after is not None:
+        raise Exception("PASN radio work not removed: " + after)
+
+    # A new attempt is not blocked or stopped by the canceled one
+    dev[0].dump_monitor()
+    p2p2_auth(dev[1], dev[0])
+    p2p2_listen_on_peer_freq(dev[1], dev[0])
+    p2p2_connect(dev[0], dev[1])
+    p2p2_check_group_formation(dev)
+
+def test_p2p2_cancel_queued_pasn(dev, apdev):
+    """P2P2 and P2P_CANCEL before PASN authentication has been started"""
+    p2p2_start(dev)
+    id = dev[0].request("RADIO_WORK add test-work")
+    if "FAIL" in id:
+        raise Exception("Failed to add radio work")
+    ev = dev[0].wait_event(["EXT-RADIO-WORK-START"], timeout=5)
+    if ev is None:
+        raise Exception("Test radio work not started")
+    p2p2_connect(dev[0], dev[1], provdisc=False)
+    before = p2p2_pasn_work(dev[0])
+    res = dev[0].global_request("P2P_CANCEL")
+    after = p2p2_pasn_work(dev[0])
+    dev[0].request("RADIO_WORK done " + id)
+    if before is None or ":0:" not in before:
+        raise Exception("PASN radio work not queued: " + str(before))
+    if "OK" not in res:
+        raise Exception("P2P_CANCEL failed")
+    if after is not None:
+        raise Exception("PASN radio work not removed: " + after)
+
+    # The peer is not authorized anymore
+    p2p2_check_not_authorized(dev[0], dev[1])
+
 def p2p2_prov_disc_without_password(dev):
     p2p2_start(dev)
     addr0 = dev[0].p2p_dev_addr()
