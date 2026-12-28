@@ -1313,3 +1313,102 @@ def test_p2p2_cancel_bootstrapping_comeback(dev, apdev):
 
     p2p2_connect(dev[0], dev[1])
     p2p2_check_group_formation(dev)
+
+def p2p2_prov_disc_without_password(dev):
+    p2p2_start(dev)
+    addr0 = dev[0].p2p_dev_addr()
+    addr1 = dev[1].p2p_dev_addr()
+    if "FAIL" in dev[1].global_request("P2P_PROV_DISC " + addr0 + " bstrapmethod=32"):
+        raise Exception("P2P_PROV_DISC failed")
+    dev[1].wait_global_event(["P2P-PROV-DISC-FAILURE",
+                              "P2P-BOOTSTRAP-FAILURE"], timeout=15)
+    dev[1].dump_monitor()
+
+    p2p2_listen_on_peer_freq(dev[1], dev[0])
+    if "FAIL" in dev[0].global_request("P2P_PROV_DISC " + addr1 + " bstrapmethod=2"):
+        raise Exception("P2P_PROV_DISC failed")
+    ev = dev[1].wait_global_event(["P2P-BOOTSTRAP-REQUEST"], timeout=5)
+    ev2 = dev[0].wait_global_event(["P2P-BOOTSTRAP-SUCCESS",
+                                    "P2P-BOOTSTRAP-FAILURE"], timeout=5)
+    return ev, ev2
+
+def test_p2p2_prov_disc_without_password(dev, apdev):
+    """P2P2 P2P_PROV_DISC does not authorize pairing without a password"""
+    ev, ev2 = p2p2_prov_disc_without_password(dev)
+    # Try to start PASN without a password
+    p2p2_connect(dev[0], dev[1], provdisc=False)
+    p2p2_check_no_group(dev[1])
+    if ev is None:
+        raise Exception("Bootstrap request not reported")
+    if ev2 is None or "status=13" not in ev2:
+        raise Exception("Comeback not requested: " + str(ev2))
+
+def p2p2_bootstrap_only(dev, method, peer_method, extra=""):
+    """Complete bootstrapping without starting PASN authentication"""
+    p2p2_auth(dev[1], dev[0], method=method, extra=extra)
+    p2p2_listen_on_peer_freq(dev[1], dev[0])
+    if "FAIL" in dev[0].global_request("P2P_PROV_DISC " + dev[1].p2p_dev_addr() + " bstrapmethod=%d" % peer_method):
+        raise Exception("P2P_PROV_DISC failed")
+    ev = dev[0].wait_global_event(["P2P-BOOTSTRAP-SUCCESS"], timeout=15)
+    if ev is None:
+        raise Exception("Bootstrapping not completed")
+
+def run_p2p2_password_after_opportunistic(dev, unauthorize):
+    p2p2_start(dev)
+    addr0 = dev[0].p2p_dev_addr()
+    addr1 = dev[1].p2p_dev_addr()
+    p2p2_bootstrap_only(dev, 1, 1)
+    if unauthorize:
+        if "OK" not in dev[1].global_request("P2P_UNAUTHORIZE " + addr0):
+            raise Exception("P2P_UNAUTHORIZE failed")
+
+    # Require a password and allow the peer to become the GO
+    if "FAIL" in dev[1].global_request("P2P_CONNECT " + addr0 + " pair provdisc he go_intent=0 p2p2 bstrapmethod=32 auth password=975310123"):
+        raise Exception("P2P_CONNECT auth failed")
+    p2p2_listen_on_peer_freq(dev[1], dev[0])
+    for i in range(2):
+        dev[i].dump_monitor()
+
+    # Try to start PASN without the password and without new bootstrapping
+    if "FAIL" in dev[0].global_request("P2P_CONNECT " + addr1 + " pair he go_intent=15 p2p2 bstrapmethod=1 freq=2437"):
+        raise Exception("P2P_CONNECT failed")
+    p2p2_check_no_group(dev[1])
+
+def test_p2p2_password_after_opportunistic(dev, apdev):
+    """P2P2 password required after opportunistic bootstrapping"""
+    run_p2p2_password_after_opportunistic(dev, False)
+
+def test_p2p2_password_after_opportunistic_unauthorize(dev, apdev):
+    """P2P2 password required after opportunistic bootstrapping and P2P_UNAUTHORIZE"""
+    run_p2p2_password_after_opportunistic(dev, True)
+
+def run_p2p2_password_change(dev, password):
+    p2p2_start(dev)
+    p2p2_bootstrap_only(dev, 32, 2, extra=" password=975310123")
+    p2p2_auth(dev[1], dev[0], method=32, extra=" password=135792468")
+    p2p2_listen_on_peer_freq(dev[1], dev[0])
+    for i in range(2):
+        dev[i].dump_monitor()
+    p2p2_connect(dev[0], dev[1], method=2, extra=" password=" + password,
+                 provdisc=False)
+
+def test_p2p2_password_change(dev, apdev):
+    """P2P2 password changed after bootstrapping"""
+    run_p2p2_password_change(dev, "135792468")
+    p2p2_check_group_formation(dev)
+
+def test_p2p2_password_change_old(dev, apdev):
+    """P2P2 password changed after bootstrapping and peer using old password"""
+    run_p2p2_password_change(dev, "975310123")
+    p2p2_check_no_group(dev[1])
+
+def test_p2p2_prov_disc_and_password(dev, apdev):
+    """P2P2 P2P_PROV_DISC followed by pairing with a password"""
+    p2p2_prov_disc_without_password(dev)
+    for i in range(2):
+        dev[i].global_request("P2P_CANCEL")
+        dev[i].dump_monitor()
+    p2p2_auth(dev[1], dev[0], method=32, extra=" password=975310123")
+    p2p2_listen_on_peer_freq(dev[1], dev[0])
+    p2p2_connect(dev[0], dev[1], method=2, extra=" password=975310123")
+    p2p2_check_group_formation(dev)

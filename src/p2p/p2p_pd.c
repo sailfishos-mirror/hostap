@@ -217,12 +217,13 @@ static struct wpabuf * p2p_build_prov_disc_bootstrap_req(struct p2p_data *p2p,
 			       group_capab);
 	p2p_buf_add_device_info(buf, p2p, NULL);
 
-	if (dev->bootstrap_params) {
+	/* Include only a cookie that was received from the peer, i.e., not the
+	 * one that was generated locally for a request from the peer. */
+	if (dev->bootstrap_params &&
+	    dev->bootstrap_params->status == P2P_SC_COMEBACK) {
 		cookie = dev->bootstrap_params->cookie;
 		cookie_len = dev->bootstrap_params->cookie_len;
-
-		if (dev->bootstrap_params->status == P2P_SC_COMEBACK)
-			p2p_buf_add_status(buf, dev->bootstrap_params->status);
+		p2p_buf_add_status(buf, dev->bootstrap_params->status);
 	}
 
 	p2p_buf_update_ie_hdr(buf, len);
@@ -838,7 +839,7 @@ static void p2p_process_prov_disc_bootstrap_req(struct p2p_data *p2p,
 
 		bootstrap = dev->bootstrap_params->bootstrap_method;
 
-		if (!dev->req_bootstrap_method) {
+		if (!p2p_pairing_authorized(dev)) {
 			status = P2P_SC_COMEBACK;
 			goto out;
 		}
@@ -853,7 +854,7 @@ static void p2p_process_prov_disc_bootstrap_req(struct p2p_data *p2p,
 		os_free(dev->bootstrap_params);
 		dev->bootstrap_params = NULL;
 
-		if (!dev->req_bootstrap_method) {
+		if (!p2p_pairing_authorized(dev)) {
 			dev->bootstrap_params =
 				os_zalloc(sizeof(struct p2p_bootstrap_params));
 			if (!dev->bootstrap_params)
