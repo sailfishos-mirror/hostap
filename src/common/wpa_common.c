@@ -4652,6 +4652,27 @@ int wpa_parse_kde_ies(const u8 *buf, size_t len, struct wpa_eapol_ie_parse *ie)
 			/* Ignore padding */
 			break;
 		}
+
+		if (pos[0] == WLAN_EID_EXT_LENGTH) {
+			if (end - pos < 5 ||
+			    WPA_GET_LE16(pos + 3) > end - pos - 5) {
+				wpa_printf(MSG_DEBUG,
+					   "WPA: Truncated Extended Length element in EAPOL-Key Key Data");
+				ret = -1;
+				break;
+			}
+
+			dlen = 5 + WPA_GET_LE16(pos + 3);
+			if (WPA_GET_LE16(pos + 1) ==
+			    WLAN_EID_EXT_LEN_PQC_PARAMETER) {
+				ie->pqc_parameter = pos + 5;
+				ie->pqc_parameter_len = dlen - 5;
+				ie->num_pqc_parameter++;
+			}
+
+			continue;
+		}
+
 		dlen = 2 + pos[1];
 		if ((int) dlen > end - pos) {
 			wpa_printf(MSG_DEBUG,
