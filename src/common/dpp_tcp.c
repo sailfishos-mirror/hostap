@@ -18,6 +18,10 @@
 #include "dpp.h"
 #include "dpp_i.h"
 
+#ifndef MSG_NOSIGNAL
+#define MSG_NOSIGNAL 0
+#endif /* MSG_NOSIGNAL */
+
 #ifdef CONFIG_DPP2
 
 struct dpp_connection {
@@ -267,7 +271,8 @@ static int dpp_tcp_send(struct dpp_connection *conn)
 	}
 	res = send(conn->sock,
 		   wpabuf_head_u8(conn->msg_out) + conn->msg_out_pos,
-		   wpabuf_len(conn->msg_out) - conn->msg_out_pos, 0);
+		   wpabuf_len(conn->msg_out) - conn->msg_out_pos,
+		   MSG_NOSIGNAL);
 	if (res < 0) {
 		wpa_printf(MSG_DEBUG, "DPP: Failed to send buffer: %s",
 			   strerror(errno));
