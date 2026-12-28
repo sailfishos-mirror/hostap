@@ -228,6 +228,18 @@ static void p2p_clear_pairing_auth(struct p2p_device *dev)
 }
 
 
+bool p2p_pairing_authorized(const struct p2p_device *dev)
+{
+	/*
+	 * All bootstrapping methods other than opportunistic need a password.
+	 * Requesting such a method, e.g., with a Provision Discovery Request,
+	 * does not authorize pairing before the password has been provided.
+	 */
+	return dev->req_bootstrap_method == P2P_PBMA_OPPORTUNISTIC ||
+		(dev->req_bootstrap_method && dev->password[0]);
+}
+
+
 void p2p_go_neg_failed(struct p2p_data *p2p, int status)
 {
 	struct p2p_go_neg_results res;
@@ -6949,12 +6961,22 @@ static int p2p_pasn_handle_action_wrapper(struct p2p_data *p2p,
 				p2p_dbg(p2p, "KEK-in-PASN not set in RSNXE");
 				goto fail;
 			}
-			if (!dev->req_bootstrap_method) {
+			if (!p2p_pairing_authorized(dev)) {
 				p2p_dbg(p2p, "Pairing with " MACSTR
 					" has not been authorized",
 					MAC2STR(mgmt->sa));
 				goto fail;
 			}
+
+			/*
+			 * The PASN state might have been initialized before the
+			 * current authorization, so make sure the currently
+			 * configured password (if any) is required.
+			 */
+			dev->role = P2P_ROLE_PAIRING_RESPONDER;
+			p2p_pasn_initialize(p2p, dev, mgmt->sa, freq, false,
+					    true);
+
 			resp = p2p_process_go_neg_req(p2p, mgmt->sa, data + 1,
 						      data_len - 1, freq, true);
 			if (!resp)
