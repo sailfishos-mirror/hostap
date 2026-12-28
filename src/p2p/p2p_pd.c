@@ -1645,9 +1645,14 @@ out:
 
 	/*
 	 * Do not drop a pending P2PS session based on a request that is not
-	 * for that session.
+	 * for that session. A rejected initial request can be for that session
+	 * only if the local device is the advertiser in it and the request was
+	 * sent by the seeker.
 	 */
 	if (reject != P2P_SC_FAIL_INFO_CURRENTLY_UNAVAILABLE &&
+	    (reject == P2P_SC_SUCCESS || msg->status ||
+	     (p2p->p2ps_prov && !p2p->p2ps_prov->pd_seeker &&
+	      ether_addr_equal(session_mac, sa))) &&
 	    msg->adv_id && p2p->p2ps_prov &&
 	    p2p->p2ps_prov->adv_id == adv_id &&
 	    p2p->p2ps_prov->session_id == session_id &&
