@@ -6772,12 +6772,9 @@ static void wpas_p2p_join_scan_req(struct wpa_supplicant *wpa_s, int freq,
 	if (ssid && ssid_len) {
 		params.ssids[0].ssid = ssid;
 		params.ssids[0].ssid_len = ssid_len;
-		os_memcpy(wpa_s->p2p_join_ssid, ssid, ssid_len);
-		wpa_s->p2p_join_ssid_len = ssid_len;
 	} else {
 		params.ssids[0].ssid = (u8 *) P2P_WILDCARD_SSID;
 		params.ssids[0].ssid_len = P2P_WILDCARD_SSID_LEN;
-		wpa_s->p2p_join_ssid_len = 0;
 	}
 
 	if (!wpa_s->p2p2) {
@@ -6885,6 +6882,11 @@ static int wpas_p2p_join(struct wpa_supplicant *wpa_s, const u8 *iface_addr,
 	if (ssid && ssid_len) {
 		wpa_printf(MSG_DEBUG, "P2P: Group SSID specified: %s",
 			   wpa_ssid_txt(ssid, ssid_len));
+		/* Remember the SSID for all scan attempts for this join */
+		os_memcpy(wpa_s->p2p_join_ssid, ssid, ssid_len);
+		wpa_s->p2p_join_ssid_len = ssid_len;
+	} else {
+		wpa_s->p2p_join_ssid_len = 0;
 	}
 
 	wpa_s->p2p_auto_pd = 0;
@@ -8911,6 +8913,7 @@ int wpas_p2p_prov_disc(struct wpa_supplicant *wpa_s, const u8 *peer_addr,
 		wpa_s->auto_pd_scan_retry = 0;
 		wpas_p2p_stop_find(wpa_s);
 		wpa_s->p2p_join_scan_count = 0;
+		wpa_s->p2p_join_ssid_len = 0;
 		os_get_reltime(&wpa_s->p2p_auto_started);
 		wpa_printf(MSG_DEBUG, "P2P: Auto PD started at %ld.%06ld",
 			   wpa_s->p2p_auto_started.sec,
