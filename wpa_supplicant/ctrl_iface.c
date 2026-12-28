@@ -9265,6 +9265,10 @@ static void wpa_supplicant_ctrl_iface_flush(struct wpa_supplicant *wpa_s)
 	wpa_s->conf->assoc_max_comeback_wait =
 		DEFAULT_ASSOC_MAX_COMEBACK_WAIT;
 	wpa_s->conf->security_profiles = DEFAULT_SECURITY_PROFILES;
+#ifdef CONFIG_IEEE8021X_AUTH
+	os_free(wpa_s->conf->ieee8021x_auth_groups);
+	wpa_s->conf->ieee8021x_auth_groups = NULL;
+#endif /* CONFIG_IEEE8021X_AUTH */
 
 	ptksa_cache_flush(wpa_s->ptksa, NULL, WPA_CIPHER_NONE);
 	wpa_sm_pmksa_cache_flush(wpa_s->wpa, NULL);
