@@ -3412,6 +3412,13 @@ int p2p_unauthorize(struct p2p_data *p2p, const u8 *addr)
 	dev->wps_method = WPS_NOT_READY;
 	dev->oob_pw_id = 0;
 	p2p_clear_pairing_auth(dev);
+	if (dev->bootstrap_params &&
+	    dev->bootstrap_params->status == P2P_SC_COMEBACK) {
+		/* Do not use the comeback cookie from the peer in a new
+		 * request. */
+		os_free(dev->bootstrap_params);
+		dev->bootstrap_params = NULL;
+	}
 	dev->flags &= ~P2P_DEV_WAIT_GO_NEG_RESPONSE;
 	dev->flags &= ~P2P_DEV_WAIT_GO_NEG_CONFIRM;
 

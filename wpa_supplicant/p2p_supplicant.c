@@ -5595,9 +5595,12 @@ static int wpas_p2p_get_pref_freq_list(void *ctx, int go,
 static void wpas_p2p_send_bootstrap_comeback(void *eloop_ctx, void *timeout_ctx)
 {
 	struct wpa_supplicant *wpa_s = eloop_ctx;
+	u8 addr[ETH_ALEN];
 
-	if (!p2p_bootstrap_requested(wpa_s->global->p2p,
-				     wpa_s->p2p_bootstrap_dev_addr)) {
+	/* wpas_p2p_connect() can modify the stored address */
+	os_memcpy(addr, wpa_s->p2p_bootstrap_dev_addr, ETH_ALEN);
+
+	if (!p2p_bootstrap_requested(wpa_s->global->p2p, addr)) {
 		wpa_printf(MSG_DEBUG,
 			   "P2P2: Bootstrapping not requested anymore - do not send comeback PD Request");
 		return;
@@ -5611,13 +5614,12 @@ static void wpas_p2p_send_bootstrap_comeback(void *eloop_ctx, void *timeout_ctx)
 
 		/* Continue with the password from the original request. A copy
 		 * is needed since the value in the peer entry gets replaced. */
-		pos = p2p_get_pairing_password(wpa_s->global->p2p,
-					       wpa_s->p2p_bootstrap_dev_addr);
+		pos = p2p_get_pairing_password(wpa_s->global->p2p, addr);
 		os_strlcpy(password, pos ? pos : "", sizeof(password));
 
 		wpa_s->p2p_pd_before_go_neg = 0;
-		wpas_p2p_connect(wpa_s, wpa_s->p2p_bootstrap_dev_addr,
-				 wpa_s->p2p_pin, wpa_s->p2p_wps_method,
+		wpas_p2p_connect(wpa_s, addr, wpa_s->p2p_pin,
+				 wpa_s->p2p_wps_method,
 				 wpa_s->p2p_persistent_group, 0, 0, 0,
 				 wpa_s->p2p_go_intent, wpa_s->p2p_connect_freq,
 				 wpa_s->p2p_go_vht_center_freq2,
@@ -5632,10 +5634,49 @@ static void wpas_p2p_send_bootstrap_comeback(void *eloop_ctx, void *timeout_ctx)
 				 password[0] ? password : NULL, false);
 		forced_memzero(password, sizeof(password));
 	} else {
-		p2p_prov_disc_req(wpa_s->global->p2p,
-				  wpa_s->p2p_bootstrap_dev_addr, NULL,
-				  0, 0, 0, 1);
+		p2p_prov_disc_req(wpa_s->global->p2p, addr, NULL, 0, 0, 0, 1);
 	}
+}
+
+
+static void wpas_p2p_set_bootstrap_peer(struct wpa_supplicant *wpa_s,
+					const u8 *addr)
+{
+	wpa_s = wpa_s->global->p2p_init_wpa_s;
+	if (!wpa_s)
+		return;
+
+	/* This replaces a possible earlier attempt */
+	eloop_cancel_timeout(wpas_p2p_send_bootstrap_comeback, wpa_s, NULL);
+	if (addr)
+		os_memcpy(wpa_s->p2p_bootstrap_dev_addr, addr, ETH_ALEN);
+	else
+		os_memset(wpa_s->p2p_bootstrap_dev_addr, 0, ETH_ALEN);
+}
+
+
+static int wpas_p2p_cancel_bootstrap(struct wpa_supplicant *wpa_s)
+{
+	struct p2p_data *p2p = wpa_s->global->p2p;
+	const u8 *peer;
+	int found = 0;
+
+	wpa_s = wpa_s->global->p2p_init_wpa_s;
+	if (!wpa_s)
+		return 0;
+
+	peer = wpa_s->p2p_bootstrap_dev_addr;
+	if (!is_zero_ether_addr(peer) && p2p_bootstrap_requested(p2p, peer)) {
+		wpa_printf(MSG_DEBUG,
+			   "P2P2: Stop pending bootstrapping with " MACSTR,
+			   MAC2STR(peer));
+		p2p_unauthorize(p2p, peer);
+		found = 1;
+	}
+
+	wpas_p2p_set_bootstrap_peer(wpa_s, NULL);
+
+	return found;
 }
 
 
@@ -5673,6 +5714,10 @@ static void wpas_bootstrap_rsp_rx(void *ctx, const u8 *addr,
 	struct wpa_supplicant *wpa_s = ctx;
 
 	wpas_notify_p2p_bootstrap_rsp(wpa_s, addr, status, bootstrap_method);
+
+	if (status != P2P_SC_COMEBACK &&
+	    ether_addr_equal(addr, wpa_s->p2p_bootstrap_dev_addr))
+		os_memset(wpa_s->p2p_bootstrap_dev_addr, 0, ETH_ALEN);
 
 	if (status) {
 		wpa_msg_global(wpa_s, MSG_INFO,
@@ -7204,8 +7249,11 @@ int wpas_p2p_connect(struct wpa_supplicant *wpa_s, const u8 *peer_addr,
 	if (go_intent < 0)
 		go_intent = wpa_s->conf->p2p_go_intent;
 
-	if (!auth)
+	if (!auth) {
 		wpa_s->global->p2p_long_listen = 0;
+		wpas_p2p_set_bootstrap_peer(wpa_s, bootstrap && pd ?
+					    peer_addr : NULL);
+	}
 
 	wpa_s->p2p_wps_method = wps_method;
 	wpa_s->p2p_persistent_group = !!persistent_group;
@@ -8838,6 +8886,7 @@ int wpas_p2p_prov_disc(struct wpa_supplicant *wpa_s, const u8 *peer_addr,
 		wpa_s->p2p2 = true;
 		config_methods = 0;
 		wpa_s->p2p_bootstrap = bootstrap;
+		wpas_p2p_set_bootstrap_peer(wpa_s, peer_addr);
 		p2p_set_req_bootstrap_method(wpa_s->global->p2p, peer_addr,
 					     bootstrap);
 	} else if (os_strncmp(config_method, "display", 7) == 0)
@@ -9977,6 +10026,9 @@ int wpas_p2p_cancel(struct wpa_supplicant *wpa_s)
 		p2p_unauthorize(global->p2p, peer);
 		found = 1;
 	}
+
+	if (wpas_p2p_cancel_bootstrap(wpa_s))
+		found = 1;
 
 	if (wpa_s->scan_res_handler == wpas_p2p_scan_res_join) {
 		wpa_printf(MSG_DEBUG, "P2P: Stop pending scan for join");
