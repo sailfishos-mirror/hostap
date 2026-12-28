@@ -1713,6 +1713,11 @@ int p2p_connect(struct p2p_data *p2p, const u8 *peer_addr,
 		wps_method, persistent_group, pd_before_go_neg, oob_pw_id,
 		p2p->allow_6ghz);
 
+	if (password && os_strlen(password) >= sizeof(dev->password)) {
+		p2p_dbg(p2p, "Too long password");
+		return -1;
+	}
+
 	dev = p2p_get_device(p2p, peer_addr);
 	if (dev == NULL || (dev->flags & P2P_DEV_PROBE_REQ_ONLY)) {
 		p2p_dbg(p2p, "Cannot connect to unknown P2P Device " MACSTR,
@@ -1788,7 +1793,7 @@ int p2p_connect(struct p2p_data *p2p, const u8 *peer_addr,
 	dev->p2p2 = p2p2;
 	dev->req_bootstrap_method = bootstrap;
 	os_memset(dev->password, 0, sizeof(dev->password));
-	if (password && os_strlen(password) < sizeof(dev->password))
+	if (password)
 		os_strlcpy(dev->password, password, sizeof(dev->password));
 	dev->status = P2P_SC_SUCCESS;
 
@@ -1841,6 +1846,11 @@ int p2p_authorize(struct p2p_data *p2p, const u8 *peer_addr,
 		MAC2STR(peer_addr), go_intent, MAC2STR(own_interface_addr),
 		wps_method, persistent_group, oob_pw_id, p2p->allow_6ghz);
 
+	if (password && os_strlen(password) >= sizeof(dev->password)) {
+		p2p_dbg(p2p, "Too long password");
+		return -1;
+	}
+
 	dev = p2p_get_device(p2p, peer_addr);
 	if (dev == NULL) {
 		p2p_dbg(p2p, "Cannot authorize unknown P2P Device " MACSTR,
@@ -1868,7 +1878,7 @@ int p2p_authorize(struct p2p_data *p2p, const u8 *peer_addr,
 	dev->req_bootstrap_method = bootstrap;
 
 	os_memset(dev->password, 0, sizeof(dev->password));
-	if (password && os_strlen(password) < sizeof(dev->password))
+	if (password)
 		os_strlcpy(dev->password, password, sizeof(dev->password));
 	p2p_set_dev_persistent(dev, persistent_group);
 	p2p->go_intent = go_intent;

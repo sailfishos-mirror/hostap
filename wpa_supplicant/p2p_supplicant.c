@@ -7252,6 +7252,12 @@ int wpas_p2p_connect(struct wpa_supplicant *wpa_s, const u8 *peer_addr,
 	if (wpa_s->global->p2p_disabled || wpa_s->global->p2p == NULL)
 		return -1;
 
+	if (password &&
+	    os_strlen(password) >= sizeof(wpa_s->pending_join_password)) {
+		wpa_printf(MSG_DEBUG, "P2P: Too long password");
+		return -1;
+	}
+
 	if (persistent_id >= 0) {
 		ssid = wpa_config_get_network(wpa_s->conf, persistent_id);
 		if (ssid == NULL || ssid->disabled != 2 ||
