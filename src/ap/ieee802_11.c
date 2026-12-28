@@ -2635,9 +2635,10 @@ u16 wpa_auth_validate_802_1x_frame(struct hostapd_data *hapd,
 	}
 
 	if (elems->rsnxe) {
-		os_free(sta->eap_auth_data.rsnxe);
 		sta->eap_auth_data.rsnxe =
 			os_memdup(elems->rsnxe, elems->rsnxe_len);
+		if (!sta->eap_auth_data.rsnxe)
+			return WLAN_STATUS_UNSPECIFIED_FAILURE;
 		sta->eap_auth_data.rsnxe_len = elems->rsnxe_len;
 	}
 
@@ -2740,6 +2741,10 @@ void ieee80211_send_eap_req(struct hostapd_data *hapd, struct sta_info *sta,
 
 	wpa_hexdump(MSG_MSGDUMP, "EAP-Request", eap_req, eap_req_len);
 
+	/* EAP-Success/Failure completes the exchange */
+	if (eap_req_len > 0 && (eap_req[0] == 3 || eap_req[0] == 4))
+		sta->eap_auth_data.in_progress = false;
+
 	/* EAP-Success */
 	if (enc_assoc && eap_req_len > 0 && eap_req[0] == 3) {
 		u8 msk[2 * PMK_LEN] = { 0 };
@@ -2795,6 +2800,13 @@ void ieee80211_send_eap_req(struct hostapd_data *hapd, struct sta_info *sta,
 			kdk_len = WPA_KDK_MAX_LEN;
 		else
 			kdk_len = 0;
+		if (!sta->eap_auth_data.dhss) {
+			wpa_printf(MSG_INFO,
+				   "IEEE 802.1X: No DH shared secret available for PTK derivation");
+			os_free(data);
+			return;
+		}
+
 		if (wpa_auth_802_1x_pmk_to_ptk(
 			    msk, sta->eap_auth_data.pmk_len,
 			    sta->addr, aa,
@@ -2883,7 +2895,20 @@ static void handle_auth_802_1x(struct hostapd_data *hapd, struct sta_info *sta,
 	 * connection). Ignore retransmissions of old Authentication frames.
 	 */
 	if (auth_transaction == 1) {
+		/* Do not leave any parameters from a previous exchange available
+		 * for the new one. */
 		sta->eap_auth_data.auth_transaction = 0;
+		sta->eap_auth_data.in_progress = false;
+		os_free(sta->eap_auth_data.rsnxe);
+		sta->eap_auth_data.rsnxe = NULL;
+		sta->eap_auth_data.rsnxe_len = 0;
+		wpabuf_clear_free(sta->eap_auth_data.dhss);
+		sta->eap_auth_data.dhss = NULL;
+	} else if (!sta->eap_auth_data.in_progress) {
+		wpa_printf(MSG_DEBUG,
+			   "IEEE 802.1X: Drop Authentication frame (transaction %u) since there is no ongoing exchange",
+			   auth_transaction);
+		return;
 	} else if (auth_transaction <= sta->eap_auth_data.auth_transaction) {
 		wpa_printf(MSG_DEBUG,
 			   "IEEE 802.1X: Drop retransmitted Authentication frame (transaction %u <= %u)",
@@ -3066,6 +3091,7 @@ static void handle_auth_802_1x(struct hostapd_data *hapd, struct sta_info *sta,
 				return;
 		}
 
+		sta->eap_auth_data.in_progress = true;
 		ieee802_1x_eapol_sm_set_port_enabled(sta->eapol_sm, true);
 	}
 
@@ -3080,6 +3106,9 @@ fail:
 	if (reply)
 		send_8021x_auth_reply(hapd, sta, auth_transaction + 1, resp,
 				      reply);
+
+	/* Clear EAP and key management data on failure */
+	sta->eap_auth_data.in_progress = false;
 }
 
 #endif /* CONFIG_IEEE8021X_AUTH */
