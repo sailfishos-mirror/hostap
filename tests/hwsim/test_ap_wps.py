@@ -2595,7 +2595,7 @@ def test_ap_wps_pbc_timeout(dev, apdev):
     ctrlurl = urlparse(urls['control_url'])
 
     url = urlparse(location)
-    conn = HTTPConnection(url.netloc)
+    conn = HTTPConnection(url.netloc, timeout=1)
 
     class WPSERHTTPServer(StreamRequestHandler):
         def handle(self):
@@ -2711,8 +2711,8 @@ def add_ssdp_ap(ap, ap_uuid):
     return hostapd.add_ap(ap, params)
 
 def ssdp_send(msg, no_recv=False):
-    socket.setdefaulttimeout(1)
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
+    sock.settimeout(1)
     sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 2)
     sock.bind(("127.0.0.1", 0))
@@ -2774,8 +2774,8 @@ def test_ap_wps_ssdp_invalid_msearch(dev, apdev):
     ap_uuid = "27ea801a-9e5c-4e73-bd82-f89cbcd10d7e"
     add_ssdp_ap(apdev[0], ap_uuid)
 
-    socket.setdefaulttimeout(1)
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
+    sock.settimeout(1)
     sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 2)
     sock.bind(("127.0.0.1", 0))
@@ -2953,8 +2953,8 @@ def test_ap_wps_ssdp_burst(dev, apdev):
             'MX: 1',
             'ST: urn:schemas-wifialliance-org:device:WFADevice:1',
             '', ''])
-    socket.setdefaulttimeout(1)
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
+    sock.settimeout(1)
     sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 2)
     sock.bind(("127.0.0.1", 0))
@@ -2973,6 +2973,7 @@ def test_ap_wps_ssdp_burst(dev, apdev):
         raise Exception("Too few SSDP responses")
 
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
+    sock.settimeout(1)
     sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 2)
     sock.bind(("127.0.0.1", 0))
@@ -2999,7 +3000,7 @@ def ssdp_get_location(uuid):
 
 def upnp_get_urls(location):
     if sys.version_info[0] > 2:
-        conn = urlopen(location)
+        conn = urlopen(location, timeout=1)
     else:
         conn = urlopen(location, proxies={})
     tree = ET.parse(conn)
@@ -3054,14 +3055,14 @@ def test_ap_wps_upnp(dev, apdev):
     urls = upnp_get_urls(location)
 
     if sys.version_info[0] > 2:
-        conn = urlopen(urls['scpd_url'])
+        conn = urlopen(urls['scpd_url'], timeout=1)
     else:
         conn = urlopen(urls['scpd_url'], proxies={})
     scpd = conn.read()
 
     if sys.version_info[0] > 2:
         try:
-            conn = urlopen(urljoin(location, "unknown.html"))
+            conn = urlopen(urljoin(location, "unknown.html"), timeout=1)
             raise Exception("Unexpected HTTP response to GET unknown URL")
         except HTTPError as e:
             if e.code != 404:
@@ -3072,7 +3073,7 @@ def test_ap_wps_upnp(dev, apdev):
             raise Exception("Unexpected HTTP response to GET unknown URL")
 
     url = urlparse(location)
-    conn = HTTPConnection(url.netloc)
+    conn = HTTPConnection(url.netloc, timeout=1)
     #conn.set_debuglevel(1)
     headers = {"Content-type": 'text/xml; charset="utf-8"',
                "SOAPAction": '"urn:schemas-wifialliance-org:service:WFAWLANConfig:1#GetDeviceInfo"'}
@@ -3148,7 +3149,7 @@ def test_ap_wps_upnp_subscribe(dev, apdev):
     eventurl = urlparse(urls['event_sub_url'])
 
     url = urlparse(location)
-    conn = HTTPConnection(url.netloc)
+    conn = HTTPConnection(url.netloc, timeout=1)
     #conn.set_debuglevel(1)
     headers = {"callback": '<http://127.0.0.1:12345/event>',
                "timeout": "Second-1234"}
@@ -3506,7 +3507,7 @@ def test_ap_wps_upnp_subscribe_events(dev, apdev):
     server.timeout = 1
 
     url = urlparse(location)
-    conn = HTTPConnection(url.netloc)
+    conn = HTTPConnection(url.netloc, timeout=1)
 
     headers = {"callback": '<http://127.0.0.1:12345/event>',
                "NT": "upnp:event",
@@ -3661,7 +3662,7 @@ def test_ap_wps_upnp_http_proto_chunked(dev, apdev):
     location = ssdp_get_location(ap_uuid)
 
     url = urlparse(location)
-    conn = HTTPConnection(url.netloc)
+    conn = HTTPConnection(url.netloc, timeout=1)
     #conn.set_debuglevel(1)
 
     headers = {"Transfer-Encoding": 'chunked'}
@@ -4197,8 +4198,8 @@ def test_ap_wps_er_ssdp_proto(dev, apdev):
         dev[0].request("WPS_ER_STOP")
 
 def _test_ap_wps_er_ssdp_proto(dev, apdev):
-    socket.setdefaulttimeout(1)
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
+    sock.settimeout(1)
     sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     sock.bind(("239.255.255.250", 1900))
     if "FAIL" not in dev[0].request("WPS_ER_START ifname=lo foo"):
@@ -4382,8 +4383,8 @@ class MyTCPServer(TCPServer):
 
 def wps_er_start(dev, http_server, max_age=1, wait_m_search=False,
                  location_url=None):
-    socket.setdefaulttimeout(1)
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
+    sock.settimeout(1)
     sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     sock.bind(("239.255.255.250", 1900))
     dev.request("WPS_ER_START ifname=lo")
@@ -4449,7 +4450,7 @@ def run_wps_er_proto_test(dev, handler, no_event_url=False, location_url=None,
             dev.request("WPS_ER_STOP")
 
 def send_wlanevent(url, uuid, data, no_response=False):
-    conn = HTTPConnection(url.netloc)
+    conn = HTTPConnection(url.netloc, timeout=1)
     payload = '''<?xml version="1.0" encoding="utf-8"?>
 <e:propertyset xmlns:e="urn:schemas-upnp-org:event-1-0">
 <e:property><STAStatus>1</STAStatus></e:property>
@@ -4505,7 +4506,7 @@ def _test_ap_wps_er_http_proto(dev, apdev):
 
     logger.info("Valid Probe Request notification")
     url = urlparse(wps_event_url)
-    conn = HTTPConnection(url.netloc)
+    conn = HTTPConnection(url.netloc, timeout=1)
     payload = '''<?xml version="1.0" encoding="utf-8"?>
 <e:propertyset xmlns:e="urn:schemas-upnp-org:event-1-0">
 <e:property><STAStatus>1</STAStatus></e:property>
@@ -4535,32 +4536,32 @@ RGV2aWNlIEEQSQAGADcqAAEg
         raise Exception("No Enrollee UUID match")
 
     logger.info("Incorrect event URL AP id")
-    conn = HTTPConnection(url.netloc)
+    conn = HTTPConnection(url.netloc, timeout=1)
     conn.request("NOTIFY", url.path + '123', payload, headers)
     resp = conn.getresponse()
     if resp.status != 404:
         raise Exception("Unexpected HTTP response: %d" % resp.status)
 
     logger.info("Missing AP id")
-    conn = HTTPConnection(url.netloc)
+    conn = HTTPConnection(url.netloc, timeout=1)
     conn.request("NOTIFY", '/event/' + url.path.split('/')[2],
                  payload, headers)
     time.sleep(0.1)
 
     logger.info("Incorrect event URL event id")
-    conn = HTTPConnection(url.netloc)
+    conn = HTTPConnection(url.netloc, timeout=1)
     conn.request("NOTIFY", '/event/123456789/123', payload, headers)
     time.sleep(0.1)
 
     logger.info("Incorrect event URL prefix")
-    conn = HTTPConnection(url.netloc)
+    conn = HTTPConnection(url.netloc, timeout=1)
     conn.request("NOTIFY", '/foobar/123456789/123', payload, headers)
     resp = conn.getresponse()
     if resp.status != 404:
         raise Exception("Unexpected HTTP response: %d" % resp.status)
 
     logger.info("Unsupported request")
-    conn = HTTPConnection(url.netloc)
+    conn = HTTPConnection(url.netloc, timeout=1)
     conn.request("FOOBAR", '/foobar/123456789/123', payload, headers)
     resp = conn.getresponse()
     if resp.status != 501:
@@ -4568,7 +4569,7 @@ RGV2aWNlIEEQSQAGADcqAAEg
 
     logger.info("Unsupported request and OOM")
     with alloc_fail(dev[0], 1, "wps_er_http_req"):
-        conn = HTTPConnection(url.netloc)
+        conn = HTTPConnection(url.netloc, timeout=1)
         conn.request("FOOBAR", '/foobar/123456789/123', payload, headers)
         time.sleep(0.5)
 
@@ -4766,6 +4767,7 @@ RGV2aWNlIEEQSQAGADcqAAEg
         with alloc_fail(dev[0], 1, func):
             sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM,
                                  socket.IPPROTO_TCP)
+            sock.settimeout(1)
             sock.connect(addr)
             sock.send(b"GET / HTTP/1.1\r\n\r\n")
             try:
@@ -4800,6 +4802,7 @@ RGV2aWNlIEEQSQAGADcqAAEg
     with alloc_fail(dev[0], 2, "httpread_read_handler"):
         sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM,
                              socket.IPPROTO_TCP)
+        sock.settimeout(1)
         sock.connect(addr)
         sock.send(b"NOTIFY / HTTP/1.1\r\n\r\n" + 4500 * b'a')
         try:
@@ -4808,7 +4811,7 @@ RGV2aWNlIEEQSQAGADcqAAEg
             pass
         sock.close()
 
-    conn = HTTPConnection(url.netloc)
+    conn = HTTPConnection(url.netloc, timeout=1)
     payload = '<foo'
     headers = {"Content-type": 'text/xml; charset="utf-8"',
                "Server": "Unspecified, UPnP/1.0, Unspecified",
@@ -4822,7 +4825,7 @@ RGV2aWNlIEEQSQAGADcqAAEg
     if resp.status != 200:
         raise Exception("Unexpected HTTP response: %d" % resp.status)
 
-    conn = HTTPConnection(url.netloc)
+    conn = HTTPConnection(url.netloc, timeout=1)
     payload = '<WLANEvent foo></WLANEvent>'
     headers = {"Content-type": 'text/xml; charset="utf-8"',
                "Server": "Unspecified, UPnP/1.0, Unspecified",
@@ -5092,6 +5095,7 @@ def _test_ap_wps_http_timeout(dev, apdev):
     logger.debug("Open HTTP connection to hostapd, but do not complete request")
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM,
                          socket.IPPROTO_TCP)
+    sock.settimeout(1)
     sock.connect(addr)
     sock.send(b"G")
 
@@ -6207,7 +6211,7 @@ def test_ap_wps_set_selected_registrar_proto(dev, apdev):
     eventurl = urlparse(urls['event_sub_url'])
     ctrlurl = urlparse(urls['control_url'])
     url = urlparse(location)
-    conn = HTTPConnection(url.netloc)
+    conn = HTTPConnection(url.netloc, timeout=1)
 
     class WPSERHTTPServer(StreamRequestHandler):
         def handle(self):
@@ -9562,7 +9566,7 @@ def test_ap_wps_upnp_web_oom(dev, apdev, params):
     eventurl = urlparse(urls['event_sub_url'])
     ctrlurl = urlparse(urls['control_url'])
 
-    conn = HTTPConnection(url.netloc)
+    conn = HTTPConnection(url.netloc, timeout=1)
     with alloc_fail(hapd, 1, "web_connection_parse_get"):
         conn.request("GET", "/wps_device.xml")
         try:
@@ -9570,7 +9574,7 @@ def test_ap_wps_upnp_web_oom(dev, apdev, params):
         except:
             pass
 
-    conn = HTTPConnection(url.netloc)
+    conn = HTTPConnection(url.netloc, timeout=1)
     conn.request("GET", "/unknown")
     resp = conn.getresponse()
     if resp.status != 404:
@@ -9584,56 +9588,56 @@ def test_ap_wps_upnp_web_oom(dev, apdev, params):
         except:
             pass
 
-    conn = HTTPConnection(url.netloc)
+    conn = HTTPConnection(url.netloc, timeout=1)
     conn.request("GET", "/wps_device.xml")
     resp = conn.getresponse()
     if resp.status != 200:
         raise Exception("GET /wps_device.xml failed")
 
-    conn = HTTPConnection(url.netloc)
+    conn = HTTPConnection(url.netloc, timeout=1)
     resp = upnp_soap_action(conn, ctrlurl.path, "GetDeviceInfo")
     if resp.status != 200:
         raise Exception("GetDeviceInfo failed")
 
     with alloc_fail(hapd, 1, "web_process_get_device_info"):
-        conn = HTTPConnection(url.netloc)
+        conn = HTTPConnection(url.netloc, timeout=1)
         resp = upnp_soap_action(conn, ctrlurl.path, "GetDeviceInfo")
         if resp.status != 500:
             raise Exception("Internal error not reported from GetDeviceInfo OOM")
 
     with alloc_fail(hapd, 1, "wps_build_m1;web_process_get_device_info"):
-        conn = HTTPConnection(url.netloc)
+        conn = HTTPConnection(url.netloc, timeout=1)
         resp = upnp_soap_action(conn, ctrlurl.path, "GetDeviceInfo")
         if resp.status != 500:
             raise Exception("Internal error not reported from GetDeviceInfo OOM")
 
     with alloc_fail(hapd, 1, "wpabuf_alloc;web_connection_send_reply"):
-        conn = HTTPConnection(url.netloc)
+        conn = HTTPConnection(url.netloc, timeout=1)
         try:
             resp = upnp_soap_action(conn, ctrlurl.path, "GetDeviceInfo")
         except:
             pass
 
-    conn = HTTPConnection(url.netloc)
+    conn = HTTPConnection(url.netloc, timeout=1)
     resp = upnp_soap_action(conn, ctrlurl.path, "GetDeviceInfo")
     if resp.status != 200:
         raise Exception("GetDeviceInfo failed")
 
     # No NewWLANEventType in PutWLANResponse NewMessage
-    conn = HTTPConnection(url.netloc)
+    conn = HTTPConnection(url.netloc, timeout=1)
     resp = upnp_soap_action(conn, ctrlurl.path, "PutWLANResponse", newmsg="foo")
     if resp.status != 600:
         raise Exception("Unexpected HTTP response: %d" % resp.status)
 
     # No NewWLANEventMAC in PutWLANResponse NewMessage
-    conn = HTTPConnection(url.netloc)
+    conn = HTTPConnection(url.netloc, timeout=1)
     resp = upnp_soap_action(conn, ctrlurl.path, "PutWLANResponse",
                             newmsg="foo", neweventtype="1")
     if resp.status != 600:
         raise Exception("Unexpected HTTP response: %d" % resp.status)
 
     # Invalid NewWLANEventMAC in PutWLANResponse NewMessage
-    conn = HTTPConnection(url.netloc)
+    conn = HTTPConnection(url.netloc, timeout=1)
     resp = upnp_soap_action(conn, ctrlurl.path, "PutWLANResponse",
                             newmsg="foo", neweventtype="1",
                             neweventmac="foo")
@@ -9642,7 +9646,7 @@ def test_ap_wps_upnp_web_oom(dev, apdev, params):
 
     # Workaround for NewWLANEventMAC in PutWLANResponse NewMessage
     # Ignored unexpected PutWLANResponse WLANEventType 1
-    conn = HTTPConnection(url.netloc)
+    conn = HTTPConnection(url.netloc, timeout=1)
     resp = upnp_soap_action(conn, ctrlurl.path, "PutWLANResponse",
                             newmsg="foo", neweventtype="1",
                             neweventmac="00.11.22.33.44.55")
@@ -9650,7 +9654,7 @@ def test_ap_wps_upnp_web_oom(dev, apdev, params):
         raise Exception("Unexpected HTTP response: %d" % resp.status)
 
     # PutWLANResponse NewMessage with invalid EAP message
-    conn = HTTPConnection(url.netloc)
+    conn = HTTPConnection(url.netloc, timeout=1)
     resp = upnp_soap_action(conn, ctrlurl.path, "PutWLANResponse",
                             newmsg="foo", neweventtype="2",
                             neweventmac="00:11:22:33:44:55")
@@ -9658,7 +9662,7 @@ def test_ap_wps_upnp_web_oom(dev, apdev, params):
         raise Exception("Unexpected HTTP response: %d" % resp.status)
 
     with alloc_fail(hapd, 1, "web_connection_parse_subscribe"):
-        conn = HTTPConnection(url.netloc)
+        conn = HTTPConnection(url.netloc, timeout=1)
         headers = {"callback": '<http://127.0.0.1:12345/event>',
                    "NT": "upnp:event",
                    "timeout": "Second-1234"}
@@ -9669,7 +9673,7 @@ def test_ap_wps_upnp_web_oom(dev, apdev, params):
             pass
 
     with alloc_fail(hapd, 1, "dup_binstr;web_connection_parse_subscribe"):
-        conn = HTTPConnection(url.netloc)
+        conn = HTTPConnection(url.netloc, timeout=1)
         headers = {"callback": '<http://127.0.0.1:12345/event>',
                    "NT": "upnp:event",
                    "timeout": "Second-1234"}
@@ -9679,7 +9683,7 @@ def test_ap_wps_upnp_web_oom(dev, apdev, params):
             raise Exception("Unexpected HTTP response: %d" % resp.status)
 
     with alloc_fail(hapd, 1, "wpabuf_alloc;web_connection_parse_unsubscribe"):
-        conn = HTTPConnection(url.netloc)
+        conn = HTTPConnection(url.netloc, timeout=1)
         headers = {"callback": '<http://127.0.0.1:12345/event>',
                    "NT": "upnp:event",
                    "timeout": "Second-1234"}
@@ -9690,7 +9694,7 @@ def test_ap_wps_upnp_web_oom(dev, apdev, params):
             pass
 
     with alloc_fail(hapd, 1, "web_connection_unimplemented"):
-        conn = HTTPConnection(url.netloc)
+        conn = HTTPConnection(url.netloc, timeout=1)
         conn.request("HEAD", "/wps_device.xml")
         try:
             resp = conn.getresponse()
