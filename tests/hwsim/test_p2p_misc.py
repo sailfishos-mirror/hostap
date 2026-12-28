@@ -1183,6 +1183,11 @@ def p2p2_listen_on_peer_freq(dev, peer):
     """Be available on the channel on which the peer sends its requests"""
     freq = int(peer.get_peer(dev.p2p_dev_addr())['listen_freq'])
     dev.global_request("P2P_SET listen_channel %d" % ((freq - 2407) // 5))
+    # Wait for the previous remain-on-channel operation (e.g., from USD) to be
+    # fully stopped. mac80211 could delay the start of the new one by more than
+    # a second if it were to be requested before that.
+    dev.p2p_stop_find()
+    time.sleep(0.05)
     dev.p2p_listen()
 
 def test_p2p2_unauthorize(dev, apdev):
