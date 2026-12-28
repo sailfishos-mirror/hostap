@@ -490,8 +490,8 @@ void wpas_dbus_signal_network_request(struct wpa_supplicant *wpa_s,
 	dbus_message_iter_init_append(msg, &iter);
 	if (!dbus_message_iter_append_basic(&iter, DBUS_TYPE_OBJECT_PATH,
 					    &net_ptr) ||
-	    !dbus_message_iter_append_basic(&iter, DBUS_TYPE_STRING, &field) ||
-	    !dbus_message_iter_append_basic(&iter, DBUS_TYPE_STRING, &txt))
+	    !wpa_dbus_append_string(&iter, field) ||
+	    !wpa_dbus_append_string(&iter, txt))
 		wpa_printf(MSG_ERROR, "dbus: Failed to construct signal");
 	else
 		dbus_connection_send(iface->con, msg, NULL);
@@ -1126,9 +1126,8 @@ void wpas_dbus_signal_eap_status(struct wpa_supplicant *wpa_s,
 
 	dbus_message_iter_init_append(msg, &iter);
 
-	if (!dbus_message_iter_append_basic(&iter, DBUS_TYPE_STRING, &status) ||
-	    !dbus_message_iter_append_basic(&iter, DBUS_TYPE_STRING,
-					    &parameter))
+	if (!wpa_dbus_append_string(&iter, status) ||
+	    !wpa_dbus_append_string(&iter, parameter))
 		wpa_printf(MSG_ERROR, "dbus: Failed to construct signal");
 	else
 		dbus_connection_send(iface->con, msg, NULL);
@@ -5453,6 +5452,7 @@ void wpas_dbus_signal_hs20_t_c_acceptance(struct wpa_supplicant *wpa_s,
 {
 	struct wpas_dbus_priv *iface;
 	DBusMessage *msg;
+	DBusMessageIter iter;
 
 	iface = wpa_s->global->dbus;
 
@@ -5466,8 +5466,8 @@ void wpas_dbus_signal_hs20_t_c_acceptance(struct wpa_supplicant *wpa_s,
 	if (!msg)
 		return;
 
-	if (dbus_message_append_args(msg, DBUS_TYPE_STRING, &url,
-				     DBUS_TYPE_INVALID))
+	dbus_message_iter_init_append(msg, &iter);
+	if (wpa_dbus_append_string(&iter, url))
 		dbus_connection_send(iface->con, msg, NULL);
 	else
 		wpa_printf(MSG_ERROR, "dbus: Failed to construct signal");

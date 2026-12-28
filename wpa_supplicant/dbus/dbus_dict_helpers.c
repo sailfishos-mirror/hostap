@@ -15,6 +15,112 @@
 
 
 /**
+ * utf8_seq_len - Get the length of a valid UTF-8 sequence
+ * @pos: Pointer to the first octet of the sequence in a nul terminated string
+ * Returns: Number of octets in the sequence or 0 if this is not valid UTF-8
+ */
+static size_t utf8_seq_len(const u8 *pos)
+{
+	u32 val, min;
+	size_t len, i;
+
+	if (pos[0] < 0x80)
+		return 1;
+
+	if ((pos[0] & 0xe0) == 0xc0) {
+		len = 2;
+		min = 0x80;
+		val = pos[0] & 0x1f;
+	} else if ((pos[0] & 0xf0) == 0xe0) {
+		len = 3;
+		min = 0x800;
+		val = pos[0] & 0x0f;
+	} else if ((pos[0] & 0xf8) == 0xf0) {
+		len = 4;
+		min = 0x10000;
+		val = pos[0] & 0x07;
+	} else {
+		return 0;
+	}
+
+	for (i = 1; i < len; i++) {
+		/* This stops at the nul termination */
+		if ((pos[i] & 0xc0) != 0x80)
+			return 0;
+		val = (val << 6) | (pos[i] & 0x3f);
+	}
+
+	/* Overlong encoding, surrogates, or out of the Unicode range */
+	if (val < min || (val >= 0xd800 && val <= 0xdfff) || val > 0x10ffff)
+		return 0;
+
+	return len;
+}
+
+
+/**
+ * wpa_dbus_append_string - Append a string to a D-Bus message
+ * @iter: A valid D-Bus message iterator
+ * @str: Nul terminated string
+ * Returns: TRUE on success, FALSE on failure
+ *
+ * D-Bus requires strings to be valid UTF-8 and libdbus terminates the process
+ * by default if that is not the case. Many of the strings that are delivered to
+ * upper layers have been received from other devices and can contain arbitrary
+ * octets. Replace each octet that is not a part of a valid UTF-8 sequence with
+ * '_' to avoid this.
+ */
+dbus_bool_t wpa_dbus_append_string(DBusMessageIter *iter, const char *str)
+{
+	char *copy = NULL, *pos;
+	size_t len;
+	dbus_bool_t res;
+
+	if (!str)
+		return FALSE;
+
+	for (pos = (char *) str; *pos; pos += len) {
+		len = utf8_seq_len((const u8 *) pos);
+		if (len)
+			continue;
+
+		if (!copy) {
+			copy = os_strdup(str);
+			if (!copy)
+				return FALSE;
+			pos = copy + (pos - str);
+		}
+		*pos = '_';
+		len = 1;
+	}
+
+	if (copy)
+		str = copy;
+	res = dbus_message_iter_append_basic(iter, DBUS_TYPE_STRING, &str);
+	os_free(copy);
+
+	return res;
+}
+
+
+/**
+ * wpa_dbus_append_basic - Append a basic type value to a D-Bus message
+ * @iter: A valid D-Bus message iterator
+ * @type: The D-Bus type of the value (must be basic type)
+ * @value: Pointer to the value
+ * Returns: TRUE on success, FALSE on failure
+ */
+dbus_bool_t wpa_dbus_append_basic(DBusMessageIter *iter, int type,
+				  const void *value)
+{
+	if (type == DBUS_TYPE_STRING)
+		return wpa_dbus_append_string(iter,
+					      *((const char * const *) value));
+	return dbus_message_iter_append_basic(iter, type, value);
+}
+
+
+/**
  * Start a dict in a dbus message.  Should be paired with a call to
  * wpa_dbus_dict_close_write().
  *
@@ -142,7 +248,7 @@ static dbus_bool_t _wpa_dbus_add_dict_entry_basic(DBusMessageIter *iter_dict,
 	    !dbus_message_iter_open_container(&iter_dict_entry,
 					      DBUS_TYPE_VARIANT,
 					      type_as_string, &iter_dict_val) ||
-	    !dbus_message_iter_append_basic(&iter_dict_val, value_type, value))
+	    !wpa_dbus_append_basic(&iter_dict_val, value_type, value))
 		return FALSE;
 
 	return _wpa_dbus_add_dict_entry_end(iter_dict, &iter_dict_entry,
@@ -456,8 +562,7 @@ dbus_bool_t wpa_dbus_dict_string_array_add_element(DBusMessageIter *iter_array,
 	if (!iter_array || !elem)
 		return FALSE;
 
-	return dbus_message_iter_append_basic(iter_array, DBUS_TYPE_STRING,
-					      &elem);
+	return wpa_dbus_append_string(iter_array, elem);
 }
 
 

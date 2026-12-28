@@ -11,6 +11,10 @@
 
 #include "wpabuf.h"
 
+dbus_bool_t wpa_dbus_append_string(DBusMessageIter *iter, const char *str);
+dbus_bool_t wpa_dbus_append_basic(DBusMessageIter *iter, int type,
+				  const void *value);
+
 /*
  * Adding a dict to a DBusMessage
  */
