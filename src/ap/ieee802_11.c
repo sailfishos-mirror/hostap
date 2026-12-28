@@ -3813,6 +3813,7 @@ void ieee80211_send_eap_req(struct hostapd_data *hapd, struct sta_info *sta,
 	u8 *data;
 	size_t len = eap_req_len + sizeof(struct ieee802_1x_hdr);
 	struct wpabuf *reply;
+	u8 msk[2 * PMK_LEN] = { 0 };
 
 	wpa_printf(MSG_DEBUG,
 		   "Process EAP-Request data for TX using an Authentication frame");
@@ -3843,7 +3844,6 @@ void ieee80211_send_eap_req(struct hostapd_data *hapd, struct sta_info *sta,
 
 	/* EAP-Success */
 	if (enc_assoc && eap_req_len > 0 && eap_req[0] == 3) {
-		u8 msk[2 * PMK_LEN] = { 0 };
 		size_t _len = 2 * PMK_LEN;
 		size_t pmk_len;
 		bool is_ml = ap_sta_is_mld(hapd, sta);
@@ -3877,8 +3877,7 @@ void ieee80211_send_eap_req(struct hostapd_data *hapd, struct sta_info *sta,
 		if (wpa_auth_802_1x_get_msk(hapd->wpa_auth, sta->addr,
 					    msk, &_len)) {
 			wpa_printf(MSG_INFO, "Failed to get MSK");
-			os_free(data);
-			return;
+			goto out;
 		}
 
 		if (0) {
@@ -3897,18 +3896,15 @@ void ieee80211_send_eap_req(struct hostapd_data *hapd, struct sta_info *sta,
 			wpa_printf(MSG_INFO,
 				   "IEEE 802.1X: MSK too short (%zu) for PMK length %zu",
 				   _len, pmk_len);
-			os_free(data);
-			return;
+			goto out;
 		}
 
 		sta->eap_auth_data.pmk_len = pmk_len;
 		os_memcpy(sta->eap_auth_data.pmk, msk, pmk_len);
 
 		if (ieee80211_802_1x_derive_ptk(hapd, sta, msk, aa,
-						force_kdk, alg, key_len)) {
-			os_free(data);
-			return;
-		}
+						force_kdk, alg, key_len))
+			goto out;
 
 #ifdef CONFIG_PQC
 		sta->eap_auth_data.auth_success = true;
@@ -3926,7 +3922,7 @@ void ieee80211_send_eap_req(struct hostapd_data *hapd, struct sta_info *sta,
 					     RSN_HASH_NOT_SPECIFIED);
 		if (!entry) {
 			wpa_printf(MSG_INFO, "Failed to add PMKSA entry");
-			return;
+			goto out;
 		}
 		os_memcpy(sta->eap_auth_data.epp_pmkid_cur, entry->pmkid,
 			  PMKID_LEN);
@@ -3938,7 +3934,7 @@ void ieee80211_send_eap_req(struct hostapd_data *hapd, struct sta_info *sta,
 			     wpa_auth_sta_set_vlan(sta->wpa_sm,
 						   hapd->wpa_auth,
 						   sta->vlan_id) < 0))
-				return;
+				goto out;
 		}
 		wpa_auth_sm_set_pmksa_epp(sta->wpa_sm, entry);
 		sta->epp_eap_done = true;
@@ -3950,6 +3946,8 @@ void ieee80211_send_eap_req(struct hostapd_data *hapd, struct sta_info *sta,
 	if (reply)
 		send_8021x_auth_reply(hapd, sta, auth_transaction, status,
 				      reply);
+out:
+	forced_memzero(msk, sizeof(msk));
 	os_free(data);
 }
 
