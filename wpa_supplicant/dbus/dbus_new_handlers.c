@@ -533,7 +533,7 @@ dbus_bool_t wpas_dbus_simple_property_getter(DBusMessageIter *iter,
 	if (!dbus_message_iter_open_container(iter, DBUS_TYPE_VARIANT,
 					      wpa_dbus_type_as_string(type),
 					      &variant_iter) ||
-	    !dbus_message_iter_append_basic(&variant_iter, type, val) ||
+	    !wpa_dbus_append_basic(&variant_iter, type, val) ||
 	    !dbus_message_iter_close_container(iter, &variant_iter)) {
 		dbus_set_error(error, DBUS_ERROR_FAILED,
 			       "%s: error constructing reply", __func__);
@@ -650,9 +650,9 @@ dbus_bool_t wpas_dbus_simple_array_property_getter(DBusMessageIter *iter,
 	}
 
 	for (i = 0; i < array_len; i++) {
-		if (!dbus_message_iter_append_basic(&array_iter, type,
-						    (const char *) array +
-						    i * element_size)) {
+		if (!wpa_dbus_append_basic(&array_iter, type,
+					   (const char *) array +
+					   i * element_size)) {
 			dbus_set_error(error, DBUS_ERROR_FAILED,
 				       "%s: failed to construct message 2.5",
 				       __func__);
