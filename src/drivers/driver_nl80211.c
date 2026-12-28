@@ -4530,6 +4530,7 @@ static void nl80211_copy_auth_params(struct wpa_driver_nl80211_data *drv,
 	drv->auth_wep_tx_keyidx = params->wep_tx_keyidx;
 	drv->auth_local_state_change = params->local_state_change;
 	drv->auth_p2p = params->p2p;
+	drv->auth_epp_peer = params->epp_peer;
 
 	if (params->bssid)
 		os_memcpy(drv->auth_bssid_, params->bssid, ETH_ALEN);
@@ -4757,6 +4758,12 @@ retry:
 			goto fail;
 	}
 
+	if (params->epp_peer) {
+		wpa_printf(MSG_DEBUG, "  * EPP peer");
+		if (nla_put_flag(msg, NL80211_ATTR_EPP_PEER))
+			goto fail;
+	}
+
 	ret = nl80211_put_bss_membership_selectors(drv, msg);
 	if (ret)
 		goto fail;
@@ -4863,6 +4870,7 @@ int wpa_driver_nl80211_authenticate_retry(struct wpa_driver_nl80211_data *drv)
 	params.wep_tx_keyidx = drv->auth_wep_tx_keyidx;
 	params.local_state_change = drv->auth_local_state_change;
 	params.p2p = drv->auth_p2p;
+	params.epp_peer = drv->auth_epp_peer;
 
 	if (!is_zero_ether_addr(drv->auth_bssid_))
 		params.bssid = drv->auth_bssid_;
@@ -11089,6 +11097,9 @@ static int nl80211_set_param(void *priv, const char *param)
 
 	if (os_strstr(param, "full_ap_client_state=0"))
 		drv->capa.flags &= ~WPA_DRIVER_FLAGS_FULL_AP_CLIENT_STATE;
+
+	if (os_strstr(param, "ft_auth_epp=0"))
+		drv->capa.flags2 &= ~WPA_DRIVER_FLAGS2_FT_AUTH_EPP;
 
 	if (os_strstr(param, "no_rrm=1")) {
 		drv->no_rrm = 1;

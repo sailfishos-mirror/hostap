@@ -815,6 +815,14 @@ struct wpa_driver_auth_params {
 	 * The MLD AP address
 	 */
 	const u8 *ap_mld_addr;
+
+	/**
+	 * epp_peer - The (re)association following FT authentication is
+	 * encrypted
+	 *
+	 * Requires WPA_DRIVER_FLAGS2_FT_AUTH_EPP.
+	 */
+	bool epp_peer;
 };
 
 /**
@@ -2584,6 +2592,11 @@ struct wpa_driver_capa {
  * profile and must not use UHR without a security profile.
  */
 #define WPA_DRIVER_FLAGS2_SECURITY_PROFILE      0x0000008000000000ULL
+/**
+ * Driver supports EPP peer indication and authentication data with FT
+ * authentication (encrypted reassociation and the PQC AKM with FT)
+ */
+#define WPA_DRIVER_FLAGS2_FT_AUTH_EPP		0x0000010000000000ULL
 
 #define FULL_AP_CLIENT_STATE_SUPP(drv_flags) \
 	(drv_flags & WPA_DRIVER_FLAGS_FULL_AP_CLIENT_STATE)
