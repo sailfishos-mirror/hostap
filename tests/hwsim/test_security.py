@@ -20,6 +20,7 @@ from utils import *
 from test_dbus import (TestDbus, prepare_dbus, WPAS_DBUS_SERVICE,
                        WPAS_DBUS_IFACE, WPAS_DBUS_IFACE_P2PDEVICE,
                        WPAS_DBUS_P2P_PEER)
+from test_ap_hs20 import get_permanent_neighbors
 from test_dpp import check_dpp_capab
 from test_eht import eht_mld_ap_wpa2_params, eht_mld_enable_ap
 from test_ieee8021x_auth import build_802_1x_auth_frame, eapol_start_encap, \
@@ -430,3 +431,74 @@ def test_security_mld_vlan_other_sta(dev, apdev):
         hwsim_utils.test_connectivity_iface(wpas, hapd1, "brvlan1")
         wpas.request("DISCONNECT")
         wpas.wait_disconnected()
+
+def build_security_ns(src_ll, ip_src):
+    """Neighbor Solicitation from ip_src with Source Link-Layer Address"""
+    ll = binascii.unhexlify(src_ll.replace(':', ''))
+    target = socket.inet_pton(socket.AF_INET6, "2001:db8::1")
+    ip_dst = socket.inet_pton(socket.AF_INET6, "ff02::1:ff00:1")
+    icmp = struct.pack('>BBHL', 135, 0, 0, 0) + target + b'\x01\x01' + ll
+    # Checksum including the IPv6 pseudo header
+    data = ip_src + ip_dst + struct.pack('>LL', len(icmp), 58) + icmp
+    val = sum(struct.unpack('>%dH' % (len(data) // 2), data))
+    while val >> 16:
+        val = (val & 0xffff) + (val >> 16)
+    icmp = icmp[0:2] + struct.pack('>H', val ^ 0xffff) + icmp[4:]
+    return b'\x33\x33\xff\x00\x00\x01' + ll + b'\x86\xdd' + \
+        struct.pack('>LHBB', 6 << 28, len(icmp), 58, 255) + \
+        ip_src + ip_dst + icmp
+
+def test_security_proxyarp_ipv6_addr_limit(dev, apdev):
+    """ProxyARP and STA using large number of IPv6 addresses"""
+    try:
+        run_security_proxyarp_ipv6_addr_limit(dev, apdev)
+    finally:
+        subprocess.call(['ip', 'link', 'set', 'dev', 'ap-br0', 'down'],
+                        stderr=open('/dev/null', 'w'))
+        subprocess.call(['brctl', 'delbr', 'ap-br0'],
+                        stderr=open('/dev/null', 'w'))
+
+def run_security_proxyarp_ipv6_addr_limit(dev, apdev):
+    params = {'ssid': 'open', 'proxy_arp': '1'}
+    hapd = hostapd.add_ap(apdev[0], params, no_enable=True)
+    hapd.set("ap_isolate", "1")
+    hapd.set('bridge', 'ap-br0')
+    try:
+        hapd.enable()
+    except:
+        raise HwsimSkip("Could not start hostapd - assume proxyarp not supported in kernel version")
+    ev = hapd.wait_event(["AP-ENABLED", "AP-DISABLED"], timeout=10)
+    if ev is None or "AP-ENABLED" not in ev:
+        raise Exception("AP startup failed")
+    subprocess.call(['brctl', 'setfd', 'ap-br0', '0'])
+    subprocess.call(['ip', 'link', 'set', 'dev', 'ap-br0', 'up'])
+
+    dev[0].connect("open", key_mgmt="NONE", scan_freq="2412")
+    hapd.wait_sta()
+    time.sleep(1.1)
+
+    addr = dev[0].own_addr()
+    for i in range(300):
+        ip_src = socket.inet_pton(socket.AF_INET6, "2001:db8::%x" % (i + 0x100))
+        pkt = build_security_ns(addr, ip_src)
+        if "OK" not in dev[0].request("DATA_TEST_FRAME " +
+                                      binascii.hexlify(pkt).decode()):
+            raise Exception("DATA_TEST_FRAME failed")
+        if i % 20 == 0:
+            time.sleep(0.01)
+    time.sleep(0.5)
+
+    # The last used addresses need to be included in the entries
+    ipv6 = [n for n in get_permanent_neighbors("ap-br0") if "2001:db8::" in n]
+    logger.info("Number of neighbor entries: %d" % len(ipv6))
+    if not any(["2001:db8::%x " % (299 + 0x100) in n for n in ipv6]):
+        raise Exception("The last IPv6 address not included")
+    if len(ipv6) > 100:
+        raise Exception("Too many neighbor entries: %d" % len(ipv6))
+
+    dev[0].request("DISCONNECT")
+    dev[0].wait_disconnected()
+    time.sleep(0.5)
+    ipv6 = [n for n in get_permanent_neighbors("ap-br0") if "2001:db8::" in n]
+    if ipv6:
+        raise Exception("Neighbor entries not removed after disconnection")
