@@ -51,6 +51,10 @@ static int wfd_wsd_supported(struct wpabuf *wfd)
  * the peer, but for which no valid response is received */
 #define P2P_MAX_SD_BCAST_FAILURES 5
 
+/* Maximum total GAS comeback delay for a single SD query in TUs. The search for
+ * other devices is stopped during this time. */
+#define P2P_MAX_SD_COMEBACK_DELAY 2000
+
 
 static void p2p_sd_bcast_query_done(struct p2p_device *dev)
 {
@@ -357,6 +361,8 @@ int p2p_start_sd(struct p2p_data *p2p, struct p2p_device *dev)
 	wpabuf_free(p2p->sd_rx_resp);
 	p2p->sd_rx_resp = NULL;
 	p2p->sd_rx_frag_id = 0;
+	p2p->sd_comeback_pending = false;
+	p2p->sd_comeback_delay = 0;
 
 	dev->sd_reqs++;
 	p2p->sd_peer = dev;
@@ -533,7 +539,7 @@ void p2p_sd_response(struct p2p_data *p2p, int freq, const u8 *dst,
 }
 
 
-void p2p_sd_query_failed(struct p2p_data *p2p, bool timeout)
+static void p2p_sd_query_failed(struct p2p_data *p2p, bool timeout)
 {
 	struct p2p_device *dev = p2p->sd_peer;
 
@@ -563,6 +569,44 @@ void p2p_sd_query_failed(struct p2p_data *p2p, bool timeout)
 	p2p->sd_peer = NULL;
 	p2p->sd_query = NULL;
 	p2p_continue_find(p2p);
+}
+
+
+static int p2p_sd_schedule_comeback(struct p2p_data *p2p, int freq,
+				    u16 comeback_delay)
+{
+	unsigned int usec;
+
+	p2p->sd_comeback_delay += comeback_delay;
+	if (p2p->sd_comeback_delay > P2P_MAX_SD_COMEBACK_DELAY) {
+		p2p_dbg(p2p, "Too long GAS comeback delay");
+		return -1;
+	}
+
+	p2p_dbg(p2p, "Send GAS Comeback Request after %u TUs", comeback_delay);
+	p2p->sd_comeback_pending = true;
+	p2p->sd_comeback_freq = freq;
+	usec = comeback_delay * 1024;
+	p2p_set_timeout(p2p, usec / 1000000, usec % 1000000);
+	return 0;
+}
+
+
+void p2p_sd_timeout(struct p2p_data *p2p)
+{
+	if (p2p->sd_peer && p2p->sd_comeback_pending) {
+		p2p->sd_comeback_pending = false;
+		p2p_send_gas_comeback_req(p2p,
+					  p2p->sd_peer->info.p2p_device_addr,
+					  p2p->sd_dialog_token,
+					  p2p->sd_comeback_freq);
+		return;
+	}
+
+	p2p_dbg(p2p, "Service Discovery Query timeout");
+	if (p2p->sd_peer)
+		p2p->cfg->send_action_done(p2p->cfg->cb_ctx);
+	p2p_sd_query_failed(p2p, true);
 }
 
 
@@ -601,6 +645,7 @@ void p2p_rx_gas_initial_resp(struct p2p_data *p2p, const u8 *sa,
 	}
 	p2p->cfg->send_action_done(p2p->cfg->cb_ctx);
 	p2p_clear_timeout(p2p);
+	p2p->sd_comeback_pending = false;
 
 	p2p_dbg(p2p, "Received GAS Initial Response from " MACSTR " (len=%d)",
 		MAC2STR(sa), (int) len);
@@ -659,13 +704,20 @@ void p2p_rx_gas_initial_resp(struct p2p_data *p2p, const u8 *sa,
 	end = pos + slen;
 
 	if (comeback_delay) {
-		p2p_dbg(p2p, "Fragmented response - request fragments");
+		p2p_dbg(p2p,
+			"Fragmented or delayed response - use comeback request");
 		if (p2p->sd_rx_resp) {
 			p2p_dbg(p2p, "Drop old SD reassembly buffer");
 			wpabuf_free(p2p->sd_rx_resp);
 			p2p->sd_rx_resp = NULL;
 		}
 		p2p->sd_rx_frag_id = 0;
+		if (comeback_delay > 1) {
+			if (p2p_sd_schedule_comeback(p2p, rx_freq,
+						     comeback_delay) < 0)
+				goto fail;
+			return;
+		}
 		p2p_send_gas_comeback_req(p2p, sa, dialog_token, rx_freq);
 		return;
 	}
@@ -823,6 +875,7 @@ void p2p_rx_gas_comeback_resp(struct p2p_data *p2p, const u8 *sa,
 	}
 	p2p->cfg->send_action_done(p2p->cfg->cb_ctx);
 	p2p_clear_timeout(p2p);
+	p2p->sd_comeback_pending = false;
 
 	p2p_dbg(p2p, "Received GAS Comeback Response from " MACSTR " (len=%d)",
 		MAC2STR(sa), (int) len);
@@ -844,6 +897,20 @@ void p2p_rx_gas_comeback_resp(struct p2p_data *p2p, const u8 *sa,
 		"comeback_delay=%u",
 		dialog_token, status_code, frag_id, more_frags,
 		comeback_delay);
+	if (comeback_delay &&
+	    (status_code == WLAN_STATUS_SUCCESS ||
+	     status_code == WLAN_STATUS_QUERY_RESP_OUTSTANDING)) {
+		if (frag_id) {
+			p2p_dbg(p2p,
+				"Unexpected comeback delay with fragment ID %u",
+				frag_id);
+			goto fail;
+		}
+		p2p_dbg(p2p, "Response is not yet available");
+		if (p2p_sd_schedule_comeback(p2p, rx_freq, comeback_delay) < 0)
+			goto fail;
+		return;
+	}
 	if (status_code) {
 		p2p_dbg(p2p, "Service Discovery failed: status code %u",
 			status_code);

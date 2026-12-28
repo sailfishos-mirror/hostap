@@ -528,6 +528,9 @@ struct p2p_data {
 	struct wpabuf *sd_rx_resp; /* Reassembled SD response */
 	u16 sd_rx_update_indic;
 	u8 sd_rx_frag_id; /* Next expected fragment ID */
+	bool sd_comeback_pending; /* Waiting to send GAS Comeback Request */
+	int sd_comeback_freq; /* Channel for the pending request (MHz) */
+	unsigned int sd_comeback_delay; /* Total delay for this query (TUs) */
 
 	/* P2P Invitation data */
 	enum p2p_invite_role inv_role;
@@ -1025,7 +1028,7 @@ struct wpabuf * p2p_group_build_p2p2_ie(struct p2p_data *p2p,
 struct p2p_sd_query * p2p_pending_sd_req(struct p2p_data *p2p,
 					 struct p2p_device *dev);
 void p2p_free_sd_queries(struct p2p_data *p2p);
-void p2p_sd_query_failed(struct p2p_data *p2p, bool timeout);
+void p2p_sd_timeout(struct p2p_data *p2p);
 void p2p_rx_gas_initial_req(struct p2p_data *p2p, const u8 *sa,
 			    const u8 *data, size_t len, int rx_freq);
 void p2p_rx_gas_initial_resp(struct p2p_data *p2p, const u8 *sa,
