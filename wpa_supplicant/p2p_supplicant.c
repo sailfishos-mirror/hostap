@@ -1919,8 +1919,14 @@ static void wpas_send_action_done(void *ctx)
 
 #ifdef CONFIG_PASN
 
+/* Retry interval (ms) for unacknowledged PASN Authentication frame 1 */
+#define P2P_PASN_AUTH1_RETRY_INTERVAL_MS 100
+/* Maximum number of retries for unacknowledged PASN Authentication frame 1 */
+#define P2P_PASN_AUTH1_MAX_RETRIES 30
+
 struct wpa_p2p_pasn_auth_work {
 	u8 peer_addr[ETH_ALEN];
+	unsigned int retries;
 	int freq;
 	bool verify;
 	int force_freq;
@@ -1951,6 +1957,34 @@ static void wpas_p2p_pasn_cancel_auth_work(struct wpa_supplicant *wpa_s)
 }
 
 
+static void wpas_p2p_pasn_auth_retry(void *eloop_ctx, void *timeout_ctx)
+{
+	struct wpa_supplicant *wpa_s = eloop_ctx;
+	struct wpa_p2p_pasn_auth_work *awork;
+
+	if (!wpa_s->p2p_pasn_auth_work)
+		return;
+	awork = wpa_s->p2p_pasn_auth_work->ctx;
+
+	if (awork->retries >= P2P_PASN_AUTH1_MAX_RETRIES) {
+		wpa_printf(MSG_DEBUG,
+			   "P2P PASN: No acknowledgment from " MACSTR
+			   " - stop authentication",
+			   MAC2STR(awork->peer_addr));
+		eloop_cancel_timeout(wpas_p2p_group_formation_timeout,
+				     wpa_s->p2pdev, NULL);
+		/* This frees awork */
+		wpas_p2p_group_formation_timeout(wpa_s->p2pdev, NULL);
+		return;
+	}
+
+	awork->retries++;
+	if (p2p_pasn_auth_retransmit(wpa_s->global->p2p, awork->peer_addr) < 0)
+		wpa_printf(MSG_DEBUG,
+			   "P2P PASN: Failed to retry Authentication frame");
+}
+
+
 static void wpas_p2p_pasn_auth_start_cb(struct wpa_radio_work *work, int deinit)
 {
 	int ret;
@@ -1962,7 +1996,10 @@ static void wpas_p2p_pasn_auth_start_cb(struct wpa_radio_work *work, int deinit)
 	const u8 *go_dev_addr = NULL;
 
 	if (deinit) {
-		if (!work->started) {
+		if (work->started) {
+			eloop_cancel_timeout(wpas_p2p_pasn_auth_retry, wpa_s,
+					     NULL);
+		} else {
 			eloop_cancel_timeout(wpas_p2p_group_formation_timeout,
 					     wpa_s->p2pdev, NULL);
 		}
@@ -12095,13 +12132,23 @@ int wpas_p2p_pasn_auth_tx_status(struct wpa_supplicant *wpa_s, const u8 *data,
 {
 	struct p2p_data *p2p = wpa_s->global->p2p;
 	struct wpa_p2p_pasn_auth_work *awork;
+	int ret;
 
 	if (!wpa_s->p2p_pasn_auth_work)
 		return -1;
 	awork = wpa_s->p2p_pasn_auth_work->ctx;
 
-	return p2p_pasn_auth_tx_status(p2p, data, data_len, acked,
-				       awork->verify);
+	ret = p2p_pasn_auth_tx_status(p2p, data, data_len, acked,
+				      awork->verify);
+	if (ret == 2) {
+		eloop_cancel_timeout(wpas_p2p_pasn_auth_retry, wpa_s, NULL);
+		eloop_register_timeout(0,
+				       P2P_PASN_AUTH1_RETRY_INTERVAL_MS * 1000,
+				       wpas_p2p_pasn_auth_retry, wpa_s, NULL);
+		return 0;
+	}
+
+	return ret;
 }
 
 

@@ -7304,6 +7304,27 @@ int p2p_pasn_validate_and_update_pmkid(struct p2p_data *p2p, const u8 *addr,
 }
 
 
+int p2p_pasn_auth_retransmit(struct p2p_data *p2p, const u8 *addr)
+{
+	struct p2p_device *dev;
+	struct pasn_data *pasn;
+
+	if (!p2p)
+		return -1;
+
+	dev = p2p_get_device(p2p, addr);
+	if (!dev || !dev->pasn || !dev->pasn->frame ||
+	    dev->pasn->trans_seq != WLAN_AUTH_TR_SEQ_PASN_AUTH1)
+		return -1;
+
+	pasn = dev->pasn;
+	p2p_dbg(p2p, "PASN: Retransmit Authentication frame 1 to " MACSTR,
+		MAC2STR(addr));
+	return pasn->send_mgmt(pasn->cb_ctx, wpabuf_head(pasn->frame),
+			       wpabuf_len(pasn->frame), 0, pasn->freq, 1000);
+}
+
+
 int p2p_pasn_auth_tx_status(struct p2p_data *p2p, const u8 *data,
 			    size_t data_len, bool acked, bool verify)
 {
@@ -7327,9 +7348,7 @@ int p2p_pasn_auth_tx_status(struct p2p_data *p2p, const u8 *data,
 
 	ret = wpa_pasn_auth_tx_status(pasn, data, data_len, acked);
 	if (ret == 2 && pasn->frame)
-		return pasn->send_mgmt(pasn->cb_ctx, wpabuf_head(pasn->frame),
-				       wpabuf_len(pasn->frame), 0, pasn->freq,
-				       1000);
+		return ret; /* Caller schedules a retransmission */
 
 	wpabuf_free(pasn->frame);
 	pasn->frame = NULL;
