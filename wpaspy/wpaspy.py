@@ -99,7 +99,7 @@ class Ctrl:
             self.s.send(cmd)
         [r, w, e] = select.select([self.s], [], [], timeout)
         if r:
-            res = self.s.recv(4096).decode()
+            res = self.s.recv(4096).decode(errors="replace")
             try:
                 r = str(res)
             except UnicodeDecodeError as e:
@@ -147,7 +147,7 @@ class Ctrl:
         return False
 
     def recv(self):
-        res = self.s.recv(4096).decode()
+        res = self.s.recv(4096).decode(errors="replace")
         try:
             r = str(res)
         except UnicodeDecodeError as e:
@@ -156,7 +156,7 @@ class Ctrl:
 
     async def recv_async(self):
         data = await asyncio.get_running_loop().sock_recv(self.s, 4096)
-        return data.decode()
+        return data.decode(errors="replace")
 
     async def request_async(self, cmd, timeout=10):
         if type(cmd) == str:
