@@ -1697,6 +1697,15 @@ const char * p2p_get_pairing_password(struct p2p_data *p2p,
 				      const u8 *peer_addr);
 
 /**
+ * p2p_bootstrap_requested - Check whether P2P2 bootstrapping is requested
+ * @p2p: P2P module context from p2p_init()
+ * @peer_addr: P2P Device Address of the peer
+ * Returns: Whether bootstrapping with the peer has been requested or authorized
+ *	and that request has not yet been completed or canceled
+ */
+bool p2p_bootstrap_requested(struct p2p_data *p2p, const u8 *peer_addr);
+
+/**
  * p2p_reject - Reject peer device (explicitly block connection attempts)
  * @p2p: P2P module context from p2p_init()
  * @peer_addr: MAC address of the peer P2P client

@@ -5660,6 +5660,13 @@ static void wpas_p2p_send_bootstrap_comeback(void *eloop_ctx, void *timeout_ctx)
 {
 	struct wpa_supplicant *wpa_s = eloop_ctx;
 
+	if (!p2p_bootstrap_requested(wpa_s->global->p2p,
+				     wpa_s->p2p_bootstrap_dev_addr)) {
+		wpa_printf(MSG_DEBUG,
+			   "P2P2: Bootstrapping not requested anymore - do not send comeback PD Request");
+		return;
+	}
+
 	wpa_printf(MSG_DEBUG, "P2P2: Send bootstrapping comeback PD Request");
 
 	if (wpa_s->p2p_pd_before_go_neg) {
