@@ -10,7 +10,7 @@ logger = logging.getLogger()
 
 import hostapd
 from utils import HwsimSkip, fail_test
-from test_ap_eap import check_tls13_support
+from eap_utils import *
 
 def check_suite_b_capa(dev):
     if "GCMP" not in dev[0].get_capability("pairwise"):

@@ -19,7 +19,7 @@ import time
 import hostapd
 import hwsim_utils
 from utils import *
-from test_ap_eap import check_check_cert_subject_support, check_hlr_auc_gw_support, check_domain_match
+from eap_utils import *
 
 RADSEC_PORT = 2083
 

@@ -11,8 +11,8 @@ import subprocess
 
 import hostapd
 from utils import HwsimSkip
+from eap_utils import *
 from test_ap_hs20 import hs20_ap_params, interworking_select, interworking_connect, check_sp_type
-from test_ap_eap import check_eap_capa, check_domain_suffix_match
 
 def check_hs20_osu_client():
     if not os.path.exists("../../hs20/client/hs20-osu-client"):

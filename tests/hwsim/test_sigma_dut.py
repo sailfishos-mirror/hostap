@@ -20,13 +20,13 @@ import time
 
 import hostapd
 from utils import *
+from eap_utils import *
 from hwsim import HWSimRadio
 import hwsim_utils
 from wlantest import Wlantest
 from tshark import run_tshark
 from test_dpp import check_dpp_capab, update_hapd_config, wait_auth_success
 from test_suite_b import check_suite_b_192_capa, suite_b_as_params, suite_b_192_rsa_ap_params
-from test_ap_eap import check_eap_capa, int_eap_server_params, check_domain_match, check_domain_suffix_match
 from test_ap_hs20 import hs20_ap_params
 from test_ap_pmf import check_mac80211_bigtk
 from test_ocv import check_ocv_failure

@@ -9,7 +9,7 @@ import os.path
 
 import hostapd
 from utils import HwsimSkip, alloc_fail, fail_test, wait_fail_trigger
-from test_ap_eap import int_eap_server_params, check_eap_capa
+from eap_utils import *
 
 def test_tnc_peap_soh(dev, apdev):
     """TNC PEAP-SoH"""

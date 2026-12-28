@@ -28,9 +28,9 @@ except ImportError:
 import hostapd
 from wpasupplicant import WpaSupplicant
 from utils import *
+from eap_utils import *
 from p2p_utils import *
 from test_ap_tdls import connect_2sta_open
-from test_ap_eap import check_altsubject_match_support, check_eap_capa
 from test_nfc_p2p import set_ip_addr_info
 from test_wpas_mesh import check_mesh_support, add_open_mesh_network
 

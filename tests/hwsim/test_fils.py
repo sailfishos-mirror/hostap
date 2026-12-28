@@ -18,7 +18,7 @@ from tshark import run_tshark
 from wpasupplicant import WpaSupplicant
 import hwsim_utils
 from utils import *
-from test_eap import check_eap_capa
+from eap_utils import *
 from test_erp import start_erp_as
 from test_ap_hs20 import ip_checksum
 

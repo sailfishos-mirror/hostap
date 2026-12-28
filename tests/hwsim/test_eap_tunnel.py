@@ -9,9 +9,6 @@ logger = logging.getLogger()
 
 import hostapd
 from utils import *
-from test_ap_eap import check_eap_capa, eap_connect, eap_reauth, \
-    int_eap_server_params, check_tls13_support
-from test_eap import int_teap_server_params
 from eap_emulated import *
 from eap_utils import *
 

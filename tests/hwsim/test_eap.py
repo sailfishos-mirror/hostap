@@ -11,26 +11,8 @@ logger = logging.getLogger()
 
 import hostapd
 from utils import alloc_fail, fail_test, wait_fail_trigger, HwsimSkip
-from test_ap_eap import check_eap_capa, int_eap_server_params, eap_connect, \
-    eap_reauth, check_hlr_auc_gw_support
 from eap_utils import *
 from eap_emulated import *
-
-def int_teap_server_params(eap_teap_auth=None,
-                           eap_teap_separate_result=None, eap_teap_id=None,
-                           eap_teap_method_sequence=None):
-    params = int_eap_server_params()
-    params['eap_fast_a_id'] = "101112131415161718191a1b1c1dff00"
-    params['eap_fast_a_id_info'] = "test server 0"
-    if eap_teap_auth:
-        params['eap_teap_auth'] = eap_teap_auth
-    if eap_teap_separate_result:
-        params['eap_teap_separate_result'] = eap_teap_separate_result
-    if eap_teap_id:
-        params['eap_teap_id'] = eap_teap_id
-    if eap_teap_method_sequence:
-        params['eap_teap_method_sequence'] = eap_teap_method_sequence
-    return params
 
 def test_eap_teap_eap_mschapv2(dev, apdev):
     """EAP-TEAP with inner EAP-MSCHAPv2"""

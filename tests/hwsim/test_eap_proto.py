@@ -17,7 +17,7 @@ import time
 
 import hostapd
 from utils import *
-from test_ap_eap import check_eap_capa, check_hlr_auc_gw_support, int_eap_server_params
+from eap_utils import *
 
 try:
     import OpenSSL

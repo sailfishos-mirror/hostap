@@ -10,7 +10,7 @@ import re
 
 import hostapd
 from utils import HwsimSkip
-from test_ap_eap import check_tls13_support, eap_connect
+from eap_utils import *
 
 def check_mldsa_support(dev):
     """Check that the TLS library can handle ML-DSA keys and certificates"""

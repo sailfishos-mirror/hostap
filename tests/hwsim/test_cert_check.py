@@ -16,7 +16,7 @@ except ImportError:
 
 from utils import HwsimSkip
 import hostapd
-from test_ap_eap import check_domain_suffix_match, check_altsubject_match_support, check_domain_match
+from eap_utils import *
 
 def check_cert_check_support():
     if not cryptography_imported:

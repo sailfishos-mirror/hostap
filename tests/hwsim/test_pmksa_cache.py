@@ -16,7 +16,7 @@ import hostapd
 import hwsim_utils
 from wpasupplicant import WpaSupplicant
 from utils import alloc_fail, HwsimSkip, wait_fail_trigger
-from test_ap_eap import eap_connect
+from eap_utils import *
 
 def test_pmksa_cache_on_roam_back(dev, apdev):
     """PMKSA cache to skip EAP on reassociation back to same AP"""
