@@ -225,7 +225,7 @@ def test_sigma_dut_basic(dev, apdev):
              ("device_list_interfaces,interfaceType,802.11",
               "status,COMPLETE,interfaceType,802.11,interfaceID," + dev[0].ifname)]
 
-    with SigmaDut(dev[0].ifname) as dut:
+    with SigmaDut(dev[0].ifname, dev=dev[0]) as dut:
         res = dut.run_cmd("UNKNOWN")
         if "status,INVALID,errorCode,Unknown command" not in res:
             raise Exception("Unexpected sigma_dut response to unknown command")
@@ -238,7 +238,7 @@ def test_sigma_dut_basic(dev, apdev):
 def test_sigma_dut_open(dev, apdev):
     """sigma_dut controlled open network association"""
     ifname = dev[0].ifname
-    with SigmaDut(ifname) as dut:
+    with SigmaDut(ifname, dev=dev[0]) as dut:
         hapd = hostapd.add_ap(apdev[0], {"ssid": "open"})
 
         dut.cmd_check("sta_set_ip_config,interface,%s,dhcp,0,ip,127.0.0.11,mask,255.255.255.0" % ifname)
@@ -253,7 +253,7 @@ def test_sigma_dut_open(dev, apdev):
 def test_sigma_dut_psk_pmf(dev, apdev):
     """sigma_dut controlled PSK+PMF association"""
     ifname = dev[0].ifname
-    with SigmaDut(ifname) as dut:
+    with SigmaDut(ifname, dev=dev[0]) as dut:
         ssid = "test-pmf-required"
         params = hostapd.wpa2_params(ssid=ssid, passphrase="12345678")
         params["wpa_key_mgmt"] = "WPA-PSK-SHA256"
@@ -294,7 +294,7 @@ def test_sigma_dut_psk_pmf_bip_gmac_256_mismatch(dev, apdev):
 def run_sigma_dut_psk_pmf_cipher(dev, apdev, sigma_cipher, hostapd_cipher,
                                  failure=False):
     ifname = dev[0].ifname
-    with SigmaDut(ifname) as dut:
+    with SigmaDut(ifname, dev=dev[0]) as dut:
         ssid = "test-pmf-required"
         params = hostapd.wpa2_params(ssid=ssid, passphrase="12345678")
         params["wpa_key_mgmt"] = "WPA-PSK-SHA256"
@@ -329,7 +329,7 @@ def test_sigma_dut_sae(dev, apdev):
     check_sae_capab(dev[0])
 
     ifname = dev[0].ifname
-    with SigmaDut(ifname) as dut:
+    with SigmaDut(ifname, dev=dev[0]) as dut:
         ssid = "test-sae"
         params = hostapd.wpa2_params(ssid=ssid, passphrase="12345678")
         params['wpa_key_mgmt'] = 'SAE'
@@ -372,7 +372,7 @@ def test_sigma_dut_sae_groups(dev, apdev):
     check_sae_capab(dev[0])
 
     ifname = dev[0].ifname
-    with SigmaDut(ifname) as dut:
+    with SigmaDut(ifname, dev=dev[0]) as dut:
         ssid = "test-sae"
         params = hostapd.wpa2_params(ssid=ssid, passphrase="12345678")
         params['wpa_key_mgmt'] = 'SAE'
@@ -398,7 +398,7 @@ def test_sigma_dut_sae_pmkid_include(dev, apdev):
     check_sae_capab(dev[0])
 
     ifname = dev[0].ifname
-    with SigmaDut(ifname) as dut:
+    with SigmaDut(ifname, dev=dev[0]) as dut:
         ssid = "test-sae"
         params = hostapd.wpa2_params(ssid=ssid, passphrase="12345678")
         params['wpa_key_mgmt'] = 'SAE'
@@ -419,7 +419,7 @@ def test_sigma_dut_sae_password(dev, apdev):
     check_sae_capab(dev[0])
 
     ifname = dev[0].ifname
-    with SigmaDut(ifname) as dut:
+    with SigmaDut(ifname, dev=dev[0]) as dut:
         ssid = "test-sae"
         params = hostapd.wpa2_params(ssid=ssid)
         params['sae_password'] = 100*'B'
@@ -603,7 +603,7 @@ def test_sigma_dut_sae_pw_id(dev, apdev):
     check_sae_capab(dev[0])
 
     ifname = dev[0].ifname
-    with SigmaDut(ifname) as dut:
+    with SigmaDut(ifname, dev=dev[0]) as dut:
         ssid = "test-sae"
         params = hostapd.wpa2_params(ssid=ssid)
         params['wpa_key_mgmt'] = 'SAE'
@@ -664,7 +664,7 @@ def run_sigma_dut_sae_pw_id_ft(dev, apdev, over_ds=False):
     check_sae_capab(dev[0])
 
     ifname = dev[0].ifname
-    with SigmaDut(ifname) as dut:
+    with SigmaDut(ifname, dev=dev[0]) as dut:
         ssid = "test-sae"
         params = hostapd.wpa2_params(ssid=ssid)
         params['wpa_key_mgmt'] = 'SAE FT-SAE'
@@ -704,7 +704,7 @@ def run_sigma_dut_sae_pw_id_ft(dev, apdev, over_ds=False):
 def test_sigma_dut_sta_override_rsne(dev, apdev):
     """sigma_dut and RSNE override on STA"""
     ifname = dev[0].ifname
-    with SigmaDut(ifname) as dut:
+    with SigmaDut(ifname, dev=dev[0]) as dut:
         ssid = "test-psk"
         params = hostapd.wpa2_params(ssid=ssid, passphrase="12345678")
         hapd = hostapd.add_ap(apdev[0], params)
@@ -839,7 +839,7 @@ def run_sigma_dut_eap_ttls(dev, apdev, params, all_akm_suites=False):
     hapd = hostapd.add_ap(apdev[0], params)
 
     ifname = dev[0].ifname
-    with SigmaDut(ifname, cert_path=logdir) as dut:
+    with SigmaDut(ifname, dev=dev[0], cert_path=logdir) as dut:
         key_mgmt = "" if all_akm_suites else ",keymgmttype,wpa2"
         cmd = "sta_set_security,type,eapttls,interface,%s,ssid,%s%s,encType,AES-CCMP,PairwiseCipher,AES-CCMP-128,trustedRootCA,sigma_dut_eap_ttls.ca.pem,username,DOMAIN\\mschapv2 user,password,password" % (ifname, ssid, key_mgmt)
 
@@ -916,7 +916,7 @@ def test_sigma_dut_suite_b(dev, apdev, params):
     hapd = hostapd.add_ap(apdev[0], params)
 
     ifname = dev[0].ifname
-    with SigmaDut(ifname, cert_path=logdir) as dut:
+    with SigmaDut(ifname, dev=dev[0], cert_path=logdir) as dut:
         dut.cmd_check("sta_reset_default,interface,%s,prog,PMF" % ifname)
         dut.cmd_check("sta_set_ip_config,interface,%s,dhcp,0,ip,127.0.0.11,mask,255.255.255.0" % ifname)
         dut.cmd_check("sta_set_security,type,eaptls,interface,%s,ssid,%s,PairwiseCipher,AES-GCMP-256,GroupCipher,AES-GCMP-256,GroupMgntCipher,BIP-GMAC-256,keymgmttype,SuiteB,clientCertificate,suite_b.pem,trustedRootCA,suite_b_ca.pem,CertType,ECC" % (ifname, "test-suite-b"))
@@ -947,7 +947,7 @@ def test_sigma_dut_suite_b_rsa(dev, apdev, params):
     hapd = hostapd.add_ap(apdev[0], params)
 
     ifname = dev[0].ifname
-    with SigmaDut(ifname, cert_path=logdir) as dut:
+    with SigmaDut(ifname, dev=dev[0], cert_path=logdir) as dut:
         cmd = "sta_set_security,type,eaptls,interface,%s,ssid,%s,PairwiseCipher,AES-GCMP-256,GroupCipher,AES-GCMP-256,GroupMgntCipher,BIP-GMAC-256,keymgmttype,SuiteB,clientCertificate,suite_b_rsa.pem,trustedRootCA,suite_b_ca_rsa.pem,CertType,RSA" % (ifname, "test-suite-b")
 
         tests = ["",
@@ -1309,7 +1309,7 @@ def test_sigma_dut_owe(dev, apdev):
     check_owe_capab(dev[0])
 
     ifname = dev[0].ifname
-    with SigmaDut(ifname) as dut:
+    with SigmaDut(ifname, dev=dev[0]) as dut:
         params = {"ssid": "owe",
                   "wpa": "2",
                   "wpa_key_mgmt": "OWE",
@@ -1378,7 +1378,7 @@ def test_sigma_dut_owe_ptk_workaround(dev, apdev):
     hapd = hostapd.add_ap(apdev[0], params)
 
     ifname = dev[0].ifname
-    with SigmaDut(ifname, owe_ptk_workaround=True) as dut:
+    with SigmaDut(ifname, dev=dev[0], owe_ptk_workaround=True) as dut:
         dut.cmd_check("sta_reset_default,interface,%s,prog,WPA3" % ifname)
         dut.cmd_check("sta_set_ip_config,interface,%s,dhcp,0,ip,127.0.0.11,mask,255.255.255.0" % ifname)
         dut.cmd_check("sta_set_security,interface,%s,ssid,owe,Type,OWE,ECGroupID,20" % ifname)
@@ -1608,7 +1608,7 @@ def run_sigma_dut_dpp_qr_resp(dev, apdev, conf_idx, chan_list=None,
     min_ver = 3 if net_access_key_curve else 1
     check_dpp_capab(dev[0], min_ver=min_ver)
     check_dpp_capab(dev[1], min_ver=min_ver)
-    with SigmaDut(dev[0].ifname, cert_path=cert_path) as dut:
+    with SigmaDut(dev[0].ifname, dev=dev[0], cert_path=cert_path) as dut:
         cmd = "dev_exec_action,program,DPP,DPPActionType,GetLocalBootstrap,DPPCryptoIdentifier,P-256,DPPBS,QR"
         if chan_list:
             cmd += ",DPPChannelList," + chan_list
@@ -1862,7 +1862,7 @@ def test_sigma_dut_dpp_qr_mutual_resp_configurator(dev, apdev):
     """sigma_dut DPP/QR (mutual) responder as Configurator (NAK from URI)"""
     check_dpp_capab(dev[0], min_ver=3)
     check_dpp_capab(dev[1], min_ver=3)
-    with SigmaDut(dev[0].ifname) as dut:
+    with SigmaDut(dev[0].ifname, dev=dev[0]) as dut:
         id0 = dev[1].dpp_bootstrap_gen(chan="81/6", mac=True,
                                        supported_curves="P-256:P-384:P-521")
         uri0 = dev[1].request("DPP_BOOTSTRAP_GET_URI %d" % id0)
@@ -5924,7 +5924,7 @@ def test_sigma_dut_sae_random_rsnxe(dev, apdev):
     check_sae_capab(dev[0])
 
     ifname = dev[0].ifname
-    with SigmaDut(ifname) as dut:
+    with SigmaDut(ifname, dev=dev[0]) as dut:
         ssid = "test-sae"
         params = hostapd.wpa3_params(ssid=ssid, password="12345678")
         params['sae_groups'] = '19 20 21'
