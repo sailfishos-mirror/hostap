@@ -176,6 +176,15 @@ struct p2p_device {
 	struct wpabuf *go_neg_conf;
 
 	int sd_pending_bcast_queries;
+
+	/**
+	 * sd_bcast_failures - Number of failed attempts for the broadcast query
+	 *
+	 * This is the number of times the peer has acknowledged the next
+	 * pending broadcast SD query without having sent a valid response.
+	 */
+	unsigned int sd_bcast_failures;
+
 	bool support_6ghz;
 
 	/* Supports P2P2 */
@@ -402,15 +411,15 @@ struct p2p_data {
 
 	/**
 	 * sd_query_no_ack - The first peer (Dev Addr) that did not ACK SD Query
-	 *	or that sent an invalid response to it
+	 *	or that did not send a valid response to it
 	 *
 	 * This is used to track the first peer that did not ACK an SD Query or
-	 * that replied with an invalid response or a failure indication within
-	 * a single P2P Search iteration. All zeros address means no such
-	 * peer was yet seen. This information is used to allow a new Listen and
-	 * Search phases to be once every pending SD Query has been sent once to
-	 * each peer instead of looping all pending attempts continuously until
-	 * running out of retry maximums.
+	 * that did not reply with a valid response within a single P2P Search
+	 * iteration. All zeros address means no such peer was yet seen. This
+	 * information is used to allow a new Listen and Search phases to be
+	 * once every pending SD Query has been sent once to each peer instead
+	 * of looping all pending attempts continuously until running out of
+	 * retry maximums.
 	 */
 	u8 sd_query_no_ack[ETH_ALEN];
 
@@ -1016,6 +1025,7 @@ struct wpabuf * p2p_group_build_p2p2_ie(struct p2p_data *p2p,
 struct p2p_sd_query * p2p_pending_sd_req(struct p2p_data *p2p,
 					 struct p2p_device *dev);
 void p2p_free_sd_queries(struct p2p_data *p2p);
+void p2p_sd_query_failed(struct p2p_data *p2p, bool timeout);
 void p2p_rx_gas_initial_req(struct p2p_data *p2p, const u8 *sa,
 			    const u8 *data, size_t len, int rx_freq);
 void p2p_rx_gas_initial_resp(struct p2p_data *p2p, const u8 *sa,
