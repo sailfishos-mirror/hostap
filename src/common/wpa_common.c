@@ -3006,6 +3006,73 @@ int wpa_derive_pmk_r0(const u8 *xxkey, size_t xxkey_len,
 	return 0;
 }
 
+#ifdef CONFIG_PMKSA_PRIVACY
+
+/**
+ * wpa_derive_pmk_r0_name_privacy - Derive a new PMKR0Name for PMKSA privacy
+ * @xxkey: XXKey used for the PMK-R0 derivation
+ * @xxkey_len: Length of the XXKey in octets
+ * @anonce: ANonce used when the current PTKSA was established
+ * @snonce: SNonce used when the current PTKSA was established
+ * @key_mgmt: Negotiated FT AKM
+ * @pmk_r0_name: Buffer for the new PMKR0Name (WPA_PMK_NAME_LEN octets)
+ * Returns: 0 on success, -1 on failure
+ */
+int wpa_derive_pmk_r0_name_privacy(const u8 *xxkey, size_t xxkey_len,
+				   const u8 *anonce, const u8 *snonce,
+				   int key_mgmt, u8 *pmk_r0_name)
+{
+	const u8 *addr[3];
+	size_t len[3];
+	u8 hash[SHA512_MAC_LEN];
+	size_t q;
+	int res = -1;
+
+	if (key_mgmt == WPA_KEY_MGMT_FT_SAE_EXT_KEY &&
+	    (xxkey_len == SHA256_MAC_LEN || xxkey_len == SHA384_MAC_LEN ||
+	     xxkey_len == SHA512_MAC_LEN))
+		q = xxkey_len;
+	else if (wpa_key_mgmt_sha384(key_mgmt))
+		q = SHA384_MAC_LEN;
+	else
+		q = SHA256_MAC_LEN;
+
+	/*
+	 * See IEEE Std 802.11bi-2026, 12.16.7.3 (PMKR0Name privacy):
+	 * PMKR0Name = Truncate-128(HMAC-Hash(XXKey, "FT-R0N" || ANonce ||
+	 *					     SNonce))
+	 */
+
+	addr[0] = (const u8 *)"FT-R0N";
+	len[0] = 6;
+	addr[1] = anonce;
+	len[1] = WPA_NONCE_LEN;
+	addr[2] = snonce;
+	len[2] = WPA_NONCE_LEN;
+
+#ifdef CONFIG_SHA512
+	if (q == SHA512_MAC_LEN)
+		res = hmac_sha512_vector(xxkey, xxkey_len, 3, addr, len, hash);
+#endif /* CONFIG_SHA512 */
+#ifdef CONFIG_SHA384
+	if (q == SHA384_MAC_LEN)
+		res = hmac_sha384_vector(xxkey, xxkey_len, 3, addr, len, hash);
+#endif /* CONFIG_SHA384 */
+	if (q == SHA256_MAC_LEN)
+		res = hmac_sha256_vector(xxkey, xxkey_len, 3, addr, len, hash);
+
+	if (!res) {
+		os_memcpy(pmk_r0_name, hash, WPA_PMK_NAME_LEN);
+		wpa_hexdump(MSG_DEBUG, "FT: New PMKR0Name (privacy)",
+			    pmk_r0_name, WPA_PMK_NAME_LEN);
+	}
+
+	forced_memzero(hash, sizeof(hash));
+
+	return res ? -1 : 0;
+}
+
+#endif /* CONFIG_PMKSA_PRIVACY */
 
 /**
  * wpa_derive_pmk_r1_name - Derive PMKR1Name
