@@ -640,6 +640,9 @@ ieee802_1x_kay_create_peer(const u8 *mi, u32 mn)
 }
 
 
+static void ieee802_1x_kay_replace_older_participants(
+	struct ieee802_1x_mka_participant *participant);
+
 /**
  * ieee802_1x_kay_create_live_peer
  */
@@ -663,6 +666,7 @@ ieee802_1x_kay_create_live_peer(struct ieee802_1x_mka_participant *participant,
 		return NULL;
 	}
 
+	ieee802_1x_kay_replace_older_participants(participant);
 	if (secy_create_receive_sc(participant->kay, rxsc)) {
 		os_free(rxsc);
 		os_free(peer);
@@ -727,6 +731,7 @@ ieee802_1x_kay_move_live_peer(struct ieee802_1x_mka_participant *participant,
 	ieee802_1x_kay_dump_peer(peer);
 
 	dl_list_del(&peer->list);
+	ieee802_1x_kay_replace_older_participants(participant);
 	if (secy_create_receive_sc(participant->kay, rxsc)) {
 		wpa_printf(MSG_ERROR, "KaY: Can't create SC, discard peer");
 		os_free(rxsc);
@@ -2738,6 +2743,56 @@ static void ieee802_1x_kay_live_peers_changed(
 	if (participant->mode == EAP_EXCHANGE)
 		participant->mka_life = kay_get_time() +
 			MKA_LOST_PEER_LIFE_TIME / 1000;
+}
+
+
+/**
+ * ieee802_1x_kay_replace_older_participants - Remove unused older participants
+ * @participant: Participant for which current_peer_sci is becoming a live peer
+ *
+ * A receive SC can be used by only a single participant. If the peer has
+ * stopped using an older participant, e.g., due to having removed it and
+ * authenticated again, do not wait for the peer to time out there since the new
+ * participant could be removed before that. The older participant is not
+ * touched if the peer is still using it, i.e., has not missed two MKPDUs.
+ */
+static void ieee802_1x_kay_replace_older_participants(
+	struct ieee802_1x_mka_participant *participant)
+{
+	struct ieee802_1x_kay *kay = participant->kay;
+	struct ieee802_1x_mka_participant *older, *next;
+	struct ieee802_1x_kay_peer *peer;
+	time_t limit;
+	bool in_use;
+
+	limit = kay_get_time() + (MKA_LIFE_TIME - 2 * MKA_HELLO_TIME) / 1000;
+
+	/* The most recently added participant is the first one in the list */
+	for (older = dl_list_entry(participant->list.next,
+				   struct ieee802_1x_mka_participant, list);
+	     &older->list != &kay->participant_list; older = next) {
+		next = dl_list_entry(older->list.next,
+				     struct ieee802_1x_mka_participant, list);
+
+		peer = ieee802_1x_kay_get_peer_sci(
+			older, &participant->current_peer_sci);
+		if (peer && peer->expire < limit &&
+		    ieee802_1x_kay_is_in_live_peer(older, peer->mi)) {
+			wpa_printf(MSG_DEBUG,
+				   "KaY: Peer is not using an older participant anymore");
+			in_use = older ==
+				ieee802_1x_kay_get_principal_participant(kay);
+			ieee802_1x_kay_remove_live_peer(older, peer);
+			ieee802_1x_kay_live_peers_changed(older, in_use);
+		}
+
+		if (older->mode == EAP_EXCHANGE &&
+		    participant->mode == EAP_EXCHANGE &&
+		    ether_addr_equal(older->peer_addr,
+				     participant->peer_addr) &&
+		    dl_list_empty(&older->live_peers))
+			ieee802_1x_kay_delete_mka(kay, &older->ckn);
+	}
 }
 
 
