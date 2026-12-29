@@ -3030,6 +3030,14 @@ SM_STATE(WPA_PTK, INITPSK)
 #endif /* CONFIG_IEEE80211R_AP */
 	}
 #endif /* CONFIG_SAE */
+#ifdef CONFIG_IEEE80211R_AP
+	if (psk && wpa_key_mgmt_ft(sm->wpa_key_mgmt) && !sm->xxkey_len) {
+		wpa_printf(MSG_DEBUG,
+			   "FT: No XXKey available - reject connection");
+		sm->Disconnect = true;
+		return;
+	}
+#endif /* CONFIG_IEEE80211R_AP */
 	sm->req_replay_counter_used = 0;
 }
 
