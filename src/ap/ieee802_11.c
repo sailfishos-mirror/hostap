@@ -3317,6 +3317,7 @@ static u16 wpa_auth_process_pqc_params(struct hostapd_data *hapd,
 				       bool needs_contents)
 {
 	struct eap_over_auth_data *auth_data = &sta->eap_auth_data;
+	const struct security_profile_entry *sp;
 	u16 ret = WLAN_STATUS_UNSPECIFIED_FAILURE;
 	const u8 *pos, *end;
 	u8 sec_prof, content;
@@ -3372,6 +3373,17 @@ static u16 wpa_auth_process_pqc_params(struct hostapd_data *hapd,
 		wpa_printf(MSG_DEBUG,
 			   "IEEE 802.1X: No matching PQC profile for security profile %u",
 			   sec_prof);
+		ret = WLAN_STATUS_REJECTED_INVALID_SECURITY_PROFILE;
+		goto err;
+	}
+
+	/* The security profile determines the AKM and the pairwise cipher */
+	sp = sec_prof_get(sec_prof);
+	if (!sp || sp->key_mgmt != auth_data->akm ||
+	    sp->pairwise_cipher != auth_data->cipher) {
+		wpa_printf(MSG_INFO,
+			   "IEEE 802.1X: Security profile %u does not match the AKM 0x%x and pairwise cipher 0x%x in RSNE",
+			   sec_prof, auth_data->akm, auth_data->cipher);
 		ret = WLAN_STATUS_REJECTED_INVALID_SECURITY_PROFILE;
 		goto err;
 	}
