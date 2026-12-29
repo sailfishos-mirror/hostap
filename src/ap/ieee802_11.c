@@ -7632,7 +7632,7 @@ static int __check_assoc_ies(struct hostapd_data *hapd, struct sta_info *sta,
 					 NULL, 0, mic);
 		wpa_hexdump_key(MSG_DEBUG, "802.1X: Frame MIC",
 				elems->mic, elems->mic_len);
-		if (ret || os_memcmp(mic, elems->mic, mic_len) != 0) {
+		if (ret || os_memcmp_const(mic, elems->mic, mic_len) != 0) {
 			wpa_printf(MSG_INFO, "802.1X: Failed MIC verification");
 			resp = WLAN_STATUS_UNSPECIFIED_FAILURE;
 			goto out;
