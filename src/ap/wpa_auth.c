@@ -6136,8 +6136,9 @@ static int wpa_group_update_sta(struct wpa_state_machine *sm, void *ctx)
 	if (sm->GUpdateStationKeys) {
 		/*
 		 * This should not really happen, so add a debug log entry.
-		 * Since we clear the GKeyDoneStations before the loop, the
-		 * station needs to be counted here anyway.
+		 * Since we clear the GKeyDoneStations before the loop (with the
+		 * exception of AP MLDs), the station needs to be counted here
+		 * anyway.
 		 */
 		wpa_auth_logger(wpa_auth, wpa_auth_get_spa(sm),
 				LOGGER_DEBUG,
@@ -6148,7 +6149,13 @@ static int wpa_group_update_sta(struct wpa_state_machine *sm, void *ctx)
 	if (sm->is_wnmsleep)
 		return 0;
 
-	sm->group->GKeyDoneStations++;
+#ifdef CONFIG_IEEE80211BE
+	/* GKeyDoneStations is not cleared when starting new rekeying for an AP
+	 * MLD, so do not count the STA again if the previous group key handshake
+	 * with it has not yet been completed. */
+	if (!wpa_auth->is_ml || !sm->GUpdateStationKeys)
+#endif /* CONFIG_IEEE80211BE */
+		sm->group->GKeyDoneStations++;
 #ifdef CONFIG_IEEE80211BE
 	for_each_sm_auth(sm, link_id) {
 		struct wpa_authenticator *partner_auth =
