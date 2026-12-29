@@ -6,6 +6,7 @@
 
 from remotehost import remote_compatible
 import binascii
+import hashlib
 import os
 import time
 import logging
@@ -21,8 +22,9 @@ import hostapd
 from tshark import run_tshark
 from utils import *
 from wlantest import Wlantest
-from test_ap_psk import check_mib, find_wpas_process, read_process_memory, verify_not_present, get_key_locations
+from test_ap_psk import check_mib, find_wpas_process, read_process_memory, verify_not_present, get_key_locations, recv_eapol, send_eapol, build_eapol, rsn_eapol_key_set, eapol_key_mic_cmac, sha256_prf
 from test_rrm import check_beacon_req
+from test_sae import ext_rx_mgmt, sae_rx_auth, rx_process_frame, rx_process_assoc_req
 from test_suite_b import check_suite_b_192_capa
 
 def ft_base_rsn():
@@ -1635,6 +1637,166 @@ def test_ap_ft_sae_first_sta(dev, apdev):
                    scan_freq="2412", bssid=hapd1.own_addr())
     hwsim_utils.test_connectivity(dev[1], hapd1)
     hwsim_utils.test_connectivity(dev[0], hapd1)
+
+def ft_ptk_from_xxkey(xxkey, ssid, mdid, r0kh, r1kh, addr, bssid, snonce,
+                      anonce):
+    # FT key hierarchy with SHA-256; returns PMKR1Name and PTK
+    sta = binascii.unhexlify(addr.replace(':', ''))
+    ap = binascii.unhexlify(bssid.replace(':', ''))
+    data = struct.pack('B', len(ssid)) + ssid + mdid
+    data += struct.pack('B', len(r0kh)) + r0kh + sta
+    r0_key_data = sha256_prf(xxkey, "FT-R0", data, 48)
+    pmk_r0 = r0_key_data[0:32]
+    pmk_r0_name = hashlib.sha256(b"FT-R0N" + r0_key_data[32:48]).digest()[0:16]
+    pmk_r1 = sha256_prf(pmk_r0, "FT-R1", r1kh + sta, 32)
+    pmk_r1_name = hashlib.sha256(b"FT-R1N" + pmk_r0_name + r1kh +
+                                 sta).digest()[0:16]
+    ptk = sha256_prf(pmk_r1, "FT-PTK", snonce + anonce + ap + sta, 48)
+    return pmk_r1_name, ptk
+
+def ft_sae_zero_xxkey_4way_hs(hapd, addr, ssid, rsne, assoc_resp):
+    # Try to complete 4-way handshake with a PTK that is derived from an
+    # all-zeros XXKey and public information. Returns whether the AP accepted
+    # EAPOL-Key msg 2/4.
+    ies = parse_ie(binascii.hexlify(assoc_resp[30:]))
+    mde = binascii.unhexlify(ie_hex(ies, 54))
+    fte = binascii.unhexlify(ie_hex(ies, 55))
+
+    msg = recv_eapol(hapd)
+    anonce = msg['rsn_key_nonce']
+    snonce = 32 * b'\x11'
+    pmk_r1_name, ptk = ft_ptk_from_xxkey(32 * b'\x00', ssid.encode(),
+                                         ies[54][0:2], b"nas1.w1.fi",
+                                         binascii.unhexlify("000102030405"),
+                                         addr, hapd.own_addr(), snonce, anonce)
+    kck = ptk[0:16]
+
+    # Add PMKR1Name into the PMKID List field of the RSNE
+    rsne = rsne + struct.pack('<H', 1) + pmk_r1_name
+    rsne = rsne[0:1] + struct.pack('B', len(rsne) - 2) + rsne[2:]
+    rsn_eapol_key_set(msg, 0x0108, 0, snonce, rsne + mde + fte)
+    eapol_key_mic_cmac(kck, msg)
+    send_eapol(hapd, addr, build_eapol(msg))
+
+    msg = recv_eapol(hapd)
+    if msg['rsn_key_info'] & 0x0100 == 0:
+        logger.info("AP did not accept msg 2/4")
+        return False
+
+    logger.info("AP accepted msg 2/4")
+    rsn_eapol_key_set(msg, 0x0308, 0, None, None)
+    eapol_key_mic_cmac(kck, msg)
+    send_eapol(hapd, addr, build_eapol(msg))
+    ev = hapd.wait_event(["EAPOL-4WAY-HS-COMPLETED"], timeout=1)
+    if ev and "[AUTHORIZED]" in hapd.get_sta(addr)['flags']:
+        raise Exception("STA authorized without knowledge of the SAE password")
+    return True
+
+def run_ap_ft_sae_commit_after_accept(dev, apdev, spoof, associated=False,
+                                      ext_key=False):
+    check_sae_capab(dev[0])
+    ssid = "test-ft"
+    passphrase = "12345678"
+    key_mgmt = "FT-SAE-EXT-KEY" if ext_key else "FT-SAE"
+
+    params = ft_params1(ssid=ssid, passphrase=passphrase)
+    params['wpa_key_mgmt'] = key_mgmt
+    params['ieee80211w'] = '2'
+    params['sae_groups'] = "19 20"
+    hapd = hostapd.add_ap(apdev[0], params)
+    bssid = hapd.own_addr()
+    addr = dev[0].own_addr()
+
+    dev[0].set("sae_groups", "19")
+    dev[0].scan_for_bss(bssid, freq=2412)
+    if not associated:
+        hapd.set("ext_mgmt_frame_handling", "1")
+    id = dev[0].connect(ssid, sae_password=passphrase, key_mgmt=key_mgmt,
+                        ieee80211w="2", scan_freq="2412",
+                        wait_connect=associated)
+    if associated:
+        hapd.wait_sta()
+        # From now on, frames from the real STA are not processed, i.e., it
+        # does not reply to SA Query.
+        hapd.set("ext_mgmt_frame_handling", "1")
+    else:
+        # The real STA completes SAE authentication, but its Association
+        # Request frame is not delivered to the AP.
+        rx_process_frame(hapd, ext_rx_mgmt(hapd, 11, "commit")['frame'])
+        rx_process_frame(hapd, ext_rx_mgmt(hapd, 11, "confirm")['frame'])
+        ext_rx_mgmt(hapd, 0, "AssocReq")
+    hapd.set("ext_eapol_frame_io", "1")
+
+    # SAE commit messages that do not depend on the password
+    status = 126 if ext_key else 0
+    for payload, expected in spoof:
+        res, data = sae_rx_auth(hapd, addr.replace(':', ''), 1, status,
+                                payload)
+        logger.info("Response to the spoofed SAE commit: status=%d" % res)
+        if (expected if expected is not None else status) != res:
+            raise Exception("Unexpected response to spoofed SAE commit: %d" % res)
+
+    # Association Request frame from a device that does not know the password
+    akm = "19" if ext_key else "09"
+    rsne = binascii.unhexlify("30140100000fac040100000fac040100000fac" + akm + "c000")
+    frame = binascii.unhexlify("00003a01" + bssid.replace(':', '') +
+                               addr.replace(':', '') + bssid.replace(':', '') +
+                               "2000" + "31040500")
+    frame += struct.pack('BB', 0, len(ssid)) + ssid.encode()
+    frame += binascii.unhexlify("010802040b160c121824" + "32043048606c")
+    frame += rsne + binascii.unhexlify("3603a1b200")
+
+    status, resp = rx_process_assoc_req(hapd, addr, frame)
+    if associated:
+        if status != 30:
+            raise Exception("Association not rejected temporarily: status=%d" % status)
+        # Wait for SA Query to time out
+        time.sleep(1.5)
+        status, resp = rx_process_assoc_req(hapd, addr, frame)
+    if status == 0:
+        if not ext_key:
+            ft_sae_zero_xxkey_4way_hs(hapd, addr, ssid, rsne, resp)
+        raise Exception("Association accepted without completed SAE authentication")
+
+    # The real STA can still connect
+    hapd.set("ext_eapol_frame_io", "0")
+    hapd.set("ext_mgmt_frame_handling", "0")
+    dev[0].request("DISCONNECT")
+    time.sleep(0.1)
+    hapd.dump_monitor()
+    dev[0].dump_monitor()
+    dev[0].select_network(id, freq=2412)
+    dev[0].wait_connected()
+    hapd.wait_4way_hs()
+    hwsim_utils.test_connectivity(dev[0], hapd)
+
+# Valid SAE commit (scalar and element) for group 19
+SAE_COMMIT_19 = "1300" + "033d3635b39666ed427fd4a3e7d37acec2810afeaf1687f746a14163ff0e6d03" + "559cb8928db4ce4e3cbd6555e837591995e5ebe503ef36b503d9ca519d63728d" + "d3c7c676b8e8081831b6bc3a64bdf136061a7de175e17d1965bfa41983ed02f8"
+
+def test_ap_ft_sae_commit_after_accept(dev, apdev):
+    """FT-SAE and spoofed SAE commits before association (unsupported group)"""
+    run_ap_ft_sae_commit_after_accept(dev, apdev,
+                                      [(SAE_COMMIT_19, None), ("6300", 77)])
+
+def test_ap_ft_sae_commit_after_accept_other_group(dev, apdev):
+    """FT-SAE and spoofed SAE commit before association (truncated, other group)"""
+    run_ap_ft_sae_commit_after_accept(dev, apdev, [("1400", 1)])
+
+def test_ap_ft_sae_commit_after_accept_unconfirmed(dev, apdev):
+    """FT-SAE and spoofed SAE commit before association (not confirmed)"""
+    run_ap_ft_sae_commit_after_accept(dev, apdev, [(SAE_COMMIT_19, None)])
+
+def test_ap_ft_sae_commit_after_accept_associated(dev, apdev):
+    """FT-SAE and spoofed SAE commits for an associated STA using PMF"""
+    run_ap_ft_sae_commit_after_accept(dev, apdev,
+                                      [(SAE_COMMIT_19, None), ("6300", 77)],
+                                      associated=True)
+
+def test_ap_ft_sae_ext_key_commit_after_accept(dev, apdev):
+    """FT-SAE-EXT-KEY and spoofed SAE commits before association"""
+    run_ap_ft_sae_commit_after_accept(dev, apdev,
+                                      [(SAE_COMMIT_19, None), ("6300", 77)],
+                                      ext_key=True)
 
 def test_ap_ft_sae_pmksa_caching(dev, apdev):
     """WPA2-FT-SAE AP and PMKSA caching for initial mobility domain association"""
