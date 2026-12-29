@@ -1885,7 +1885,7 @@ hostapd_ml_process_reconf_link(struct hostapd_data *hapd,
 		_link = &other_sta->mld_info.links[link_id];
 		_link->valid = true;
 		_link->status = WLAN_STATUS_SUCCESS;
-		os_memcpy(_link->local_addr, other_hapd->own_addr, ETH_ALEN);
+		os_memcpy(_link->local_addr, lhapd->own_addr, ETH_ALEN);
 		os_memcpy(_link->peer_addr, link_addr, ETH_ALEN);
 	}
 	wpa_auth_set_ml_info(lsta->wpa_sm, lsta->mld_assoc_link_id,
