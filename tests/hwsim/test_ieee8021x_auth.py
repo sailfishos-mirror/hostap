@@ -3888,3 +3888,33 @@ def test_ieee8021x_auth_pqc_pmksa_mismatch(dev, apdev):
     if status != 0 or encap_len != 0:
         raise Exception("Matching PMKSA not accepted (status %d)" % status)
     hapd.set("ext_mgmt_frame_handling", "0")
+
+def test_ieee8021x_auth_pqc_sta_no_assoc_enc(dev, apdev):
+    """PQC security profile with an AP that does not support association frame encryption"""
+    check_pqc_capab(dev[0])
+
+    ssid = "test-8021x-pqc-no-enc"
+    params = pqc_ap_params(ssid)
+    params["assoc_frame_encryption"] = "0"
+    params["pmksa_caching_privacy"] = "0"
+    hapd = hostapd.add_ap(apdev[0], params)
+    bssid = hapd.own_addr()
+
+    dev[0].scan_for_bss(bssid, freq=2412)
+    hapd.set("ext_mgmt_frame_handling", "1")
+    pqc_connect(dev[0], ssid, wait_connect=False)
+    ev = dev[0].wait_event(["PQC AKM cannot be used",
+                            "CTRL-EVENT-CONNECTED"], timeout=2)
+    req = sta_auth_frame(hapd, timeout=0.5)
+    if req is not None:
+        raise Exception("STA tried to authenticate without the PQC parameters")
+    if ev is None or "PQC AKM cannot be used" not in ev:
+        raise Exception("STA did not reject the AP")
+    dev[0].request("REMOVE_NETWORK all")
+    dev[0].dump_monitor()
+
+    # Verify that the STA can still connect to another AP
+    ssid2 = "test-8021x-pqc-enc"
+    hapd2 = hostapd.add_ap(apdev[1], pqc_ap_params(ssid2))
+    pqc_connect(dev[0], ssid2)
+    hapd2.wait_sta()
