@@ -262,11 +262,33 @@ sec_prof_check_rsnx_capab(const struct security_profile_entry *entry,
 		return false;
 	}
 
+	/*
+	 * Unlike IEEE 802.1X in Authentication frames, these are exactly 0 or 1
+	 * for all the implemented profiles (IEEE P802.11bn/D2.2, Table 9-bb17).
+	 */
+	if (!entry->assoc_frame_encrypt &&
+	    ieee802_11_rsnx_capab_len(capab, capab_len,
+				      WLAN_RSNX_CAPAB_ASSOC_FRAME_ENCRYPTION)) {
+		wpa_printf(MSG_DEBUG,
+			   "Security profile=%d: does not allow assoc_frame_encrypt capab in %s",
+			   entry->number, src);
+		return false;
+	}
+
 	if (entry->pmksa_caching_privacy &&
 	    !ieee802_11_rsnx_capab_len(capab, capab_len,
 				       WLAN_RSNX_CAPAB_PMKSA_CACHING_PRIVACY)) {
 		wpa_printf(MSG_DEBUG,
 			   "Security profile=%d: pmksa_caching_privacy capab missing in %s",
+			   entry->number, src);
+		return false;
+	}
+
+	if (!entry->pmksa_caching_privacy &&
+	    ieee802_11_rsnx_capab_len(capab, capab_len,
+				      WLAN_RSNX_CAPAB_PMKSA_CACHING_PRIVACY)) {
+		wpa_printf(MSG_DEBUG,
+			   "Security profile=%d: does not allow pmksa_caching_privacy capab in %s",
 			   entry->number, src);
 		return false;
 	}
