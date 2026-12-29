@@ -194,6 +194,11 @@ struct wpa_state_machine {
 		 * no reference is held. The group for the association link is
 		 * in struct wpa_state_machine::group instead. */
 		struct wpa_group *group;
+
+		/* Whether this STA is included in GKeyDoneStations of the group
+		 * on this link. The association link is covered by struct
+		 * wpa_state_machine::GUpdateStationKeys instead. */
+		bool gkey_pending;
 	} mld_links[MAX_NUM_MLD_LINKS];
 #endif /* CONFIG_IEEE80211BE */
 

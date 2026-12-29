@@ -103,6 +103,25 @@ static const u8 * wpa_auth_get_spa(const struct wpa_state_machine *sm)
 }
 
 
+#ifdef CONFIG_IEEE80211BE
+static void wpa_link_gkeydone(struct wpa_state_machine *sm,
+			      struct mld_link *link)
+{
+	struct wpa_group *group;
+
+	if (!link->gkey_pending)
+		return;
+
+	link->gkey_pending = false;
+	if (!link->wpa_auth)
+		return;
+	group = wpa_select_vlan_wpa_group(link->wpa_auth->group,
+					  sm->group->vlan_id);
+	group->GKeyDoneStations--;
+}
+#endif /* CONFIG_IEEE80211BE */
+
+
 static void wpa_gkeydone_sta(struct wpa_state_machine *sm)
 {
 #ifdef CONFIG_IEEE80211BE
@@ -113,19 +132,32 @@ static void wpa_gkeydone_sta(struct wpa_state_machine *sm)
 	sm->GUpdateStationKeys = false;
 
 #ifdef CONFIG_IEEE80211BE
-	for_each_sm_auth(sm, link_id) {
-		struct wpa_authenticator *partner_auth =
-			sm->mld_links[link_id].wpa_auth;
-		struct wpa_group *partner_group =
-			wpa_select_vlan_wpa_group(partner_auth->group,
-						  sm->group->vlan_id);
-		partner_group->GKeyDoneStations--;
-	}
+	for (link_id = 0; link_id < MAX_NUM_MLD_LINKS; link_id++)
+		wpa_link_gkeydone(sm, &sm->mld_links[link_id]);
 #endif /* CONFIG_IEEE80211BE */
 }
 
 
 #ifdef CONFIG_IEEE80211BE
+
+/* Remove the STA from an ongoing group rekeying on a link that the STA does not
+ * use anymore. There might not be any other event to complete the rekeying, so
+ * do that here if this was the last STA that was being waited for. */
+static void wpa_link_gkey_cancel(struct wpa_state_machine *sm,
+				 struct mld_link *link)
+{
+	struct wpa_group *group;
+
+	if (!link->gkey_pending || !link->wpa_auth)
+		return;
+
+	wpa_link_gkeydone(sm, link);
+	group = wpa_select_vlan_wpa_group(link->wpa_auth->group,
+					  sm->group->vlan_id);
+	if (group->wpa_group_state == WPA_GROUP_SETKEYS)
+		wpa_group_sm_step(link->wpa_auth, group);
+}
+
 
 static void wpa_link_group_put(struct mld_link *link)
 {
@@ -144,6 +176,7 @@ void wpa_release_link_auth_ref(struct wpa_state_machine *sm, u8 link_id,
 		return;
 
 	link = &sm->mld_links[link_id];
+	wpa_link_gkey_cancel(sm, link);
 	wpa_link_group_put(link);
 	if (link->valid) {
 		link->valid = false;
@@ -6123,6 +6156,10 @@ static int wpa_group_update_sta(struct wpa_state_machine *sm, void *ctx)
 		struct wpa_group *partner_group =
 			wpa_select_vlan_wpa_group(partner_auth->group,
 						  sm->group->vlan_id);
+
+		if (sm->mld_links[link_id].gkey_pending)
+			continue;
+		sm->mld_links[link_id].gkey_pending = true;
 		partner_group->GKeyDoneStations++;
 	}
 #endif /* CONFIG_IEEE80211BE */
@@ -8058,9 +8095,16 @@ void wpa_auth_set_ml_info(struct wpa_state_machine *sm,
 				   link_id);
 	}
 
-	/* Maintain the group references for the links that did not change */
+	/* Maintain the group references and pending group rekeying for the
+	 * links that did not change */
 	for (link_id = 0; link_id < MAX_NUM_MLD_LINKS; link_id++) {
 		struct mld_link *sm_link = &sm->mld_links[link_id];
+
+		if (link_id != mld_assoc_link_id &&
+		    sm_link->wpa_auth == old_links[link_id].wpa_auth)
+			sm_link->gkey_pending = old_links[link_id].gkey_pending;
+		else
+			wpa_link_gkey_cancel(sm, &old_links[link_id]);
 
 		if (old_links[link_id].group && link_id != mld_assoc_link_id &&
 		    sm_link->wpa_auth == old_links[link_id].wpa_auth)
@@ -8310,9 +8354,25 @@ int wpa_reset_assoc_sm_info(struct wpa_state_machine *assoc_sm,
 			return -1;
 
 		wpa_group_get(wpa_auth, group);
-		if (mld_assoc_link_id < MAX_NUM_MLD_LINKS)
-			wpa_link_group_put(
-				&assoc_sm->mld_links[mld_assoc_link_id]);
+
+		/* Move a pending group rekeying from the old association link
+		 * to the new one. */
+		if (assoc_sm->GUpdateStationKeys) {
+			group->GKeyDoneStations++;
+			assoc_sm->group->GKeyDoneStations--;
+			if (assoc_sm->group->wpa_group_state ==
+			    WPA_GROUP_SETKEYS)
+				wpa_group_sm_step(assoc_sm->wpa_auth,
+						  assoc_sm->group);
+		}
+
+		if (mld_assoc_link_id < MAX_NUM_MLD_LINKS) {
+			struct mld_link *link =
+				&assoc_sm->mld_links[mld_assoc_link_id];
+
+			wpa_link_gkeydone(assoc_sm, link);
+			wpa_link_group_put(link);
+		}
 		wpa_group_put(assoc_sm->wpa_auth, assoc_sm->group);
 		assoc_sm->group = group;
 	}
