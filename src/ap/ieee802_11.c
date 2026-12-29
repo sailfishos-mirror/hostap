@@ -8990,6 +8990,15 @@ static u16 send_assoc_resp(struct hostapd_data *hapd, struct sta_info *sta,
 	if (hapd->conf->security_profiles)
 		buflen += hostapd_security_profile_len(hapd);
 
+#ifdef CONFIG_IEEE80211R_AP
+	/* Each RDIE and TSPEC in the RIC Response is for a request element that
+	 * is at least as long, so the RIC Response cannot be longer than the
+	 * elements in the request. */
+	if (sta && sta->auth_alg == WLAN_AUTH_FT &&
+	    status_code == WLAN_STATUS_SUCCESS)
+		buflen += ies_len;
+#endif /* CONFIG_IEEE80211R_AP */
+
 	buf = os_zalloc(buflen);
 	if (!buf) {
 		res = WLAN_STATUS_UNSPECIFIED_FAILURE;
