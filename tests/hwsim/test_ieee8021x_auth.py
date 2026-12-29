@@ -5,6 +5,8 @@
 # See README for more details.
 
 import binascii
+import hashlib
+import hmac
 import logging
 import os
 import struct
@@ -3531,3 +3533,122 @@ def test_ieee8021x_auth_pqc_sta_invalid_elements(dev, apdev):
 
     hapd.set("ext_mgmt_frame_handling", "0")
     pqc_connect(dev[0], ssid)
+
+def ap_mgmt_tx(hapd, timeout=5):
+    """Get the next management frame sent by the AP and report it as ACKed
+
+    TX status events are not processed automatically by hostapd when
+    ext_mgmt_frame_handling is enabled.
+    """
+    ev = hapd.wait_event(["MGMT-TX-STATUS"], timeout=timeout)
+    if ev is None:
+        return None
+    ev = ev.replace("ok=0", "ok=1")
+    if "OK" not in hapd.request("MGMT_TX_STATUS_PROCESS " +
+                                " ".join(ev.split(' ')[1:4])):
+        raise Exception("MGMT_TX_STATUS_PROCESS failed")
+    return binascii.unhexlify(ev.split("buf=")[1].split(' ')[0])
+
+def pqc_run_eap(dev, hapd, ssid, profiles=str(SECURITY_PROFILE_8021X_PQC_2)):
+    """Run EAP using Authentication frames until EAP-Success with a PQC AKM
+
+    Returns the first Authentication frame from the STA and the one that
+    follows EAP-Success. The latter one has the PQC Parameter element that is
+    needed for deriving the PTK and it is not delivered to the AP.
+    """
+    # Probe Request frames are not replied to with ext_mgmt_frame_handling=1
+    dev.scan_for_bss(hapd.own_addr(), freq=2412)
+    hapd.dump_monitor()
+    hapd.set("ext_mgmt_frame_handling", "1")
+    pqc_connect(dev, ssid, profiles=profiles, eap_params=EAP_PSK_PARAMS,
+                wait_connect=False)
+    first = sta_auth_frame(hapd)
+    if first is None:
+        raise Exception("No Authentication frame from the STA")
+    req = first
+    for i in range(20):
+        mgmt_rx_process(hapd, binascii.hexlify(req['frame']).decode())
+        resp = ap_mgmt_tx(hapd)
+        if resp is None:
+            raise Exception("No Authentication frame from the AP")
+        alg, trans, status = struct.unpack("<HHH", resp[24:30])
+        if alg != WLAN_AUTH_802_1X:
+            raise Exception("Unexpected authentication algorithm %d" % alg)
+        req = sta_auth_frame(hapd)
+        if req is None:
+            raise Exception("No Authentication frame from the STA")
+        if status == WLAN_STATUS_802_1_X_AUTH_SUCCESS:
+            return first, req
+        if status != 0:
+            raise Exception("Unexpected status code %d from the AP" % status)
+    raise Exception("EAP authentication was not completed")
+
+def pqc_assoc_req(hapd, ssid, first, mic_hash=hashlib.sha384):
+    """Build an Association Request frame with a MIC that uses an empty KCK
+
+    The RSNE, RSNXE, and Security Profile element are the ones that the STA
+    used in its first Authentication frame.
+    """
+    bssid = hapd.own_addr().replace(':', '')
+    addr = first['sa'].replace(':', '')
+    body = first['frame'][30:]
+    encap_len, = struct.unpack("<H", body[0:2])
+    rsne = rsnxe = secp = None
+    for (eid, ext, data) in parse_elems(body[2 + encap_len:]):
+        if eid == WLAN_EID_RSN:
+            rsne = struct.pack("BB", eid, len(data)) + data
+        elif eid == WLAN_EID_RSNX:
+            rsnxe = struct.pack("BB", eid, len(data)) + data
+        elif eid == WLAN_EID_EXTENSION and \
+             ext == WLAN_EID_EXT_SECURITY_PROFILE:
+            secp = struct.pack("BBB", eid, 1 + len(data), ext) + data
+    if rsne is None or rsnxe is None or secp is None:
+        raise Exception("Missing element in the first Authentication frame")
+
+    mic = hmac.new(b'', binascii.unhexlify(bssid + addr) + rsne + rsnxe,
+                   mic_hash).digest()
+    mic = mic[0:len(mic) // 2]
+
+    frame = binascii.unhexlify("00003a01" + bssid + addr + bssid + "2000")
+    frame += struct.pack("<HH", 0x0431, 5)
+    frame += struct.pack("BB", 0, len(ssid)) + ssid.encode()
+    frame += binascii.unhexlify("010802040b160c121824")
+    frame += rsne + rsnxe + secp
+    return frame + struct.pack("BB", WLAN_EID_MIC, len(mic)) + mic
+
+def test_ieee8021x_auth_pqc_assoc_without_ptk(dev, apdev):
+    """IEEE 802.1X over Authentication frames with PQC and association before PTK derivation"""
+    check_pqc_capab(dev[0])
+
+    ssid = "test-8021x-pqc-no-ptk"
+    hapd = hostapd.add_ap(apdev[0], pqc_ap_params(ssid))
+    addr = dev[0].own_addr()
+
+    # EAP authentication has been completed, but the AP has not yet received
+    # the PQC Parameter element from the STA and as such, there is no PTK. An
+    # association must not be accepted at this point, since anyone could
+    # generate such a frame with the source address of the STA.
+    first, last = pqc_run_eap(dev[0], hapd, ssid)
+    hapd.dump_monitor()
+    mgmt_rx_process(hapd,
+                    binascii.hexlify(pqc_assoc_req(hapd, ssid, first)).decode())
+    for i in range(5):
+        resp = ap_mgmt_tx(hapd, timeout=1)
+        if resp is None:
+            break
+        if resp[0] == 0x10 and struct.unpack("<H", resp[26:28])[0] == 0:
+            raise Exception("Association accepted without a PTK")
+
+    if "PONG" not in hapd.request("PING"):
+        raise Exception("hostapd did not survive the Association Request frame")
+    sta = hapd.get_sta(addr)
+    if "flags" in sta and ("[AUTH]" in sta["flags"] or
+                           "[ASSOC]" in sta["flags"]):
+        raise Exception("STA associated without a PTK: " + sta["flags"])
+
+    dev[0].request("REMOVE_NETWORK all")
+    dev[0].dump_monitor()
+    hapd.set("ext_mgmt_frame_handling", "0")
+    pqc_connect(dev[0], ssid)
+    hapd.wait_sta()
+    hwsim_utils.test_connectivity(dev[0], hapd)
