@@ -4177,7 +4177,9 @@ static void hapd_initialize_pasn(struct hostapd_data *hapd,
 				 struct sta_info *sta)
 {
 	struct pasn_data *pasn = sta->pasn;
+#ifdef CONFIG_SAE
 	struct sae_password_entry *pw = NULL;
+#endif /* CONFIG_SAE */
 
 	pasn_register_callbacks(pasn, hapd, hapd_pasn_send_mlme,
 				NULL, eppke_set_key, pmksa_cache_search);
@@ -4219,9 +4221,10 @@ static void hapd_initialize_pasn(struct hostapd_data *hapd,
 		pasn_enable_kdk_derivation(pasn);
 #endif /* CONFIG_TESTING_OPTIONS */
 	pasn->use_anti_clogging = use_anti_clogging(hapd);
+#ifdef CONFIG_SAE
 	sae_get_password(hapd, sta, NULL, 0, &pw, &pasn->pt, NULL);
 	pasn->sae_vlan_id = pw ? pw->vlan_id : 0;
-#ifdef CONFIG_SAE
+
 	/* Register a callback so the PASN responder can look up the correct
 	 * SAE PT when the STA's commit frame contains a password identifier
 	 * that was not known at setup time (EPPKE cases).
