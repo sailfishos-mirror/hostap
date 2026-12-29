@@ -1361,6 +1361,18 @@ sme_build_802_1x_auth_request(struct wpa_supplicant *wpa_s,
 
 		sme_check_802_1x_pmksa_caching(wpa_s, bss, ssid, external);
 
+		/*
+		 * The PQC parameters are exchanged only when the PTK is derived
+		 * using the Authentication frames. Do not allow a PQC AKM to be
+		 * used without those.
+		 */
+		if (wpa_key_mgmt_pqc(key_mgmt) && !wpa_s->auth_1x->derive_ptk) {
+			wpa_msg(wpa_s, MSG_INFO,
+				"IEEE 802.1X: PQC AKM cannot be used without (Re)Association frame encryption");
+			sme_802_1x_auth_data_free(wpa_s);
+			return NULL;
+		}
+
 		if (!wpa_s->auth_1x->pmksa_caching) {
 			eapol_sm_set_eap_over_auth_frame(wpa_s->eapol, true);
 			eapol_sm_notify_portEnabled(wpa_s->eapol, true);
@@ -2725,6 +2737,16 @@ skip_setup:
 	 */
 	if (params.auth_alg != WPA_AUTH_ALG_802_1X || start)
 		wpa_supplicant_initiate_eapol(wpa_s);
+
+#ifdef CONFIG_PQC
+	if (!skip_auth && wpa_key_mgmt_pqc(wpa_s->key_mgmt) &&
+	    params.auth_alg == WPA_AUTH_ALG_OPEN) {
+		wpa_msg(wpa_s, MSG_INFO,
+			"PQC AKM cannot be used with Open System authentication");
+		wpas_connection_failed(wpa_s, true, bss->bssid, NULL);
+		return;
+	}
+#endif /* CONFIG_PQC */
 
 #ifdef CONFIG_IEEE8021X_AUTH
 	if (!skip_auth && params.auth_alg == WPA_AUTH_ALG_802_1X) {
