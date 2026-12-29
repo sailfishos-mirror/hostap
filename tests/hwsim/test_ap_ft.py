@@ -3632,6 +3632,59 @@ def test_ap_ft_ric(dev, apdev):
         dev[0].wait_disconnected()
         dev[0].dump_monitor()
 
+def test_ap_ft_ric_max_len(dev, apdev):
+    """WPA2-PSK-FT AP and long RIC with many other elements"""
+    ssid = "test-ft"
+    passphrase = "12345678"
+
+    # Add as many elements as possible after the FT elements in the
+    # Reassociation Response frame
+    extra = {'nas_identifier': 48 * 'n',
+             'ft_psk_generate_local': '1',
+             'pmk_r1_push': '0',
+             'ieee80211w': '1',
+             'ieee80211ax': '1',
+             'he_mu_edca_ac_be_aifsn': '1',
+             'he_spr_sr_control': '12',
+             'he_spr_non_srg_obss_pd_max_offset': '1',
+             'he_spr_srg_obss_pd_min_offset': '2',
+             'he_spr_srg_obss_pd_max_offset': '3',
+             'he_spr_srg_bss_colors': '1 2 10 63',
+             'he_spr_srg_partial_bssid': '0 1 3 63',
+             'qos_map_set': ','.join(['%d,%d' % (i, i % 8) for i in range(21)] +
+                                     ['%d,%d' % (8 * i, 8 * i + 7) for i in range(8)]),
+             'interworking': '1',
+             'mbo': '1',
+             'bss_transition': '1',
+             'assocresp_elements': 'dd80001122' + 125 * '33'}
+    params = ft_params1a(ssid=ssid, passphrase=passphrase)
+    params.update(extra)
+    hapd0 = hostapd.add_ap(apdev[0], params)
+    params = ft_params2a(ssid=ssid, passphrase=passphrase)
+    params.update(extra)
+    hapd1 = hostapd.add_ap(apdev[1], params)
+
+    dev[0].connect(ssid, psk=passphrase, key_mgmt="FT-PSK", proto="WPA2",
+                   ieee80211w="1", scan_freq="2412", bssid=apdev[0]['bssid'])
+    hapd0.wait_sta()
+    dev[0].set_network(0, "bssid", "any")
+    # TSPEC that is accepted by the AP and copied into the response
+    tspec = "dd3d0050f2020201000000640064000000000000000000000000000000000000000000000000000000000000000000000000000000000040420f0001200000"
+    hapds = [hapd1, hapd0]
+    try:
+        for count in range(6, 17):
+            logger.info("Number of TSPECs: %d" % count)
+            ric = ''.join(["3904%02x010000" % i + tspec for i in range(count)])
+            dev[0].set("ric_ies", ric)
+            hapd = hapds[count % 2]
+            dev[0].scan_for_bss(hapd.own_addr(), freq="2412")
+            dev[0].roam(hapd.own_addr())
+            hapd.wait_sta()
+            if "PONG" not in hapd.request("PING"):
+                raise Exception("hostapd did not reply to PING")
+    finally:
+        dev[0].set("ric_ies", "")
+
 def ie_hex(ies, id):
     return binascii.hexlify(struct.pack('BB', id, len(ies[id])) + ies[id]).decode()
 
