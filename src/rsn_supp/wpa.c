@@ -414,6 +414,15 @@ static int wpa_supplicant_get_pmk(struct wpa_sm *sm,
 				if (!sm->cur_pmksa)
 					sm->cur_pmksa = sa;
 			}
+		} else if (res == 0 && wpa_key_mgmt_ft(sm->key_mgmt)) {
+			/* Do not continue with an XXKey from an earlier
+			 * authentication or with the PMK from a PMKSA cache
+			 * entry that does not match. */
+			wpa_msg(sm->ctx->msg_ctx, MSG_INFO,
+				"FT: MSK not long enough to create XXKey - key handshake aborted");
+			os_memset(sm->xxkey, 0, sizeof(sm->xxkey));
+			sm->xxkey_len = 0;
+			return -1;
 		}
 #endif /* CONFIG_IEEE80211R */
 		if (res == 0) {
