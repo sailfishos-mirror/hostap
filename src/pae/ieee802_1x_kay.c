@@ -2188,7 +2188,7 @@ ieee802_1x_kay_generate_new_sak(struct ieee802_1x_mka_participant *participant)
 	 *   && (!dl_list_empty(&participant->potential_peers))) {
 	 */
 	if ((time(NULL) - kay->dist_time) < MKA_LIFE_TIME / 1000) {
-		wpa_printf(MSG_ERROR,
+		wpa_printf(MSG_DEBUG,
 			   "KaY: Life time has not elapsed since prior SAK distributed");
 		return -1;
 	}
