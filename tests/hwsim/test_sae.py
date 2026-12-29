@@ -6,7 +6,10 @@
 
 from remotehost import remote_compatible
 import binascii
+import hashlib
+import hmac
 import os
+import re
 import time
 import logging
 logger = logging.getLogger()
@@ -1348,6 +1351,56 @@ def test_sae_proto_invalid_confirm_after_accept(dev, apdev):
     if status != 0:
         raise Exception("Association rejected: status=%d" % status)
     hapd.set("ext_mgmt_frame_handling", "0")
+    dev[0].wait_connected()
+
+def sae_log_value(log, name):
+    val = re.findall(re.escape(name) + r" - hexdump\(len=\d+\): ([0-9a-f ]+)",
+                     log)
+    if not val:
+        raise Exception("Could not find '%s' from hostapd debug log" % name)
+    return binascii.unhexlify(val[-1].replace(' ', ''))
+
+def test_sae_proto_confirm_retry_after_accept(dev, apdev, params):
+    """SAE protocol testing - Retransmitted Confirm in Accepted state"""
+    hapd, assoc_req = sae_proto_accepted(dev, apdev)
+    addr = dev[0].own_addr().replace(':', '')
+    bssid = hapd.own_addr().replace(':', '')
+
+    # Build the Confirm messages that a STA would send if it did not receive
+    # the Confirm message from the AP. The needed values from the accepted
+    # exchange are available in the hostapd debug log.
+    with open(os.path.join(params['logdir'], 'hostapd'),
+              errors='replace') as f:
+        log = f.read()
+    kck = sae_log_value(log, "SAE: KCK")
+    data = b''
+    for name in ["Peer", "own"]:
+        for val in ["scalar", "element(x)", "element(y)"]:
+            data += sae_log_value(log, "SAE: %s commit-%s" % (name, val))
+
+    hdr = binascii.unhexlify("b0003a01" + bssid + addr + bssid + "1000" +
+                             "030002000000")
+    for i in range(2, 4):
+        send_confirm = struct.pack('<H', i)
+        confirm = hmac.new(kck, send_confirm + data, hashlib.sha256).digest()
+        hapd.dump_monitor()
+        rx_process_frame(hapd, hdr + send_confirm + confirm)
+        ev = hapd.wait_event(["MGMT-TX-STATUS"], timeout=1)
+        if ev is None:
+            raise Exception("No reply to retransmitted Confirm %d" % i)
+        resp = binascii.unhexlify(ev.split(' ')[3].split('=')[1])
+        alg, trans, status = struct.unpack('<HHH', resp[24:30])
+        if alg != 3 or trans != 2 or status != 0:
+            raise Exception("Unexpected reply to retransmitted Confirm %d: alg=%d trans=%d status=%d" % (i, alg, trans, status))
+
+    # The STA starts new SAE authentication with the same group while the AP
+    # still has the STA entry in Accepted state
+    dev[0].request("DISCONNECT")
+    hapd.dump_monitor()
+    hapd.set("ext_mgmt_frame_handling", "0")
+    dev[0].request("PMKSA_FLUSH")
+    dev[0].dump_monitor()
+    dev[0].request("RECONNECT")
     dev[0].wait_connected()
 
 def test_sae_proto_hostapd(dev, apdev):
