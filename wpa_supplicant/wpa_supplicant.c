@@ -4646,10 +4646,16 @@ static bool wpas_set_802_1x_auth_alg(struct wpa_supplicant *wpa_s,
 				     struct wpa_ssid *ssid,
 				     struct wpa_driver_associate_params *params)
 {
-	if (!ssid->eap_over_auth_frame ||
-	    !(wpa_s->drv_flags2 & WPA_DRIVER_FLAGS2_802_1X_AUTH) ||
-	    !wpa_key_mgmt_wpa_ieee8021x(ssid->key_mgmt &
-					~WPA_KEY_MGMT_IEEE8021X))
+	if (!(wpa_s->drv_flags2 & WPA_DRIVER_FLAGS2_802_1X_AUTH))
+		return false;
+
+	/* PQC AKMs are selected based on a security profile and they are used
+	 * only with IEEE 802.1X authentication using Authentication frames, so
+	 * no separate network profile configuration is needed for them. */
+	if (!wpa_key_mgmt_pqc(wpa_s->key_mgmt) &&
+	    (!ssid->eap_over_auth_frame ||
+	     !wpa_key_mgmt_wpa_ieee8021x(ssid->key_mgmt &
+					 ~WPA_KEY_MGMT_IEEE8021X)))
 		return false;
 
 	params->ieee8021x_auth_supported = true;
@@ -5640,6 +5646,32 @@ void wpas_update_mbo_connect_params(struct wpa_supplicant *wpa_s)
 #endif /* CONFIG_MBO */
 
 
+#ifdef CONFIG_PQC
+/*
+ * The PQC parameters are exchanged only when the PTK is derived using the
+ * Authentication frames. sme_build_802_1x_auth_request() verifies this for
+ * SME-in-wpa_supplicant and external authentication, but the driver would not
+ * request the latter if another authentication algorithm is used.
+ */
+static bool wpas_drv_sme_pqc_allowed(struct wpa_supplicant *wpa_s,
+				     struct wpa_bss *bss, int auth_alg)
+{
+	if (!wpa_key_mgmt_pqc(wpa_s->key_mgmt))
+		return true;
+
+	/* FT protocol uses keys from the initial mobility domain association */
+	if (wpa_key_mgmt_ft(wpa_s->key_mgmt) && auth_alg == WPA_AUTH_ALG_FT)
+		return true;
+
+	return auth_alg == WPA_AUTH_ALG_802_1X && bss &&
+		(wpa_s->drv_flags2 &
+		 WPA_DRIVER_FLAGS2_ASSOCIATION_FRAME_ENCRYPTION) &&
+		wpas_eppke_ap_rsnx_capab(
+			wpa_s, bss, WLAN_RSNX_CAPAB_ASSOC_FRAME_ENCRYPTION);
+}
+#endif /* CONFIG_PQC */
+
+
 static void wpas_start_assoc_cb(struct wpa_radio_work *work, int deinit)
 {
 	struct wpa_connect_work *cwork = work->ctx;
@@ -6134,6 +6166,19 @@ static void wpas_start_assoc_cb(struct wpa_radio_work *work, int deinit)
 		params.sec_profiles = sec_profiles_buf;
 		params.sec_profiles_len = sp_len;
 	}
+
+#ifdef CONFIG_PQC
+	if (!wpas_drv_sme_pqc_allowed(wpa_s, bss, params.auth_alg)) {
+		wpa_msg(wpa_s, MSG_INFO,
+			"PQC AKM cannot be used without IEEE 802.1X authentication and (Re)Association frame encryption");
+		forced_memzero(psk, sizeof(psk));
+		os_free(wpa_ie);
+		wpas_connection_failed(wpa_s, true, wpa_s->pending_bssid, NULL);
+		wpa_supplicant_set_state(wpa_s, WPA_DISCONNECTED);
+		os_memset(wpa_s->pending_bssid, 0, ETH_ALEN);
+		return;
+	}
+#endif /* CONFIG_PQC */
 
 	ret = wpa_drv_associate(wpa_s, &params);
 	forced_memzero(psk, sizeof(psk));
