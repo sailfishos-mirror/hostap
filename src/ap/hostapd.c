@@ -681,9 +681,11 @@ void hostapd_free_hapd_data(struct hostapd_data *hapd)
 static void hostapd_mld_move_vlan_list(struct hostapd_data *old_fbss,
 				       struct hostapd_data *new_fbss)
 {
+	/* The VLAN list of the new first BSS was not used while it was not the
+	 * first BSS, so it can be replaced. */
+	hostapd_config_free_vlan(new_fbss->conf);
 	new_fbss->conf->vlan = old_fbss->conf->vlan;
 	old_fbss->conf->vlan = NULL;
-
 }
 #endif /* CONFIG_IEEE80211BE */
 

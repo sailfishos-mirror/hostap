@@ -25,7 +25,7 @@
 #include "ap_config.h"
 
 
-static void hostapd_config_free_vlan(struct hostapd_bss_config *bss)
+void hostapd_config_free_vlan(struct hostapd_bss_config *bss)
 {
 	struct hostapd_vlan *vlan, *prev;
 
