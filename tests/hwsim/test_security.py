@@ -764,3 +764,28 @@ def test_security_mld_reconf_no_response(dev, apdev):
         wpas.request("RECONNECT")
         wpas.wait_connected(timeout=15)
         hwsim_utils.test_connectivity(wpas, hapd0)
+
+def test_security_mld_vlan_file_disable_link(dev, apdev, params):
+    """AP MLD with vlan_file and disabling of links"""
+    vlan_file = os.path.join(params['logdir'],
+                             'security_mld_vlan_file_disable_link.vlan')
+    # The last line is the first entry in the list
+    with open(vlan_file, 'w') as f:
+        f.write("*\tmldvlan#\n1\tmldvlan1\n")
+
+    with HWSimRadio(use_mlo=True) as (hapd_radio, hapd_iface):
+        params = eht_mld_ap_wpa2_params("mld-vlan", passphrase="12345678",
+                                        key_mgmt="SAE", mfp="2", pwe='1')
+        params['dynamic_vlan'] = "1"
+        params['vlan_file'] = vlan_file
+        hapds = []
+        for link_id, channel in enumerate(['1', '6', '11']):
+            params['channel'] = channel
+            hapds.append(eht_mld_enable_ap(hapd_iface, link_id, params))
+
+        # Disable a link that is not the first one and then the first one
+        for i in [1, 0, 2]:
+            hapds[i].disable()
+            for hapd in hapds:
+                if not hapd.ping():
+                    raise Exception("hostapd is not running anymore")
