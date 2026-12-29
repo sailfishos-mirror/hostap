@@ -3652,3 +3652,68 @@ def test_ieee8021x_auth_pqc_assoc_without_ptk(dev, apdev):
     pqc_connect(dev[0], ssid)
     hapd.wait_sta()
     hwsim_utils.test_connectivity(dev[0], hapd)
+
+def pqc_enc_key(sec_prof):
+    """Build a valid PQC Parameter element with public keys from the STA
+
+    The ECDH public key is the x coordinate of the base point of the curve. An
+    ML-KEM encapsulation key with all the coefficients being zero is a valid
+    one (FIPS 203, 7.2).
+    """
+    if sec_prof == SECURITY_PROFILE_8021X_PQC_0:
+        return pqc_parameter_elem(sec_prof, 1, 1568 * b'\x00')
+    if sec_prof == SECURITY_PROFILE_8021X_PQC_1:
+        x = "6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296"
+        return pqc_parameter_elem(sec_prof, 3,
+                                  binascii.unhexlify(x) + 800 * b'\x00')
+    if sec_prof == SECURITY_PROFILE_8021X_PQC_2:
+        x = "aa87ca22be8b05378eb1c71ef320ad746e1d3b628ba79b9859f741e082542a385502f25dbf55296c3a545e3872760ab7"
+        return pqc_parameter_elem(sec_prof, 3,
+                                  binascii.unhexlify(x) + 1184 * b'\x00')
+    raise Exception("Security profile not supported")
+
+def run_pqc_change_security_profile(dev, apdev, orig, number, elem):
+    check_pqc_capab(dev[0])
+
+    ssid = "test-8021x-pqc-change"
+    profiles = "%d %d" % (number, orig)
+    hapd = hostapd.add_ap(apdev[0], pqc_ap_params(ssid, profiles=profiles))
+    addr = dev[0].own_addr()
+
+    first, last = pqc_run_eap(dev[0], hapd, ssid, profiles=str(orig))
+    trans, = struct.unpack("<H", last['frame'][26:28])
+    hapd.dump_monitor()
+    body = struct.pack("<H", 0) + elem
+    mgmt_rx_process(hapd, build_802_1x_auth_frame(hapd, addr,
+                                                  auth_transaction=trans,
+                                                  body=body))
+    status = auth_resp_status(hapd)
+    if status is None:
+        raise Exception("No response to a changed security profile")
+
+    hapd.dump_monitor()
+    mgmt_rx_process(hapd,
+                    binascii.hexlify(pqc_assoc_req(hapd, ssid, first)).decode())
+    time.sleep(0.1)
+    if "PONG" not in hapd.request("PING"):
+        raise Exception("hostapd did not survive a changed security profile")
+    if status == 0:
+        raise Exception("Changed security profile accepted")
+
+    dev[0].request("REMOVE_NETWORK all")
+    dev[0].dump_monitor()
+    hapd.set("ext_mgmt_frame_handling", "0")
+    pqc_connect(dev[0], ssid, profiles=str(orig))
+
+def test_ieee8021x_auth_pqc_change_security_profile(dev, apdev):
+    """IEEE 802.1X over Authentication frames with PQC and changed security profile"""
+    # Both of these security profiles use SHA-512 and ML-KEM-1024, but the
+    # latter one does not use ECDH.
+    run_pqc_change_security_profile(dev, apdev, SECURITY_PROFILE_8021X_PQC_3,
+                                    SECURITY_PROFILE_8021X_PQC_0,
+                                    pqc_enc_key(SECURITY_PROFILE_8021X_PQC_0))
+
+def test_ieee8021x_auth_pqc_change_security_profile_non_pqc(dev, apdev):
+    """IEEE 802.1X over Authentication frames with PQC and change to non-PQC security profile"""
+    run_pqc_change_security_profile(dev, apdev, SECURITY_PROFILE_8021X_PQC_2,
+                                    3, pqc_parameter_elem(3, 1))
