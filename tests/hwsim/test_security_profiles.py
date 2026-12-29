@@ -2181,7 +2181,9 @@ def test_security_profile_ap_proto_invalid_sae(dev, apdev):
               "ff03a20000",
               "ff04a2000100",
               "ff06a20002010220",
-              "ff0aa200120002aabbccdd20" ]
+              "ff0aa200120002aabbccdd20",
+              "ff09a20002000223000008",
+              "ff09a20002000223000020" ]
     for t in tests:
         run_security_profile_ap_proto_sae(dev, apdev, t, failure=True)
 
