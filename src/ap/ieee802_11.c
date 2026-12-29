@@ -7878,6 +7878,24 @@ static int __check_assoc_ies(struct hostapd_data *hapd, struct sta_info *sta,
 		if (resp != WLAN_STATUS_SUCCESS)
 			goto out;
 
+#ifdef CONFIG_IEEE8021X_AUTH
+		/* The PMK (and with encrypted association, also the PTK) was
+		 * derived based on the AKM used in the Authentication frames.
+		 */
+		if (ap_sta_is_epp(sta) && sta->auth_alg == WLAN_AUTH_802_1X &&
+		    !assoc_wpa_sm &&
+		    wpa_auth_sta_key_mgmt(sta->wpa_sm) !=
+		    sta->eap_auth_data.akm) {
+			wpa_printf(MSG_INFO, "802.1X: " MACSTR
+				   " tried to associate with AKM 0x%x that was not used in authentication (0x%x)",
+				   MAC2STR(sta->addr),
+				   wpa_auth_sta_key_mgmt(sta->wpa_sm),
+				   sta->eap_auth_data.akm);
+			resp = WLAN_STATUS_INVALID_AKMP;
+			goto out;
+		}
+#endif /* CONFIG_IEEE8021X_AUTH */
+
 #if defined(CONFIG_ENC_ASSOC) && defined(CONFIG_PASN)
 		/* The 4-way handshake is not used after EPPKE, so the AKM needs
 		 * to be the one that was used in the EPPKE exchange. */
