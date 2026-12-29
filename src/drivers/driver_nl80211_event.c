@@ -5150,7 +5150,8 @@ static void do_process_drv_event(struct i802_bss *bss, int cmd,
 		mlme_event_link_removal(drv, tb[NL80211_ATTR_MLO_LINKS]);
 		break;
 	case NL80211_CMD_ASSOC_MLO_RECONF:
-		mlme_event_link_addition(bss, nla_data(frame), nla_len(frame));
+		mlme_event_link_addition(bss, frame ? nla_data(frame) : NULL,
+					 frame ? nla_len(frame) : 0);
 		break;
 #ifdef CONFIG_NAN
 	case NL80211_CMD_NAN_CLUSTER_JOINED:
