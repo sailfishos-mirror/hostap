@@ -3042,6 +3042,13 @@ int wpa_derive_pmk_r0_name_privacy(const u8 *xxkey, size_t xxkey_len,
 	else
 		q = SHA256_MAC_LEN;
 
+	if (xxkey_len != q) {
+		wpa_printf(MSG_ERROR,
+			   "FT: Unexpected XXKey length %zu (expected %zu)",
+			   xxkey_len, q);
+		return -1;
+	}
+
 	/*
 	 * See IEEE Std 802.11bi-2026, 12.16.7.3 (PMKR0Name privacy):
 	 * PMKR0Name = Truncate-128(HMAC-Hash(XXKey, "FT-R0N" || ANonce ||
