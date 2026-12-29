@@ -19,6 +19,11 @@
 #include "acs.h"
 #include "hw_features.h"
 
+/* Avoid SIGPIPE when the AFC server has closed the connection */
+#ifndef MSG_NOSIGNAL
+#define MSG_NOSIGNAL 0
+#endif /* MSG_NOSIGNAL */
+
 #define HOSTAPD_AFC_RETRY_TIMEOUT	180
 #define HOSTAPD_AFC_TIMEOUT		86400 /* 24h */
 #define HOSTAPD_AFC_BUFSIZE		8192
@@ -804,7 +809,7 @@ static int hostapd_afc_send_receive(struct hostapd_iface *iface)
 	}
 
 	ret = send(sockfd, wpabuf_head(request_obj), wpabuf_len(request_obj),
-		   0);
+		   MSG_NOSIGNAL);
 	if (ret < 0 || (size_t) ret != wpabuf_len(request_obj)) {
 		wpa_printf(MSG_ERROR, "AFC: Failed sending request");
 		ret = -EIO;
