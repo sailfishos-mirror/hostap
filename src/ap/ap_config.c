@@ -1328,7 +1328,7 @@ static bool
 hostapd_config_check_radius_tls(const struct hostapd_radius_server *servers,
 				int num_servers, const char *type)
 {
-	char abuf[50];
+	char abuf[50] __maybe_unused;
 	int i;
 
 	for (i = 0; i < num_servers; i++) {
