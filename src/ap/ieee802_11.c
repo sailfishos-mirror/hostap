@@ -2784,6 +2784,21 @@ void ieee80211_send_eap_req(struct hostapd_data *hapd, struct sta_info *sta,
 }
 
 
+/* Whether a PMKSA can be used with the AKM selected by the STA */
+static bool eap_auth_valid_pmksa(struct sta_info *sta,
+				 const struct rsn_pmksa_cache_entry *pmksa)
+{
+	if (pmksa->akmp != sta->eap_auth_data.akm) {
+		wpa_printf(MSG_DEBUG,
+			   "IEEE 802.1X: AKMP mismatch with the identified PMKSA (0x%x != 0x%x) - do not use PMKSA caching",
+			   pmksa->akmp, sta->eap_auth_data.akm);
+		return false;
+	}
+
+	return true;
+}
+
+
 static void handle_auth_802_1x(struct hostapd_data *hapd, struct sta_info *sta,
 			       const u8 *pos, size_t len, u16 auth_alg,
 			       u16 auth_transaction)
@@ -2897,7 +2912,8 @@ static void handle_auth_802_1x(struct hostapd_data *hapd, struct sta_info *sta,
 			cached_pmk = pmksa_cache_search(
 				hapd, pmkid_privacy ? NULL : sta->addr,
 				&data.pmkid[i * PMKID_LEN], is_ml);
-			if (!cached_pmk)
+			if (!cached_pmk ||
+			    !eap_auth_valid_pmksa(sta, cached_pmk))
 				continue;
 
 			aa = hapd->own_addr;
