@@ -1290,6 +1290,66 @@ def test_sae_proto_confirm_replay(dev, apdev):
 
     dev[0].wait_connected()
 
+def sae_proto_accepted(dev, apdev):
+    # Complete SAE authentication and return the Association Request frame
+    # without having delivered it to hostapd
+    check_sae_capab(dev[0])
+    params = hostapd.wpa2_params(ssid="test-sae", passphrase="12345678")
+    params['wpa_key_mgmt'] = 'SAE'
+    hapd = hostapd.add_ap(apdev[0], params)
+
+    dev[0].set("sae_groups", "19")
+    dev[0].scan_for_bss(hapd.own_addr(), freq=2412)
+    hapd.set("ext_mgmt_frame_handling", "1")
+    dev[0].connect("test-sae", psk="12345678", key_mgmt="SAE",
+                   scan_freq="2412", wait_connect=False)
+    rx_process_frame(hapd, ext_rx_mgmt(hapd, 11, "commit")['frame'])
+    rx_process_frame(hapd, ext_rx_mgmt(hapd, 11, "confirm")['frame'])
+    return hapd, ext_rx_mgmt(hapd, 0, "AssocReq")['frame']
+
+def test_sae_proto_commit_after_accept(dev, apdev):
+    """SAE protocol testing - New Commit between Confirm and association"""
+    hapd, assoc_req = sae_proto_accepted(dev, apdev)
+    addr = dev[0].own_addr()
+
+    # Another SAE exchange is started, but not completed
+    scalar = "033d3635b39666ed427fd4a3e7d37acec2810afeaf1687f746a14163ff0e6d03"
+    element_x = "559cb8928db4ce4e3cbd6555e837591995e5ebe503ef36b503d9ca519d63728d"
+    element_y = "d3c7c676b8e8081831b6bc3a64bdf136061a7de175e17d1965bfa41983ed02f8"
+    status, data = sae_rx_auth(hapd, addr.replace(':', ''), 1, 0,
+                               "1300" + scalar + element_x + element_y)
+    if status != 0:
+        raise Exception("Unexpected response to Commit: status=%d" % status)
+
+    status, resp = rx_process_assoc_req(hapd, addr, assoc_req)
+    if status == 0:
+        raise Exception("Association accepted without completed SAE authentication")
+
+    # The STA tries again and that is expected to succeed
+    hapd.set("ext_mgmt_frame_handling", "0")
+    dev[0].wait_connected(timeout=30)
+
+def test_sae_proto_invalid_confirm_after_accept(dev, apdev):
+    """SAE protocol testing - Invalid Confirm in Accepted state"""
+    hapd, assoc_req = sae_proto_accepted(dev, apdev)
+    addr = dev[0].own_addr()
+
+    # Incremented send-confirm, but incorrect confirm value
+    hapd.dump_monitor()
+    bssid = hapd.own_addr().replace(':', '')
+    frame = "b0003a01" + bssid + addr.replace(':', '') + bssid + "1000"
+    frame += "030002000000" + "0500" + 32 * "11"
+    rx_process_frame(hapd, binascii.unhexlify(frame))
+    ev = hapd.wait_event(["MGMT-TX-STATUS"], timeout=0.5)
+    if ev is not None:
+        raise Exception("Invalid Confirm not silently discarded: " + ev)
+
+    status, resp = rx_process_assoc_req(hapd, addr, assoc_req)
+    if status != 0:
+        raise Exception("Association rejected: status=%d" % status)
+    hapd.set("ext_mgmt_frame_handling", "0")
+    dev[0].wait_connected()
+
 def test_sae_proto_hostapd(dev, apdev):
     """SAE protocol testing with hostapd"""
     params = hostapd.wpa2_params(ssid="test-sae", passphrase="12345678")
@@ -1423,6 +1483,28 @@ def sae_rx_auth(hapd, addr, transaction, status, payload):
     if alg != 3 or trans != transaction:
         raise Exception("Unexpected response to SAE authentication frame: " + msg)
     return status, msg[60:]
+
+def rx_process_frame(hapd, frame):
+    if "OK" not in hapd.request("MGMT_RX_PROCESS freq=2412 datarate=0 ssi_signal=-30 frame=" + binascii.hexlify(frame).decode()):
+        raise Exception("MGMT_RX_PROCESS failed")
+
+def rx_process_assoc_req(hapd, addr, frame):
+    # Deliver an Association Request frame to hostapd and return the Status
+    # Code and the Association Response frame
+    hapd.dump_monitor()
+    rx_process_frame(hapd, frame)
+    while True:
+        ev = hapd.wait_event(["MGMT-TX-STATUS"], timeout=5)
+        if ev is None:
+            raise Exception("No response to Association Request frame")
+        resp = binascii.unhexlify(ev.split(' ')[3].split('=')[1])
+        if resp[0] == 0x10 and binascii.hexlify(resp[4:10]).decode() == addr.replace(':', ''):
+            break
+    cmd = "MGMT_TX_STATUS_PROCESS %s" % (" ".join(ev.split(' ')[1:4]))
+    if "OK" not in hapd.request(cmd):
+        raise Exception("MGMT_TX_STATUS_PROCESS failed")
+    status, = struct.unpack('<H', resp[26:28])
+    return status, resp
 
 def run_sae_proto_hostapd_group_0(dev, apdev, sae_pwe, sae_groups):
     params = hostapd.wpa2_params(ssid="test-sae", passphrase="foofoofoo")
