@@ -7,6 +7,8 @@
 import binascii
 import logging
 logger = logging.getLogger()
+import os
+import signal
 import struct
 import time
 
@@ -14,6 +16,7 @@ import hostapd
 from utils import *
 from wpasupplicant import WpaSupplicant
 from p2p_utils import *
+from test_ap_psk import find_wpas_process
 from test_gas import anqp_adv_proto
 from test_p2p_messages import (
     ie_ssid, ie_supp_rates, ie_p2p, ie_wsc, wsc_attr_config_methods,
@@ -1557,3 +1560,223 @@ def test_p2p2_prov_disc_and_password(dev, apdev):
     p2p2_listen_on_peer_freq(dev[1], dev[0])
     p2p2_connect(dev[0], dev[1], method=2, extra=" password=975310123")
     p2p2_check_group_formation(dev)
+
+MGMT_SUBTYPE_AUTH = 11
+
+def rsne_replace_pmkid(rsne, pmkid):
+    # Version, Group Data Cipher Suite, Pairwise Cipher Suite Count
+    pos = 6
+    # Pairwise Cipher Suite List, AKM Suite List, RSN Capabilities
+    for i in range(2):
+        pos += 2 + 4 * struct.unpack('<H', rsne[pos:pos + 2])[0]
+    pos += 2
+    end = pos
+    if len(rsne) >= pos + 2:
+        end += 2 + 16 * struct.unpack('<H', rsne[pos:pos + 2])[0]
+    return rsne[:pos] + struct.pack('<H', 1) + pmkid + rsne[end:]
+
+def pasn_auth1_without_wrapper(auth1, pmkid=None):
+    """Build PASN Auth1 without a P2P action frame wrapper from a valid Auth1"""
+    ies = b''
+    for eid, ext_id, data in parse_elems(auth1['payload'][6:]):
+        if eid == WLAN_EID_VENDOR_SPECIFIC:
+            continue
+        if eid == WLAN_EID_RSN and pmkid:
+            data = rsne_replace_pmkid(data, pmkid)
+        if ext_id is not None:
+            data = struct.pack('B', ext_id) + data
+        ies += struct.pack('BB', eid, len(data)) + data
+    p2p2 = pasn_auth1(p2p_attr_capability())
+    return p2p2[0:6] + ies + p2p2[6:]
+
+def p2p2_mgmt_rx_process(dev, msg):
+    if "OK" not in dev.request("MGMT_RX_PROCESS freq={} datarate={} ssi_signal={} frame={}".format(
+            msg['freq'], msg['datarate'], msg['ssi_signal'],
+            binascii.hexlify(msg['frame']).decode())):
+        raise Exception("MGMT_RX_PROCESS failed")
+
+def p2p2_rx_pasn(dev, trans, timeout=10):
+    end = time.time() + timeout
+    while time.time() < end:
+        msg = dev.mgmt_rx(timeout=0.1)
+        if msg and msg['subtype'] == MGMT_SUBTYPE_AUTH and \
+           struct.unpack('<HH', msg['payload'][0:4]) == (7, trans):
+            return msg
+    return None
+
+def p2p2_process_auth3(dev):
+    auth3 = p2p2_rx_pasn(dev, 3)
+    if auth3 is None:
+        raise Exception("Authentication frame 3 not received")
+    p2p2_mgmt_rx_process(dev, auth3)
+
+def p2p2_inject_auth1_without_wrapper(sock, dev, peer, auth1):
+    """Send unexpected Auth1 frames to dev using the address of the peer
+
+    The peer needs to be using ext_mgmt_frame_handling=1."""
+    da = dev.p2p_dev_addr()
+    sa = peer.p2p_dev_addr()
+    peer.dump_monitor()
+    inject(sock, MGMT_SUBTYPE_AUTH << 4, da, sa,
+           pasn_auth1_without_wrapper(auth1))
+    for i in [0, 7, 40, 0x7f]:
+        pmkid = struct.pack('B', i) + 15 * b'\x11'
+        inject(sock, MGMT_SUBTYPE_AUTH << 4, da, sa,
+               pasn_auth1_without_wrapper(auth1, pmkid))
+    auth2 = p2p2_rx_pasn(peer, 2, timeout=0.5)
+    if "PONG" not in dev.request("PING"):
+        raise Exception("wpa_supplicant did not reply to PING")
+    if auth2:
+        raise Exception("Unexpected Auth1 was processed")
+
+def run_p2p2_pasn_auth1_on_initiator(dev, apdev, extra="", peer_extra="",
+                                     method=1, peer_method=1):
+    p2p2_start(dev)
+    p2p2_auth(dev[1], dev[0], method=peer_method, extra=peer_extra)
+    p2p2_listen_on_peer_freq(dev[1], dev[0])
+    freq = dev[0].get_peer(dev[1].p2p_dev_addr())['listen_freq']
+    sock = start_monitor(apdev[1]["ifname"], freq=freq)
+    dev[1].request("SET ext_mgmt_frame_handling 1")
+    try:
+        p2p2_connect(dev[0], dev[1], method=method, extra=extra,
+                     provdisc=False)
+        auth1 = p2p2_rx_pasn(dev[1], 1)
+        if auth1 is None:
+            raise Exception("Authentication frame not received")
+        p2p2_inject_auth1_without_wrapper(sock, dev[0], dev[1], auth1)
+        # The unexpected frames do not prevent pairing from being completed
+        p2p2_mgmt_rx_process(dev[1], auth1)
+        p2p2_process_auth3(dev[1])
+    finally:
+        dev[1].request("SET ext_mgmt_frame_handling 0")
+        stop_monitor(apdev[1]["ifname"])
+    p2p2_check_group_formation(dev)
+    return auth1
+
+def test_p2p2_pasn_auth1_on_initiator(dev, apdev):
+    """P2P2 and unexpected PASN Auth1 on initiator"""
+    auth1 = run_p2p2_pasn_auth1_on_initiator(dev, apdev)
+
+    logger.info("Unexpected Auth1 after completed pairing")
+    freq = dev[0].get_peer(dev[1].p2p_dev_addr())['listen_freq']
+    dev[0].global_request("P2P_SET listen_channel %d" % ((int(freq) - 2407) // 5))
+    for i in range(2):
+        dev[i].p2p_stop_find()
+    time.sleep(0.05)
+    dev[0].p2p_listen()
+    sock = start_monitor(apdev[1]["ifname"], freq=freq)
+    dev[1].request("SET ext_mgmt_frame_handling 1")
+    try:
+        # Verify that the device is on its Listen channel
+        add_peer(dev[0], sock, "02:00:00:00:00:01", freq)
+        dev[1].p2p_listen()
+        p2p2_inject_auth1_without_wrapper(sock, dev[0], dev[1], auth1)
+    finally:
+        dev[1].request("SET ext_mgmt_frame_handling 0")
+        stop_monitor(apdev[1]["ifname"])
+
+def test_p2p2_pasn_auth1_on_initiator_password(dev, apdev):
+    """P2P2 and unexpected PASN Auth1 on initiator with password"""
+    run_p2p2_pasn_auth1_on_initiator(dev, apdev, method=32, peer_method=2,
+                                     extra=" password=975310123",
+                                     peer_extra=" password=975310123")
+
+def test_p2p2_pasn_auth1_after_failed_auth2(dev, apdev):
+    """P2P2 and unexpected PASN Auth1 after rejected authentication"""
+    p2p2_start(dev)
+    p2p2_listen_on_peer_freq(dev[1], dev[0])
+    addr0 = dev[0].p2p_dev_addr()
+    addr1 = dev[1].p2p_dev_addr()
+    freq = dev[0].get_peer(addr1)['listen_freq']
+    sock = start_monitor(apdev[1]["ifname"], freq=freq)
+    dev[1].request("SET ext_mgmt_frame_handling 1")
+    try:
+        p2p2_connect(dev[0], dev[1], provdisc=False)
+        auth1 = p2p2_rx_pasn(dev[1], 1)
+        if auth1 is None:
+            raise Exception("Authentication frame not received")
+        inject_pasn_auth2_reject(sock, addr0, addr1)
+        p2p2_inject_auth1_without_wrapper(sock, dev[0], dev[1], auth1)
+    finally:
+        dev[1].request("SET ext_mgmt_frame_handling 0")
+        stop_monitor(apdev[1]["ifname"])
+        dev[0].global_request("P2P_CANCEL")
+
+def inject_pasn_auth2_reject(sock, da, sa):
+    # PASN Auth2 with status code 1 and the responder as the BSSID
+    payload = struct.pack('<HHH', 7, 2, 1)
+    payload += pasn_auth1(p2p_attr_capability())[6:]
+    frame = struct.pack('<HH', MGMT_SUBTYPE_AUTH << 4, 0)
+    frame += mac(da) + mac(sa) + mac(sa) + struct.pack('<H', 0)
+    sock.send(radiotap_build() + frame + payload)
+
+def p2p2_reject_after_auth2(dev, apdev, start):
+    """Make dev[0] receive an unexpected Auth2 before TX status for Auth3"""
+    addr0 = dev[0].p2p_dev_addr()
+    addr1 = dev[1].p2p_dev_addr()
+    freq = dev[0].get_peer(addr1)['listen_freq']
+    pid = find_wpas_process(dev[0])
+    sock = start_monitor(apdev[1]["ifname"], freq=freq)
+    dev[1].request("SET ext_mgmt_frame_handling 1")
+    try:
+        start()
+        auth1 = p2p2_rx_pasn(dev[1], 1)
+        if auth1 is None:
+            raise Exception("Authentication frame not received")
+        # Both frames are queued before the first one is processed
+        os.kill(pid, signal.SIGSTOP)
+        try:
+            p2p2_mgmt_rx_process(dev[1], auth1)
+            time.sleep(0.1)
+            inject_pasn_auth2_reject(sock, addr0, addr1)
+            time.sleep(0.1)
+        finally:
+            os.kill(pid, signal.SIGCONT)
+        p2p2_process_auth3(dev[1])
+    finally:
+        dev[1].request("SET ext_mgmt_frame_handling 0")
+        stop_monitor(apdev[1]["ifname"])
+
+def test_p2p2_pasn_password_reject_after_auth2(dev, apdev):
+    """P2P2 pairing with password and unexpected Auth2 before Auth3 TX status"""
+    p2p2_start(dev)
+    pw = " password=975310123"
+    p2p2_auth(dev[1], dev[0], method=2, extra=pw)
+    p2p2_listen_on_peer_freq(dev[1], dev[0])
+    p2p2_reject_after_auth2(dev, apdev,
+                            lambda: p2p2_connect(dev[0], dev[1], method=32,
+                                                 extra=pw, provdisc=False))
+    p2p2_check_group_formation(dev)
+
+def test_p2p2_invitation_reject_after_auth2(dev, apdev):
+    """P2P2 invitation and unexpected Auth2 before Auth3 TX status"""
+    p2p2_persistent_group(dev, dev[1], dev[0])
+    dev[1].remove_group()
+    dev[0].wait_go_ending_session()
+    usd_discover(dev[0], dev[1])
+    addr1 = dev[1].p2p_dev_addr()
+    try:
+        for i in range(2):
+            dev[i].global_request("SET persistent_reconnect 1")
+            dev[i].dump_monitor()
+        peer = dev[0].get_peer(addr1)
+        if 'persistent' not in peer:
+            raise Exception("Missing information on persistent group for the peer")
+        p2p2_listen_on_peer_freq(dev[1], dev[0])
+
+        def invite():
+            cmd = "P2P_INVITE persistent=" + peer['persistent'] + " peer=" + addr1 + " p2p2"
+            if "FAIL" in dev[0].global_request(cmd):
+                raise Exception("P2P_INVITE failed")
+
+        p2p2_reject_after_auth2(dev, apdev, invite)
+        for i in range(2):
+            ev = dev[i].wait_global_event(["P2P-GROUP-STARTED"], timeout=15)
+            if ev is None:
+                raise Exception("Group re-invocation failed on dev%d" % i)
+            dev[i].group_form_result(ev, no_pwd="passphrase=" not in ev)
+        dev[1].remove_group()
+        dev[0].wait_go_ending_session()
+    finally:
+        for i in range(2):
+            dev[i].global_request("SET persistent_reconnect 0")
