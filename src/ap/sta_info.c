@@ -550,6 +550,8 @@ void ap_free_sta(struct hostapd_data *hapd, struct sta_info *sta)
 	crypto_ecdh_deinit(sta->eap_auth_data.ecdh);
 	wpabuf_clear_free(sta->eap_auth_data.dhss);
 	os_free(sta->eap_auth_data.rsnxe);
+	forced_memzero(sta->eap_auth_data.pmk, sizeof(sta->eap_auth_data.pmk));
+	forced_memzero(&sta->eap_auth_data.ptk, sizeof(sta->eap_auth_data.ptk));
 #endif /* CONFIG_IEEE8021X_AUTH */
 
 	os_free(sta);
