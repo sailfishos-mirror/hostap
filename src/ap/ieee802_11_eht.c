@@ -1068,10 +1068,10 @@ static const u8 * auth_skip_fixed_fields(struct hostapd_data *hapd,
 					 size_t len)
 {
 	u16 auth_alg = le_to_host16(mgmt->u.auth.auth_alg);
-#if defined(CONFIG_SAE) || defined(CONFIG_IEEE8021X_AUTH)
+#ifdef CONFIG_SAE
 	u16 auth_transaction = le_to_host16(mgmt->u.auth.auth_transaction);
 	u16 status_code = le_to_host16(mgmt->u.auth.status_code);
-#endif /* CONFIG_SAE or CONFIG_IEEE8021X_AUTH */
+#endif /* CONFIG_SAE */
 	const u8 *pos = mgmt->u.auth.variable;
 
 	/* Skip fixed fields as based on IEEE Std 802.11-2024, Table 9-71
