@@ -3810,3 +3810,81 @@ def test_ieee8021x_auth_pqc_unexpected_transaction(dev, apdev):
     hapd.set("ext_mgmt_frame_handling", "0")
     dev[0].wait_connected()
     hapd.wait_sta()
+
+def auth_with_pmkid(hapd, addr, sec_prof, pmkid):
+    """Check whether the AP accepts PMKSA caching with a PQC AKM
+
+    Returns the status code and the length of the Encapsulation field from the
+    response. There is an EAPOL PDU in the response only if PMKSA caching is
+    not used.
+    """
+    hapd.dump_monitor()
+    body = enc_assoc_auth_body(pqc_enc_key(sec_prof), add_pmkid=True,
+                               pmkid=pmkid)
+    mgmt_rx_process(hapd, build_802_1x_auth_frame(hapd, addr, body=body))
+    ev = hapd.wait_event(["MGMT-TX-STATUS"], timeout=5)
+    if ev is None:
+        raise Exception("No response to the first Authentication frame")
+    buf = binascii.unhexlify(ev.split("buf=")[1].split(' ')[0])
+    return struct.unpack("<HH", buf[28:32])
+
+def test_ieee8021x_auth_pqc_pmksa_mismatch(dev, apdev):
+    """IEEE 802.1X over Authentication frames with PQC and PMKSA that does not match"""
+    check_pqc_capab(dev[0])
+
+    ssid = "test-8021x-pqc-pmksa-mismatch"
+    profiles = "%d %d" % (SECURITY_PROFILE_8021X_PQC_1,
+                          SECURITY_PROFILE_8021X_PQC_2)
+    params = pqc_ap_params(ssid, profiles=profiles)
+    params["wpa_key_mgmt"] = "WPA-EAP-SHA384"
+    hapd = hostapd.add_ap(apdev[0], params)
+    addr = dev[0].own_addr()
+
+    tests = []
+
+    # PMKSA from an AKM that does not use PQC. The length of the PMK is the
+    # one that is used with security profile 18.
+    dev[0].connect(ssid, key_mgmt="WPA-EAP-SHA384", ieee80211w="2",
+                   pairwise="GCMP-256", group="GCMP-256", scan_freq="2412",
+                   **EAP_TLS_PARAMS)
+    hapd.wait_sta()
+    pmksa = hapd.get_pmksa(addr)
+    if pmksa is None:
+        raise Exception("No PMKSA for AKM without PQC")
+    dev[0].request("DISCONNECT")
+    dev[0].wait_disconnected()
+    hapd.wait_sta_disconnect()
+    hapd.set("ext_mgmt_frame_handling", "1")
+    status, encap_len = auth_with_pmkid(hapd, addr,
+                                        SECURITY_PROFILE_8021X_PQC_2,
+                                        pmksa['pmkid'])
+    if status != 0:
+        raise Exception("Authentication rejected (status %d) with PMKSA from another AKM" % status)
+    if encap_len == 0:
+        raise Exception("PMKSA from another AKM accepted")
+    hapd.set("ext_mgmt_frame_handling", "0")
+    dev[0].request("REMOVE_NETWORK all")
+    dev[0].dump_monitor()
+    hapd.request("PMKSA_FLUSH")
+
+    # PMKSA from a PQC security profile with a different PMK length
+    pqc_connect(dev[0], ssid, profiles=str(SECURITY_PROFILE_8021X_PQC_1))
+    hapd.wait_sta()
+    pmksa = hapd.get_pmksa(addr)
+    if pmksa is None:
+        raise Exception("No PMKSA for PQC AKM")
+    dev[0].request("DISCONNECT")
+    dev[0].wait_disconnected()
+    hapd.wait_sta_disconnect()
+    hapd.set("ext_mgmt_frame_handling", "1")
+    status, encap_len = auth_with_pmkid(hapd, addr,
+                                        SECURITY_PROFILE_8021X_PQC_2,
+                                        pmksa['pmkid'])
+    if status != 0 or encap_len == 0:
+        raise Exception("No fallback to EAP with PMKSA from another PQC security profile (status %d)" % status)
+    status, encap_len = auth_with_pmkid(hapd, addr,
+                                        SECURITY_PROFILE_8021X_PQC_1,
+                                        pmksa['pmkid'])
+    if status != 0 or encap_len != 0:
+        raise Exception("Matching PMKSA not accepted (status %d)" % status)
+    hapd.set("ext_mgmt_frame_handling", "0")
