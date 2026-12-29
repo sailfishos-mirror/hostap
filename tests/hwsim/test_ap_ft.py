@@ -22,7 +22,8 @@ import hostapd
 from tshark import run_tshark
 from utils import *
 from wlantest import Wlantest
-from test_ap_psk import check_mib, find_wpas_process, read_process_memory, verify_not_present, get_key_locations, recv_eapol, send_eapol, build_eapol, rsn_eapol_key_set, eapol_key_mic_cmac, sha256_prf
+from eap_utils import check_eap_capa
+from test_ap_psk import check_mib, find_wpas_process, read_process_memory, verify_not_present, get_key_locations, recv_eapol, send_eapol, build_eapol, rsn_eapol_key_set, eapol_key_mic_cmac, sha256_prf, build_eapol_key_1_4
 from test_rrm import check_beacon_req
 from test_sae import ext_rx_mgmt, sae_rx_auth, rx_process_frame, rx_process_assoc_req
 from test_suite_b import check_suite_b_192_capa
@@ -4315,3 +4316,167 @@ def test_ap_ft_pmf_reassoc_resp_no_ack(dev, apdev):
     hwsim_utils.test_connectivity(dev[0], hapd1)
     if "[ASSOC]" not in hapd1.get_sta(dev[0].own_addr())['flags']:
         raise Exception("STA not associated on the AP")
+
+def ft_eap_set_user(dbfile, method):
+    import sqlite3
+    con = sqlite3.connect(dbfile)
+    with con:
+        con.execute("UPDATE users SET methods=?", (method,))
+    con.close()
+
+def eapol_is_key(ev):
+    return binascii.unhexlify(ev.split(' ')[2])[1] == 3
+
+def hapd_get_pmkids(hapd, addr):
+    return [l.split(' ')[2] for l in hapd.request("PMKSA").splitlines()
+            if addr in l]
+
+def run_ap_ft_eap_short_msk(dev, apdev, params, sta=False, reauth=False):
+    """FT-EAP and an EAP method that does not export long enough MSK"""
+    skip_with_fips(dev[0])
+    check_eap_capa(dev[0], "MSCHAPV2")
+    check_eap_capa(dev[0], "GPSK")
+    try:
+        import sqlite3
+    except ImportError:
+        raise HwsimSkip("No sqlite3 module available")
+    dbfile = params['prefix'] + '.eap-user.db'
+    try:
+        os.remove(dbfile)
+    except FileNotFoundError:
+        pass
+    password = "abcdefghijklmnop0123456789abcdef"
+    con = sqlite3.connect(dbfile)
+    with con:
+        con.execute("CREATE TABLE users(identity TEXT PRIMARY KEY, methods TEXT, password TEXT, remediation TEXT, phase2 INTEGER)")
+        con.execute("CREATE TABLE wildcards(identity TEXT PRIMARY KEY, methods TEXT)")
+        con.execute("CREATE TABLE authlog(timestamp TEXT, session TEXT, nas_ip TEXT, username TEXT, note TEXT)")
+        con.execute("INSERT INTO users(identity,methods,password,phase2) VALUES ('ft-user','GPSK',?,0)", (password,))
+    con.close()
+
+    ssid = "test-ft"
+    ap_params = ft_params1(ssid=ssid)
+    ap_params['wpa_key_mgmt'] = "FT-EAP"
+    ap_params['ieee8021x'] = "1"
+    ap_params['eap_server'] = "1"
+    ap_params['eap_user_file'] = "sqlite:" + dbfile
+    hapd = hostapd.add_ap(apdev[0], ap_params)
+    bssid = hapd.own_addr()
+    addr = dev[0].own_addr()
+
+    # EAP-MSCHAPv2 exports only 32 octets of keying material, so there is no
+    # XXKey (the second 256 bits of MSK) for FT.
+    if not reauth:
+        ft_eap_set_user(dbfile, "MSCHAPV2")
+        hapd.set("ext_eapol_frame_io", "1")
+        dev[0].set("ext_eapol_frame_io", "1")
+    id = dev[0].connect(ssid, key_mgmt="FT-EAP", eap="GPSK MSCHAPV2",
+                        identity="ft-user", password=password,
+                        scan_freq="2412", wait_connect=reauth)
+    pmkids = []
+    if reauth:
+        hapd.wait_4way_hs()
+        hapd.wait_sta()
+        pmkids = hapd_get_pmkids(hapd, addr)
+        if len(pmkids) != 1:
+            raise Exception("Unexpected PMKSA cache contents: " + str(pmkids))
+        ft_eap_set_user(dbfile, "MSCHAPV2")
+        hapd.dump_monitor()
+        dev[0].dump_monitor()
+        hapd.set("ext_eapol_frame_io", "1")
+        dev[0].set("ext_eapol_frame_io", "1")
+        if "OK" not in hapd.request("EAPOL_REAUTH " + addr):
+            raise Exception("EAPOL_REAUTH failed")
+
+    eap_id = None
+    eap_success = False
+    disconnected = False
+    end = time.time() + 10
+    while time.time() < end:
+        ev = hapd.wait_event(["EAPOL-TX"], timeout=0.02)
+        if ev:
+            if eapol_is_key(ev):
+                raise Exception("AP started 4-way handshake without XXKey")
+            send_eapol(dev[0], bssid, binascii.unhexlify(ev.split(' ')[2]))
+        ev = dev[0].wait_event(["EAPOL-TX", "CTRL-EVENT-DISCONNECTED",
+                                "CTRL-EVENT-EAP-SUCCESS"], timeout=0.02)
+        if ev is None:
+            continue
+        if "CTRL-EVENT-DISCONNECTED" in ev:
+            disconnected = True
+            break
+        if "CTRL-EVENT-EAP-SUCCESS" in ev:
+            eap_success = True
+            if reauth:
+                break
+            continue
+        data = binascii.unhexlify(ev.split(' ')[2])
+        if sta and len(data) >= 10 and data[1] == 0 and data[4] == 2 and \
+           data[8:10] == b'\x1a\x03':
+            # EAP-MSCHAPv2 Success Response; do not deliver to the AP
+            eap_id = data[5]
+            break
+        send_eapol(hapd, addr, data)
+
+    if sta:
+        if eap_id is None:
+            raise Exception("EAP-MSCHAPv2 not completed")
+        # Pretend to be an AP that starts 4-way handshake even though there is
+        # no XXKey.
+        send_eapol(dev[0], bssid, struct.pack('>BBHBBH', 2, 0, 4, 3, eap_id, 4))
+        ev = dev[0].wait_event(["CTRL-EVENT-EAP-SUCCESS"], timeout=5)
+        if ev is None:
+            raise Exception("EAP success not reported")
+        msg = build_eapol_key_1_4(32 * b'\x01', replay_counter=1000,
+                                  key_info=0x8b)
+        send_eapol(dev[0], bssid, build_eapol(msg))
+        ev = dev[0].wait_event(["EAPOL-TX", "FT: MSK not long enough",
+                                "CTRL-EVENT-DISCONNECTED"], timeout=5)
+        if ev is None:
+            raise Exception("No response to EAPOL-Key msg 1/4")
+        if "EAPOL-TX" in ev:
+            raise Exception("STA continued 4-way handshake without XXKey")
+        if "FT: MSK not long enough" not in ev:
+            raise Exception("STA did not report missing XXKey")
+        dev[0].wait_disconnected()
+    else:
+        if not eap_success:
+            raise Exception("EAP success not reported")
+        if reauth:
+            # The AP does not start a new 4-way handshake in this case
+            ev = hapd.wait_event(["EAPOL-TX"], timeout=0.2)
+            if ev:
+                raise Exception("Unexpected EAPOL frame after reauthentication")
+        elif not disconnected:
+            raise Exception("AP did not disconnect STA")
+        if hapd_get_pmkids(hapd, addr) != pmkids:
+            raise Exception("PMKSA cache entry added without XXKey")
+
+    # Connection with an EAP method that exports long enough MSK
+    dev[0].request("DISCONNECT")
+    hapd.set("ext_eapol_frame_io", "0")
+    dev[0].set("ext_eapol_frame_io", "0")
+    ft_eap_set_user(dbfile, "GPSK")
+    time.sleep(0.1)
+    hapd.dump_monitor()
+    dev[0].dump_monitor()
+    dev[0].select_network(id, freq=2412)
+    dev[0].wait_connected()
+    hapd.wait_4way_hs()
+    hwsim_utils.test_connectivity(dev[0], hapd)
+
+def test_ap_ft_eap_short_msk(dev, apdev, params):
+    """FT-EAP AP and too short MSK for XXKey"""
+    run_ap_ft_eap_short_msk(dev, apdev, params)
+
+def test_ap_ft_eap_short_msk_reauth(dev, apdev, params):
+    """FT-EAP AP and too short MSK for XXKey in reauthentication"""
+    run_ap_ft_eap_short_msk(dev, apdev, params, reauth=True)
+
+def test_ap_ft_eap_short_msk_sta(dev, apdev, params):
+    """FT-EAP STA and too short MSK for XXKey"""
+    run_ap_ft_eap_short_msk(dev, apdev, params, sta=True)
+
+def test_ap_ft_eap_short_msk_sta_reauth(dev, apdev, params):
+    """FT-EAP STA and too short MSK for XXKey in reauthentication"""
+    run_ap_ft_eap_short_msk(dev, apdev, params, sta=True, reauth=True)
