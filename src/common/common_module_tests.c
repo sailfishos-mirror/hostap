@@ -948,6 +948,72 @@ static int dpp_tests(void)
 }
 
 
+static int ft_tests(void)
+{
+#ifdef CONFIG_IEEE80211R
+	static const struct {
+		int key_mgmt;
+		size_t xxkey_len;
+		bool valid;
+	} tests[] = {
+		{ WPA_KEY_MGMT_FT_PSK, 32, true },
+		{ WPA_KEY_MGMT_FT_PSK, 0, false },
+		{ WPA_KEY_MGMT_FT_IEEE8021X, 32, true },
+		{ WPA_KEY_MGMT_FT_IEEE8021X, 0, false },
+		{ WPA_KEY_MGMT_FT_IEEE8021X, 16, false },
+		{ WPA_KEY_MGMT_FT_SAE, 32, true },
+		{ WPA_KEY_MGMT_FT_SAE, 0, false },
+#ifdef CONFIG_SHA384
+		{ WPA_KEY_MGMT_FT_IEEE8021X_SHA384, 48, true },
+		{ WPA_KEY_MGMT_FT_IEEE8021X_SHA384, 0, false },
+		{ WPA_KEY_MGMT_FT_IEEE8021X_SHA384, 32, false },
+		{ WPA_KEY_MGMT_FT_SAE_EXT_KEY, 48, true },
+#endif /* CONFIG_SHA384 */
+		{ WPA_KEY_MGMT_FT_SAE_EXT_KEY, 32, true },
+		{ WPA_KEY_MGMT_FT_SAE_EXT_KEY, 0, false },
+	};
+	u8 xxkey[PMK_LEN_MAX], nonce[WPA_NONCE_LEN];
+	u8 pmk_r0[PMK_LEN_MAX], name[WPA_PMK_NAME_LEN];
+	const u8 addr[ETH_ALEN] = { 0x02, 0x00, 0x00, 0x00, 0x00, 0x00 };
+	const u8 mdid[MOBILITY_DOMAIN_ID_LEN] = { 0xa1, 0xb2 };
+	size_t i;
+	int res;
+
+	wpa_printf(MSG_INFO, "FT tests");
+
+	os_memset(xxkey, 0x11, sizeof(xxkey));
+	os_memset(nonce, 0x22, sizeof(nonce));
+
+	for (i = 0; i < ARRAY_SIZE(tests); i++) {
+		res = wpa_derive_pmk_r0(xxkey, tests[i].xxkey_len,
+					(const u8 *) "test", 4, mdid,
+					(const u8 *) "r0kh", 4, addr,
+					pmk_r0, name, tests[i].key_mgmt);
+		if ((res == 0) != tests[i].valid) {
+			wpa_printf(MSG_ERROR,
+				   "FT: Unexpected PMK-R0 derivation result %d (test %zu)",
+				   res, i);
+			return -1;
+		}
+
+#ifdef CONFIG_PMKSA_PRIVACY
+		res = wpa_derive_pmk_r0_name_privacy(xxkey, tests[i].xxkey_len,
+						     nonce, nonce,
+						     tests[i].key_mgmt, name);
+		if ((res == 0) != tests[i].valid) {
+			wpa_printf(MSG_ERROR,
+				   "FT: Unexpected PMKR0Name privacy derivation result %d (test %zu)",
+				   res, i);
+			return -1;
+		}
+#endif /* CONFIG_PMKSA_PRIVACY */
+	}
+#endif /* CONFIG_IEEE80211R */
+
+	return 0;
+}
+
+
 int common_module_tests(void)
 {
 	int ret = 0;
@@ -960,6 +1026,7 @@ int common_module_tests(void)
 	    sae_pk_tests() < 0 ||
 	    pasn_tests() < 0 ||
 	    dpp_tests() < 0 ||
+	    ft_tests() < 0 ||
 	    rsn_ie_parse_tests() < 0)
 		ret = -1;
 
