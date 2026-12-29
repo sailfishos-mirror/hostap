@@ -2088,6 +2088,56 @@ def test_mesh_missing_mic(dev, apdev):
         if ev:
             break
 
+def test_mesh_sae_confirm_lost(dev, apdev):
+    """Secure mesh network and lost SAE Confirm"""
+    check_mesh_support(dev[0], secure=True)
+    check_mesh_support(dev[1], secure=True)
+
+    # Use a longer mesh peering timeout to avoid that from expiring before the
+    # SAE Confirm message is retransmitted.
+    dev[0].request("SET ext_mgmt_frame_handling 1")
+    id = add_mesh_secure_net(dev[0])
+    dev[0].set_network(id, "dot11MeshRetryTimeout", "1000")
+    dev[0].mesh_group_add(id)
+
+    id = add_mesh_secure_net(dev[1])
+    dev[1].set_network(id, "dot11MeshRetryTimeout", "1000")
+    dev[1].mesh_group_add(id)
+
+    check_mesh_joined2(dev)
+
+    # Drop the SAE Confirm messages from dev[1] until dev[1] has reached
+    # Accepted state and replies to a retransmitted Confirm message.
+    dropped = 0
+    while True:
+        rx_msg = dev[0].mgmt_rx()
+        if rx_msg is None:
+            raise Exception("MGMT-RX timeout")
+        done = False
+        if rx_msg['subtype'] == 11:
+            alg, trans, status = struct.unpack('<HHH', rx_msg['payload'][0:6])
+            if alg == 3 and trans == 2:
+                if status != 0:
+                    raise Exception("SAE Confirm rejected: status=%d" % status)
+                send_confirm, = struct.unpack('<H', rx_msg['payload'][6:8])
+                logger.info("SAE Confirm: send-confirm=%d" % send_confirm)
+                if send_confirm != 65535:
+                    dropped += 1
+                    if dropped > 5:
+                        raise Exception("Too many SAE Confirm messages")
+                    continue
+                done = True
+        if "OK" not in dev[0].request("MGMT_RX_PROCESS freq={} datarate={} ssi_signal={} frame={}".format(
+            rx_msg['freq'], rx_msg['datarate'], rx_msg['ssi_signal'], binascii.hexlify(rx_msg['frame']).decode())):
+            raise Exception("MGMT_RX_PROCESS failed")
+        if done:
+            break
+
+    if dropped == 0:
+        raise Exception("No SAE Confirm message was dropped")
+    dev[0].request("SET ext_mgmt_frame_handling 0")
+    check_mesh_connected2(dev, connectivity=True)
+
 def test_mesh_pmkid_mismatch(dev, apdev):
     """Secure mesh network and PMKID mismatch"""
     check_mesh_support(dev[0], secure=True)
