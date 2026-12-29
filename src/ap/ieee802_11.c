@@ -7660,7 +7660,8 @@ static int __check_assoc_ies(struct hostapd_data *hapd, struct sta_info *sta,
 		}
 
 #ifdef CONFIG_PQC
-		if (wpa_key_mgmt_pqc(sta->eap_auth_data.akm))
+		if (wpa_key_mgmt_pqc(sta->eap_auth_data.akm) &&
+		    sta->eap_auth_data.pqc_profile)
 			hash_alg = sta->eap_auth_data.pqc_profile->hash;
 #endif /* CONFIG_PQC */
 		if (hash_alg == RSN_HASH_SHA512)
