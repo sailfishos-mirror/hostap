@@ -7,6 +7,12 @@
  */
 
 #include "includes.h"
+#if defined(__linux__) || defined(__FreeBSD__) || defined(__NetBSD__) || \
+	defined(__APPLE__) || defined(__OpenBSD__)
+#include <fcntl.h>
+#include <sys/stat.h>
+#define BGSCAN_LEARN_USE_OPEN
+#endif
 
 #include "common.h"
 #include "eloop.h"
@@ -98,6 +104,28 @@ static struct bgscan_learn_bss * bgscan_learn_get_bss(
 }
 
 
+static void bgscan_learn_check_fname(struct bgscan_learn_data *data)
+{
+	const char *prefix = data->wpa_s->global->params.conf_file_prefix;
+	char *fname;
+
+	if (!prefix || !data->fname)
+		return;
+
+	fname = os_rel2abs_path(data->fname);
+	if (!fname ||
+	    os_strncmp(fname, prefix, os_strlen(prefix)) != 0 ||
+	    os_strstr(fname, "/../")) {
+		wpa_printf(MSG_INFO,
+			   "bgscan learn: Database file (%s) does not start with the required prefix (%s); disabling database file",
+			   data->fname, prefix);
+		os_free(data->fname);
+		data->fname = NULL;
+	}
+	os_free(fname);
+}
+
+
 static int bgscan_learn_load(struct bgscan_learn_data *data)
 {
 	FILE *f;
@@ -162,6 +190,9 @@ static void bgscan_learn_save(struct bgscan_learn_data *data)
 {
 	FILE *f;
 	struct bgscan_learn_bss *bss;
+#ifdef BGSCAN_LEARN_USE_OPEN
+	int fd;
+#endif /* BGSCAN_LEARN_USE_OPEN */
 
 	if (data->fname == NULL)
 		return;
@@ -169,9 +200,24 @@ static void bgscan_learn_save(struct bgscan_learn_data *data)
 	wpa_printf(MSG_DEBUG, "bgscan learn: Saving data to %s",
 		   data->fname);
 
+#ifdef BGSCAN_LEARN_USE_OPEN
+	f = NULL;
+	fd = open(data->fname, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW,
+		  S_IRUSR | S_IWUSR);
+	if (fd >= 0) {
+		f = fdopen(fd, "w");
+		if (!f)
+			close(fd);
+	}
+#else /* BGSCAN_LEARN_USE_OPEN */
 	f = fopen(data->fname, "w");
-	if (f == NULL)
+#endif /* BGSCAN_LEARN_USE_OPEN */
+	if (!f) {
+		wpa_printf(MSG_INFO,
+			   "bgscan learn: Failed to open database file '%s' for writing: %s",
+			   data->fname, strerror(errno));
 		return;
+	}
 	fprintf(f, "wpa_supplicant-bgscan-learn\n");
 
 	dl_list_for_each(bss, &data->bss, struct bgscan_learn_bss, list) {
@@ -399,6 +445,7 @@ static void * bgscan_learn_init(struct wpa_supplicant *wpa_s,
 		os_free(data);
 		return NULL;
 	}
+	bgscan_learn_check_fname(data);
 	if (data->short_interval <= 0)
 		data->short_interval = 30;
 	if (data->long_interval <= 0)
