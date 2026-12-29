@@ -6537,6 +6537,12 @@ void p2p_pasn_initialize(struct p2p_data *p2p, struct p2p_device *dev,
 
 	pasn = dev->pasn;
 
+	/* This needs to match the role even if something fails below */
+	if (dev->role == P2P_ROLE_PAIRING_INITIATOR)
+		pasn->pmksa = p2p->initiator_pmksa;
+	else
+		pasn->pmksa = p2p->responder_pmksa;
+
 	os_memcpy(pasn->own_addr, p2p->cfg->dev_addr, ETH_ALEN);
 	os_memcpy(pasn->peer_addr, addr, ETH_ALEN);
 
@@ -6592,11 +6598,6 @@ void p2p_pasn_initialize(struct p2p_data *p2p, struct p2p_device *dev,
 		}
 		wpabuf_free(rsnxe);
 	}
-
-	if (dev->role == P2P_ROLE_PAIRING_INITIATOR)
-		pasn->pmksa = p2p->initiator_pmksa;
-	else
-		pasn->pmksa = p2p->responder_pmksa;
 
 	pasn->cb_ctx = p2p->cfg->cb_ctx;
 	pasn->send_mgmt = p2p->cfg->pasn_send_mgmt;
