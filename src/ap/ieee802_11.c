@@ -4059,6 +4059,17 @@ static void handle_auth_802_1x(struct hostapd_data *hapd, struct sta_info *sta,
 			   auth_transaction,
 			   sta->eap_auth_data.auth_transaction);
 		return;
+	} else if (wpa_key_mgmt_pqc(sta->eap_auth_data.akm) &&
+		   auth_transaction !=
+		   sta->eap_auth_data.auth_transaction + 2) {
+		/* Each Authentication frame needs to be included in the
+		 * transcript and that is based on the transaction sequence
+		 * numbers. */
+		wpa_printf(MSG_DEBUG,
+			   "IEEE 802.1X: Drop Authentication frame with unexpected transaction %u (expected %u)",
+			   auth_transaction,
+			   sta->eap_auth_data.auth_transaction + 2);
+		return;
 	}
 
 	if (len < 2) {
