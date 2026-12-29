@@ -239,6 +239,15 @@ int nan_ndp_setup_resp(struct nan_data *nan, struct nan_peer *peer,
 		return -1;
 	}
 
+	/*
+	 * Replace the service specific information from the request with the
+	 * local one before anything that can result in a rejection being sent.
+	 */
+	ret = nan_ndp_ssi(nan, &peer->ndp_setup, params->ssi, params->ssi_len);
+	if (ret)
+		return ret;
+
+	peer->ndp_setup.responded = true;
 	peer->ndp_setup.status = params->u.resp.status;
 	peer->ndp_setup.reason = params->u.resp.reason_code;
 	peer->ndp_setup.force_legacy_ndp = params->force_legacy_ndp;
@@ -287,11 +296,6 @@ int nan_ndp_setup_resp(struct nan_data *nan, struct nan_peer *peer,
 			peer->ndp_setup.status = NAN_NDP_STATUS_CONTINUED;
 		}
 	}
-
-	/* Store service specific information */
-	ret = nan_ndp_ssi(nan, &peer->ndp_setup, params->ssi, params->ssi_len);
-	if (ret)
-		return ret;
 
 	if (params->interface_id) {
 		wpa_printf(MSG_DEBUG,
@@ -1115,7 +1119,14 @@ int nan_ndp_add_ndp_attr(struct nan_data *nan, struct nan_peer *peer,
 		type = NAN_NDP_TYPE_RESPONSE;
 		if (ndp_setup->status != NAN_NDP_STATUS_REJECTED)
 			ndp_ctrl |= NAN_NDP_CTRL_RESPONDER_NDI_PRESENT;
-		if (ndp_setup->ssi && ndp_setup->ssi_len) {
+		/*
+		 * Until the upper layer has responded, the stored service
+		 * specific information is the one received from the peer in the
+		 * request. Do not send that back, e.g., when rejecting the
+		 * request due to an unacceptable NDL.
+		 */
+		if (ndp_setup->responded &&
+		    ndp_setup->ssi && ndp_setup->ssi_len) {
 			add_srv_info = true;
 			if (!ndpe_supported)
 				ndp_ctrl |= NAN_NDP_CTRL_SPEC_INFO_PRESENT;

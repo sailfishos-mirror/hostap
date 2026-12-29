@@ -254,6 +254,9 @@ struct nan_ndp_setup {
 	bool ndpe_requested;
 	bool ndpe_used;
 
+	/* The local response to a received request has been given */
+	bool responded;
+
 	u8 service_id[NAN_SERVICE_ID_LEN];
 	struct nan_ndp_sec sec;
 
