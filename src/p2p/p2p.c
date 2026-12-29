@@ -6927,7 +6927,13 @@ static int p2p_pasn_handle_action_wrapper(struct p2p_data *p2p,
 			wpabuf_free(dev->action_frame_wrapper);
 			dev->action_frame_wrapper = resp;
 		} else {
+			/*
+			 * The PASN state has been initialized for responder
+			 * operations only if one of the supported Action
+			 * frames was included.
+			 */
 			p2p_dbg(p2p, "Invalid action frame wrapper in Auth1");
+			goto fail;
 		}
 	} else if (trans_seq == WLAN_AUTH_TR_SEQ_PASN_AUTH2) {
 		if (data && data_len >= 1 && data[0] == P2P_INVITATION_RESP) {
