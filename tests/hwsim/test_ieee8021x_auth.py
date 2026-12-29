@@ -2779,6 +2779,8 @@ SECURITY_PROFILE_8021X_PQC_3 = 19
 
 RSN_AKM_802_1X_PQC = b'\x00\x0f\xac\x1f'
 RSN_AKM_FT_802_1X_PQC = b'\x00\x0f\xac\x20'
+RSN_AKM_802_1X_SHA256 = b'\x00\x0f\xac\x05'
+RSN_CIPHER_CCMP = b'\x00\x0f\xac\x04'
 RSN_CIPHER_GCMP_256 = b'\x00\x0f\xac\x09'
 
 def pqc_ap_params(ssid, profiles=str(SECURITY_PROFILE_8021X_PQC_2)):
@@ -2819,14 +2821,18 @@ def pqc_connect(dev, ssid, profiles=str(SECURITY_PROFILE_8021X_PQC_2),
                 group="GCMP-256", scan_freq="2412", pmksa_privacy="1",
                 eap_over_auth_frame="1", **eap_params, **kwargs)
 
-def rsne_elem(akm=RSN_AKM_802_1X_PQC, add_pmkid=False):
-    """Build an RSNE with GCMP-256 and the given AKM suite selector"""
+def rsne_elem(akm=RSN_AKM_802_1X_PQC, add_pmkid=False,
+              pairwise=RSN_CIPHER_GCMP_256, pmkid=16*'ee'):
+    """Build an RSNE with GCMP-256 as the group cipher
+
+    The akm and pairwise arguments are one or more suite selectors.
+    """
     data = struct.pack("<H", 1) + RSN_CIPHER_GCMP_256
-    data += struct.pack("<H", 1) + RSN_CIPHER_GCMP_256
-    data += struct.pack("<H", 1) + akm
+    data += struct.pack("<H", len(pairwise) // 4) + pairwise
+    data += struct.pack("<H", len(akm) // 4) + akm
     data += struct.pack("<H", 0x00c0)
     if add_pmkid:
-        data += binascii.unhexlify('0100' + 16*'ee')
+        data += binascii.unhexlify('0100' + pmkid)
     return struct.pack("BB", WLAN_EID_RSN, len(data)) + data
 
 def nonce_elem(nonce=32 * b'\x11'):
@@ -2847,7 +2853,7 @@ def pqc_parameter_elem(sec_prof, content_present, payload=b'', datalen=None):
     return struct.pack("<BHH", WLAN_EID_EXT_LEN_ELEM,
                        WLAN_EID_EXT_LEN_PQC_PARAMETER, datalen) + data
 
-def enc_assoc_auth_body(pqc_elem, add_pmkid=False):
+def enc_assoc_auth_body(pqc_elem, add_pmkid=False, **kwargs):
     """Build the body of the first IEEE 802.1X Authentication frame
 
     The AP only processes the PQC Parameter element when the STA indicates
@@ -2858,7 +2864,7 @@ def enc_assoc_auth_body(pqc_elem, add_pmkid=False):
         rsnxe_elem([WLAN_RSNX_CAPAB_ASSOC_FRAME_ENCRYPTION,
                     WLAN_RSNX_CAPAB_802_1X_IN_AUTH_FRAMES,
                     WLAN_RSNX_CAPAB_PMKSA_CACHING_PRIVACY]) + \
-        rsne_elem(add_pmkid=add_pmkid) + nonce_elem() + pqc_elem
+        rsne_elem(add_pmkid=add_pmkid, **kwargs) + nonce_elem() + pqc_elem
 
 def auth_resp_status(hapd, timeout=5):
     """Get the status code of the Authentication frame sent by the AP
@@ -3717,3 +3723,63 @@ def test_ieee8021x_auth_pqc_change_security_profile_non_pqc(dev, apdev):
     """IEEE 802.1X over Authentication frames with PQC and change to non-PQC security profile"""
     run_pqc_change_security_profile(dev, apdev, SECURITY_PROFILE_8021X_PQC_2,
                                     3, pqc_parameter_elem(3, 1))
+
+def run_pqc_first_auth_frame(hapd, tests):
+    """Verify the status code in the response to the first Authentication frame
+
+    Each test is a tuple of description, PQC Parameter element, arguments for
+    rsne_elem(), and the expected status code.
+    """
+    hapd.set("ext_mgmt_frame_handling", "1")
+    for i, (note, elem, kwargs, expected) in enumerate(tests):
+        logger.info(note)
+        hapd.dump_monitor()
+        body = enc_assoc_auth_body(elem, **kwargs)
+        mgmt_rx_process(hapd,
+                        build_802_1x_auth_frame(hapd, "02:03:04:05:08:%02x" % i,
+                                                body=body))
+        status = auth_resp_status(hapd)
+        if status != expected:
+            raise Exception("Unexpected status code %s (expected %d) for: %s" %
+                            (str(status), expected, note))
+    hapd.set("ext_mgmt_frame_handling", "0")
+
+def test_ieee8021x_auth_pqc_rsne_mismatch(dev, apdev):
+    """IEEE 802.1X over Authentication frames with RSNE not matching the PQC security profile"""
+    check_pqc_capab(dev[0])
+
+    ssid = "test-8021x-pqc-rsne-mismatch"
+    # Security profile 22 enables the FT AKM
+    params = pqc_ap_params(ssid,
+                           profiles="%d 22" % SECURITY_PROFILE_8021X_PQC_2)
+    params["rsn_pairwise"] = "CCMP GCMP-256"
+    hapd = hostapd.add_ap(apdev[0], params)
+
+    elem = pqc_parameter_elem(SECURITY_PROFILE_8021X_PQC_2, 0)
+    tests = [("Matching AKM and pairwise cipher", elem, {}, 0),
+             ("Pairwise cipher from outside the security profile", elem,
+              {"pairwise": RSN_CIPHER_CCMP},
+              WLAN_STATUS_REJECTED_INVALID_SECURITY_PROFILE),
+             ("AKM from another security profile", elem,
+              {"akm": RSN_AKM_FT_802_1X_PQC},
+              WLAN_STATUS_REJECTED_INVALID_SECURITY_PROFILE)]
+    run_pqc_first_auth_frame(hapd, tests)
+
+def test_ieee8021x_auth_pqc_multiple_suites(dev, apdev):
+    """IEEE 802.1X over Authentication frames with multiple suites in RSNE"""
+    check_pqc_capab(dev[0])
+
+    ssid = "test-8021x-pqc-multi-suites"
+    params = pqc_ap_params(ssid)
+    params["rsn_pairwise"] = "CCMP GCMP-256"
+    hapd = hostapd.add_ap(apdev[0], params)
+
+    elem = pqc_parameter_elem(SECURITY_PROFILE_8021X_PQC_2, 0)
+    tests = [("Single AKM and pairwise cipher", elem, {}, 0),
+             ("Two pairwise ciphers", elem,
+              {"pairwise": RSN_CIPHER_CCMP + RSN_CIPHER_GCMP_256},
+              WLAN_STATUS_INVALID_PAIRWISE_CIPHER),
+             ("Two AKMs", elem,
+              {"akm": RSN_AKM_802_1X_SHA256 + RSN_AKM_802_1X_PQC},
+              WLAN_STATUS_INVALID_AKMP)]
+    run_pqc_first_auth_frame(hapd, tests)
