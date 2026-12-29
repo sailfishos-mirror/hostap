@@ -3353,6 +3353,19 @@ static u16 wpa_auth_process_pqc_params(struct hostapd_data *hapd,
 		goto err;
 	}
 
+	/*
+	 * The security profile is selected in the first Authentication frame
+	 * and it cannot be changed after that.
+	 */
+	if (auth_data->auth_success &&
+	    sec_prof != auth_data->security_profile) {
+		wpa_printf(MSG_INFO,
+			   "IEEE 802.1X: Security profile changed during authentication (%u -> %u)",
+			   auth_data->security_profile, sec_prof);
+		ret = WLAN_STATUS_REJECTED_INVALID_SECURITY_PROFILE;
+		goto err;
+	}
+
 	auth_data->security_profile = sec_prof;
 	auth_data->pqc_profile = pqc_profile_get(sec_prof);
 	if (!auth_data->pqc_profile) {
