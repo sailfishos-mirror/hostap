@@ -1597,7 +1597,8 @@ static int nan_action_send(struct nan_data *nan, struct nan_peer *peer,
 	const u8 *src, *dst;
 	int ret;
 
-	buf = wpabuf_alloc(NAN_MAX_NAF_LEN);
+	/* The length of the service specific information is not limited */
+	buf = wpabuf_alloc(NAN_MAX_NAF_LEN + peer->ndp_setup.ssi_len);
 	if (!buf)
 		return -1;
 
