@@ -2919,7 +2919,19 @@ int wpa_supplicant_set_suites(struct wpa_supplicant *wpa_s,
 		bool eap_over_auth = false;
 		bool eppke = false;
 
-		if (!sp ||sp[1] < 3)
+		if (!sp) {
+			/*
+			 * The AP does not seem to be using security profiles.
+			 * Mark them active to be able to detect an AP that
+			 * includes the Security Profile element in a protected
+			 * frame, i.e., an attempt to hide the element.
+			 */
+			wpa_sm_set_param(wpa_s->wpa,
+					 WPA_PARAM_SECURITY_PROFILE_ACTIVE,
+					 true);
+			goto no_valid_sp;
+		}
+		if (sp[1] < 3)
 			goto no_valid_sp;
 
 		/*

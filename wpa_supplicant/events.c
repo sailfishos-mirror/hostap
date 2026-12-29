@@ -3556,8 +3556,13 @@ out:
 		wpa_dbg(wpa_s, MSG_DEBUG,
 			"Security Profile: Driver did not select a security profile");
 
+	/* Security profiles are also marked active if the AP does not advertise
+	 * them to be able to detect removal of the element */
 	wpa_sm_set_param(wpa_s->wpa, WPA_PARAM_SECURITY_PROFILE_ACTIVE,
-			 !!sel_sp);
+			 sel_sp ||
+			 (wpa_s->current_bss &&
+			  !wpa_bss_get_ie_ext(wpa_s->current_bss,
+					      WLAN_EID_EXT_SECURITY_PROFILE)));
 	wpa_sm_set_security_profile(wpa_s->wpa, sel_sp);
 	wpa_s->sel_security_profile = sel_sp;
 	return 0;
