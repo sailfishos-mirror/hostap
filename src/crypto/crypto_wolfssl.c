@@ -4126,6 +4126,7 @@ int crypto_ml_kem_decapsulate(struct crypto_ml_kem *ml_kem,
 		wpa_printf(MSG_INFO,
 			   "wolfSSL: Unexpected ciphertext length (%zu != %u) for ML-KEM decapsulate",
 			   ciphertext_len, ct_len);
+		return -1;
 	}
 
 	err = wc_MlKemKey_SharedSecretSize(ml_kem->key, &ss_len);
