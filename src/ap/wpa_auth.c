@@ -2949,6 +2949,13 @@ SM_STATE(WPA_PTK, INITPMK)
 				os_memcpy(sm->xxkey, msk + PMK_LEN, PMK_LEN);
 				sm->xxkey_len = PMK_LEN;
 			}
+		} else if (wpa_key_mgmt_ft(sm->wpa_key_mgmt)) {
+			wpa_printf(MSG_DEBUG,
+				   "FT: MSK not long enough (%zu) to create XXKey",
+				   len);
+			forced_memzero(msk, sizeof(msk));
+			sm->Disconnect = true;
+			return;
 		}
 #endif /* CONFIG_IEEE80211R_AP */
 	} else {
