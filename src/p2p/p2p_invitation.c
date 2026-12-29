@@ -481,6 +481,7 @@ void p2p_handle_invitation_req(struct p2p_data *p2p, const u8 *sa,
 {
 	int freq;
 	struct wpabuf *resp;
+	enum p2p_pending_action_state prev_state;
 
 	resp = p2p_process_invitation_req(p2p, sa, data, len, rx_freq, false);
 	if (!resp)
@@ -494,11 +495,14 @@ void p2p_handle_invitation_req(struct p2p_data *p2p, const u8 *sa,
 	if (freq < 0)
 		p2p_dbg(p2p, "Unknown regulatory class/channel");
 
+	prev_state = p2p->pending_action_state;
 	p2p->pending_action_state = P2P_PENDING_INVITATION_RESPONSE;
 	if (p2p_send_action(p2p, freq, sa, p2p->cfg->dev_addr,
 			    p2p->cfg->dev_addr,
 			    wpabuf_head(resp), wpabuf_len(resp), 50) < 0) {
 		p2p_dbg(p2p, "Failed to send Action frame");
+		/* Keep the TX status of a pending frame going to its handler */
+		p2p->pending_action_state = prev_state;
 	}
 
 	wpabuf_free(resp);
