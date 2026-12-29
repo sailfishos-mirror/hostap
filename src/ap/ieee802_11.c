@@ -1786,6 +1786,12 @@ static int check_sae_rejected_groups(struct hostapd_data *hapd,
 }
 
 
+static bool sae_auth_accepted(const struct sta_info *sta)
+{
+	return sta->sae && sta->sae->state == SAE_ACCEPTED;
+}
+
+
 static void handle_auth_sae(struct hostapd_data *hapd, struct sta_info *sta,
 			    const struct ieee80211_mgmt *mgmt, size_t len,
 			    u16 auth_transaction, u16 status_code)
@@ -2089,6 +2095,13 @@ static void handle_auth_sae(struct hostapd_data *hapd, struct sta_info *sta,
 			var = mgmt->u.auth.variable;
 			var_len = ((u8 *) mgmt) + len - mgmt->u.auth.variable;
 			if (var_len < 2) {
+				if (sae_auth_accepted(sta)) {
+					wpa_printf(MSG_DEBUG,
+						   "SAE: Silently discard too short Confirm in Accepted state from "
+						   MACSTR, MAC2STR(sta->addr));
+					return;
+				}
+
 				resp = WLAN_STATUS_UNSPECIFIED_FAILURE;
 				goto reply;
 			}
@@ -2170,7 +2183,10 @@ remove_sta:
 		success_status = sae_status_success(hapd, status_code);
 	else
 		success_status = status_code == WLAN_STATUS_SUCCESS;
-	if (!sta_removed && sta->added_unassoc &&
+	/* The sender of a rejected frame is not authenticated, so do not allow
+	 * that frame to remove a STA that has already completed SAE
+	 * authentication. */
+	if (!sta_removed && sta->added_unassoc && !sae_auth_accepted(sta) &&
 	    (resp != WLAN_STATUS_SUCCESS || !success_status)) {
 		hostapd_drv_sta_remove(hapd, sta->addr);
 		sta->added_unassoc = 0;
@@ -8694,6 +8710,13 @@ fail:
 	if (auth_alg == WLAN_AUTH_SAE &&
 	    auth_transaction == WLAN_AUTH_TR_SEQ_SAE_COMMIT)
 		success_status = sae_status_success(hapd, status_code);
+	if (auth_alg == WLAN_AUTH_SAE && !success_status &&
+	    sae_auth_accepted(sta)) {
+		wpa_printf(MSG_DEBUG,
+			   "SAE: Rejected Authentication frame does not affect accepted authentication of "
+			   MACSTR, MAC2STR(sta->addr));
+		return;
+	}
 #endif /* CONFIG_SAE */
 #ifdef CONFIG_IEEE8021X_AUTH
 	if (auth_alg == WLAN_AUTH_802_1X &&
