@@ -2316,7 +2316,7 @@ int wpa_auth_8021x_mic(int akmp, enum rsn_hash_alg hash_alg,
 	int ret = -1;
 	size_t buf_len = 2 * ETH_ALEN + data_len + frame_len;
 
-	if (!kck) {
+	if (!kck || !kck_len) {
 		wpa_printf(MSG_INFO, "802.1X: No KCK for MIC calculation");
 		return -1;
 	}
