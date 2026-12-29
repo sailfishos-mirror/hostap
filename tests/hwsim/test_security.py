@@ -720,3 +720,47 @@ def test_security_mld_vlan_add_link_failure(dev, apdev):
         hwsim_utils.test_connectivity_iface(wpas, hapd0, "brvlan1")
         wpas.request("DISCONNECT")
         wpas.wait_disconnected()
+
+def test_security_mld_reconf_no_response(dev, apdev):
+    """MLD STA and no response to a link reconfiguration request"""
+    with HWSimRadio(use_mlo=True) as (hapd_radio, hapd_iface), \
+        HWSimRadio(use_mlo=True) as (wpas_radio, wpas_iface):
+        ssid = "mld-reconf"
+        params = eht_mld_ap_wpa2_params(ssid, passphrase="12345678",
+                                        key_mgmt="SAE", mfp="2", pwe='1')
+        hapd0 = eht_mld_enable_ap(hapd_iface, 0, params)
+        params['channel'] = '6'
+        hapd1 = eht_mld_enable_ap(hapd_iface, 1, params)
+        hapds = [hapd0, hapd1]
+
+        wpas = WpaSupplicant(global_iface='/tmp/wpas-wlan5')
+        wpas.interface_add(wpas_iface)
+        check_sae_capab(wpas)
+        wpas.set("sae_pwe", "1")
+        for hapd, freq in zip(hapds, ["2412", "2437"]):
+            wpas.scan_for_bss(hapd.own_addr(), freq=freq)
+        wpas.connect(ssid, sae_password="12345678", key_mgmt="SAE",
+                     ieee80211w="2", scan_freq="2412 2437",
+                     bssid=hapd0.own_addr())
+        hapd0.wait_sta()
+        mld_reconf_link(wpas, hapds, 1, False)
+
+        # Make the AP MLD ignore the request
+        for hapd in hapds:
+            hapd.set("ext_mgmt_frame_handling", "1")
+        if "OK" not in wpas.request("SETUP_LINK_RECONFIG add=1"):
+            raise Exception("Failed to request link reconfiguration")
+        # The driver disconnects from the AP MLD on timeout
+        time.sleep(1)
+        check_wpas_alive(wpas)
+        wpas.wait_disconnected()
+        wpas.request("DISCONNECT")
+        for hapd in hapds:
+            hapd.set("ext_mgmt_frame_handling", "0")
+        # The AP MLD ignored the Deauthentication frame, so remove the STA entry
+        hapd0.request("DEAUTHENTICATE " + wpas.own_addr() + " tx=0")
+
+        # Verify that the connection works after the failure
+        wpas.request("RECONNECT")
+        wpas.wait_connected(timeout=15)
+        hwsim_utils.test_connectivity(wpas, hapd0)
