@@ -3563,6 +3563,22 @@ u16 wpa_auth_validate_802_1x_frame(struct hostapd_data *hapd,
 	}
 
 	if (enc_assoc && elems->rsn_ie) {
+		/* The originator indicates the selected AKM and pairwise
+		 * cipher, i.e., there can be only one of each. */
+		if (rsn.pairwise_cipher & (rsn.pairwise_cipher - 1)) {
+			wpa_printf(MSG_INFO,
+				   "More than one pairwise cipher (0x%x) in RSNE",
+				   rsn.pairwise_cipher);
+			return WLAN_STATUS_INVALID_PAIRWISE_CIPHER;
+		}
+
+		if (rsn.key_mgmt & (rsn.key_mgmt - 1)) {
+			wpa_printf(MSG_INFO,
+				   "More than one key mgmt (0x%x) in RSNE",
+				   rsn.key_mgmt);
+			return WLAN_STATUS_INVALID_AKMP;
+		}
+
 		if (!(rsn.pairwise_cipher & hapd->conf->rsn_pairwise)) {
 			wpa_printf(MSG_INFO,
 				   "Invalid pairwise cipher (0x%x) in RSNE",
