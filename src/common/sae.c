@@ -2455,14 +2455,26 @@ static int sae_cn_confirm_ffc(struct sae_data *sae, const u8 *sc,
 }
 
 
+const struct crypto_bignum *
+sae_get_peer_commit_scalar(const struct sae_data *sae)
+{
+	/* The AP moves the value when the SAE exchange is accepted. It is still
+	 * needed for processing a retransmitted Confirm message. */
+	if (sae->state == SAE_ACCEPTED && !sae->peer_commit_scalar)
+		return sae->peer_commit_scalar_accepted;
+	return sae->peer_commit_scalar;
+}
+
+
 int sae_write_confirm(struct sae_data *sae, struct wpabuf *buf)
 {
+	const struct crypto_bignum *peer_scalar;
 	const u8 *sc;
 	size_t hash_len;
 	int res;
 
-	if (!sae->tmp || !sae->tmp->own_commit_scalar ||
-	    !sae->peer_commit_scalar ||
+	peer_scalar = sae_get_peer_commit_scalar(sae);
+	if (!sae->tmp || !sae->tmp->own_commit_scalar || !peer_scalar ||
 	    (sae->tmp->ec && (!sae->tmp->own_commit_element_ecc ||
 			      !sae->tmp->peer_commit_element_ecc)) ||
 	    (!sae->tmp->ec && (!sae->tmp->own_commit_element_ffc ||
@@ -2489,13 +2501,13 @@ int sae_write_confirm(struct sae_data *sae, struct wpabuf *buf)
 	if (sae->tmp->ec)
 		res = sae_cn_confirm_ecc(sae, sc, sae->tmp->own_commit_scalar,
 					 sae->tmp->own_commit_element_ecc,
-					 sae->peer_commit_scalar,
+					 peer_scalar,
 					 sae->tmp->peer_commit_element_ecc,
 					 wpabuf_put(buf, hash_len));
 	else
 		res = sae_cn_confirm_ffc(sae, sc, sae->tmp->own_commit_scalar,
 					 sae->tmp->own_commit_element_ffc,
-					 sae->peer_commit_scalar,
+					 peer_scalar,
 					 sae->tmp->peer_commit_element_ffc,
 					 wpabuf_put(buf, hash_len));
 	if (res)
@@ -2513,6 +2525,7 @@ int sae_write_confirm(struct sae_data *sae, struct wpabuf *buf)
 int sae_check_confirm(struct sae_data *sae, const u8 *data, size_t len,
 		      int *ie_offset)
 {
+	const struct crypto_bignum *peer_scalar;
 	u8 verifier[SAE_MAX_HASH_LEN];
 	size_t hash_len;
 
@@ -2527,7 +2540,8 @@ int sae_check_confirm(struct sae_data *sae, const u8 *data, size_t len,
 
 	wpa_printf(MSG_DEBUG, "SAE: peer-send-confirm %u", WPA_GET_LE16(data));
 
-	if (!sae->peer_commit_scalar || !sae->tmp->own_commit_scalar) {
+	peer_scalar = sae_get_peer_commit_scalar(sae);
+	if (!peer_scalar || !sae->tmp->own_commit_scalar) {
 		wpa_printf(MSG_DEBUG, "SAE: Temporary data not yet available");
 		return -1;
 	}
@@ -2535,7 +2549,7 @@ int sae_check_confirm(struct sae_data *sae, const u8 *data, size_t len,
 	if (sae->tmp->ec) {
 		if (!sae->tmp->peer_commit_element_ecc ||
 		    !sae->tmp->own_commit_element_ecc ||
-		    sae_cn_confirm_ecc(sae, data, sae->peer_commit_scalar,
+		    sae_cn_confirm_ecc(sae, data, peer_scalar,
 				       sae->tmp->peer_commit_element_ecc,
 				       sae->tmp->own_commit_scalar,
 				       sae->tmp->own_commit_element_ecc,
@@ -2544,7 +2558,7 @@ int sae_check_confirm(struct sae_data *sae, const u8 *data, size_t len,
 	} else {
 		if (!sae->tmp->peer_commit_element_ffc ||
 		    !sae->tmp->own_commit_element_ffc ||
-		    sae_cn_confirm_ffc(sae, data, sae->peer_commit_scalar,
+		    sae_cn_confirm_ffc(sae, data, peer_scalar,
 				       sae->tmp->peer_commit_element_ffc,
 				       sae->tmp->own_commit_scalar,
 				       sae->tmp->own_commit_element_ffc,
