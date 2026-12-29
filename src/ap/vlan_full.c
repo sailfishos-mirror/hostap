@@ -641,7 +641,7 @@ void vlan_dellink(const char *ifname, struct hostapd_data *hapd)
 			   vlan->ifname, strerror(errno));
 
 	if (vlan == first)
-		hapd->conf->vlan = vlan->next;
+		vlan_bss->conf->vlan = vlan->next;
 	else
 		prev->next = vlan->next;
 
