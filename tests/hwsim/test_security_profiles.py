@@ -551,6 +551,29 @@ def test_security_profile_9_m3_missing(dev, apdev):
     """Security Profile 9 - Security Profile element missing from msg 3/4"""
     run_security_profile_9_m3(dev, apdev, "", "absent in EAPOL-Key msg 3/4")
 
+def test_security_profile_m3_added(dev, apdev):
+    """Security Profile element only in msg 3/4"""
+    # This AP does not use security profiles, but it includes the element in
+    # EAPOL-Key msg 3/4. For the STA, this looks like the element having been
+    # removed from Beacon and Probe Response frames.
+    params = {'security_profiles': None,
+              'eapol_m3_elements': 'ff07a2000200020000'}
+    hapd, passphrase = start_sae_ap_security_profile_9(apdev[0], params)
+
+    try:
+        enable_sta_security_profiles(dev[0], 9)
+        dev[0].set("sae_pwe", "2")
+        dev[0].set("sae_groups", "")
+        dev[0].connect("sp9-sae", psk=passphrase, key_mgmt="SAE-EXT-KEY",
+                       ieee80211w="2", beacon_prot="1",
+                       pairwise="GCMP-256", group="GCMP-256",
+                       group_mgmt="BIP-GMAC-256", scan_freq="2412",
+                       wait_connect=False)
+        wait_sec_prof_m3_failure(dev[0],
+                                 "absent in Beacon/Probe Response frame")
+    finally:
+        sta_cleanup(dev[0])
+
 def test_security_profile_0_assoc_missing(dev, apdev):
     """Security Profile 0 - Security Profile element missing from Association Request"""
     check_eppke_capab(dev[0])
@@ -649,6 +672,8 @@ def start_sae_ap_security_profile_9(apdev, extra_params=None):
     params['security_profiles'] = '9'
     if extra_params:
         params.update(extra_params)
+    if params['security_profiles'] is None:
+        del params['security_profiles']
 
     try:
         hapd = hostapd.add_ap(apdev, params)
