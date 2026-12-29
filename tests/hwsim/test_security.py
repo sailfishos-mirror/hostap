@@ -553,3 +553,170 @@ def test_security_mld_tdls_discovery_resp(dev, apdev):
             raise Exception("Too many TDLS peer entries: %d" % count)
         wpas.set("ext_mgmt_frame_handling", "0")
         hwsim_utils.test_connectivity(wpas, hapd)
+
+def test_security_mld_vlan_three_links(dev, apdev):
+    """AP MLD, VLAN, and reconfiguration after having added a link"""
+    with HWSimRadio(use_mlo=True) as (hapd_radio, hapd_iface), \
+        HWSimRadio(use_mlo=True) as (wpas_radio, wpas_iface):
+        params = eht_mld_ap_wpa2_params("mld-vlan", key_mgmt="SAE", mfp="2",
+                                        pwe='1')
+        params['sae_password'] = 'pw1|vlanid=1'
+        params['dynamic_vlan'] = "1"
+        hapds = []
+        for link_id, channel in enumerate(['1', '6', '11']):
+            params['channel'] = channel
+            hapds.append(eht_mld_enable_ap(hapd_iface, link_id, params))
+
+        wpas = WpaSupplicant(global_iface='/tmp/wpas-wlan5')
+        wpas.interface_add(wpas_iface)
+        check_sae_capab(wpas)
+        wpas.set("sae_pwe", "1")
+        for hapd, freq in zip(hapds, ["2412", "2437", "2462"]):
+            wpas.scan_for_bss(hapd.own_addr(), freq=freq)
+        wpas.connect("mld-vlan", sae_password="pw1",
+                     scan_freq="2412 2437 2462", key_mgmt="SAE",
+                     ieee80211w="2", bssid=hapds[0].own_addr())
+        hapds[0].wait_sta()
+        status = wpas.request("MLO_STATUS")
+        for link_id in range(3):
+            if "link_id=%d" % link_id not in status:
+                raise HwsimSkip("Kernel does not support multiple links with VLANs")
+
+        # Removal of link 2 must not change the group used on the added link 1
+        mld_reconf_link(wpas, hapds, 1, False)
+        mld_reconf_link(wpas, hapds, 1, True)
+        mld_reconf_link(wpas, hapds, 2, False)
+        mld_rekey_gtk(hapds[0], [wpas])
+
+        # Leave only link 1 to verify that the STA has the correct GTK for it
+        mld_reconf_link(wpas, hapds, 0, False)
+        hwsim_utils.test_connectivity_iface(wpas, hapds[1], "brvlan1")
+        wpas.request("DISCONNECT")
+        wpas.wait_disconnected()
+
+def test_security_mld_remove_link_during_rekey(dev, apdev):
+    """AP MLD and removal of a link during group key handshake"""
+    run_security_mld_remove_link_during_rekey(0)
+
+def test_security_mld_remove_assoc_link_during_rekey(dev, apdev):
+    """AP MLD and removal of the association link during group key handshake"""
+    run_security_mld_remove_link_during_rekey(1)
+
+def run_security_mld_remove_link_during_rekey(assoc_link):
+    with HWSimRadio(use_mlo=True) as (hapd_radio, hapd_iface), \
+        HWSimRadio(use_mlo=True) as (wpas_radio, wpas_iface), \
+        HWSimRadio(use_mlo=True) as (wpas_radio2, wpas_iface2):
+        ssid = "mld-rekey"
+        params = eht_mld_ap_wpa2_params(ssid, passphrase="12345678",
+                                        key_mgmt="SAE", mfp="2", pwe='1')
+        hapd0 = eht_mld_enable_ap(hapd_iface, 0, params)
+        params['channel'] = '6'
+        hapd1 = eht_mld_enable_ap(hapd_iface, 1, params)
+        hapds = [hapd0, hapd1]
+
+        wpas = WpaSupplicant(global_iface='/tmp/wpas-wlan5')
+        wpas.interface_add(wpas_iface)
+        check_sae_capab(wpas)
+        wpas.set("sae_pwe", "1")
+        for hapd, freq in zip(hapds, ["2412", "2437"]):
+            wpas.scan_for_bss(hapd.own_addr(), freq=freq)
+        wpas.connect(ssid, sae_password="12345678", key_mgmt="SAE",
+                     ieee80211w="2", scan_freq="2412 2437",
+                     bssid=hapds[assoc_link].own_addr())
+        hapds[assoc_link].wait_sta()
+        if "link_id=%d" % (1 - assoc_link) not in wpas.request("MLO_STATUS"):
+            raise Exception("Second link not included in the association")
+
+        # The second STA uses only link 1
+        wpas2 = WpaSupplicant(global_iface='/tmp/wpas-wlan5')
+        wpas2.interface_add(wpas_iface2)
+        wpas2.set("sae_pwe", "1")
+        wpas2.set("mld_force_single_link", "1")
+        wpas2.connect(ssid, sae_password="12345678", key_mgmt="SAE",
+                      ieee80211w="2", scan_freq="2437",
+                      bssid=hapd1.own_addr())
+        hapd1.wait_sta()
+        if "link_id=0" in wpas2.request("MLO_STATUS"):
+            raise Exception("Unexpected link 0 for the second STA")
+        hwsim_utils.test_connectivity(wpas2, hapd1)
+
+        # Remove link 1 of the first STA while its group key handshake is
+        # pending
+        wpas.set("ext_eapol_frame_io", "1")
+        wpas.dump_monitor()
+        mld_rekey_gtk(hapd0, [wpas2])
+        ev = wpas.wait_event(["EAPOL-RX"], timeout=2)
+        if ev is None:
+            raise Exception("Group key handshake not started")
+        mld_reconf_link(wpas, hapds, 1, False)
+        wpas.set("ext_eapol_frame_io", "0")
+        # Wait for hostapd to retransmit the EAPOL-Key frame to complete the
+        # handshake
+        time.sleep(1.1)
+
+        # The following rekeying needs to be completed on link 1 as well for
+        # the second STA to be able to receive group addressed frames.
+        for i in range(2):
+            hwsim_utils.test_connectivity(wpas2, hapd1)
+            mld_rekey_gtk(hapd0, [wpas, wpas2])
+            time.sleep(0.1)
+        hwsim_utils.test_connectivity(wpas2, hapd1)
+
+def test_security_mld_rekey_during_rekey(dev, apdev):
+    """AP MLD and new GTK rekeying during group key handshake"""
+    with HWSimRadio(use_mlo=True) as (hapd_radio, hapd_iface), \
+        HWSimRadio(use_mlo=True) as (wpas_radio, wpas_iface):
+        ssid = "mld-rekey"
+        params = eht_mld_ap_wpa2_params(ssid, passphrase="12345678",
+                                        key_mgmt="SAE", mfp="2", pwe='1')
+        hapd = eht_mld_enable_ap(hapd_iface, 0, params)
+
+        wpas = WpaSupplicant(global_iface='/tmp/wpas-wlan5')
+        wpas.interface_add(wpas_iface)
+        check_sae_capab(wpas)
+        wpas.set("sae_pwe", "1")
+        wpas.connect(ssid, sae_password="12345678", key_mgmt="SAE",
+                     ieee80211w="2", scan_freq="2412")
+        hapd.wait_sta()
+
+        # Do not send EAPOL-Key group msg 2/2 before the second rekeying
+        time.sleep(0.1)
+        wpas.set("ext_eapol_frame_io", "1")
+        for i in range(2):
+            if "OK" not in hapd.request("REKEY_GTK"):
+                raise Exception("REKEY_GTK failed")
+            time.sleep(0.1)
+        wpas.set("ext_eapol_frame_io", "0")
+        # Wait for hostapd to retransmit the EAPOL-Key frame to complete the
+        # handshake
+        time.sleep(1.1)
+
+        for i in range(2):
+            mld_rekey_gtk(hapd, [wpas])
+            time.sleep(0.1)
+            hwsim_utils.test_connectivity(wpas, hapd)
+
+def test_security_mld_vlan_add_link_failure(dev, apdev):
+    """AP MLD, VLAN, and group setup failure when adding a link"""
+    with HWSimRadio(use_mlo=True) as (hapd_radio, hapd_iface), \
+        HWSimRadio(use_mlo=True) as (wpas_radio, wpas_iface):
+        hapd0, hapd1 = start_mld_vlan_ap(hapd_iface)
+        wpas = mld_vlan_connect(wpas_iface, [hapd0, hapd1], 0)
+        hapd0.wait_sta()
+        mld_reconf_link(wpas, [hapd0, hapd1], 1, False)
+
+        # The link must not be added with the group keys of the main BSS
+        with alloc_fail(hapd0, 1, "wpa_group_init;wpa_auth_sta_set_vlan"):
+            if "OK" not in wpas.request("SETUP_LINK_RECONFIG add=1"):
+                raise Exception("Failed to request link reconfiguration")
+            for hapd in [hapd0, hapd1]:
+                ev = hapd.wait_event(["CTRL-EVENT-LINK-STA-ADDED"], timeout=0.5)
+                if ev is not None:
+                    raise Exception("Link added without the VLAN group")
+
+        # Verify that the link can be added after the failure
+        mld_reconf_link(wpas, [hapd0, hapd1], 1, True)
+        mld_rekey_gtk(hapd0, [wpas])
+        hwsim_utils.test_connectivity_iface(wpas, hapd0, "brvlan1")
+        wpas.request("DISCONNECT")
+        wpas.wait_disconnected()
