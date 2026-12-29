@@ -6982,6 +6982,14 @@ int wpa_auth_pmksa_add(struct wpa_state_machine *sm, const u8 *pmk,
 	pmksa = sm->wpa_auth->pmksa;
 
 #ifdef CONFIG_IEEE80211R_AP
+	if (pmk_len < 2 * PMK_LEN && wpa_key_mgmt_ft(sm->wpa_key_mgmt) &&
+	    wpa_key_mgmt_wpa_ieee8021x(sm->wpa_key_mgmt)) {
+		wpa_printf(MSG_DEBUG,
+			   "FT: MSK not long enough (%u) to create XXKey - do not add PMKSA cache entry",
+			   pmk_len);
+		return -1;
+	}
+
 	if (pmk_len >= 2 * PMK_LEN && wpa_key_mgmt_ft(sm->wpa_key_mgmt) &&
 	    wpa_key_mgmt_wpa_ieee8021x(sm->wpa_key_mgmt) &&
 	    !wpa_key_mgmt_sha384(sm->wpa_key_mgmt)) {
