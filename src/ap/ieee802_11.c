@@ -6265,6 +6265,20 @@ skip_pmkid_update:
 		if (assoc_wpa_sm)
 			goto skip_sae_owe;
 #ifdef CONFIG_SAE
+		if (wpa_auth_uses_sae(sta->wpa_sm) &&
+		    sta->auth_alg == WLAN_AUTH_SAE &&
+		    (!sta->sae || sta->sae->state != SAE_ACCEPTED)) {
+			/* WLAN_STA_AUTH remains set from the previously
+			 * accepted SAE authentication if a new Commit message
+			 * is received after that, but the PMK from that
+			 * exchange is not available anymore. */
+			wpa_printf(MSG_DEBUG, "SAE: STA " MACSTR
+				   " tried to associate without completed SAE authentication",
+				   MAC2STR(sta->addr));
+			resp = WLAN_STATUS_UNSPECIFIED_FAILURE;
+			goto out;
+		}
+
 		if (wpa_auth_uses_sae(sta->wpa_sm) && sta->sae &&
 		    sta->sae->state == SAE_ACCEPTED) {
 			if (!sta->sae->h2e &&
