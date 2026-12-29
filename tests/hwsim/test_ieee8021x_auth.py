@@ -3783,3 +3783,30 @@ def test_ieee8021x_auth_pqc_multiple_suites(dev, apdev):
               {"akm": RSN_AKM_802_1X_SHA256 + RSN_AKM_802_1X_PQC},
               WLAN_STATUS_INVALID_AKMP)]
     run_pqc_first_auth_frame(hapd, tests)
+
+def test_ieee8021x_auth_pqc_unexpected_transaction(dev, apdev):
+    """IEEE 802.1X over Authentication frames with PQC and unexpected transaction number"""
+    check_pqc_capab(dev[0])
+
+    ssid = "test-8021x-pqc-trans"
+    hapd = hostapd.add_ap(apdev[0], pqc_ap_params(ssid))
+
+    first, last = pqc_run_eap(dev[0], hapd, ssid)
+    trans, = struct.unpack("<H", last['frame'][26:28])
+    for num in [trans - 1, trans + 1, trans + 2]:
+        # The frame that reuses the number of the last frame from the AP would
+        # not be included in the transcript.
+        frame = last['frame'][0:26] + struct.pack("<H", num) + \
+            last['frame'][28:]
+        hapd.dump_monitor()
+        mgmt_rx_process(hapd, binascii.hexlify(frame).decode())
+        status = auth_resp_status(hapd, timeout=0.2)
+        if status is not None:
+            raise Exception("Response (status %d) to a frame with unexpected transaction number %d (expected %d)" %
+                            (status, num, trans))
+
+    # The dropped frames must not prevent the exchange from being completed
+    mgmt_rx_process(hapd, binascii.hexlify(last['frame']).decode())
+    hapd.set("ext_mgmt_frame_handling", "0")
+    dev[0].wait_connected()
+    hapd.wait_sta()
