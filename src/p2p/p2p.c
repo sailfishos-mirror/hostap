@@ -7416,6 +7416,12 @@ static int p2p_handle_pasn_auth(struct p2p_data *p2p, struct p2p_device *dev,
 			return -1;
 		}
 	} else if (auth_transaction == WLAN_AUTH_TR_SEQ_PASN_AUTH3) {
+		if (dev->role != P2P_ROLE_PAIRING_RESPONDER) {
+			p2p_dbg(p2p,
+				"PASN Responder: Unexpected Auth 3 (role=%d)",
+				dev->role);
+			return -1;
+		}
 		if (handle_auth_pasn_3(pasn, p2p->cfg->dev_addr, mgmt->sa, mgmt,
 				       len) < 0) {
 			p2p_dbg(p2p,
