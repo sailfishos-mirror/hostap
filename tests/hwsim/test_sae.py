@@ -1353,6 +1353,63 @@ def test_sae_proto_invalid_confirm_after_accept(dev, apdev):
     hapd.set("ext_mgmt_frame_handling", "0")
     dev[0].wait_connected()
 
+def run_sae_proto_rejected_after_accept(dev, apdev, trans, status, payload,
+                                        resp_status=None):
+    hapd, assoc_req = sae_proto_accepted(dev, apdev)
+    addr = dev[0].own_addr()
+    bssid = hapd.own_addr().replace(':', '')
+    cmd = ['iw', 'dev', hapd.ifname, 'station', 'get', addr]
+
+    res, out = hapd.cmd_execute(cmd)
+    if res != 0:
+        raise Exception("STA not in the driver after SAE authentication: " + out)
+
+    hapd.dump_monitor()
+    frame = binascii.unhexlify("b0003a01" + bssid + addr.replace(':', '') +
+                               bssid + "1000")
+    frame += struct.pack('<HHH', 3, trans, status) + binascii.unhexlify(payload)
+    rx_process_frame(hapd, frame)
+    ev = hapd.wait_event(["MGMT-TX-STATUS"], timeout=0.5)
+    if resp_status is None:
+        if ev is not None:
+            raise Exception("Frame not silently discarded: " + ev)
+    else:
+        if ev is None:
+            raise Exception("No response to the frame")
+        resp = binascii.unhexlify(ev.split(' ')[3].split('=')[1])
+        val = struct.unpack('<HHH', resp[24:30])
+        if val != (3, trans, resp_status):
+            raise Exception("Unexpected response: " + str(val))
+        if "OK" not in hapd.request("MGMT_TX_STATUS_PROCESS " + " ".join(ev.split(' ')[1:4])):
+            raise Exception("MGMT_TX_STATUS_PROCESS failed")
+
+    res, out = hapd.cmd_execute(cmd)
+    if res != 0:
+        raise Exception("STA removed from the driver: " + out)
+
+    status, resp = rx_process_assoc_req(hapd, addr, assoc_req)
+    if status != 0:
+        raise Exception("Association rejected: status=%d" % status)
+    hapd.set("ext_mgmt_frame_handling", "0")
+    dev[0].wait_connected()
+
+def test_sae_proto_commit_failure_after_accept(dev, apdev):
+    """SAE protocol testing - Commit with failure status in Accepted state"""
+    run_sae_proto_rejected_after_accept(dev, apdev, 1, 1, "")
+
+def test_sae_proto_truncated_commit_after_accept(dev, apdev):
+    """SAE protocol testing - Truncated Commit in Accepted state"""
+    run_sae_proto_rejected_after_accept(dev, apdev, 1, 0, "1300",
+                                        resp_status=1)
+
+def test_sae_proto_confirm_failure_after_accept(dev, apdev):
+    """SAE protocol testing - Confirm with failure status in Accepted state"""
+    run_sae_proto_rejected_after_accept(dev, apdev, 2, 1, "")
+
+def test_sae_proto_short_confirm_after_accept(dev, apdev):
+    """SAE protocol testing - Too short Confirm in Accepted state"""
+    run_sae_proto_rejected_after_accept(dev, apdev, 2, 0, "05")
+
 def sae_log_value(log, name):
     val = re.findall(re.escape(name) + r" - hexdump\(len=\d+\): ([0-9a-f ]+)",
                      log)
