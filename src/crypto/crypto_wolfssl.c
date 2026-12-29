@@ -4094,7 +4094,7 @@ int crypto_ml_kem_encapsulate(struct crypto_ml_kem *ml_kem,
 	if (err) {
 		LOG_WOLF_ERROR_FUNC(wc_MlKemKey_Encapsulate, err);
 		wpabuf_free(ct);
-		wpabuf_free(ss);
+		wpabuf_clear_free(ss);
 		return -1;
 	}
 
@@ -4143,7 +4143,7 @@ int crypto_ml_kem_decapsulate(struct crypto_ml_kem *ml_kem,
 				      ciphertext, ciphertext_len);
 	if (err) {
 		LOG_WOLF_ERROR_FUNC(wc_MlKemKey_Decapsulate, err);
-		wpabuf_free(ss);
+		wpabuf_clear_free(ss);
 		return -1;
 	}
 
