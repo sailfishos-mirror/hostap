@@ -10680,9 +10680,16 @@ fail:
 	if (auth_alg == WLAN_AUTH_802_1X &&
 	    status_code == WLAN_STATUS_802_1_X_AUTH_SUCCESS &&
 	    (!sta->vlan_id || ap_sta_bind_vlan(hapd, sta) >= 0)) {
-		sta->flags |= WLAN_STA_AUTH;
-		sta->auth_alg = WLAN_AUTH_802_1X;
 		success_status = true;
+		/*
+		 * With PQC AKMs, EAP-Success is followed by one more round of
+		 * Authentication frames to derive the PTK. The STA is marked
+		 * authenticated only at the end of that exchange.
+		 */
+		if (!wpa_key_mgmt_pqc(sta->eap_auth_data.akm)) {
+			sta->flags |= WLAN_STA_AUTH;
+			sta->auth_alg = WLAN_AUTH_802_1X;
+		}
 	}
 #endif  /* CONFIG_IEEE8021X_AUTH */
 	if (!success_status && sta->added_unassoc) {
