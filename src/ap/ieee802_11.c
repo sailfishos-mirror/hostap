@@ -2279,7 +2279,6 @@ static int sae_sm_step(struct hostapd_data *hapd, struct sta_info *sta,
 			sta->sae->sync++;
 
 			ret = auth_sae_send_confirm(hapd, sta);
-			sae_clear_temp_data(sta->sae);
 			if (ret)
 				return ret;
 		}

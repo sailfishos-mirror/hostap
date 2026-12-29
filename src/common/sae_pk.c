@@ -574,10 +574,10 @@ static int sae_pk_hash_sig_data(struct sae_data *sae, size_t hash_len,
 				   pos, pos + tmp->prime_len) < 0)
 		goto fail;
 	if (crypto_bignum_to_bin(ap ? tmp->own_commit_scalar :
-				 sae->peer_commit_scalar,
+				 sae_get_peer_commit_scalar(sae),
 				 wpabuf_put(sig_data, tmp->prime_len),
 				 tmp->prime_len, tmp->prime_len) < 0 ||
-	    crypto_bignum_to_bin(ap ? sae->peer_commit_scalar :
+	    crypto_bignum_to_bin(ap ? sae_get_peer_commit_scalar(sae) :
 				 tmp->own_commit_scalar,
 				 wpabuf_put(sig_data, tmp->prime_len),
 				 tmp->prime_len, tmp->prime_len) < 0)
