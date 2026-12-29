@@ -4015,6 +4015,33 @@ out:
 }
 
 
+/* Whether a PMKSA can be used with the AKM selected by the STA */
+static bool eap_auth_valid_pmksa(struct sta_info *sta,
+				 const struct rsn_pmksa_cache_entry *pmksa)
+{
+	if (pmksa->akmp != sta->eap_auth_data.akm) {
+		wpa_printf(MSG_DEBUG,
+			   "IEEE 802.1X: AKMP mismatch with the identified PMKSA (0x%x != 0x%x) - do not use PMKSA caching",
+			   pmksa->akmp, sta->eap_auth_data.akm);
+		return false;
+	}
+
+#ifdef CONFIG_PQC
+	/* PMK length depends on the PQC security profile */
+	if (wpa_key_mgmt_pqc(sta->eap_auth_data.akm) &&
+	    (!sta->eap_auth_data.pqc_profile ||
+	     pmksa->pmk_len !=
+	     wpa_hash_len(sta->eap_auth_data.pqc_profile->hash))) {
+		wpa_printf(MSG_DEBUG,
+			   "IEEE 802.1X: PMK length in the identified PMKSA does not match the security profile - do not use PMKSA caching");
+		return false;
+	}
+#endif /* CONFIG_PQC */
+
+	return true;
+}
+
+
 static void handle_auth_802_1x(struct hostapd_data *hapd, struct sta_info *sta,
 			       const struct ieee80211_mgmt *mgmt, size_t mgmt_len,
 			       u16 auth_transaction)
@@ -4209,7 +4236,8 @@ static void handle_auth_802_1x(struct hostapd_data *hapd, struct sta_info *sta,
 			cached_pmk = pmksa_cache_search(
 				hapd, pmkid_privacy ? NULL : sta->addr,
 				&data.pmkid[i * PMKID_LEN], is_ml);
-			if (!cached_pmk)
+			if (!cached_pmk ||
+			    !eap_auth_valid_pmksa(sta, cached_pmk))
 				continue;
 
 			aa = hapd->own_addr;
