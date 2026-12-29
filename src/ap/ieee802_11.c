@@ -2787,6 +2787,13 @@ static void handle_auth_sae(struct hostapd_data *hapd, struct sta_info *sta,
 
 			if (sae_check_confirm(sta->sae, var, var_len,
 					      NULL) < 0) {
+				if (sta->sae->state == SAE_ACCEPTED) {
+					wpa_printf(MSG_DEBUG,
+						   "SAE: Silently discard invalid Confirm in Accepted state from "
+						   MACSTR, MAC2STR(sta->addr));
+					return;
+				}
+
 				if (sae_password_track_fail(hapd, sta)) {
 					wpa_printf(MSG_DEBUG,
 						   "SAE: Reject mismatching Confirm so that another password can be attempted by "
