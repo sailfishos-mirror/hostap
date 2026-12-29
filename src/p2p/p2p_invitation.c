@@ -693,9 +693,9 @@ out:
 #ifdef CONFIG_PASN
 void p2p_start_invitation_connect(struct p2p_data *p2p, struct p2p_device *dev)
 {
-	size_t pmk_len = 0;
-	u8 pmkid[PMKID_LEN];
-	u8 pmk[PMK_LEN_MAX];
+	size_t pmk_len;
+	u8 pmkid[PMKID_LEN] = { 0 };
+	u8 pmk[PMK_LEN_MAX] = { 0 };
 	struct p2p_channels intersection;
 	const struct p2p_channels *inv_channels;
 
@@ -723,14 +723,7 @@ void p2p_start_invitation_connect(struct p2p_data *p2p, struct p2p_device *dev)
 		inv_channels = &intersection;
 	}
 
-	if (dev->role == P2P_ROLE_PAIRING_INITIATOR)
-		pasn_initiator_pmksa_cache_get(dev->pasn->pmksa,
-					       dev->pasn->peer_addr,
-					       pmkid, pmk, &pmk_len);
-	else
-		pasn_responder_pmksa_cache_get(dev->pasn->pmksa,
-					       dev->pasn->peer_addr,
-					       pmkid, pmk, &pmk_len);
+	p2p_pasn_get_pmk(p2p, dev, pmkid, pmk, &pmk_len);
 
 	wpa_pasn_reset(dev->pasn);
 	p2p_dbg(p2p, "Invitation connect: msg status %d", dev->inv_status);
@@ -848,23 +841,10 @@ void p2p_invitation_resp_cb(struct p2p_data *p2p, const u8 *peer, int success,
 
 #ifdef CONFIG_PASN
 	dev = p2p_get_device(p2p, peer);
-	if (p2p2 && dev && dev->pasn && dev->pasn->pmksa) {
-		int res;
-
-		if (dev->role == P2P_ROLE_PAIRING_INITIATOR)
-			res = pasn_initiator_pmksa_cache_get(
-				dev->pasn->pmksa, dev->pasn->peer_addr,
-				_pmkid, _pmk, &pmk_len);
-		else
-			res = pasn_responder_pmksa_cache_get(
-				dev->pasn->pmksa, dev->pasn->peer_addr,
-				_pmkid, _pmk, &pmk_len);
-		if (res == 0) {
-			pmkid = _pmkid;
-			pmk = _pmk;
-		} else {
-			pmk_len = 0;
-		}
+	if (p2p2 && dev &&
+	    p2p_pasn_get_pmk(p2p, dev, _pmkid, _pmk, &pmk_len) == 0) {
+		pmkid = _pmkid;
+		pmk = _pmk;
 	}
 #endif /* CONFIG_PASN */
 

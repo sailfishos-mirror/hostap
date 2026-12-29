@@ -1153,6 +1153,8 @@ void p2p_pref_channel_filter(const struct p2p_channels *a,
 			     struct p2p_channels *res, bool go);
 
 void p2p_sd_query_cb(struct p2p_data *p2p, int success);
+int p2p_pasn_get_pmk(struct p2p_data *p2p, struct p2p_device *dev,
+		     u8 *pmkid, u8 *pmk, size_t *pmk_len);
 void p2p_pasn_initialize(struct p2p_data *p2p, struct p2p_device *dev,
 			 const u8 *addr, int freq, bool verify,
 			 bool derive_kek);

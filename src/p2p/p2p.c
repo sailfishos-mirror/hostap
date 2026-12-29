@@ -2006,6 +2006,39 @@ void p2p_set_go_role(struct p2p_data *p2p, bool val)
 }
 
 
+#ifdef CONFIG_PASN
+/**
+ * p2p_pasn_get_pmk - Get the PMK of the PASN exchange with a peer
+ * @p2p: P2P module context from p2p_init()
+ * @dev: Peer device with initialized PASN state
+ * @pmkid: Buffer for the PMKID (PMKID_LEN octets)
+ * @pmk: Buffer for the PMK (PMK_LEN_MAX octets)
+ * @pmk_len: Buffer for the PMK length; set to 0 on failure
+ * Returns: 0 on success, -1 if no PMK is available
+ *
+ * The initiator and responder PMKSA caches use different data structures.
+ * dev->role can change before the exchange has been completed, so the cache
+ * that was selected for the exchange determines which functions to use.
+ */
+int p2p_pasn_get_pmk(struct p2p_data *p2p, struct p2p_device *dev,
+		     u8 *pmkid, u8 *pmk, size_t *pmk_len)
+{
+	struct pasn_data *pasn = dev->pasn;
+
+	*pmk_len = 0;
+	if (!pasn || !pasn->pmksa)
+		return -1;
+	if (pasn->pmksa == p2p->initiator_pmksa)
+		return pasn_initiator_pmksa_cache_get(p2p->initiator_pmksa,
+						      pasn->peer_addr,
+						      pmkid, pmk, pmk_len);
+	return pasn_responder_pmksa_cache_get(p2p->responder_pmksa,
+					      pasn->peer_addr,
+					      pmkid, pmk, pmk_len);
+}
+#endif /* CONFIG_PASN */
+
+
 void p2p_go_complete(struct p2p_data *p2p, struct p2p_device *peer)
 {
 	struct p2p_go_neg_results res;
@@ -2098,17 +2131,8 @@ void p2p_go_complete(struct p2p_data *p2p, struct p2p_device *peer)
 					   sizeof(res.sae_password));
 			}
 		} else if (res.akmp == WPA_KEY_MGMT_SAE) {
-			if (peer->role == P2P_ROLE_PAIRING_INITIATOR) {
-				pasn_initiator_pmksa_cache_get(
-					peer->pasn->pmksa,
-					peer->pasn->peer_addr,
-					res.pmkid, res.pmk, &res.pmk_len);
-			} else {
-				pasn_responder_pmksa_cache_get(
-					peer->pasn->pmksa,
-					peer->pasn->peer_addr,
-					res.pmkid, res.pmk, &res.pmk_len);
-			}
+			p2p_pasn_get_pmk(p2p, peer, res.pmkid, res.pmk,
+					 &res.pmk_len);
 		}
 
 		os_memset(p2p->dev_sae_password, 0,
