@@ -3002,6 +3002,12 @@ SM_STATE(WPA_PTK, INITPSK)
 		     psk_len == SHA256_MAC_LEN))
 			sm->xxkey_len = psk_len;
 #endif /* CONFIG_SAE */
+		if (psk_len < sm->xxkey_len) {
+			wpa_printf(MSG_DEBUG,
+				   "FT: Too short PMK (len=%zu) for XXKey",
+				   psk_len);
+			sm->xxkey_len = 0;
+		}
 		os_memcpy(sm->xxkey, psk, sm->xxkey_len);
 #endif /* CONFIG_IEEE80211R_AP */
 	}
