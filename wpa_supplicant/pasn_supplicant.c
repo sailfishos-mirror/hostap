@@ -157,38 +157,38 @@ static void wpas_pasn_auth_status(struct wpa_supplicant *wpa_s,
 #ifdef CONFIG_SAE
 
 static struct sae_pt *
-wpas_pasn_sae_derive_pt(struct wpa_ssid *ssid, int group)
+wpas_pasn_sae_derive_pt(struct wpa_supplicant *wpa_s, struct wpa_ssid *ssid,
+			int group)
 {
-	const char *password = ssid->sae_password;
+	char *password = wpas_get_sae_password(wpa_s, ssid);
 	int groups[2] = { group, 0 };
-
-	if (!password)
-		password = ssid->passphrase;
+	struct sae_pt *pt;
 
 	if (!password) {
 		wpa_printf(MSG_DEBUG, "PASN: SAE without a password");
 		return NULL;
 	}
 
-	return sae_derive_pt(groups, ssid->ssid, ssid->ssid_len,
-			     (const u8 *) password, os_strlen(password),
-			     (const u8 *) ssid->sae_password_id,
-			     ssid->sae_password_id ?
-			     os_strlen(ssid->sae_password_id) : 0);
+	pt = sae_derive_pt(groups, ssid->ssid, ssid->ssid_len,
+			   (const u8 *) password, os_strlen(password),
+			   (const u8 *) ssid->sae_password_id,
+			   ssid->sae_password_id ?
+			   os_strlen(ssid->sae_password_id) : 0);
+	str_clear_free(password);
+	return pt;
 }
 
 
 #ifdef CONFIG_ENC_ASSOC
 struct sae_pt *
-wpas_pasn_sae_derive_pt_for_eppke(struct wpa_ssid *ssid, int group)
+wpas_pasn_sae_derive_pt_for_eppke(struct wpa_supplicant *wpa_s,
+				  struct wpa_ssid *ssid, int group)
 {
-	const char *password = ssid->sae_password;
+	char *password = wpas_get_sae_password(wpa_s, ssid);
 	int groups[2] = { group, 0 };
 	const u8 *password_id = NULL;
 	size_t password_id_len = 0;
-
-	if (!password)
-		password = ssid->passphrase;
+	struct sae_pt *pt;
 
 	if (!password) {
 		wpa_printf(MSG_DEBUG, "EPPKE: SAE without a password");
@@ -213,24 +213,34 @@ wpas_pasn_sae_derive_pt_for_eppke(struct wpa_ssid *ssid, int group)
 		password_id_len = os_strlen(ssid->sae_password_id);
 	}
 
-	return sae_derive_pt(groups, ssid->ssid, ssid->ssid_len,
-			     (const u8 *) password, os_strlen(password),
-			     password_id, password_id_len);
+	pt = sae_derive_pt(groups, ssid->ssid, ssid->ssid_len,
+			   (const u8 *) password, os_strlen(password),
+			   password_id, password_id_len);
+	str_clear_free(password);
+	return pt;
 }
 #endif /* CONFIG_ENC_ASSOC */
 
 
-static int wpas_pasn_sae_setup_pt(struct wpa_ssid *ssid, int group)
+static int wpas_pasn_sae_setup_pt(struct wpa_supplicant *wpa_s,
+				  struct wpa_ssid *ssid, int group)
 {
 	if (!ssid->sae_password && !ssid->passphrase) {
-		wpa_printf(MSG_DEBUG, "PASN: SAE without a password");
-		return -1;
+		/* Only check that there is an external password. The PT for
+		 * PASN is derived later, and SAE may be using ssid->pt. */
+		char *password = wpas_get_sae_password(wpa_s, ssid);
+		bool found = password != NULL;
+
+		str_clear_free(password);
+		if (!found)
+			wpa_printf(MSG_DEBUG, "PASN: SAE without a password");
+		return found ? 0 : -1;
 	}
 
 	if (ssid->pt)
 		return 0; /* PT already derived */
 
-	ssid->pt = wpas_pasn_sae_derive_pt(ssid, group);
+	ssid->pt = wpas_pasn_sae_derive_pt(wpa_s, ssid, group);
 
 	return ssid->pt ? 0 : -1;
 }
@@ -383,13 +393,13 @@ static int wpas_pasn_get_params_from_bss(struct wpa_supplicant *wpa_s,
 	} else if ((sel & WPA_KEY_MGMT_SAE_EXT_KEY) && ssid &&
 		   (ieee802_11_rsnx_capab(rsnxe,
 					   WLAN_RSNX_CAPAB_SAE_H2E)) &&
-		   (wpas_pasn_sae_setup_pt(ssid, group) == 0)) {
+		   (wpas_pasn_sae_setup_pt(wpa_s, ssid, group) == 0)) {
 		key_mgmt = WPA_KEY_MGMT_SAE_EXT_KEY;
 		wpa_printf(MSG_DEBUG, "PASN: using KEY_MGMT SAE (ext key)");
 	} else if ((sel & WPA_KEY_MGMT_SAE) && ssid &&
 		   (ieee802_11_rsnx_capab(rsnxe,
 					   WLAN_RSNX_CAPAB_SAE_H2E)) &&
-		   (wpas_pasn_sae_setup_pt(ssid, group) == 0)) {
+		   (wpas_pasn_sae_setup_pt(wpa_s, ssid, group) == 0)) {
 		key_mgmt = WPA_KEY_MGMT_SAE;
 		wpa_printf(MSG_DEBUG, "PASN: using KEY_MGMT SAE");
 #endif /* CONFIG_SAE */
@@ -1199,11 +1209,12 @@ static void wpas_pasn_auth_start_cb(struct wpa_radio_work *work, int deinit)
 		}
 #ifdef CONFIG_ENC_ASSOC
 		if (awork->auth_alg == WLAN_AUTH_EPPKE)
-			pt = wpas_pasn_sae_derive_pt_for_eppke(ssid,
+			pt = wpas_pasn_sae_derive_pt_for_eppke(wpa_s, ssid,
 							       awork->group);
 #endif /* CONFIG_ENC_ASSOC */
 		if (awork->auth_alg != WLAN_AUTH_EPPKE)
-			pt = wpas_pasn_sae_derive_pt(ssid, awork->group);
+			pt = wpas_pasn_sae_derive_pt(wpa_s, ssid,
+						     awork->group);
 		pasn_set_pt(pasn, pt);
 		if (!pasn->pt) {
 			wpa_printf(MSG_DEBUG, "PASN: Failed to derive PT");

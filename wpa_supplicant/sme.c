@@ -1735,7 +1735,7 @@ static int wpas_eppke_initialize(struct wpa_supplicant *wpa_s,
 		}
 		if (pasn->pt)
 			sae_deinit_pt(pasn->pt);
-		pasn_set_pt(pasn, wpas_pasn_sae_derive_pt_for_eppke(ssid,
+		pasn_set_pt(pasn, wpas_pasn_sae_derive_pt_for_eppke(wpa_s, ssid,
 								    group));
 		if (!pasn->pt) {
 			wpa_printf(MSG_DEBUG, "EPPKE: Failed to derive PT");
