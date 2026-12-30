@@ -1982,9 +1982,9 @@ fail:
 #endif /* CONFIG_ENC_ASSOC */
 
 
-static void sme_send_authentication(struct wpa_supplicant *wpa_s,
-				    struct wpa_bss *bss, struct wpa_ssid *ssid,
-				    int start)
+static int sme_send_authentication(struct wpa_supplicant *wpa_s,
+				   struct wpa_bss *bss, struct wpa_ssid *ssid,
+				   int start)
 {
 	struct wpa_driver_auth_params params;
 	struct wpa_ssid *old_ssid;
@@ -2017,7 +2017,7 @@ static void sme_send_authentication(struct wpa_supplicant *wpa_s,
 		wpa_msg(wpa_s, MSG_ERROR, "SME: No scan result available for "
 			"the network");
 		wpas_connect_work_done(wpa_s);
-		return;
+		return -1;
 	}
 
 	if (wpa_s->sel_security_profile)
@@ -2069,7 +2069,7 @@ static void sme_send_authentication(struct wpa_supplicant *wpa_s,
 			wpa_msg(wpa_s, MSG_WARNING,
 				"SME: Failed to set key management and encryption suites");
 			wpas_connect_work_done(wpa_s);
-			return;
+			return -1;
 		}
 		set_suites_done = true;
 	}
@@ -2344,7 +2344,7 @@ static void sme_send_authentication(struct wpa_supplicant *wpa_s,
 			wpa_msg(wpa_s, MSG_WARNING, "SME: Failed to set WPA "
 				"key management and encryption suites");
 			wpas_connect_work_done(wpa_s);
-			return;
+			return -1;
 		}
 	} else if ((ssid->key_mgmt & WPA_KEY_MGMT_IEEE8021X_NO_WPA) &&
 		   wpa_key_mgmt_wpa_ieee8021x(ssid->key_mgmt)) {
@@ -2365,7 +2365,7 @@ static void sme_send_authentication(struct wpa_supplicant *wpa_s,
 				"key management and encryption suites (no "
 				"scan results)");
 			wpas_connect_work_done(wpa_s);
-			return;
+			return -1;
 		}
 #ifdef CONFIG_WPS
 	} else if (ssid->key_mgmt & WPA_KEY_MGMT_WPS) {
@@ -2401,7 +2401,7 @@ static void sme_send_authentication(struct wpa_supplicant *wpa_s,
 		} else {
 			wpa_msg(wpa_s, MSG_WARNING, "WPA: Failed copy WPA IE");
 			wpas_connect_work_done(wpa_s);
-			return;
+			return -1;
 		}
 	} else if (wpa_s->wpa_proto == WPA_PROTO_RSN &&
 		   wpa_key_mgmt_wpa_psk_no_sae(wpa_s->key_mgmt) &&
@@ -2630,7 +2630,7 @@ skip_setup:
 			if (wpas_eppke_initialize(wpa_s, bss, ssid) < 0) {
 				wpas_connection_failed(wpa_s, true, bss->bssid,
 						       NULL);
-				return;
+				return -1;
 			}
 
 			resp = wpas_pasn_build_auth_1(&wpa_s->pasn, NULL,
@@ -2640,7 +2640,9 @@ skip_setup:
 		}
 		if (!resp) {
 			wpas_connection_failed(wpa_s, true, bss->bssid, NULL);
-			return;
+			if (!start)
+				wpa_supplicant_mark_disassoc(wpa_s);
+			return -1;
 		}
 		params.auth_data = wpabuf_head(resp);
 		params.auth_data_len = wpabuf_len(resp);
@@ -2677,7 +2679,7 @@ skip_setup:
 			resp = sme_auth_build_sae_confirm(wpa_s, 0);
 		if (resp == NULL) {
 			wpas_connection_failed(wpa_s, true, bss->bssid, NULL);
-			return;
+			return -1;
 		}
 		params.auth_data = wpabuf_head(resp);
 		params.auth_data_len = wpabuf_len(resp);
@@ -2710,7 +2712,7 @@ skip_setup:
 		wpa_msg(wpa_s, MSG_INFO,
 			"PQC AKM cannot be used with Open System authentication");
 		wpas_connection_failed(wpa_s, true, bss->bssid, NULL);
-		return;
+		return -1;
 	}
 #endif /* CONFIG_PQC */
 
@@ -2720,7 +2722,7 @@ skip_setup:
 						     false);
 		if (!resp) {
 			wpas_connection_failed(wpa_s, true, bss->bssid, NULL);
-			return;
+			return -1;
 		}
 		params.auth_data = wpabuf_head(resp);
 		params.auth_data_len = wpabuf_len(resp);
@@ -2846,7 +2848,7 @@ no_fils:
 				wpa_supplicant_mark_disassoc(wpa_s);
 				wpabuf_free(resp);
 				wpas_connect_work_done(wpa_s);
-				return;
+				return -1;
 			}
 		}
 	}
@@ -2857,7 +2859,7 @@ no_fils:
 			"SME: Skip authentication step on reassoc-to-same-BSS");
 		wpabuf_free(resp);
 		sme_associate(wpa_s, ssid->mode, bss->bssid, WLAN_AUTH_OPEN);
-		return;
+		return 0;
 	}
 
 #ifdef CONFIG_IEEE8021X_AUTH
@@ -2885,7 +2887,7 @@ no_fils:
 		wpa_supplicant_mark_disassoc(wpa_s);
 		wpabuf_free(resp);
 		wpas_connect_work_done(wpa_s);
-		return;
+		return -1;
 	}
 
 	eloop_register_timeout(SME_AUTH_TIMEOUT, 0, sme_auth_timer, wpa_s,
@@ -2897,6 +2899,8 @@ no_fils:
 	 */
 
 	wpabuf_free(resp);
+
+	return 0;
 }
 
 
@@ -5556,8 +5560,9 @@ void sme_event_auth(struct wpa_supplicant *wpa_s, union wpa_event_data *data)
 		wpa_sm_set_pmk(wpa_s->wpa, pasn->pmk, pasn->pmk_len,
 			       pasn->sae.pmkid, NULL, pasn_params.group);
 
-		sme_send_authentication(wpa_s, wpa_s->current_bss,
-					wpa_s->current_ssid, 0);
+		if (sme_send_authentication(wpa_s, wpa_s->current_bss,
+					    wpa_s->current_ssid, 0) < 0)
+			return;
 
 		if (wpa_s->conf->sae_pmkid_in_assoc) {
 			if (wpa_s->sme.assoc_req_ie_len + 2 + PMKID_LEN >
