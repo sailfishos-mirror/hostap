@@ -189,6 +189,28 @@ static struct wpa_supplicant * get_iface_by_dbus_path(
 }
 
 
+/* Check if a dictionary, opened for reading, has an entry with the key */
+static bool dict_has_key(DBusMessageIter iter_dict, const char *key)
+{
+	while (dbus_message_iter_get_arg_type(&iter_dict) ==
+	       DBUS_TYPE_DICT_ENTRY) {
+		DBusMessageIter iter_entry;
+		const char *entry_key;
+
+		dbus_message_iter_recurse(&iter_dict, &iter_entry);
+		if (dbus_message_iter_get_arg_type(&iter_entry) ==
+		    DBUS_TYPE_STRING) {
+			dbus_message_iter_get_basic(&iter_entry, &entry_key);
+			if (os_strcmp(entry_key, key) == 0)
+				return true;
+		}
+		dbus_message_iter_next(&iter_dict);
+	}
+
+	return false;
+}
+
+
 /**
  * set_network_properties - Set properties of a configured network
  * @wpa_s: wpa_supplicant structure for a network interface
@@ -214,16 +236,43 @@ dbus_bool_t set_network_properties(struct wpa_supplicant *wpa_s,
 	if (!wpa_dbus_dict_open_read(iter, &iter_dict, error))
 		return FALSE;
 
+	/* Both set the same parameter and the entries have no order, so check
+	 * this before changing anything */
+	if (dict_has_key(iter_dict, "psk") &&
+	    dict_has_key(iter_dict, "ext_psk")) {
+		dbus_set_error_const(error, DBUS_ERROR_INVALID_ARGS,
+				     "psk and ext_psk cannot be used together");
+		return FALSE;
+	}
+
 	while (wpa_dbus_dict_has_dict_entry(&iter_dict)) {
 		size_t size = 50;
+		const char *key;
 		int ret;
 
 		if (!wpa_dbus_dict_get_entry(&iter_dict, &entry))
 			goto error;
 
+		key = entry.key;
 		value = NULL;
-		if (entry.type == DBUS_TYPE_ARRAY &&
-		    entry.array_type == DBUS_TYPE_BYTE) {
+		if (os_strcmp(entry.key, "ext_psk") == 0) {
+			/*
+			 * This is psk=ext:<name> of the configuration file. It
+			 * has its own key here, because the psk entry is always
+			 * a passphrase or a PSK.
+			 */
+			if (entry.type != DBUS_TYPE_STRING ||
+			    !wpas_valid_ext_psk_name(entry.str_value))
+				goto error;
+
+			key = "psk";
+			size = 4 + os_strlen(entry.str_value) + 1;
+			value = os_malloc(size);
+			if (!value)
+				goto error;
+			os_snprintf(value, size, "ext:%s", entry.str_value);
+		} else if (entry.type == DBUS_TYPE_ARRAY &&
+			   entry.array_type == DBUS_TYPE_BYTE) {
 			if (entry.array_len <= 0)
 				goto error;
 
@@ -276,7 +325,7 @@ dbus_bool_t set_network_properties(struct wpa_supplicant *wpa_s,
 		} else
 			goto error;
 
-		ret = wpa_config_set(ssid, entry.key, value, 0);
+		ret = wpa_config_set(ssid, key, value, 0);
 		if (ret < 0)
 			goto error;
 		if (ret == 1)
@@ -6070,6 +6119,11 @@ dbus_bool_t wpas_dbus_getter_network_properties(
 
 	iterator = props;
 	while (*iterator) {
+		/* As psk, "ext:<name>" would be a passphrase */
+		if (net->ssid->ext_psk && os_strcmp(*iterator, "psk") == 0) {
+			iterator += 2;
+			continue;
+		}
 		if (!wpa_dbus_dict_append_string(&dict_iter, *iterator,
 						 *(iterator + 1))) {
 			dbus_set_error_const(error, DBUS_ERROR_NO_MEMORY,

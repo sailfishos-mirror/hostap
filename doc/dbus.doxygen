@@ -240,7 +240,7 @@ fi.w1.wpa_supplicant1.CreateInterface.
 	<h4>Arguments</h4>
 	<dl>
 	  <dt>a{sv} : args</dt>
-	  <dd>A dictionary with network configuration. Dictionary entries are equivalent to entries in the "network" block in wpa_supplicant configuration file. Entry values should be appropriate type to the entry, e.g., an entry with key "frequency" should have value type int.</dd>
+	  <dd>A dictionary with network configuration. Dictionary entries are equivalent to entries in the "network" block in wpa_supplicant configuration file. Entry values should be appropriate type to the entry, e.g., an entry with key "frequency" should have value type int. The "psk" entry is always a passphrase or a PSK. To use an external password, i.e., psk=ext:&lt;name&gt; in the configuration file, set the string entry "ext_psk" to the name. The name can have up to 255 characters, without control characters, '#', and a space at the end. "psk" and "ext_psk" cannot be used in the same call. "ext_psk" is not returned in the properties of the network. If "psk" is set later on a network with "ext_psk", the network keeps the name and SaveConfig() stores the new value as that external password, if the external password backend can store it.</dd>
 	</dl>
 	<h4>Returns</h4>
 	<dl>
