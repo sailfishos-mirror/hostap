@@ -4562,6 +4562,55 @@ static bool auth_sa_translated(struct hostapd_data *hapd,
 #endif /* CONFIG_IEEE80211BE */
 
 
+#ifdef CONFIG_IEEE80211BE
+
+static bool check_sa_query(struct hostapd_data *hapd, struct sta_info *sta,
+			   int reassoc, const u8 *ies, size_t ies_len,
+			   bool enc_assoc);
+
+/*
+ * An Authentication frame is not protected and nothing in it shows that it came
+ * from the STA it identifies. Processing it on this link would remove the STA
+ * entries from the other links of the AP MLD (and the driver STA entry shared
+ * by them), so that cannot be allowed as long as there is an association with
+ * PMF on another link unless SA Query procedure shows that the STA is not using
+ * that association anymore.
+ */
+static bool auth_pmf_assoc_on_other_link(struct hostapd_data *hapd,
+					 const u8 *sa)
+{
+	struct hostapd_data *link;
+	struct sta_info *sta;
+
+	if (!hapd->conf->mld_ap || !hapd->mld)
+		return false;
+
+	sta = ap_get_sta(hapd, sa);
+	if (sta && (sta->flags & WLAN_STA_MFP) && ap_sta_is_authorized(sta)) {
+		/* This link is a part of the association and the existing STA
+		 * entry is not modified before (re)association. */
+		return false;
+	}
+
+	for_each_mld_link(link, hapd) {
+		if (link == hapd)
+			continue;
+		sta = ap_get_sta(link, sa);
+		if (!sta)
+			continue;
+		if (ap_sta_is_mld(link, sta) &&
+		    sta->mld_assoc_link_id != link->mld_link_id)
+			continue;
+		if (check_sa_query(link, sta, 0, NULL, 0, false))
+			return true;
+	}
+
+	return false;
+}
+
+#endif /* CONFIG_IEEE80211BE */
+
+
 static void handle_auth(struct hostapd_data *hapd,
 			const struct ieee80211_mgmt *mgmt, size_t len,
 			int rssi, int from_queue)
@@ -4839,6 +4888,17 @@ static void handle_auth(struct hostapd_data *hapd,
 		return;
 	}
 #endif /* CONFIG_SAE */
+
+#ifdef CONFIG_IEEE80211BE
+	if (auth_pmf_assoc_on_other_link(hapd, sa)) {
+		wpa_printf(MSG_DEBUG,
+			   "MLD: STA " MACSTR
+			   " has an association with PMF on another link - reject authentication temporarily",
+			   MAC2STR(sa));
+		resp = WLAN_STATUS_ASSOC_REJECTED_TEMPORARILY;
+		goto fail;
+	}
+#endif /* CONFIG_IEEE80211BE */
 
 	sta = ap_get_sta(hapd, sa);
 	if (sta) {
