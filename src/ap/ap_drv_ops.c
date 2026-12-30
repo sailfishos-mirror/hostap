@@ -74,7 +74,8 @@ int hostapd_build_ap_extra_ies(struct hostapd_data *hapd,
 			       struct wpabuf **assocresp_ret)
 {
 	struct wpabuf *beacon = NULL, *proberesp = NULL, *assocresp = NULL;
-	u8 buf[200], *pos;
+	/* Time Advertisement and Time Zone elements are added together */
+	u8 buf[2 * (2 + 255)], *pos;
 
 	*beacon_ret = *proberesp_ret = *assocresp_ret = NULL;
 
