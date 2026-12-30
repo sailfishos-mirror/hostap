@@ -1732,3 +1732,51 @@ def test_p2ps_stale_persistent_go(dev):
         raise Exception("wpa_supplicant did not respond to PING")
     if "[PERSISTENT]" in dev[0].p2pdev_request("LIST_NETWORKS"):
         raise Exception("Stale persistent group was not removed")
+
+def test_p2ps_pd_follow_on_failure_empty_go(dev):
+    """P2PS PD follow on request with failure to an empty GO"""
+    try:
+        run_p2ps_pd_follow_on_failure_empty_go(dev)
+    finally:
+        set_no_group_iface(dev[1], 0)
+        dev[1].global_request("P2P_SET listen_channel 1")
+
+def run_p2ps_pd_follow_on_failure_empty_go(dev):
+    set_no_group_iface(dev[1], 1)
+    dev[1].global_request("P2P_SET listen_channel 1")
+    addr0 = dev[0].p2p_dev_addr()
+    addr1 = dev[1].p2p_dev_addr()
+
+    p2ps_advertise(r_dev=dev[0], r_role='0', svc_name='org.wi-fi.wfds.send.rx',
+                   srv_info='I can receive files upto size 2 GB')
+    [adv_id, rcvd_svc_name] = p2ps_exact_seek(i_dev=dev[1], r_dev=dev[0],
+                                              svc_name='org.wi-fi.wfds.send.rx',
+                                              srv_info='2 GB')
+    dev[1].asp_provision(addr0, adv_id=str(adv_id), adv_mac=addr0,
+                         session_id=1, session_mac=addr1)
+    ev = dev[0].wait_global_event(["P2PS-PROV-START"], timeout=10)
+    if ev is None:
+        raise Exception("P2PS-PROV-START timeout on Advertiser side")
+    ev = dev[1].wait_global_event(["P2P-PROV-DISC-FAILURE"], timeout=10)
+    if ev is None:
+        raise Exception("P2P-PROV-DISC-FAILURE timeout on seeker side")
+    dev[0].p2p_stop_find()
+    dev[1].p2p_stop_find()
+
+    # Start a persistent group on the main interface without any clients, so
+    # that the follow-on PD Request is received by the GO interface.
+    dev[1].p2p_start_go(persistent=True, freq=2412)
+
+    dev[0].asp_provision(addr1, adv_id=str(adv_id), adv_mac=addr0, session_id=1,
+                         session_mac=addr1, status=11, method=0)
+
+    ev = dev[1].wait_global_event(["P2PS-PROV-DONE"], timeout=10)
+    if ev is None:
+        raise Exception("P2PS-PROV-DONE timeout on seeker side")
+    if "status=11" not in ev:
+        raise Exception("P2PS-PROV-DONE without status on seeker side")
+    ev = dev[1].wait_global_event(["P2P-GROUP-REMOVED"], timeout=10)
+    if ev is None:
+        raise Exception("Empty group was not removed")
+    if not dev[1].global_ping():
+        raise Exception("wpa_supplicant did not respond to PING")
