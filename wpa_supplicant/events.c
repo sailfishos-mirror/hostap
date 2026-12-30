@@ -1808,13 +1808,10 @@ skip_assoc_disallow:
 #ifdef CONFIG_SAE_PK
 	if (ssid->sae_pk == SAE_PK_MODE_AUTOMATIC &&
 	    wpa_key_mgmt_sae(ssid->key_mgmt) &&
-	    ((ssid->sae_password &&
-	      sae_pk_valid_password(ssid->sae_password)) ||
-	     (!ssid->sae_password && ssid->passphrase &&
-	      sae_pk_valid_password(ssid->passphrase))) &&
 	    !(rsnxe_capa & BIT(WLAN_RSNX_CAPAB_SAE_PK)) &&
 	    sae_pk_acceptable_bss_with_pk(wpa_s, bss, ssid, match_ssid,
-					  match_ssid_len)) {
+					  match_ssid_len) &&
+	    wpas_sae_pk_password(wpa_s, ssid) != 0) {
 		if (debug_print)
 			wpa_dbg(wpa_s, MSG_DEBUG,
 				"   skip - another acceptable BSS with SAE-PK in the same ESS");

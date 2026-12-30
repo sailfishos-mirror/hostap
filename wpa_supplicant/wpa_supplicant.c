@@ -2167,6 +2167,32 @@ static void wpas_update_allowed_key_mgmt(struct wpa_supplicant *wpa_s,
 }
 
 
+#if defined(CONFIG_SAE) && defined(CONFIG_SAE_PK)
+/* Check if the own RSNXE indicates SAE-PK */
+static bool wpas_indicate_sae_pk(struct wpa_supplicant *wpa_s,
+				 struct wpa_bss *bss, struct wpa_ssid *ssid)
+{
+	const u8 *rsnxe;
+
+	if (!wpa_key_mgmt_sae(ssid->key_mgmt) ||
+	    ssid->sae_pk == SAE_PK_MODE_DISABLED)
+		return false;
+
+	/* Reading an external password can be slow, so do it only if the AP
+	 * may support SAE-PK. A security profile can indicate the capability,
+	 * too. */
+	if (bss && !wpas_security_profile_active(wpa_s) &&
+	    !ssid->sae_password && !ssid->passphrase) {
+		rsnxe = wpa_bss_get_rsnxe(wpa_s, bss, ssid, false);
+		if (!ieee802_11_rsnx_capab(rsnxe, WLAN_RSNX_CAPAB_SAE_PK))
+			return false;
+	}
+
+	return wpas_sae_pk_password(wpa_s, ssid) == 1;
+}
+#endif /* CONFIG_SAE && CONFIG_SAE_PK */
+
+
 /**
  * wpa_supplicant_set_suites - Set authentication and encryption parameters
  * @wpa_s: Pointer to wpa_supplicant data
@@ -2740,12 +2766,7 @@ int wpa_supplicant_set_suites(struct wpa_supplicant *wpa_s,
 	wpa_sm_set_param(wpa_s->wpa, WPA_PARAM_SAE_PWE, sae_pwe);
 #ifdef CONFIG_SAE_PK
 	wpa_sm_set_param(wpa_s->wpa, WPA_PARAM_SAE_PK,
-			 wpa_key_mgmt_sae(ssid->key_mgmt) &&
-			 ssid->sae_pk != SAE_PK_MODE_DISABLED &&
-			 ((ssid->sae_password &&
-			   sae_pk_valid_password(ssid->sae_password)) ||
-			  (!ssid->sae_password && ssid->passphrase &&
-			   sae_pk_valid_password(ssid->passphrase))));
+			 wpas_indicate_sae_pk(wpa_s, bss, ssid));
 #endif /* CONFIG_SAE_PK */
 #endif /* CONFIG_SAE */
 	if (bss && is_6ghz_freq(bss->freq) &&
@@ -3557,6 +3578,25 @@ char * wpas_get_sae_password(struct wpa_supplicant *wpa_s,
 	ext_password_free(pw);
 	return password;
 }
+
+
+#ifdef CONFIG_SAE_PK
+/*
+ * Check if the SAE password of a network can be used with SAE-PK: 1 = yes,
+ * 0 = no, -1 = unknown, because the external password cannot be read
+ */
+int wpas_sae_pk_password(struct wpa_supplicant *wpa_s, struct wpa_ssid *ssid)
+{
+	char *password = wpas_get_sae_password(wpa_s, ssid);
+	int res;
+
+	if (!password)
+		return ssid->ext_psk ? -1 : 0;
+	res = sae_pk_valid_password(password) ? 1 : 0;
+	str_clear_free(password);
+	return res;
+}
+#endif /* CONFIG_SAE_PK */
 #endif /* CONFIG_SAE */
 
 

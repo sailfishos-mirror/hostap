@@ -2182,6 +2182,7 @@ enum sae_pwe wpas_get_ssid_sae_pwe(struct wpa_supplicant *wpa_s,
 int pmf_in_use(struct wpa_supplicant *wpa_s, const u8 *addr);
 char * wpas_get_sae_password(struct wpa_supplicant *wpa_s,
 			     struct wpa_ssid *ssid);
+int wpas_sae_pk_password(struct wpa_supplicant *wpa_s, struct wpa_ssid *ssid);
 void wpa_s_setup_sae_pt(struct wpa_supplicant *wpa_s, struct wpa_ssid *ssid,
 			const char *commit_password);
 void wpa_s_clear_sae_rejected(struct wpa_supplicant *wpa_s);
