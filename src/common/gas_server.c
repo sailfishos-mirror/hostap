@@ -21,6 +21,9 @@
 #define MAX_ADV_PROTO_ID_LEN 10
 #define GAS_QUERY_TIMEOUT 60
 
+/* GAS server wait-time in ms after a response that expects a comeback */
+#define GAS_SERVER_WAIT_TIME_COMEBACK 600
+
 struct gas_server_handler {
 	struct dl_list list;
 	u8 adv_proto_id[MAX_ADV_PROTO_ID_LEN];
@@ -167,7 +170,7 @@ gas_server_send_resp(struct gas_server *gas,
 	response->resp = query_resp;
 	response->initial_resp_sent = true;
 	gas->tx(gas->ctx, response->freq, response->dst, resp,
-		comeback_delay ? 2000 : 0);
+		comeback_delay ? GAS_SERVER_WAIT_TIME_COMEBACK : 0);
 	wpabuf_free(resp);
 	eloop_register_timeout(GAS_QUERY_TIMEOUT, 0,
 			       gas_server_response_timeout, response, NULL);
@@ -347,7 +350,7 @@ gas_server_handle_rx_comeback_req(struct gas_server_response *response)
 	response->offset += resp_frag_len;
 
 	if (remaining > resp_frag_len)
-		wait_time = 2000;
+		wait_time = GAS_SERVER_WAIT_TIME_COMEBACK;
 
 send_resp:
 	gas->tx(gas->ctx, response->freq, response->dst, resp, wait_time);
