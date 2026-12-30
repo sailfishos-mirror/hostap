@@ -1704,3 +1704,31 @@ def test_p2ps_connect_p2ps_method_no_pin(dev):
     logger.debug("r_res: " + str(r_res))
     check_grpform_results(i_res, r_res)
     remove_group(dev[0], dev[1])
+
+def test_p2ps_stale_persistent_go(dev):
+    """P2PS seeker with a persistent GO that the advertiser has forgotten"""
+    go_neg_pin_authorized_persistent(i_dev=dev[0], i_intent=15,
+                                     r_dev=dev[1], r_intent=0)
+    dev[0].remove_group()
+    dev[1].wait_go_ending_session()
+    dev[1].p2pdev_request("FLUSH")
+
+    p2ps_advertise(r_dev=dev[1], r_role='2', svc_name='org.wi-fi.wfds.send.rx',
+                   srv_info='I can receive files upto size 2 GB')
+    [adv_id, rcvd_svc_name] = p2ps_exact_seek(i_dev=dev[0], r_dev=dev[1],
+                                              svc_name='org.wi-fi.wfds.send.rx',
+                                              single_peer_expected=False)
+    addr0 = dev[0].p2p_dev_addr()
+    addr1 = dev[1].p2p_dev_addr()
+    # The stale persistent group is removed when the provisioning is completed
+    dev[0].asp_provision(addr1, adv_id=str(adv_id), adv_mac=addr1,
+                         session_id=1, session_mac=addr0, method="1000")
+    ev = dev[0].wait_global_event(["P2PS-PROV-DONE"], timeout=10)
+    if ev is None:
+        raise Exception("P2PS-PROV-DONE timeout on seeker side")
+    if "status=0" not in ev:
+        raise Exception("Unexpected status: " + ev)
+    if not dev[0].global_ping():
+        raise Exception("wpa_supplicant did not respond to PING")
+    if "[PERSISTENT]" in dev[0].p2pdev_request("LIST_NETWORKS"):
+        raise Exception("Stale persistent group was not removed")
