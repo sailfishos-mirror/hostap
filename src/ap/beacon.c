@@ -3276,8 +3276,10 @@ static void hostapd_gen_per_sta_profiles(struct hostapd_data *hapd)
 
 		/* Consider length of the variable fields */
 		fixed = offsetof(struct ieee80211_mgmt, u.probe_resp.variable);
-		if (link_data_len < fixed)
+		if (link_data_len < fixed) {
+			os_free(link_params.resp);
 			continue;
+		}
 		link_data_len -= fixed;
 
 		sta_profile = hostapd_gen_sta_profile(link_data, link_data_len,
@@ -3287,6 +3289,7 @@ static void hostapd_gen_per_sta_profiles(struct hostapd_data *hapd)
 			wpa_printf(MSG_ERROR,
 				   "MLD: Could not generate link STA profile for link %d",
 				   link_id);
+			os_free(link_params.resp);
 			continue;
 		}
 
