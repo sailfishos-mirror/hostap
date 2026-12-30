@@ -1575,6 +1575,100 @@ def test_dbus_connect_psk_mem(dev, apdev):
         if not t.success():
             raise Exception("Expected signals not seen")
 
+def test_dbus_connect_ext_psk(dev, apdev):
+    """D-Bus AddNetwork and connect with an external PSK"""
+    (bus, wpas_obj, path, if_obj) = prepare_dbus(dev[0])
+    iface = dbus.Interface(if_obj, WPAS_DBUS_IFACE)
+
+    ssid = "test-wpa2-psk"
+    params = hostapd.wpa2_params(ssid=ssid, passphrase="12345678")
+    hapd = hostapd.add_ap(apdev[0], params)
+    # This passphrase looks like the name of an external password
+    ssid2 = "test-wpa2-psk2"
+    params = hostapd.wpa2_params(ssid=ssid2, passphrase="ext:psk1")
+    hapd2 = hostapd.add_ap(apdev[1], params)
+
+    if_obj.Set(WPAS_DBUS_IFACE, "ExtPasswordBackend", "test:psk1=12345678",
+               dbus_interface=dbus.PROPERTIES_IFACE)
+
+    def network(ssid, vals):
+        args = {'ssid': ssid, 'key_mgmt': 'WPA-PSK', 'scan_freq': 2412}
+        args.update(vals)
+        return iface.AddNetwork(dbus.Dictionary(args, signature='sv'))
+
+    def connect(netw):
+        iface.SelectNetwork(netw)
+        dev[0].wait_connected()
+        iface.Disconnect()
+        dev[0].wait_disconnected()
+
+    connect(network(ssid, {'ext_psk': 'psk1'}))
+    connect(network(ssid2, {'psk': 'ext:psk1'}))
+
+    # ext_psk replaces the psk of the network
+    netw = network(ssid, {'psk': 'wrong-passphrase'})
+    net_obj = bus.get_object(WPAS_DBUS_SERVICE, netw)
+    net_obj.Set(WPAS_DBUS_NETWORK, "Properties",
+                dbus.Dictionary({'ext_psk': 'psk1'}, signature='sv'),
+                dbus_interface=dbus.PROPERTIES_IFACE)
+    connect(netw)
+
+    # In the same call, both would set the same parameter
+    for vals in [{'psk': '12345678', 'ext_psk': 'psk1'},
+                 {'ext_psk': 'psk1', 'psk': '12345678'},
+                 {'ext_psk': ''},
+                 {'ext_psk': 'psk1\n\tdisabled=1'},
+                 {'ext_psk': 'psk#1'},
+                 {'ext_psk': 'psk1 '},
+                 {'ext_psk': 256 * 'a'},
+                 {'ext_psk': 1}]:
+        try:
+            network(ssid, vals)
+            raise Exception("Invalid AddNetwork() accepted: " + str(vals))
+        except dbus.exceptions.DBusException as e:
+            if "InvalidArgs" not in str(e):
+                raise Exception("Unexpected error message: " + str(e))
+
+    # A refused call does not change the network
+    for vals in [{'psk': 'wrong-passphrase', 'ext_psk': 'other'},
+                 {'ext_psk': 'other', 'psk': 'wrong-passphrase'}]:
+        try:
+            net_obj.Set(WPAS_DBUS_NETWORK, "Properties",
+                        dbus.Dictionary(vals, signature='sv'),
+                        dbus_interface=dbus.PROPERTIES_IFACE)
+            raise Exception("Invalid Set() accepted: " + str(vals))
+        except dbus.exceptions.DBusException as e:
+            if "InvalidArgs" not in str(e):
+                raise Exception("Unexpected error message: " + str(e))
+    connect(netw)
+
+def test_dbus_ext_psk_wps(dev, apdev):
+    """D-Bus network properties with an external PSK after WPS"""
+    (bus, wpas_obj, path, if_obj) = prepare_dbus(dev[0])
+    hapd = start_ap(apdev[0])
+    hapd.request("WPS_PBC")
+    dev[0].scan_for_bss(hapd.own_addr(), freq="2412")
+    dev[0].request("WPS_PBC " + hapd.own_addr())
+    dev[0].wait_connected(timeout=30)
+    dev[0].request("DISCONNECT")
+    dev[0].wait_disconnected()
+
+    res = if_obj.Get(WPAS_DBUS_IFACE, "Networks",
+                     dbus_interface=dbus.PROPERTIES_IFACE)
+    net_obj = bus.get_object(WPAS_DBUS_SERVICE, res[0])
+    def props():
+        return net_obj.Get(WPAS_DBUS_NETWORK, "Properties",
+                           dbus_interface=dbus.PROPERTIES_IFACE)
+
+    # The properties of a network from WPS include the keys
+    if 'psk' not in props():
+        raise Exception("No psk in the properties")
+    net_obj.Set(WPAS_DBUS_NETWORK, "Properties",
+                dbus.Dictionary({'ext_psk': 'psk1'}, signature='sv'),
+                dbus_interface=dbus.PROPERTIES_IFACE)
+    if 'psk' in props():
+        raise Exception("External PSK in the properties as psk")
+
 def test_dbus_connect_oom_1_100(dev, apdev):
     """D-Bus AddNetwork and connect when out-of-memory (1-100)"""
     run_dbus_connect_oom(dev, apdev, 1, 100)
