@@ -2349,8 +2349,8 @@ static inline bool wpas_is_nan_iface(struct wpa_supplicant *wpa_s)
 
 bool wpas_eppke_ap_capable(struct wpa_supplicant *wpa_s,
 			   struct wpa_bss *bss, bool unauth_eppke);
-bool wpas_eppke_ap_rsnx_capab(struct wpa_supplicant *wpa_s,
-			      struct wpa_bss *bss, unsigned int capab);
+bool wpas_bss_rsnx_capab(struct wpa_supplicant *wpa_s,
+			 struct wpa_bss *bss, unsigned int capab);
 
 bool wpas_security_profile_active(struct wpa_supplicant *wpa_s);
 

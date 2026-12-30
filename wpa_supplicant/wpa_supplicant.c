@@ -2851,7 +2851,7 @@ int wpa_supplicant_set_suites(struct wpa_supplicant *wpa_s,
 		 * capability through the Security Profile element. */
 		ssid_prot = ieee802_11_rsnx_capab(
 			bss_rsnx, WLAN_RSNX_CAPAB_SSID_PROTECTION) ||
-			(bss && wpas_eppke_ap_rsnx_capab(
+			(bss && wpas_bss_rsnx_capab(
 				wpa_s, bss,
 				WLAN_RSNX_CAPAB_SSID_PROTECTION));
 		if (!skip_default_rsne)
@@ -2882,7 +2882,7 @@ int wpa_supplicant_set_suites(struct wpa_supplicant *wpa_s,
 		 * capability through the Security Profile element. */
 		assoc_enc = ieee802_11_rsnx_capab(
 			bss_rsnx, WLAN_RSNX_CAPAB_ASSOC_FRAME_ENCRYPTION) ||
-			(bss && wpas_eppke_ap_rsnx_capab(
+			(bss && wpas_bss_rsnx_capab(
 				wpa_s, bss,
 				WLAN_RSNX_CAPAB_ASSOC_FRAME_ENCRYPTION));
 		if (!skip_default_rsne)
@@ -4766,8 +4766,8 @@ static bool wpas_set_802_1x_auth_alg(struct wpa_supplicant *wpa_s,
 					~WPA_KEY_MGMT_IEEE8021X))
 		return false;
 
-	if (wpas_eppke_ap_rsnx_capab(wpa_s, bss,
-				     WLAN_RSNX_CAPAB_802_1X_IN_AUTH_FRAMES)) {
+	if (wpas_bss_rsnx_capab(wpa_s, bss,
+				WLAN_RSNX_CAPAB_802_1X_IN_AUTH_FRAMES)) {
 		wpa_dbg(wpa_s, MSG_DEBUG,
 			"Using IEEE 802.1X authentication using Authentication frames");
 		return true;
@@ -4779,9 +4779,9 @@ static bool wpas_set_802_1x_auth_alg(struct wpa_supplicant *wpa_s,
 
 
 /*
- * wpas_eppke_ap_rsnx_capab - Check an RSNX capability bit for EPPKE purposes,
- * consulting both the AP's RSNXE and the (unmasked) Extended RSN
- * Capabilities embedded in its Security Profile element.
+ * wpas_bss_rsnx_capab - Check an RSNX capability bit of a BSS, consulting
+ * both the AP's RSNXE and the (unmasked) Extended RSN Capabilities embedded
+ * in its Security Profile element.
  *
  * The AP is expected to build the Security Profile element's Extended RSN
  * Capabilities field from the full, unmasked RSNXE while it might mask some
@@ -4791,8 +4791,8 @@ static bool wpas_set_802_1x_auth_alg(struct wpa_supplicant *wpa_s,
  * Security Profile element takes precedence over the RSNXE. Treat the bit as
  * present if either source sets it.
  */
-bool wpas_eppke_ap_rsnx_capab(struct wpa_supplicant *wpa_s,
-			      struct wpa_bss *bss, unsigned int capab)
+bool wpas_bss_rsnx_capab(struct wpa_supplicant *wpa_s,
+			 struct wpa_bss *bss, unsigned int capab)
 {
 	const u8 *ap_rsnxe = wpa_bss_get_rsnxe(wpa_s, bss, NULL, false);
 
@@ -4827,14 +4827,14 @@ bool wpas_eppke_ap_capable(struct wpa_supplicant *wpa_s,
 		return false;
 	}
 
-	if (!wpas_eppke_ap_rsnx_capab(wpa_s, bss, WLAN_RSNX_CAPAB_KEK_IN_PASN))
+	if (!wpas_bss_rsnx_capab(wpa_s, bss, WLAN_RSNX_CAPAB_KEK_IN_PASN))
 	{
 		wpa_printf(MSG_DEBUG, "EPPKE: AP does not support KEK_IN_PASN");
 		return false;
 	}
 
-	if (!wpas_eppke_ap_rsnx_capab(wpa_s, bss,
-					WLAN_RSNX_CAPAB_ASSOC_FRAME_ENCRYPTION))
+	if (!wpas_bss_rsnx_capab(wpa_s, bss,
+				 WLAN_RSNX_CAPAB_ASSOC_FRAME_ENCRYPTION))
 	{
 		wpa_printf(MSG_DEBUG,
 			   "EPPKE: AP does not support association frame encryption");
@@ -4842,7 +4842,7 @@ bool wpas_eppke_ap_capable(struct wpa_supplicant *wpa_s,
 	}
 
 	if (unauth_eppke &&
-	    !wpas_eppke_ap_rsnx_capab(wpa_s, bss, WLAN_RSNX_CAPAB_UNAUTH_EPPKE))
+	    !wpas_bss_rsnx_capab(wpa_s, bss, WLAN_RSNX_CAPAB_UNAUTH_EPPKE))
 	{
 		wpa_printf(MSG_DEBUG,
 			   "EPPKE: AP does not support unauthenticated EPPKE");
@@ -5765,7 +5765,7 @@ static bool wpas_drv_sme_pqc_allowed(struct wpa_supplicant *wpa_s,
 	return auth_alg == WPA_AUTH_ALG_802_1X && bss &&
 		(wpa_s->drv_flags2 &
 		 WPA_DRIVER_FLAGS2_ASSOCIATION_FRAME_ENCRYPTION) &&
-		wpas_eppke_ap_rsnx_capab(
+		wpas_bss_rsnx_capab(
 			wpa_s, bss, WLAN_RSNX_CAPAB_ASSOC_FRAME_ENCRYPTION);
 }
 #endif /* CONFIG_PQC */

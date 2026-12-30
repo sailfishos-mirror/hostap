@@ -1272,8 +1272,8 @@ static void sme_check_802_1x_pmksa_caching(struct wpa_supplicant *wpa_s,
 	if ((ssid->eap_over_auth_frame ||
 	     (wpas_security_profile_active(wpa_s) &&
 	      sec_prof_list_has_eap_over_auth(ssid->security_profiles))) &&
-	    wpas_eppke_ap_rsnx_capab(wpa_s, bss,
-				     WLAN_RSNX_CAPAB_ASSOC_FRAME_ENCRYPTION) &&
+	    wpas_bss_rsnx_capab(wpa_s, bss,
+				WLAN_RSNX_CAPAB_ASSOC_FRAME_ENCRYPTION) &&
 	    (wpa_s->drv_flags2 &
 	     WPA_DRIVER_FLAGS2_ASSOCIATION_FRAME_ENCRYPTION))
 		wpa_s->auth_1x->derive_ptk = true;
@@ -1687,14 +1687,14 @@ static int wpas_eppke_initialize(struct wpa_supplicant *wpa_s,
 	 * capabilities from the RSNXE, but not from the Security Profile
 	 * element's copy.
 	 */
-	if (!wpas_eppke_ap_rsnx_capab(wpa_s, bss, WLAN_RSNX_CAPAB_KEK_IN_PASN))
+	if (!wpas_bss_rsnx_capab(wpa_s, bss, WLAN_RSNX_CAPAB_KEK_IN_PASN))
 	{
 		wpa_printf(MSG_DEBUG, "EPPKE: AP does not support KEK_IN_PASN");
 		goto fail;
 	}
 
-	if (!wpas_eppke_ap_rsnx_capab(wpa_s, bss,
-				      WLAN_RSNX_CAPAB_ASSOC_FRAME_ENCRYPTION)) {
+	if (!wpas_bss_rsnx_capab(wpa_s, bss,
+				 WLAN_RSNX_CAPAB_ASSOC_FRAME_ENCRYPTION)) {
 		wpa_printf(MSG_DEBUG,
 			   "EPPKE: AP does not support association frame encryption");
 		goto fail;
@@ -1730,8 +1730,8 @@ static int wpas_eppke_initialize(struct wpa_supplicant *wpa_s,
 		 * element -- the AP might mask capabilities from the RSNXE,
 		 * butnot from the Security Profile element's copy.
 		 */
-		if (!wpas_eppke_ap_rsnx_capab(wpa_s, bss,
-					     WLAN_RSNX_CAPAB_SAE_H2E)) {
+		if (!wpas_bss_rsnx_capab(wpa_s, bss,
+					 WLAN_RSNX_CAPAB_SAE_H2E)) {
 			wpa_printf(MSG_DEBUG,
 				   "EPPKE: AP does not support SAE H2E");
 			goto fail;
@@ -1764,8 +1764,8 @@ static int wpas_eppke_initialize(struct wpa_supplicant *wpa_s,
 		    WPA_KEY_MGMT_EPPKE)) {
 		/* EPPKE without base AKM: verify AP supports unauthenticated
 		 * EPPKE per IEEE Std 802.11bi-2026, 12.16.9.1 */
-		if (!wpas_eppke_ap_rsnx_capab(wpa_s, bss,
-					      WLAN_RSNX_CAPAB_UNAUTH_EPPKE)) {
+		if (!wpas_bss_rsnx_capab(wpa_s, bss,
+					 WLAN_RSNX_CAPAB_UNAUTH_EPPKE)) {
 			wpa_printf(MSG_DEBUG,
 				   "EPPKE: AP does not support unauthenticated EPPKE");
 			goto fail;
@@ -1781,8 +1781,8 @@ static int wpas_eppke_initialize(struct wpa_supplicant *wpa_s,
 	 * Compatibility Mode), so also check the Security Profile element's
 	 * copy of the Extended RSN Capabilities for Secure LTF support.
 	 */
-	ap_secure_ltf = wpas_eppke_ap_rsnx_capab(wpa_s, bss,
-						 WLAN_RSNX_CAPAB_SECURE_LTF);
+	ap_secure_ltf = wpas_bss_rsnx_capab(wpa_s, bss,
+					    WLAN_RSNX_CAPAB_SECURE_LTF);
 	derive_kdk = (wpa_s->drv_flags2 & WPA_DRIVER_FLAGS2_SEC_LTF_STA) &&
 		ap_secure_ltf;
 #ifdef CONFIG_TESTING_OPTIONS
@@ -1833,7 +1833,7 @@ static int wpas_eppke_initialize(struct wpa_supplicant *wpa_s,
 		}
 	}
 	if ((wpa_s->drv_flags2 & WPA_DRIVER_FLAGS2_SPP_AMSDU) &&
-	    wpas_eppke_ap_rsnx_capab(wpa_s, bss, WLAN_RSNX_CAPAB_SPP_A_MSDU))
+	    wpas_bss_rsnx_capab(wpa_s, bss, WLAN_RSNX_CAPAB_SPP_A_MSDU))
 		capab |= BIT(WLAN_RSNX_CAPAB_SPP_A_MSDU);
 
 	pasn_set_rsnxe_caps(pasn, capab);
@@ -2295,7 +2295,7 @@ static void sme_send_authentication(struct wpa_supplicant *wpa_s,
 			   wpa_parse_wpa_ie(rsne, 2 + rsne[1], &ied) == 0 &&
 			   wpa_key_mgmt_wpa_ieee8021x(
 				   ied.key_mgmt & ~WPA_KEY_MGMT_IEEE8021X)) {
-			if (wpas_eppke_ap_rsnx_capab(
+			if (wpas_bss_rsnx_capab(
 				    wpa_s, bss,
 				    WLAN_RSNX_CAPAB_802_1X_IN_AUTH_FRAMES)) {
 				wpa_dbg(wpa_s, MSG_DEBUG,

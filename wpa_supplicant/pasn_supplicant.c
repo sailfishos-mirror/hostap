@@ -1000,7 +1000,7 @@ static bool wpas_pasn_ap_rsnx_capab(struct wpa_supplicant *wpa_s,
 				    unsigned int capab)
 {
 	if (auth_alg == WLAN_AUTH_EPPKE)
-		return wpas_eppke_ap_rsnx_capab(wpa_s, bss, capab);
+		return wpas_bss_rsnx_capab(wpa_s, bss, capab);
 
 	return ieee802_11_rsnx_capab(wpa_bss_get_rsnxe(wpa_s, bss, NULL, false),
 				     capab);
@@ -1135,13 +1135,13 @@ static void wpas_pasn_auth_start_cb(struct wpa_radio_work *work, int deinit)
 		 * the AP might mask capabilities from the RSNXE, but not from
 		 * the Security Profile element's copy.
 		 */
-		if (!wpas_eppke_ap_rsnx_capab(wpa_s, bss,
-					     WLAN_RSNX_CAPAB_KEK_IN_PASN)) {
+		if (!wpas_bss_rsnx_capab(wpa_s, bss,
+					 WLAN_RSNX_CAPAB_KEK_IN_PASN)) {
 			wpa_printf(MSG_INFO,
 				   "EPPKE: KEK_IN_PASN not set in AP RSNXE");
 			goto fail;
 		}
-		if (!wpas_eppke_ap_rsnx_capab(
+		if (!wpas_bss_rsnx_capab(
 			    wpa_s, bss,
 			    WLAN_RSNX_CAPAB_ASSOC_FRAME_ENCRYPTION)) {
 			wpa_printf(MSG_INFO,
@@ -1149,8 +1149,8 @@ static void wpas_pasn_auth_start_cb(struct wpa_radio_work *work, int deinit)
 			goto fail;
 		}
 		if (awork->akmp == WPA_KEY_MGMT_EPPKE &&
-		    !wpas_eppke_ap_rsnx_capab(wpa_s, bss,
-					     WLAN_RSNX_CAPAB_UNAUTH_EPPKE)) {
+		    !wpas_bss_rsnx_capab(wpa_s, bss,
+					 WLAN_RSNX_CAPAB_UNAUTH_EPPKE)) {
 			wpa_printf(MSG_DEBUG,
 				   "EPPKE: AP does not support unauthenticated EPPKE");
 			goto fail;
@@ -1178,7 +1178,7 @@ static void wpas_pasn_auth_start_cb(struct wpa_radio_work *work, int deinit)
 			if ((wpa_s->drv_flags2 &
 			     WPA_DRIVER_FLAGS2_PMKSA_PRIVACY) &&
 			    ssid->pmksa_privacy &&
-			    wpas_eppke_ap_rsnx_capab(
+			    wpas_bss_rsnx_capab(
 				    wpa_s, bss,
 				    WLAN_RSNX_CAPAB_PMKSA_CACHING_PRIVACY))
 				capab |= BIT(
