@@ -44,6 +44,7 @@ struct prune_data {
 	struct hostapd_data *hapd;
 	const u8 *addr;
 	int mld_assoc_link_id;
+	bool authenticated;
 };
 
 static int prune_associations(struct hostapd_iface *iface, void *ctx)
@@ -79,6 +80,33 @@ static int prune_associations(struct hostapd_iface *iface, void *ctx)
 			continue;
 #endif /* CONFIG_IEEE80211BE */
 
+		if (!data->authenticated &&
+		    (osta->flags & WLAN_STA_ASSOC) &&
+		    (osta->flags & WLAN_STA_MFP) &&
+		    ap_sta_is_authorized(osta) &&
+		    !osta->sa_query_timed_out) {
+#ifdef CONFIG_IEEE80211BE
+			/* The association link covers the other links */
+			if (ap_sta_is_mld(ohapd, osta) &&
+			    osta->mld_assoc_link_id != ohapd->mld_link_id)
+				continue;
+#endif /* CONFIG_IEEE80211BE */
+			/*
+			 * The new association does not prove that it is from
+			 * the STA that has this association with PMF, so prune
+			 * the old association only if the STA does not reply to
+			 * SA Query.
+			 */
+			wpa_printf(MSG_DEBUG,
+				   "%s: Use SA Query to check whether to prune association for "
+				   MACSTR,
+				   ohapd->conf->iface, MAC2STR(osta->addr));
+			if (osta->sa_query_count == 0)
+				ap_sta_start_sa_query(ohapd, osta);
+			osta->sa_query_prune = 1;
+			continue;
+		}
+
 		wpa_printf(MSG_INFO, "%s: Prune association for " MACSTR,
 			   ohapd->conf->iface, MAC2STR(osta->addr));
 		ap_sta_disassociate(ohapd, osta, WLAN_REASON_UNSPECIFIED);
@@ -92,18 +120,22 @@ static int prune_associations(struct hostapd_iface *iface, void *ctx)
  * @hapd: Pointer to BSS data for the most recent association
  * @addr: Associated STA address
  * @mld_assoc_link_id: MLD link id used for association or -1 for non MLO
+ * @authenticated: Whether the STA was authenticated for the new association;
+ *	if not, a previous association with PMF is removed only if the STA does
+ *	not reply to SA Query
  *
  * This function looks through all radios and BSS's for previous
  * (stale) associations of STA. If any are found they are removed.
  */
 void hostapd_prune_associations(struct hostapd_data *hapd, const u8 *addr,
-				int mld_assoc_link_id)
+				int mld_assoc_link_id, bool authenticated)
 {
 	struct prune_data data;
 
 	data.hapd = hapd;
 	data.addr = addr;
 	data.mld_assoc_link_id = mld_assoc_link_id;
+	data.authenticated = authenticated;
 
 	if (hapd->iface->interfaces &&
 	    hapd->iface->interfaces->for_each_interface)
