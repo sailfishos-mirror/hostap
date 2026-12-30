@@ -4203,8 +4203,10 @@ static void hapd_initialize_pasn(struct hostapd_data *hapd,
 			      hapd->conf->rsn_override_key_mgmt |
 			      hapd->conf->rsn_override_key_mgmt_2);
 	pasn_set_rsn_pairwise(pasn, hapd->conf->rsn_pairwise |
-			      hapd->conf->rsn_override_pairwise);
+			      hapd->conf->rsn_override_pairwise |
+			      hapd->conf->rsn_override_pairwise_2);
 	pasn_set_mfp(pasn, hapd->conf->ieee80211w);
+	pasn->group_mgmt_cipher = hapd->conf->group_mgmt_cipher;
 	os_free(pasn->pasn_groups);
 	pasn->pasn_groups = int_array_dup(hapd->conf->pasn_groups);
 	pasn->noauth = hapd->conf->pasn_noauth;
@@ -4329,6 +4331,19 @@ static void hapd_pasn_update_params(struct hostapd_data *hapd,
 
 	pasn_set_akmp(pasn, rsn_data.key_mgmt);
 	pasn_set_cipher(pasn, rsn_data.pairwise_cipher);
+
+	/*
+	 * With RSN overriding, the AKM might be enabled only in the
+	 * RSNOE/RSNO2E, which can use a different MFP configuration than the
+	 * RSNE.
+	 */
+	if (!(rsn_data.key_mgmt & hapd->conf->wpa_key_mgmt)) {
+		if (rsn_data.key_mgmt & hapd->conf->rsn_override_key_mgmt)
+			pasn_set_mfp(pasn, hapd->conf->rsn_override_mfp);
+		else if (rsn_data.key_mgmt &
+			 hapd->conf->rsn_override_key_mgmt_2)
+			pasn_set_mfp(pasn, hapd->conf->rsn_override_mfp_2);
+	}
 
 	if (pasn->derive_kdk &&
 	    !ieee802_11_rsnx_capab_len(elems.rsnxe, elems.rsnxe_len,

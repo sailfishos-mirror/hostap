@@ -656,7 +656,8 @@ int handle_auth_pasn_resp(struct pasn_data *pasn, const u8 *own_addr,
 					   wpabuf_put(buf, 0),
 					   wpabuf_tailroom(buf),
 					   pmkid, pasn->akmp, pasn->cipher,
-					   pasn->ieee80211w);
+					   pasn->ieee80211w,
+					   pasn->group_mgmt_cipher);
 		if (res < 0)
 			goto fail;
 
