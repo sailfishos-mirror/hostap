@@ -376,6 +376,7 @@ def test_mbo_cell_capa_update_pmf(dev, apdev):
 @remote_compatible
 def test_mbo_cell_capa_update_sae(dev, apdev):
     """MBO cellular data capability update with SAE"""
+    check_sae_capab(dev[0])
     ssid = "test-wnm-mbo-sae"
     password = "12345678"
     params = hostapd.wpa3_params(ssid=ssid, password=password)

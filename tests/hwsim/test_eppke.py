@@ -166,6 +166,7 @@ def run_eppke_mld(dev, apdev, key_mgmt, links):
 
         wpas = WpaSupplicant(global_iface='/tmp/wpas-wlan5')
         wpas.interface_add(wpas_iface)
+        check_eppke_capab(wpas)
 
         passphrase = '1234567890'
         ssid = "test-eppke-authentication"
@@ -1650,6 +1651,7 @@ def test_eppke_mld_two_links_different_security(dev, apdev):
 
         wpas = WpaSupplicant(global_iface='/tmp/wpas-wlan5')
         wpas.interface_add(wpas_iface)
+        check_eppke_capab(wpas)
 
         passphrase = '1234567890'
         ssid = "test-eppke-authentication"
@@ -1805,6 +1807,7 @@ def run_reassoc_change_sta_link_addr(dev, apdev, params, known_sta=False):
 
         wpas = WpaSupplicant(global_iface='/tmp/wpas-wlan5')
         wpas.interface_add(wpas_iface)
+        check_eppke_capab(wpas)
 
         passphrase = '1234567890'
         ssid = "test-eppke-authentication"
@@ -1850,6 +1853,7 @@ def run_reassoc_two_link_change_sta_link_addr(dev, apdev, params,
 
         wpas = WpaSupplicant(global_iface='/tmp/wpas-wlan5')
         wpas.interface_add(wpas_iface)
+        check_eppke_capab(wpas)
 
         passphrase = '1234567890'
         ssid = "test-eppke-authentication"
@@ -1905,6 +1909,7 @@ def run_roam_across_links_in_ap_mld(dev, apdev, params, known_sta=False):
 
         wpas = WpaSupplicant(global_iface='/tmp/wpas-wlan5')
         wpas.interface_add(wpas_iface)
+        check_eppke_capab(wpas)
 
         passphrase = '1234567890'
         ssid = "test-eppke-authentication"
