@@ -689,9 +689,9 @@ struct p2p_data {
 	struct p2p_pairing_info *pairing_info;
 
 	/* Pairing initiator PMKSA cache */
-	struct rsn_pmksa_cache *initiator_pmksa;
+	struct rsn_pmksa_cache_supp *initiator_pmksa;
 	/* Pairing responder PMKSA cache */
-	struct rsn_pmksa_cache *responder_pmksa;
+	struct rsn_pmksa_cache_auth *responder_pmksa;
 
 	/* DevIK variables: Cipher version, DevIK, and its lifetime
 	 * These are fetched from the P2P2 included in the PASN Encrypted Data

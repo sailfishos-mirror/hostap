@@ -37,7 +37,7 @@ struct ieee80211_ht_capabilities;
 struct full_dynamic_vlan;
 enum wps_event;
 union wps_event_data;
-struct rsn_pmksa_cache_entry;
+struct rsn_pmksa_cache_entry_auth;
 #ifdef CONFIG_MESH
 struct mesh_conf;
 #endif /* CONFIG_MESH */
@@ -328,7 +328,7 @@ struct hostapd_data {
 #ifdef CONFIG_IEEE8021X_AUTH
 	void (*send_eap_req)(struct hostapd_data *hapd, struct sta_info *sta,
 			     u8 type, u16 auth_transaction, u16 status,
-			     struct rsn_pmksa_cache_entry *cached_pmk,
+			     struct rsn_pmksa_cache_entry_auth *cached_pmk,
 			     const u8 *eap_req, size_t eap_req_len);
 #endif /* CONFIG_IEEE8021X_AUTH */
 

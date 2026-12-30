@@ -45,8 +45,8 @@ struct wpa_sm {
 
 	struct eapol_sm *eapol; /* EAPOL state machine from upper level code */
 
-	struct rsn_pmksa_cache *pmksa; /* PMKSA cache */
-	struct rsn_pmksa_cache_entry *cur_pmksa; /* current PMKSA entry */
+	struct rsn_pmksa_cache_supp *pmksa; /* PMKSA cache */
+	struct rsn_pmksa_cache_entry_supp *cur_pmksa; /* current PMKSA entry */
 	struct dl_list pmksa_candidates;
 
 	struct l2_packet_data *l2_preauth;
@@ -584,7 +584,7 @@ static inline int wpa_sm_set_ltf_keyseed(struct wpa_sm *sm, const u8 *own_addr,
 
 static inline void
 wpa_sm_notify_pmksa_cache_entry(struct wpa_sm *sm,
-				struct rsn_pmksa_cache_entry *entry)
+				struct rsn_pmksa_cache_entry_supp *entry)
 {
 	if (sm->ctx->notify_pmksa_cache_entry)
 		sm->ctx->notify_pmksa_cache_entry(sm->ctx->ctx, entry);

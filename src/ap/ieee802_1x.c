@@ -1130,7 +1130,7 @@ void ieee802_1x_receive(struct hostapd_data *hapd, const u8 *sa, const u8 *buf,
 	struct ieee802_1x_hdr *hdr;
 	struct ieee802_1x_eapol_key *key;
 	u16 datalen;
-	struct rsn_pmksa_cache_entry *pmksa;
+	struct rsn_pmksa_cache_entry_auth *pmksa;
 	int key_mgmt;
 
 	if (!hapd->conf->ieee802_1x && !hapd->conf->wpa &&
@@ -1361,7 +1361,7 @@ void ieee802_1x_receive(struct hostapd_data *hapd, const u8 *sa, const u8 *buf,
  */
 void ieee802_1x_new_station(struct hostapd_data *hapd, struct sta_info *sta)
 {
-	struct rsn_pmksa_cache_entry *pmksa;
+	struct rsn_pmksa_cache_entry_auth *pmksa;
 	int reassoc = 1;
 	int force_1x = 0;
 	int key_mgmt;

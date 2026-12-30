@@ -469,13 +469,12 @@ void wpa_supplicant_mark_disassoc(struct wpa_supplicant *wpa_s)
 }
 
 
-static int wpa_find_assoc_pmkid_okc(struct wpa_supplicant *wpa_s,
-				     struct wpa_ie_data *ie,
-				     struct rsn_pmksa_cache_entry *cur_pmksa,
-				     int authorized)
+static int wpa_find_assoc_pmkid_okc(
+	struct wpa_supplicant *wpa_s, struct wpa_ie_data *ie,
+	struct rsn_pmksa_cache_entry_supp *cur_pmksa, int authorized)
 {
 #if !defined(CONFIG_NO_WPA)
-	struct rsn_pmksa_cache_entry *okc_entry;
+	struct rsn_pmksa_cache_entry_supp *okc_entry;
 	u8 derived_pmkid[PMKID_LEN];
 	const u8 *aa;
 	u8 bssid[ETH_ALEN];
@@ -583,7 +582,7 @@ static void wpa_find_assoc_pmkid(struct wpa_supplicant *wpa_s, bool authorized)
 	struct wpa_ie_data ie;
 	int pmksa_set = -1;
 	size_t i;
-	struct rsn_pmksa_cache_entry *cur_pmksa;
+	struct rsn_pmksa_cache_entry_supp *cur_pmksa;
 
 	/* Start with assumption of no PMKSA cache entry match for cases other
 	 * than SAE. In particular, this is needed to generate the PMKSA cache
@@ -5035,10 +5034,10 @@ out:
 #ifdef CONFIG_PMKSA_PRIVACY
 static void wpas_pmksa_privacy_assoc(struct wpa_supplicant *wpa_s)
 {
-	struct rsn_pmksa_cache *t = wpa_sm_get_pmksa_cache(wpa_s->wpa);
+	struct rsn_pmksa_cache_supp *t = wpa_sm_get_pmksa_cache(wpa_s->wpa);
 	const u8 *addr = wpa_s->valid_links ?
 		wpa_s->ap_mld_addr : wpa_s->bssid;
-	struct rsn_pmksa_cache_entry *e;
+	struct rsn_pmksa_cache_entry_supp *e;
 	u8 pmkid[PMKID_LEN];
 	bool privacy;
 

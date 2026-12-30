@@ -50,7 +50,8 @@ struct pasn_data {
 	u8 own_addr[ETH_ALEN];
 	u8 peer_addr[ETH_ALEN];
 	u8 bssid[ETH_ALEN];
-	struct rsn_pmksa_cache *pmksa;
+	struct rsn_pmksa_cache_supp *pmksa_supp;
+	struct rsn_pmksa_cache_auth *pmksa_auth;
 	bool derive_kdk;
 	size_t kdk_len;
 	void *cb_ctx;
@@ -139,11 +140,7 @@ struct pasn_data {
 	size_t pmk_r1_len;
 	u8 pmk_r1_name[WPA_PMK_NAME_LEN];
 #endif /* CONFIG_IEEE80211R */
-	/* Note that this pointers to RSN PMKSA cache are actually defined
-	 * differently for the PASN initiator (using RSN Supplicant
-	 * implementation) and PASN responser (using RSN Authenticator
-	 * implementation). Functions cannot be mixed between those cases. */
-	struct rsn_pmksa_cache_entry *pmksa_entry;
+	struct rsn_pmksa_cache_entry_supp *pmksa_entry_supp;
 	struct eapol_sm *eapol;
 	int fast_reauth;
 #ifdef CONFIG_TESTING_OPTIONS
@@ -237,9 +234,9 @@ struct pasn_data {
 	int (*eppke_set_key)(void *ctx, enum wpa_alg alg, const u8 *addr,
 			     int vlan_id, const u8 *key, size_t key_len);
 #endif /* CONFIG_ENC_ASSOC */
-	struct rsn_pmksa_cache_entry *
-	(*pmksa_cache_search)(void *ctx, const u8 *spa, const u8 *pmkid,
-			      bool is_ml);
+	struct rsn_pmksa_cache_entry_auth *
+	(*pmksa_cache_search_auth)(void *ctx, const u8 *spa, const u8 *pmkid,
+				   bool is_ml);
 #ifdef CONFIG_SAE
 	/**
 	 * get_pt_for_pw_id - Look up SAE PT for a given password identifier
@@ -311,7 +308,7 @@ int handle_auth_pasn_3(struct pasn_data *pasn, const u8 *own_addr,
 		       const struct ieee80211_mgmt *mgmt, size_t len);
 int handle_auth_pasn_resp(struct pasn_data *pasn, const u8 *own_addr,
 			  const u8 *peer_addr,
-			  struct rsn_pmksa_cache_entry *pmksa, u16 status);
+			  struct rsn_pmksa_cache_entry_auth *pmksa, u16 status);
 
 struct pasn_data * pasn_data_init(void);
 void pasn_data_deinit(struct pasn_data *pasn);
@@ -327,10 +324,11 @@ void pasn_register_callbacks(struct pasn_data *pasn, void *cb_ctx,
 						  const u8 *addr, int vlan_id,
 						  const u8 *key,
 						  size_t key_len),
-			     struct rsn_pmksa_cache_entry *
-			     (*pmksa_cache_search)(void *ctx, const u8 *spa,
-						   const u8 *pmkid,
-						   bool is_ml));
+			     struct rsn_pmksa_cache_entry_auth *
+			     (*pmksa_cache_search_auth)(void *ctx,
+							const u8 *spa,
+							const u8 *pmkid,
+							bool is_ml));
 
 void pasn_enable_kdk_derivation(struct pasn_data *pasn);
 void pasn_disable_kdk_derivation(struct pasn_data *pasn);
@@ -342,22 +340,22 @@ void pasn_set_own_mld_addr(struct pasn_data *pasn, const u8 *addr);
 void pasn_set_peer_addr(struct pasn_data *pasn, const u8 *addr);
 void pasn_set_bssid(struct pasn_data *pasn, const u8 *addr);
 void pasn_set_initiator_pmksa(struct pasn_data *pasn,
-			      struct rsn_pmksa_cache *pmksa);
+			      struct rsn_pmksa_cache_supp *pmksa);
 void pasn_set_responder_pmksa(struct pasn_data *pasn,
-			      struct rsn_pmksa_cache *pmksa);
+			      struct rsn_pmksa_cache_auth *pmksa);
 int pasn_set_pt(struct pasn_data *pasn, struct sae_pt *pt);
-struct rsn_pmksa_cache * pasn_initiator_pmksa_cache_init(void);
-void pasn_initiator_pmksa_cache_deinit(struct rsn_pmksa_cache *pmksa);
-int pasn_initiator_pmksa_cache_add(struct rsn_pmksa_cache *pmksa,
+struct rsn_pmksa_cache_supp * pasn_initiator_pmksa_cache_init(void);
+void pasn_initiator_pmksa_cache_deinit(struct rsn_pmksa_cache_supp *pmksa);
+int pasn_initiator_pmksa_cache_add(struct rsn_pmksa_cache_supp *pmksa,
 				   const u8 *own_addr, const u8 *bssid,
 				   const u8 *pmk, size_t pmk_len,
 				   const u8 *pmkid, int akmp);
-int pasn_initiator_pmksa_cache_get(struct rsn_pmksa_cache *pmksa,
+int pasn_initiator_pmksa_cache_get(struct rsn_pmksa_cache_supp *pmksa,
 				   const u8 *bssid, u8 *pmkid, u8 *pmk,
 				   size_t *pmk_len);
-void pasn_initiator_pmksa_cache_remove(struct rsn_pmksa_cache *pmksa,
+void pasn_initiator_pmksa_cache_remove(struct rsn_pmksa_cache_supp *pmksa,
 				       const u8 *bssid);
-void pasn_initiator_pmksa_cache_flush(struct rsn_pmksa_cache *pmksa);
+void pasn_initiator_pmksa_cache_flush(struct rsn_pmksa_cache_supp *pmksa);
 
 /* Responder */
 void pasn_set_noauth(struct pasn_data *pasn, bool noauth);
@@ -373,18 +371,18 @@ int pasn_set_security_profile(struct pasn_data *pasn, const u8 *sp,
 			      size_t sp_len);
 void pasn_set_mfp(struct pasn_data *pasn, enum mfp_options mfp);
 
-struct rsn_pmksa_cache * pasn_responder_pmksa_cache_init(void);
-void pasn_responder_pmksa_cache_deinit(struct rsn_pmksa_cache *pmksa);
-int pasn_responder_pmksa_cache_add(struct rsn_pmksa_cache *pmksa,
+struct rsn_pmksa_cache_auth * pasn_responder_pmksa_cache_init(void);
+void pasn_responder_pmksa_cache_deinit(struct rsn_pmksa_cache_auth *pmksa);
+int pasn_responder_pmksa_cache_add(struct rsn_pmksa_cache_auth *pmksa,
 				   const u8 *own_addr, const u8 *bssid,
 				   const u8 *pmk, size_t pmk_len,
 				   const u8 *pmkid, int akmp);
-int pasn_responder_pmksa_cache_get(struct rsn_pmksa_cache *pmksa,
+int pasn_responder_pmksa_cache_get(struct rsn_pmksa_cache_auth *pmksa,
 				   const u8 *bssid, u8 *pmkid, u8 *pmk,
 				   size_t *pmk_len);
-void pasn_responder_pmksa_cache_remove(struct rsn_pmksa_cache *pmksa,
+void pasn_responder_pmksa_cache_remove(struct rsn_pmksa_cache_auth *pmksa,
 				       const u8 *bssid);
-void pasn_responder_pmksa_cache_flush(struct rsn_pmksa_cache *pmksa);
+void pasn_responder_pmksa_cache_flush(struct rsn_pmksa_cache_auth *pmksa);
 
 int pasn_get_akmp(struct pasn_data *pasn);
 int pasn_get_cipher(struct pasn_data *pasn);

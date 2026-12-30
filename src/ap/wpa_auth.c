@@ -716,7 +716,7 @@ static int wpa_auth_pmksa_clear_auth_cb(struct wpa_authenticator *wpa_auth,
 #endif /* CONFIG_IEEE80211BE */
 
 
-static void wpa_auth_pmksa_free_cb(struct rsn_pmksa_cache_entry *entry,
+static void wpa_auth_pmksa_free_cb(struct rsn_pmksa_cache_entry_auth *entry,
 				   void *ctx)
 {
 	struct wpa_authenticator *wpa_auth = ctx;
@@ -6945,7 +6945,7 @@ int wpa_auth_sta_fils_tk_already_set(struct wpa_state_machine *sm)
 
 
 int wpa_auth_sta_clear_pmksa(struct wpa_state_machine *sm,
-			     struct rsn_pmksa_cache_entry *entry)
+			     struct rsn_pmksa_cache_entry_auth *entry)
 {
 	if (!sm || sm->pmksa != entry)
 		return -1;
@@ -6954,7 +6954,7 @@ int wpa_auth_sta_clear_pmksa(struct wpa_state_machine *sm,
 }
 
 
-struct rsn_pmksa_cache_entry *
+struct rsn_pmksa_cache_entry_auth *
 wpa_auth_sta_get_pmksa(struct wpa_state_machine *sm)
 {
 	return sm ? sm->pmksa : NULL;
@@ -6981,7 +6981,7 @@ int wpa_auth_pmksa_add(struct wpa_state_machine *sm, const u8 *pmk,
 		       unsigned int pmk_len,
 		       int session_timeout, struct eapol_state_machine *eapol)
 {
-	struct rsn_pmksa_cache *pmksa;
+	struct rsn_pmksa_cache_auth *pmksa;
 
 	if (!sm || sm->wpa != WPA_VERSION_WPA2 ||
 	    sm->wpa_auth->conf.disable_pmksa_caching)
@@ -7055,8 +7055,8 @@ int wpa_auth_pmksa_add_sae(struct wpa_authenticator *wpa_auth, const u8 *addr,
 			   const u8 *pmk, size_t pmk_len, const u8 *pmkid,
 			   int akmp, bool is_ml, int vlan_id)
 {
-	struct rsn_pmksa_cache *pmksa = wpa_auth->pmksa;
-	struct rsn_pmksa_cache_entry *entry;
+	struct rsn_pmksa_cache_auth *pmksa = wpa_auth->pmksa;
+	struct rsn_pmksa_cache_entry_auth *entry;
 	const u8 *aa = wpa_auth->addr;
 
 	if (wpa_auth->conf.disable_pmksa_caching)
@@ -7107,7 +7107,7 @@ int wpa_auth_pmksa_add_pmkid_only(struct wpa_authenticator *wpa_auth,
 				  const u8 *addr, const u8 *pmk,
 				  size_t pmk_len, const u8 *pmkid, int akmp)
 {
-	struct rsn_pmksa_cache_entry *entry;
+	struct rsn_pmksa_cache_entry_auth *entry;
 
 	if (wpa_auth->conf.disable_pmksa_caching)
 		return -1;
@@ -7140,7 +7140,7 @@ int wpa_auth_pmksa_add_pmkid_only(struct wpa_authenticator *wpa_auth,
 void wpa_auth_pmksa_remove_pmkid(struct wpa_authenticator *wpa_auth,
 				 const u8 *pmkid)
 {
-	struct rsn_pmksa_cache_entry *entry;
+	struct rsn_pmksa_cache_entry_auth *entry;
 
 	if (!wpa_auth || !pmkid)
 		return;
@@ -7172,9 +7172,9 @@ int wpa_auth_pmksa_add2(struct wpa_authenticator *wpa_auth, const u8 *addr,
 			int session_timeout, int akmp, const u8 *dpp_pkhash,
 			bool is_ml, struct eapol_state_machine *eapol)
 {
-	struct rsn_pmksa_cache *pmksa;
+	struct rsn_pmksa_cache_auth *pmksa;
 	const u8 *aa;
-	struct rsn_pmksa_cache_entry *entry;
+	struct rsn_pmksa_cache_entry_auth *entry;
 
 	if (!wpa_auth || wpa_auth->conf.disable_pmksa_caching)
 		return -1;
@@ -7207,7 +7207,7 @@ int wpa_auth_pmksa_add2(struct wpa_authenticator *wpa_auth, const u8 *addr,
 void wpa_auth_pmksa_remove(struct wpa_authenticator *wpa_auth,
 			   const u8 *sta_addr)
 {
-	struct rsn_pmksa_cache_entry *pmksa;
+	struct rsn_pmksa_cache_entry_auth *pmksa;
 
 	if (!wpa_auth)
 		return;
@@ -7294,12 +7294,12 @@ int wpa_auth_pmksa_list_mesh(struct wpa_authenticator *wpa_auth, const u8 *addr,
 }
 
 
-struct rsn_pmksa_cache_entry *
+struct rsn_pmksa_cache_entry_auth *
 wpa_auth_pmksa_create_entry(const u8 *aa, const u8 *spa, const u8 *pmk,
 			    size_t pmk_len, int akmp,
 			    const u8 *pmkid, int expiration)
 {
-	struct rsn_pmksa_cache_entry *entry;
+	struct rsn_pmksa_cache_entry_auth *entry;
 	struct os_reltime now;
 
 	entry = pmksa_cache_auth_create_entry(pmk, pmk_len, pmkid, NULL, 0, aa,
@@ -7315,7 +7315,7 @@ wpa_auth_pmksa_create_entry(const u8 *aa, const u8 *spa, const u8 *pmk,
 
 
 int wpa_auth_pmksa_add_entry(struct wpa_authenticator *wpa_auth,
-			     struct rsn_pmksa_cache_entry *entry)
+			     struct rsn_pmksa_cache_entry_auth *entry)
 {
 	int ret;
 
@@ -7335,7 +7335,7 @@ int wpa_auth_pmksa_add_entry(struct wpa_authenticator *wpa_auth,
 #endif /* CONFIG_PMKSA_CACHE_EXTERNAL */
 
 
-struct rsn_pmksa_cache *
+struct rsn_pmksa_cache_auth *
 wpa_auth_get_pmksa_cache(struct wpa_authenticator *wpa_auth, bool is_ml)
 {
 	if (!wpa_auth || !wpa_auth->pmksa)
@@ -7348,7 +7348,7 @@ wpa_auth_get_pmksa_cache(struct wpa_authenticator *wpa_auth, bool is_ml)
 }
 
 
-struct rsn_pmksa_cache_entry *
+struct rsn_pmksa_cache_entry_auth *
 wpa_auth_pmksa_get(struct wpa_authenticator *wpa_auth, const u8 *sta_addr,
 		   const u8 *pmkid)
 {
@@ -7362,7 +7362,7 @@ int wpa_auth_pmksa_get_pmk(struct wpa_authenticator *wpa_auth,
 			   const u8 *sta_addr, const u8 **pmk, size_t *pmk_len,
 			   const u8 **pmkid)
 {
-	struct rsn_pmksa_cache_entry *pmksa;
+	struct rsn_pmksa_cache_entry_auth *pmksa;
 
 	pmksa = wpa_auth_pmksa_get(wpa_auth, sta_addr, NULL);
 	if (!pmksa) {
@@ -7378,7 +7378,7 @@ int wpa_auth_pmksa_get_pmk(struct wpa_authenticator *wpa_auth,
 }
 
 
-void wpa_auth_pmksa_set_to_sm(struct rsn_pmksa_cache_entry *pmksa,
+void wpa_auth_pmksa_set_to_sm(struct rsn_pmksa_cache_entry_auth *pmksa,
 			      struct wpa_state_machine *sm,
 			      struct wpa_authenticator *wpa_auth,
 			      u8 *pmkid, u8 *pmk, size_t *pmk_len)
@@ -7395,7 +7395,7 @@ void wpa_auth_pmksa_set_to_sm(struct rsn_pmksa_cache_entry *pmksa,
 
 
 void wpa_auth_sm_set_pmksa_epp(struct wpa_state_machine *sm,
-			       struct rsn_pmksa_cache_entry *pmksa)
+			       struct rsn_pmksa_cache_entry_auth *pmksa)
 {
 	if (sm) {
 		sm->pmksa = pmksa;
@@ -7729,7 +7729,7 @@ void wpa_auth_reconfig_group_keys(struct wpa_authenticator *wpa_auth)
 struct wpa_auth_fils_iter_data {
 	struct wpa_authenticator *auth;
 	const u8 *cache_id;
-	struct rsn_pmksa_cache_entry *pmksa;
+	struct rsn_pmksa_cache_entry_auth *pmksa;
 	const u8 *spa;
 	const u8 *pmkid;
 };
@@ -7748,7 +7748,7 @@ static int wpa_auth_fils_iter(struct wpa_authenticator *a, void *ctx)
 }
 
 
-struct rsn_pmksa_cache_entry *
+struct rsn_pmksa_cache_entry_auth *
 wpa_auth_pmksa_get_fils_cache_id(struct wpa_authenticator *wpa_auth,
 				 const u8 *sta_addr, const u8 *pmkid)
 {

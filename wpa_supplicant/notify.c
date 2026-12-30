@@ -1080,7 +1080,7 @@ void wpas_notify_anqp_query_done(struct wpa_supplicant *wpa_s,
 
 
 void wpas_notify_pmk_cache_added(struct wpa_supplicant *wpa_s,
-				 struct rsn_pmksa_cache_entry *entry)
+				 struct rsn_pmksa_cache_entry_supp *entry)
 {
 	/* TODO: Notify external entities of the added PMKSA cache entry */
 }

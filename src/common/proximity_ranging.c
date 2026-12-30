@@ -1888,10 +1888,10 @@ static int pr_pasn_initialize(struct pr_data *pr, struct pr_device *dev,
 	os_memcpy(pasn->peer_addr, addr, ETH_ALEN);
 
 	if (dev->pasn_role == PR_ROLE_PASN_INITIATOR) {
-		pasn->pmksa = pr->initiator_pmksa;
+		pasn->pmksa_supp = pr->initiator_pmksa;
 		os_memcpy(pasn->bssid, pasn->peer_addr, ETH_ALEN);
 	} else {
-		pasn->pmksa = pr->responder_pmksa;
+		pasn->pmksa_auth = pr->responder_pmksa;
 		os_memcpy(pasn->bssid, pasn->own_addr, ETH_ALEN);
 	}
 

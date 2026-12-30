@@ -1582,7 +1582,7 @@ static int wpas_idp_setup_sta(struct wpas_idp_session *session)
 {
 	struct wpa_supplicant *iface_wpa_s;
 	struct wpa_ssid *ssid_conf;
-	struct rsn_pmksa_cache_entry *pmksa;
+	struct rsn_pmksa_cache_entry_supp *pmksa;
 	struct os_reltime now;
 	char ssid_hex[SSID_MAX_LEN * 2 + 1];
 

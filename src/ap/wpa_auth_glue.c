@@ -541,7 +541,7 @@ static const u8 * hostapd_wpa_auth_get_psk(void *ctx, const u8 *addr,
 	if (((hapd->conf->wpa_key_mgmt | hapd->conf->rsn_override_key_mgmt |
 	      hapd->conf->rsn_override_key_mgmt_2) &
 	     WPA_KEY_MGMT_OWE) && sta) {
-		struct rsn_pmksa_cache_entry *sa;
+		struct rsn_pmksa_cache_entry_auth *sa;
 
 		sa = wpa_auth_sta_get_pmksa(sta->wpa_sm);
 		if (sa && sa->akmp == WPA_KEY_MGMT_OWE) {

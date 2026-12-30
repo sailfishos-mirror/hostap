@@ -1628,8 +1628,9 @@ int wpas_pasn_auth_rx(struct wpa_supplicant *wpa_s,
 				wpa_s->pasn_params ? wpa_s : NULL,
 				pasn_get_akmp(pasn), pasn->auth_alg);
 
-		if (pasn->pmksa_entry)
-			wpa_sm_set_cur_pmksa(wpa_s->wpa, pasn->pmksa_entry);
+		if (pasn->pmksa_entry_supp)
+			wpa_sm_set_cur_pmksa(wpa_s->wpa,
+					     pasn->pmksa_entry_supp);
 
 		if (pasn->auth_alg == WLAN_AUTH_EPPKE) {
 #ifdef CONFIG_SME

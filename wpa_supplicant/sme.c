@@ -79,8 +79,8 @@ static const u8 * sme_get_peer_addr(struct wpa_supplicant *wpa_s, bool external)
 
 const u8 * sme_get_ext_auth_pmkid(struct wpa_supplicant *wpa_s)
 {
-	struct rsn_pmksa_cache *cache;
-	struct rsn_pmksa_cache_entry *entry;
+	struct rsn_pmksa_cache_supp *cache;
+	struct rsn_pmksa_cache_entry_supp *entry;
 	const u8 *peer;
 
 	peer = sme_get_peer_addr(wpa_s, true);
@@ -140,8 +140,8 @@ static int sme_get_pmk_for_1x_auth(struct wpa_supplicant *wpa_s,
 				    const u8 *pmkid, bool external,
 				    u8 *pmk_buf, size_t *pmk_len)
 {
-	struct rsn_pmksa_cache *pmksa_cache;
-	struct rsn_pmksa_cache_entry *entry;
+	struct rsn_pmksa_cache_supp *pmksa_cache;
+	struct rsn_pmksa_cache_entry_supp *entry;
 	const u8 *peer_addr;
 	struct wpa_ssid *ssid;
 	int key_mgmt;
@@ -1294,7 +1294,7 @@ static void sme_check_802_1x_pmksa_caching(struct wpa_supplicant *wpa_s,
 					   struct wpa_ssid *ssid,
 					   bool external)
 {
-	struct rsn_pmksa_cache_entry *pmksa;
+	struct rsn_pmksa_cache_entry_supp *pmksa;
 	const u8 *peer_addr;
 	int key_mgmt;
 
@@ -3161,7 +3161,7 @@ void sme_send_external_auth_status(struct wpa_supplicant *wpa_s, u16 status)
 	if (status == WLAN_STATUS_SUCCESS &&
 	    wpa_s->sme.ext_auth_alg == WLAN_AUTH_EPPKE &&
 	    wpa_s->pasn.using_pmksa) {
-		struct rsn_pmksa_cache_entry *pmksa;
+		struct rsn_pmksa_cache_entry_supp *pmksa;
 
 		pmksa = pmksa_cache_get_current(wpa_s->wpa);
 		if (pmksa)
@@ -3172,7 +3172,7 @@ void sme_send_external_auth_status(struct wpa_supplicant *wpa_s, u16 status)
 	if (status == WLAN_STATUS_SUCCESS &&
 	    wpa_s->sme.ext_auth_alg == WLAN_AUTH_802_1X) {
 		struct ptksa_cache_entry *entry;
-		struct rsn_pmksa_cache_entry *pmksa;
+		struct rsn_pmksa_cache_entry_supp *pmksa;
 
 		entry = ptksa_cache_get(wpa_s->ptksa,
 					sme_get_peer_addr(wpa_s, true),
@@ -3225,7 +3225,7 @@ static int sme_handle_external_auth_start(struct wpa_supplicant *wpa_s,
 	if (ssid->pmk_valid &&
 	    pmksa_cache_set_current(wpa_s->wpa, NULL, ext_auth->bssid, ssid, 0,
 				    NULL, WPA_KEY_MGMT_SAE, false) == 0) {
-		struct rsn_pmksa_cache_entry *pmksa;
+		struct rsn_pmksa_cache_entry_supp *pmksa;
 
 		wpa_dbg(wpa_s, MSG_DEBUG,
 			"SAE: External auth served from cached PMKSA");
@@ -5335,7 +5335,7 @@ static void sme_process_802_1x_auth_response(struct wpa_supplicant *wpa_s,
 #ifdef CONFIG_PQC
 	if (auth->status_code == WLAN_STATUS_802_1_X_AUTH_SUCCESS &&
 	    wpa_key_mgmt_pqc(wpa_s->key_mgmt)) {
-		struct rsn_pmksa_cache_entry *pmksa;
+		struct rsn_pmksa_cache_entry_supp *pmksa;
 		struct wpa_ssid *sp_ssid = external ?
 			wpa_s->sme.ext_auth_wpa_ssid : wpa_s->current_ssid;
 		u8 pmk[PMK_LEN_MAX];
@@ -5585,8 +5585,9 @@ void sme_event_auth(struct wpa_supplicant *wpa_s, union wpa_event_data *data)
 		eloop_cancel_timeout(sme_auth_comeback_timer, wpa_s, NULL);
 		wpa_s->sme.auth_comeback_pending = false;
 
-		if (pasn->pmksa_entry)
-			wpa_sm_set_cur_pmksa(wpa_s->wpa, pasn->pmksa_entry);
+		if (pasn->pmksa_entry_supp)
+			wpa_sm_set_cur_pmksa(wpa_s->wpa,
+					     pasn->pmksa_entry_supp);
 		wpa_sm_set_pmk(wpa_s->wpa, pasn->pmk, pasn->pmk_len,
 			       pasn->sae.pmkid, NULL, pasn_params.group);
 
@@ -5991,7 +5992,7 @@ void sme_associate(struct wpa_supplicant *wpa_s, enum wpas_mode mode,
 	if (DPP_VERSION > 1 && wpa_s->key_mgmt == WPA_KEY_MGMT_DPP && ssid &&
 	    ssid->dpp_netaccesskey && ssid->dpp_pfs != 2 &&
 	    !ssid->dpp_pfs_fallback) {
-		struct rsn_pmksa_cache_entry *pmksa;
+		struct rsn_pmksa_cache_entry_supp *pmksa;
 
 		pmksa = pmksa_cache_get_current(wpa_s->wpa);
 		if (!pmksa || !pmksa->dpp_pfs)
@@ -6781,7 +6782,7 @@ void sme_event_assoc_reject(struct wpa_supplicant *wpa_s,
 	    wpa_s->current_ssid->key_mgmt == WPA_KEY_MGMT_DPP &&
 	    !data->assoc_reject.timed_out &&
 	    data->assoc_reject.status_code == WLAN_STATUS_INVALID_PMKID) {
-		struct rsn_pmksa_cache_entry *pmksa;
+		struct rsn_pmksa_cache_entry_supp *pmksa;
 
 		pmksa = pmksa_cache_get_current(wpa_s->wpa);
 		if (pmksa) {

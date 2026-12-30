@@ -27,19 +27,19 @@
 #include "pasn_common.h"
 
 
-struct rsn_pmksa_cache * pasn_responder_pmksa_cache_init(void)
+struct rsn_pmksa_cache_auth * pasn_responder_pmksa_cache_init(void)
 {
 	return pmksa_cache_auth_init(NULL, NULL);
 }
 
 
-void pasn_responder_pmksa_cache_deinit(struct rsn_pmksa_cache *pmksa)
+void pasn_responder_pmksa_cache_deinit(struct rsn_pmksa_cache_auth *pmksa)
 {
 	return pmksa_cache_auth_deinit(pmksa);
 }
 
 
-int pasn_responder_pmksa_cache_add(struct rsn_pmksa_cache *pmksa,
+int pasn_responder_pmksa_cache_add(struct rsn_pmksa_cache_auth *pmksa,
 				   const u8 *own_addr, const u8 *bssid,
 				   const u8 *pmk, size_t pmk_len,
 				   const u8 *pmkid, int akmp)
@@ -52,11 +52,11 @@ int pasn_responder_pmksa_cache_add(struct rsn_pmksa_cache *pmksa,
 }
 
 
-int pasn_responder_pmksa_cache_get(struct rsn_pmksa_cache *pmksa,
+int pasn_responder_pmksa_cache_get(struct rsn_pmksa_cache_auth *pmksa,
 				   const u8 *bssid, u8 *pmkid, u8 *pmk,
 				   size_t *pmk_len)
 {
-	struct rsn_pmksa_cache_entry *entry;
+	struct rsn_pmksa_cache_entry_auth *entry;
 
 	entry = pmksa_cache_auth_get(pmksa, bssid, NULL);
 	if (entry) {
@@ -69,10 +69,10 @@ int pasn_responder_pmksa_cache_get(struct rsn_pmksa_cache *pmksa,
 }
 
 
-void pasn_responder_pmksa_cache_remove(struct rsn_pmksa_cache *pmksa,
+void pasn_responder_pmksa_cache_remove(struct rsn_pmksa_cache_auth *pmksa,
 				       const u8 *bssid)
 {
-	struct rsn_pmksa_cache_entry *entry;
+	struct rsn_pmksa_cache_entry_auth *entry;
 
 	entry = pmksa_cache_auth_get(pmksa, bssid, NULL);
 	if (!entry)
@@ -82,17 +82,17 @@ void pasn_responder_pmksa_cache_remove(struct rsn_pmksa_cache *pmksa,
 }
 
 
-void pasn_responder_pmksa_cache_flush(struct rsn_pmksa_cache *pmksa)
+void pasn_responder_pmksa_cache_flush(struct rsn_pmksa_cache_auth *pmksa)
 {
 	return pmksa_cache_auth_flush(pmksa);
 }
 
 
 void pasn_set_responder_pmksa(struct pasn_data *pasn,
-			      struct rsn_pmksa_cache *pmksa)
+			      struct rsn_pmksa_cache_auth *pmksa)
 {
 	if (pasn)
-		pasn->pmksa = pmksa;
+		pasn->pmksa_auth = pmksa;
 }
 
 
@@ -230,7 +230,7 @@ static int pasn_wd_handle_sae_confirm(struct pasn_data *pasn,
 	const u8 *data;
 	size_t buf_len;
 	u16 res, alg, seq, status;
-	struct rsn_pmksa_cache_entry *entry;
+	struct rsn_pmksa_cache_entry_auth *entry;
 
 	if (!wd)
 		return -1;
@@ -281,7 +281,7 @@ static int pasn_wd_handle_sae_confirm(struct pasn_data *pasn,
 	if (pasn->auth_alg == WLAN_AUTH_EPPKE)
 		os_memcpy(pasn->epp_pmkid_cur, pasn->sae.pmkid, PMKID_LEN);
 #endif /* CONFIG_PMKSA_PRIVACY */
-	entry = pmksa_cache_auth_add(pasn->pmksa, pasn->sae.pmk,
+	entry = pmksa_cache_auth_add(pasn->pmksa_auth, pasn->sae.pmk,
 				     pasn->sae.pmk_len, pasn->sae.pmkid,
 				     NULL, 0, pasn->own_addr, peer_addr, 0,
 				     NULL, pasn->sae.akmp,
@@ -592,7 +592,7 @@ static void handle_auth_pasn_comeback(struct pasn_data *pasn,
 
 int handle_auth_pasn_resp(struct pasn_data *pasn, const u8 *own_addr,
 			  const u8 *peer_addr,
-			  struct rsn_pmksa_cache_entry *pmksa, u16 status)
+			  struct rsn_pmksa_cache_entry_auth *pmksa, u16 status)
 {
 	struct wpabuf *buf, *pubkey = NULL, *wrapped_data_buf = NULL;
 	struct wpabuf *rsn_buf = NULL;
@@ -828,7 +828,7 @@ fail:
 }
 
 
-static struct rsn_pmksa_cache_entry *
+static struct rsn_pmksa_cache_entry_auth *
 pasn_resp_find_pmksa(struct pasn_data *pasn, const struct ieee80211_mgmt *mgmt,
 		     const struct ieee802_11_elems *elems, const u8 *peer_addr,
 		     const u8 *pmkid)
@@ -839,15 +839,15 @@ pasn_resp_find_pmksa(struct pasn_data *pasn, const struct ieee80211_mgmt *mgmt,
 	 * based on the MAC address. With PMKSA caching privacy, PMKSA entries
 	 * can still be found using the latest derived PMKID. In this cases,
 	 * the MAC address matching is not used. */
-	if (pasn->pmksa_cache_search &&
+	if (pasn->pmksa_cache_search_auth &&
 	    mgmt->u.auth.auth_alg == WLAN_AUTH_EPPKE &&
 	    pasn->pmksa_caching_privacy &&
 	    ieee802_11_rsnx_capab_len(elems->rsnxe, elems->rsnxe_len,
 				      WLAN_RSNX_CAPAB_PMKSA_CACHING_PRIVACY)) {
-		struct rsn_pmksa_cache_entry *pmksa;
+		struct rsn_pmksa_cache_entry_auth *pmksa;
 
-		pmksa = pasn->pmksa_cache_search(pasn->cb_ctx, NULL, pmkid,
-						 pasn->is_ml_peer);
+		pmksa = pasn->pmksa_cache_search_auth(pasn->cb_ctx, NULL, pmkid,
+						      pasn->is_ml_peer);
 		if (pmksa) {
 			os_memcpy(pasn->epp_pmkid_cur, pmkid, PMKID_LEN);
 			return pmksa;
@@ -855,7 +855,7 @@ pasn_resp_find_pmksa(struct pasn_data *pasn, const struct ieee80211_mgmt *mgmt,
 	}
 #endif /* CONFIG_PMKSA_PRIVACY */
 
-	return pmksa_cache_auth_get(pasn->pmksa, peer_addr, pmkid);
+	return pmksa_cache_auth_get(pasn->pmksa_auth, peer_addr, pmkid);
 }
 
 
@@ -867,7 +867,7 @@ int handle_auth_pasn_1(struct pasn_data *pasn,
 	struct ieee802_11_elems elems;
 	struct wpa_ie_data rsn_data;
 	struct wpa_pasn_params_data pasn_params;
-	struct rsn_pmksa_cache_entry *pmksa = NULL;
+	struct rsn_pmksa_cache_entry_auth *pmksa = NULL;
 	const u8 *cached_pmk = NULL;
 	size_t cached_pmk_len = 0;
 	struct wpabuf *wrapped_data = NULL, *secret = NULL;
@@ -1105,7 +1105,7 @@ int handle_auth_pasn_1(struct pasn_data *pasn,
 
 	if (!pasn->noauth && (pasn->akmp == WPA_KEY_MGMT_PASN ||
 			      pasn->akmp == WPA_KEY_MGMT_EPPKE) &&
-	    (!rsn_data.num_pmkid || !pasn->pmksa)) {
+	    (!rsn_data.num_pmkid || !pasn->pmksa_auth)) {
 		wpa_printf(MSG_DEBUG, "PASN/EPPKE: Refuse UNAUTH");
 		status = WLAN_STATUS_UNSPECIFIED_FAILURE;
 		goto send_resp;
@@ -1200,7 +1200,7 @@ int handle_auth_pasn_1(struct pasn_data *pasn,
 		} else {
 			wpa_printf(MSG_DEBUG, "PASN: Try to find PMKSA entry");
 
-			if (pasn->pmksa) {
+			if (pasn->pmksa_auth) {
 				const u8 *pmkid = NULL;
 
 				if (pasn->custom_pmkid_valid) {

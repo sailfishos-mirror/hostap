@@ -143,7 +143,7 @@ struct ft_rrb_seq {
 
 struct wpa_authenticator;
 struct wpa_state_machine;
-struct rsn_pmksa_cache_entry;
+struct rsn_pmksa_cache_entry_auth;
 struct eapol_state_machine;
 struct ft_remote_seq;
 struct wpa_channel_info;
@@ -530,8 +530,8 @@ int wpa_auth_sta_wpa_version(struct wpa_state_machine *sm);
 int wpa_auth_sta_ft_tk_already_set(struct wpa_state_machine *sm);
 int wpa_auth_sta_fils_tk_already_set(struct wpa_state_machine *sm);
 int wpa_auth_sta_clear_pmksa(struct wpa_state_machine *sm,
-			     struct rsn_pmksa_cache_entry *entry);
-struct rsn_pmksa_cache_entry *
+			     struct rsn_pmksa_cache_entry_auth *entry);
+struct rsn_pmksa_cache_entry_auth *
 wpa_auth_sta_get_pmksa(struct wpa_state_machine *sm);
 void wpa_auth_sta_local_mic_failure_report(struct wpa_state_machine *sm);
 const u8 * wpa_auth_get_wpa_ie(struct wpa_authenticator *wpa_auth,
@@ -563,29 +563,29 @@ int wpa_auth_pmksa_list(struct wpa_authenticator *wpa_auth, char *buf,
 void wpa_auth_pmksa_flush(struct wpa_authenticator *wpa_auth);
 int wpa_auth_pmksa_list_mesh(struct wpa_authenticator *wpa_auth, const u8 *addr,
 			     char *buf, size_t len);
-struct rsn_pmksa_cache_entry *
+struct rsn_pmksa_cache_entry_auth *
 wpa_auth_pmksa_create_entry(const u8 *aa, const u8 *spa, const u8 *pmk,
 			    size_t pmk_len, int akmp,
 			    const u8 *pmkid, int expiration);
 int wpa_auth_pmksa_add_entry(struct wpa_authenticator *wpa_auth,
-			     struct rsn_pmksa_cache_entry *entry);
-struct rsn_pmksa_cache *
+			     struct rsn_pmksa_cache_entry_auth *entry);
+struct rsn_pmksa_cache_auth *
 wpa_auth_get_pmksa_cache(struct wpa_authenticator *wpa_auth, bool is_ml);
-struct rsn_pmksa_cache_entry *
+struct rsn_pmksa_cache_entry_auth *
 wpa_auth_pmksa_get(struct wpa_authenticator *wpa_auth, const u8 *sta_addr,
 		   const u8 *pmkid);
 int wpa_auth_pmksa_get_pmk(struct wpa_authenticator *wpa_auth,
 			   const u8 *sta_addr, const u8 **pmk, size_t *pmk_len,
 			   const u8 **pmkid);
-struct rsn_pmksa_cache_entry *
+struct rsn_pmksa_cache_entry_auth *
 wpa_auth_pmksa_get_fils_cache_id(struct wpa_authenticator *wpa_auth,
 				 const u8 *sta_addr, const u8 *pmkid);
-void wpa_auth_pmksa_set_to_sm(struct rsn_pmksa_cache_entry *pmksa,
+void wpa_auth_pmksa_set_to_sm(struct rsn_pmksa_cache_entry_auth *pmksa,
 			      struct wpa_state_machine *sm,
 			      struct wpa_authenticator *wpa_auth,
 			      u8 *pmkid, u8 *pmk, size_t *pmk_len);
 void wpa_auth_sm_set_pmksa_epp(struct wpa_state_machine *sm,
-			       struct rsn_pmksa_cache_entry *pmksa);
+			       struct rsn_pmksa_cache_entry_auth *pmksa);
 int wpa_auth_sta_set_vlan(struct wpa_state_machine *sm,
 			  struct wpa_authenticator *wpa_auth, int vlan_id);
 void wpa_auth_eapol_key_tx_status(struct wpa_authenticator *wpa_auth,

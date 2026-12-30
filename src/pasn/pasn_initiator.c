@@ -27,19 +27,19 @@
 #include "pasn_common.h"
 
 
-struct rsn_pmksa_cache * pasn_initiator_pmksa_cache_init(void)
+struct rsn_pmksa_cache_supp * pasn_initiator_pmksa_cache_init(void)
 {
 	return pmksa_cache_init(NULL, NULL, NULL, NULL, NULL);
 }
 
 
-void pasn_initiator_pmksa_cache_deinit(struct rsn_pmksa_cache *pmksa)
+void pasn_initiator_pmksa_cache_deinit(struct rsn_pmksa_cache_supp *pmksa)
 {
 	return pmksa_cache_deinit(pmksa);
 }
 
 
-int pasn_initiator_pmksa_cache_add(struct rsn_pmksa_cache *pmksa,
+int pasn_initiator_pmksa_cache_add(struct rsn_pmksa_cache_supp *pmksa,
 				   const u8 *own_addr, const u8 *bssid,
 				   const u8 *pmk,
 				   size_t pmk_len, const u8 *pmkid, int akmp)
@@ -52,10 +52,10 @@ int pasn_initiator_pmksa_cache_add(struct rsn_pmksa_cache *pmksa,
 }
 
 
-void pasn_initiator_pmksa_cache_remove(struct rsn_pmksa_cache *pmksa,
+void pasn_initiator_pmksa_cache_remove(struct rsn_pmksa_cache_supp *pmksa,
 				       const u8 *bssid)
 {
-	struct rsn_pmksa_cache_entry *entry;
+	struct rsn_pmksa_cache_entry_supp *entry;
 
 	entry = pmksa_cache_get(pmksa, bssid, NULL, NULL, NULL, 0);
 	if (!entry)
@@ -65,11 +65,11 @@ void pasn_initiator_pmksa_cache_remove(struct rsn_pmksa_cache *pmksa,
 }
 
 
-int pasn_initiator_pmksa_cache_get(struct rsn_pmksa_cache *pmksa,
+int pasn_initiator_pmksa_cache_get(struct rsn_pmksa_cache_supp *pmksa,
 				   const u8 *bssid, u8 *pmkid, u8 *pmk,
 				   size_t *pmk_len)
 {
-	struct rsn_pmksa_cache_entry *entry;
+	struct rsn_pmksa_cache_entry_supp *entry;
 
 	entry = pmksa_cache_get(pmksa, bssid, NULL, NULL, NULL, 0);
 	if (entry) {
@@ -82,17 +82,17 @@ int pasn_initiator_pmksa_cache_get(struct rsn_pmksa_cache *pmksa,
 }
 
 
-void pasn_initiator_pmksa_cache_flush(struct rsn_pmksa_cache *pmksa)
+void pasn_initiator_pmksa_cache_flush(struct rsn_pmksa_cache_supp *pmksa)
 {
 	return pmksa_cache_flush(pmksa, NULL, NULL, 0, false, NULL);
 }
 
 
 void pasn_set_initiator_pmksa(struct pasn_data *pasn,
-			      struct rsn_pmksa_cache *pmksa)
+			      struct rsn_pmksa_cache_supp *pmksa)
 {
 	if (pasn)
-		pasn->pmksa = pmksa;
+		pasn->pmksa_supp = pmksa;
 }
 
 
@@ -513,12 +513,11 @@ static int wpas_pasn_wd_fils_rx(struct pasn_data *pasn, struct wpabuf *wd)
 
 	wpa_printf(MSG_DEBUG, "PASN: FILS: ERP processing succeeded");
 
-	pasn->pmksa_entry = pmksa_cache_add(pasn->pmksa, pasn->pmk,
-					    pasn->pmk_len, pasn->fils.erp_pmkid,
-					    NULL, 0, pasn->peer_addr,
-					    pasn->own_addr, NULL,
-					    pasn->akmp, NULL, pasn->auth_alg,
-					    RSN_HASH_NOT_SPECIFIED);
+	pasn->pmksa_entry_supp = pmksa_cache_add(
+		pasn->pmksa_supp, pasn->pmk, pasn->pmk_len,
+		pasn->fils.erp_pmkid, NULL, 0, pasn->peer_addr, pasn->own_addr,
+		NULL, pasn->akmp, NULL, pasn->auth_alg,
+		RSN_HASH_NOT_SPECIFIED);
 
 	pasn->fils.completed = true;
 	return 0;
@@ -702,9 +701,9 @@ struct wpabuf * wpas_pasn_build_auth_1(struct pasn_data *pasn,
 		goto fail;
 #endif /* CONFIG_IEEE80211R */
 	} else {
-		struct rsn_pmksa_cache_entry *pmksa;
+		struct rsn_pmksa_cache_entry_supp *pmksa;
 
-		pmksa = pmksa_cache_get(pasn->pmksa, pasn->peer_addr,
+		pmksa = pmksa_cache_get(pasn->pmksa_supp, pasn->peer_addr,
 					pasn->own_addr, NULL, NULL, pasn->akmp);
 
 		wpa_printf(MSG_DEBUG, "PASN: PMKSA: akmp=0x%x, found=0x%x",
@@ -958,7 +957,7 @@ void wpa_pasn_reset(struct pasn_data *pasn)
 	os_memset(pasn->pmk_r1_name, 0, sizeof(pasn->pmk_r1_name));
 #endif /* CONFIG_IEEE80211R */
 	pasn->status = WLAN_STATUS_UNSPECIFIED_FAILURE;
-	pasn->pmksa_entry = NULL;
+	pasn->pmksa_entry_supp = NULL;
 	os_memset(pasn->ap_supported_groups, 0,
 		  sizeof(pasn->ap_supported_groups));
 	pasn->ap_supported_group_idx = 0;
@@ -1024,7 +1023,7 @@ static int wpas_pasn_set_pmk(struct pasn_data *pasn,
 
 	if (rsn_data->num_pmkid) {
 		int ret;
-		struct rsn_pmksa_cache_entry *pmksa;
+		struct rsn_pmksa_cache_entry_supp *pmksa;
 		const u8 *pmkid = NULL;
 
 		if (pasn->custom_pmkid_valid) {
@@ -1040,7 +1039,7 @@ static int wpas_pasn_set_pmk(struct pasn_data *pasn,
 			pmkid = rsn_data->pmkid;
 		}
 
-		pmksa = pmksa_cache_get(pasn->pmksa, pasn->peer_addr,
+		pmksa = pmksa_cache_get(pasn->pmksa_supp, pasn->peer_addr,
 					pasn->own_addr,
 					pmkid, NULL, pasn->akmp);
 		if (pmksa) {
@@ -1072,15 +1071,12 @@ static int wpas_pasn_set_pmk(struct pasn_data *pasn,
 		pasn->pmk_len = pasn->sae.pmk_len;
 		os_memcpy(pasn->pmk, pasn->sae.pmk, pasn->pmk_len);
 
-		pasn->pmksa_entry = pmksa_cache_add(pasn->pmksa, pasn->pmk,
-						    pasn->pmk_len,
-						    pasn->sae.pmkid,
-						    NULL, 0, pasn->peer_addr,
-						    pasn->own_addr,
-						    pasn->network_ctx,
-						    pasn->akmp, NULL,
-						    pasn->auth_alg,
-						    RSN_HASH_NOT_SPECIFIED);
+		pasn->pmksa_entry_supp = pmksa_cache_add(
+			pasn->pmksa_supp, pasn->pmk, pasn->pmk_len,
+			pasn->sae.pmkid,
+			NULL, 0, pasn->peer_addr, pasn->own_addr,
+			pasn->network_ctx, pasn->akmp, NULL, pasn->auth_alg,
+			RSN_HASH_NOT_SPECIFIED);
 		return 0;
 	}
 #endif /* CONFIG_SAE */

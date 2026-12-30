@@ -2078,7 +2078,7 @@ static void wpas_start_gc(struct wpa_supplicant *wpa_s,
 {
 	struct os_reltime now;
 	struct wpa_ssid *ssid;
-	struct rsn_pmksa_cache_entry *entry;
+	struct rsn_pmksa_cache_entry_supp *entry;
 
 	if (!res->ssid_len) {
 		wpa_dbg(wpa_s, MSG_DEBUG, "P2P: SSID info not present");
@@ -8597,7 +8597,7 @@ static int wpas_start_p2p_client(struct wpa_supplicant *wpa_s,
 	struct wpa_ssid *ssid;
 	int other_iface_found = 0;
 	struct wpa_supplicant *ifs;
-	struct rsn_pmksa_cache_entry *entry;
+	struct rsn_pmksa_cache_entry_supp *entry;
 
 	wpa_s = wpas_p2p_get_group_iface(wpa_s, addr_allocated, 0);
 	if (wpa_s == NULL)

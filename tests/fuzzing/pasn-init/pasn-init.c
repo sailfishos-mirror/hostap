@@ -33,7 +33,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 	struct pasn_data pasn;
 	struct wpa_pasn_params_data pasn_data;
 	u8 own_addr[ETH_ALEN], bssid[ETH_ALEN];
-	struct rsn_pmksa_cache *pmksa;
+	struct rsn_pmksa_cache_supp *pmksa;
 
 	wpa_fuzzer_set_debug_level();
 

@@ -18,7 +18,7 @@
 #include "../fuzzer-common.h"
 
 
-int pasn_responder_pmksa_cache_get(struct rsn_pmksa_cache *pmksa,
+int pasn_responder_pmksa_cache_get(struct rsn_pmksa_cache_auth *pmksa,
 				   const u8 *bssid, u8 *pmkid, u8 *pmk,
 				   size_t *pmk_len)
 {

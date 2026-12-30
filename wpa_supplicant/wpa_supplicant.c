@@ -2187,7 +2187,7 @@ int wpa_supplicant_set_suites(struct wpa_supplicant *wpa_s,
 	u8 sp_rsnx_buf[2 + 255]; /* Synthetic RSNXE from Security Profile
 				  * element */
 	bool wmm;
-	struct rsn_pmksa_cache_entry *pmksa;
+	struct rsn_pmksa_cache_entry_supp *pmksa;
 	const struct security_profile_entry *sel_sp = NULL;
 	const u8 *drv_bitmap;
 	size_t drv_bitmap_len;
@@ -5226,7 +5226,7 @@ static u8 * wpas_populate_assoc_ies(
 	    wpa_sm_get_key_mgmt(wpa_s->wpa) == WPA_KEY_MGMT_DPP &&
 	    ssid->dpp_netaccesskey &&
 	    ssid->dpp_pfs != 2 && !ssid->dpp_pfs_fallback) {
-		struct rsn_pmksa_cache_entry *pmksa;
+		struct rsn_pmksa_cache_entry_supp *pmksa;
 
 		pmksa = pmksa_cache_get_current(wpa_s->wpa);
 		if (!pmksa || !pmksa->dpp_pfs)

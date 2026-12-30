@@ -955,9 +955,9 @@ static int nan_pairing_pasn_initialize(struct nan_data *nan_data,
 		pasn_set_bssid(pasn, nan_data->cluster_id);
 
 	if (self_role == NAN_PAIRING_ROLE_INITIATOR)
-		pasn->pmksa = nan_data->initiator_pmksa;
+		pasn->pmksa_supp = nan_data->initiator_pmksa;
 	else
-		pasn->pmksa = nan_data->responder_pmksa;
+		pasn->pmksa_auth = nan_data->responder_pmksa;
 
 	if (cipher == WPA_CIPHER_GCMP_256 &&
 	    (nan_data->cfg->pairing_cfg.cipher_suites & NAN_PAIRING_PASN_256)) {
@@ -1212,13 +1212,13 @@ int nan_pairing_idp_pasn_init(struct nan_data *nan, struct pasn_data *pasn,
 					       pasn->own_addr, addr,
 					       wpabuf_head_u8(npk),
 					       wpabuf_len(npk), NULL, akmp);
-		pasn->pmksa = nan->initiator_pmksa;
+		pasn->pmksa_supp = nan->initiator_pmksa;
 	} else {
 		pasn_responder_pmksa_cache_add(nan->responder_pmksa,
 					       pasn->own_addr, addr,
 					       wpabuf_head_u8(npk),
 					       wpabuf_len(npk), NULL, akmp);
-		pasn->pmksa = nan->responder_pmksa;
+		pasn->pmksa_auth = nan->responder_pmksa;
 	}
 
 	/*

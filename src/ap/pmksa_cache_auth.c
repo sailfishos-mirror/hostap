@@ -21,22 +21,22 @@
 static const int pmksa_cache_max_entries = 1024;
 static const int dot11RSNAConfigPMKLifetime = 43200;
 
-struct rsn_pmksa_cache {
+struct rsn_pmksa_cache_auth {
 #define PMKID_HASH_SIZE 128
 #define PMKID_HASH(pmkid) (unsigned int) ((pmkid)[0] & 0x7f)
-	struct rsn_pmksa_cache_entry *pmkid[PMKID_HASH_SIZE];
-	struct rsn_pmksa_cache_entry *pmksa;
+	struct rsn_pmksa_cache_entry_auth *pmkid[PMKID_HASH_SIZE];
+	struct rsn_pmksa_cache_entry_auth *pmksa;
 	int pmksa_count;
 
-	void (*free_cb)(struct rsn_pmksa_cache_entry *entry, void *ctx);
+	void (*free_cb)(struct rsn_pmksa_cache_entry_auth *entry, void *ctx);
 	void *ctx;
 };
 
 
-static void pmksa_cache_set_expiration(struct rsn_pmksa_cache *pmksa);
+static void pmksa_cache_set_expiration(struct rsn_pmksa_cache_auth *pmksa);
 
 
-static void _pmksa_cache_free_entry(struct rsn_pmksa_cache_entry *entry)
+static void _pmksa_cache_free_entry(struct rsn_pmksa_cache_entry_auth *entry)
 {
 	os_free(entry->vlan_desc);
 	os_free(entry->identity);
@@ -49,10 +49,10 @@ static void _pmksa_cache_free_entry(struct rsn_pmksa_cache_entry *entry)
 }
 
 
-void pmksa_cache_free_entry(struct rsn_pmksa_cache *pmksa,
-			    struct rsn_pmksa_cache_entry *entry)
+void pmksa_cache_free_entry(struct rsn_pmksa_cache_auth *pmksa,
+			    struct rsn_pmksa_cache_entry_auth *entry)
 {
-	struct rsn_pmksa_cache_entry *pos, *prev;
+	struct rsn_pmksa_cache_entry_auth *pos, *prev;
 	unsigned int hash;
 
 	pmksa->pmksa_count--;
@@ -99,7 +99,7 @@ void pmksa_cache_free_entry(struct rsn_pmksa_cache *pmksa,
  * pmksa_cache_auth_flush - Flush all PMKSA cache entries
  * @pmksa: Pointer to PMKSA cache data from pmksa_cache_auth_init()
  */
-void pmksa_cache_auth_flush(struct rsn_pmksa_cache *pmksa)
+void pmksa_cache_auth_flush(struct rsn_pmksa_cache_auth *pmksa)
 {
 	while (pmksa->pmksa) {
 		wpa_printf(MSG_DEBUG, "RSN: Flush PMKSA cache entry for "
@@ -111,7 +111,7 @@ void pmksa_cache_auth_flush(struct rsn_pmksa_cache *pmksa)
 
 static void pmksa_cache_expire(void *eloop_ctx, void *timeout_ctx)
 {
-	struct rsn_pmksa_cache *pmksa = eloop_ctx;
+	struct rsn_pmksa_cache_auth *pmksa = eloop_ctx;
 	struct os_reltime now;
 
 	os_get_reltime(&now);
@@ -125,7 +125,7 @@ static void pmksa_cache_expire(void *eloop_ctx, void *timeout_ctx)
 }
 
 
-static void pmksa_cache_set_expiration(struct rsn_pmksa_cache *pmksa)
+static void pmksa_cache_set_expiration(struct rsn_pmksa_cache_auth *pmksa)
 {
 	int sec;
 	struct os_reltime now;
@@ -141,7 +141,7 @@ static void pmksa_cache_set_expiration(struct rsn_pmksa_cache *pmksa)
 }
 
 
-void pmksa_cache_from_eapol_data(struct rsn_pmksa_cache_entry *entry,
+void pmksa_cache_from_eapol_data(struct rsn_pmksa_cache_entry_auth *entry,
 				 struct eapol_state_machine *eapol)
 {
 	const struct vlan_description *vlan_desc;
@@ -181,7 +181,7 @@ void pmksa_cache_from_eapol_data(struct rsn_pmksa_cache_entry *entry,
 
 
 void pmksa_cache_to_eapol_data(struct hostapd_data *hapd,
-			       struct rsn_pmksa_cache_entry *entry,
+			       struct rsn_pmksa_cache_entry_auth *entry,
 			       struct eapol_state_machine *eapol)
 {
 	if (entry == NULL || eapol == NULL)
@@ -222,10 +222,10 @@ void pmksa_cache_to_eapol_data(struct hostapd_data *hapd,
 }
 
 
-static void pmksa_cache_link_entry(struct rsn_pmksa_cache *pmksa,
-				   struct rsn_pmksa_cache_entry *entry)
+static void pmksa_cache_link_entry(struct rsn_pmksa_cache_auth *pmksa,
+				   struct rsn_pmksa_cache_entry_auth *entry)
 {
-	struct rsn_pmksa_cache_entry *pos, *prev;
+	struct rsn_pmksa_cache_entry_auth *pos, *prev;
 	int hash;
 
 	/* Add the new entry; order by expiration time */
@@ -278,15 +278,15 @@ static void pmksa_cache_link_entry(struct rsn_pmksa_cache *pmksa,
  * this entry will be replaced with the new entry. PMKID will be calculated
  * based on the PMK.
  */
-struct rsn_pmksa_cache_entry *
-pmksa_cache_auth_add(struct rsn_pmksa_cache *pmksa,
+struct rsn_pmksa_cache_entry_auth *
+pmksa_cache_auth_add(struct rsn_pmksa_cache_auth *pmksa,
 		     const u8 *pmk, size_t pmk_len, const u8 *pmkid,
 		     const u8 *kck, size_t kck_len,
 		     const u8 *aa, const u8 *spa, int session_timeout,
 		     struct eapol_state_machine *eapol, int akmp,
 		     enum rsn_hash_alg hash)
 {
-	struct rsn_pmksa_cache_entry *entry;
+	struct rsn_pmksa_cache_entry_auth *entry;
 
 	entry = pmksa_cache_auth_create_entry(pmk, pmk_len, pmkid, kck, kck_len,
 					      aa, spa, session_timeout, eapol,
@@ -315,14 +315,14 @@ pmksa_cache_auth_add(struct rsn_pmksa_cache *pmksa,
  *
  * This function creates a PMKSA entry.
  */
-struct rsn_pmksa_cache_entry *
+struct rsn_pmksa_cache_entry_auth *
 pmksa_cache_auth_create_entry(const u8 *pmk, size_t pmk_len, const u8 *pmkid,
 			      const u8 *kck, size_t kck_len, const u8 *aa,
 			      const u8 *spa, int session_timeout,
 			      struct eapol_state_machine *eapol, int akmp,
 			      enum rsn_hash_alg hash)
 {
-	struct rsn_pmksa_cache_entry *entry;
+	struct rsn_pmksa_cache_entry_auth *entry;
 	struct os_reltime now;
 
 	if (pmk_len > PMK_LEN_MAX)
@@ -371,10 +371,10 @@ pmksa_cache_auth_create_entry(const u8 *pmk, size_t pmk_len, const u8 *pmkid,
  * already in the cache for the same Supplicant, this entry will be replaced
  * with the new entry. PMKID will be calculated based on the PMK.
  */
-int pmksa_cache_auth_add_entry(struct rsn_pmksa_cache *pmksa,
-			       struct rsn_pmksa_cache_entry *entry)
+int pmksa_cache_auth_add_entry(struct rsn_pmksa_cache_auth *pmksa,
+			       struct rsn_pmksa_cache_entry_auth *entry)
 {
-	struct rsn_pmksa_cache_entry *pos;
+	struct rsn_pmksa_cache_entry_auth *pos;
 
 	if (entry == NULL)
 		return -1;
@@ -399,12 +399,12 @@ int pmksa_cache_auth_add_entry(struct rsn_pmksa_cache *pmksa,
 }
 
 
-struct rsn_pmksa_cache_entry *
-pmksa_cache_add_okc(struct rsn_pmksa_cache *pmksa,
-		    const struct rsn_pmksa_cache_entry *old_entry,
+struct rsn_pmksa_cache_entry_auth *
+pmksa_cache_add_okc(struct rsn_pmksa_cache_auth *pmksa,
+		    const struct rsn_pmksa_cache_entry_auth *old_entry,
 		    const u8 *aa, const u8 *pmkid)
 {
-	struct rsn_pmksa_cache_entry *entry;
+	struct rsn_pmksa_cache_entry_auth *entry;
 
 	entry = os_zalloc(sizeof(*entry));
 	if (entry == NULL)
@@ -449,9 +449,9 @@ pmksa_cache_add_okc(struct rsn_pmksa_cache *pmksa,
  * pmksa_cache_auth_deinit - Free all entries in PMKSA cache
  * @pmksa: Pointer to PMKSA cache data from pmksa_cache_auth_init()
  */
-void pmksa_cache_auth_deinit(struct rsn_pmksa_cache *pmksa)
+void pmksa_cache_auth_deinit(struct rsn_pmksa_cache_auth *pmksa)
 {
-	struct rsn_pmksa_cache_entry *entry, *prev;
+	struct rsn_pmksa_cache_entry_auth *entry, *prev;
 	int i;
 
 	if (pmksa == NULL)
@@ -477,7 +477,7 @@ void pmksa_cache_auth_deinit(struct rsn_pmksa_cache *pmksa)
  * @cache: Pointer to the PMKSA cache structure
  * @ctx: Context pointer to be stored in the cache
  */
-void pmksa_cache_auth_set_ctx(struct rsn_pmksa_cache *cache, void *ctx)
+void pmksa_cache_auth_set_ctx(struct rsn_pmksa_cache_auth *cache, void *ctx)
 {
 	cache->ctx = ctx;
 }
@@ -490,11 +490,11 @@ void pmksa_cache_auth_set_ctx(struct rsn_pmksa_cache *cache, void *ctx)
  * @pmkid: PMKID or %NULL to match any
  * Returns: Pointer to PMKSA cache entry or %NULL if no match was found
  */
-struct rsn_pmksa_cache_entry *
-pmksa_cache_auth_get(struct rsn_pmksa_cache *pmksa,
+struct rsn_pmksa_cache_entry_auth *
+pmksa_cache_auth_get(struct rsn_pmksa_cache_auth *pmksa,
 		     const u8 *spa, const u8 *pmkid)
 {
-	struct rsn_pmksa_cache_entry *entry;
+	struct rsn_pmksa_cache_entry_auth *entry;
 
 	if (pmkid) {
 		for (entry = pmksa->pmkid[PMKID_HASH(pmkid)]; entry;
@@ -528,11 +528,11 @@ pmksa_cache_auth_get(struct rsn_pmksa_cache *pmksa,
  * A matching entry is bound to @spa, so that it is found by the normal lookup
  * from then on and it cannot be used by any other Supplicant.
  */
-struct rsn_pmksa_cache_entry *
-pmksa_cache_auth_get_pmkid_only(struct rsn_pmksa_cache *pmksa,
+struct rsn_pmksa_cache_entry_auth *
+pmksa_cache_auth_get_pmkid_only(struct rsn_pmksa_cache_auth *pmksa,
 				const u8 *spa, const u8 *pmkid)
 {
-	struct rsn_pmksa_cache_entry *entry, *old;
+	struct rsn_pmksa_cache_entry_auth *entry, *old;
 
 	for (entry = pmksa->pmkid[PMKID_HASH(pmkid)]; entry;
 	     entry = entry->hnext) {
@@ -572,11 +572,11 @@ pmksa_cache_auth_get_pmkid_only(struct rsn_pmksa_cache *pmksa,
  *
  * Use opportunistic key caching (OKC) to find a PMK for a supplicant.
  */
-struct rsn_pmksa_cache_entry * pmksa_cache_get_okc(
-	struct rsn_pmksa_cache *pmksa, const u8 *aa, const u8 *spa,
+struct rsn_pmksa_cache_entry_auth * pmksa_cache_get_okc(
+	struct rsn_pmksa_cache_auth *pmksa, const u8 *aa, const u8 *spa,
 	const u8 *pmkid)
 {
-	struct rsn_pmksa_cache_entry *entry;
+	struct rsn_pmksa_cache_entry_auth *entry;
 	u8 new_pmkid[PMKID_LEN];
 
 	for (entry = pmksa->pmksa; entry; entry = entry->next) {
@@ -613,11 +613,11 @@ struct rsn_pmksa_cache_entry * pmksa_cache_get_okc(
  * @ctx: Context pointer for free_cb function
  * Returns: Pointer to PMKSA cache data or %NULL on failure
  */
-struct rsn_pmksa_cache *
-pmksa_cache_auth_init(void (*free_cb)(struct rsn_pmksa_cache_entry *entry,
+struct rsn_pmksa_cache_auth *
+pmksa_cache_auth_init(void (*free_cb)(struct rsn_pmksa_cache_entry_auth *entry,
 				      void *ctx), void *ctx)
 {
-	struct rsn_pmksa_cache *pmksa;
+	struct rsn_pmksa_cache_auth *pmksa;
 
 	pmksa = os_zalloc(sizeof(*pmksa));
 	if (pmksa) {
@@ -629,7 +629,7 @@ pmksa_cache_auth_init(void (*free_cb)(struct rsn_pmksa_cache_entry *entry,
 }
 
 
-static int das_attr_match(struct rsn_pmksa_cache_entry *entry,
+static int das_attr_match(struct rsn_pmksa_cache_entry_auth *entry,
 			  struct radius_das_attrs *attr)
 {
 	int match = 0;
@@ -674,11 +674,11 @@ static int das_attr_match(struct rsn_pmksa_cache_entry *entry,
 }
 
 
-int pmksa_cache_auth_radius_das_disconnect(struct rsn_pmksa_cache *pmksa,
+int pmksa_cache_auth_radius_das_disconnect(struct rsn_pmksa_cache_auth *pmksa,
 					   struct radius_das_attrs *attr)
 {
 	int found = 0;
-	struct rsn_pmksa_cache_entry *entry, *prev;
+	struct rsn_pmksa_cache_entry_auth *entry, *prev;
 
 	if (attr->acct_session_id)
 		return -1;
@@ -710,12 +710,12 @@ int pmksa_cache_auth_radius_das_disconnect(struct rsn_pmksa_cache *pmksa,
  * This function is used to generate a text format representation of the
  * current PMKSA cache contents for the ctrl_iface PMKSA command.
  */
-int pmksa_cache_auth_list(struct rsn_pmksa_cache *pmksa, char *buf, size_t len,
-			  int *index)
+int pmksa_cache_auth_list(struct rsn_pmksa_cache_auth *pmksa, char *buf,
+			  size_t len, int *index)
 {
 	int ret;
 	char *pos = buf;
-	struct rsn_pmksa_cache_entry *entry;
+	struct rsn_pmksa_cache_entry_auth *entry;
 	struct os_reltime now;
 
 	os_get_reltime(&now);
@@ -756,12 +756,12 @@ int pmksa_cache_auth_list(struct rsn_pmksa_cache *pmksa, char *buf, size_t len,
  * current PMKSA cache contents for the ctrl_iface PMKSA_GET command to store
  * in external storage.
  */
-int pmksa_cache_auth_list_mesh(struct rsn_pmksa_cache *pmksa, const u8 *addr,
-			       char *buf, size_t len)
+int pmksa_cache_auth_list_mesh(struct rsn_pmksa_cache_auth *pmksa,
+			       const u8 *addr, char *buf, size_t len)
 {
 	int ret;
 	char *pos, *end;
-	struct rsn_pmksa_cache_entry *entry;
+	struct rsn_pmksa_cache_entry_auth *entry;
 	struct os_reltime now;
 
 	pos = buf;
@@ -808,11 +808,11 @@ int pmksa_cache_auth_list_mesh(struct rsn_pmksa_cache *pmksa, const u8 *addr,
 #endif /* CONFIG_PMKSA_CACHE_EXTERNAL */
 
 
-struct rsn_pmksa_cache_entry *
-pmksa_cache_auth_clone_entry(const struct rsn_pmksa_cache_entry *entry,
+struct rsn_pmksa_cache_entry_auth *
+pmksa_cache_auth_clone_entry(const struct rsn_pmksa_cache_entry_auth *entry,
 			     struct eapol_state_machine *eapol)
 {
-	struct rsn_pmksa_cache_entry *n;
+	struct rsn_pmksa_cache_entry_auth *n;
 
 	n = os_memdup(entry, sizeof(*entry));
 	if (!n)

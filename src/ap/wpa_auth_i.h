@@ -125,7 +125,7 @@ struct wpa_state_machine {
 	} wpa;
 	int pairwise; /* Pairwise cipher suite, WPA_CIPHER_* */
 	int wpa_key_mgmt; /* the selected WPA_KEY_MGMT_* */
-	struct rsn_pmksa_cache_entry *pmksa;
+	struct rsn_pmksa_cache_entry_auth *pmksa;
 
 	u32 dot11RSNAStatsTKIPLocalMICFailures;
 	u32 dot11RSNAStatsTKIPRemoteMICFailures;
@@ -276,7 +276,7 @@ struct wpa_authenticator {
 
 	u8 addr[ETH_ALEN];
 
-	struct rsn_pmksa_cache *pmksa;
+	struct rsn_pmksa_cache_auth *pmksa;
 	struct wpa_ft_pmk_cache *ft_pmk_cache;
 
 	bool non_tx_beacon_prot;
@@ -287,7 +287,7 @@ struct wpa_authenticator {
 
 #ifdef CONFIG_IEEE80211BE
 	/* MLD-level PMKSA cache for non-AP MLD entries only. */
-	struct rsn_pmksa_cache *ml_pmksa;
+	struct rsn_pmksa_cache_auth *ml_pmksa;
 	bool is_ml;
 	u8 mld_addr[ETH_ALEN];
 	u8 link_id;

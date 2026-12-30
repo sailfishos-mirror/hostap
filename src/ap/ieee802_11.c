@@ -82,7 +82,7 @@ static void handle_auth(struct hostapd_data *hapd,
 static int add_associated_sta(struct hostapd_data *hapd,
 			      struct sta_info *sta, int reassoc);
 #ifdef CONFIG_IEEE8021X_AUTH
-static struct rsn_pmksa_cache_entry *
+static struct rsn_pmksa_cache_entry_auth *
 pmksa_cache_search(void *ctx, const u8 *spa, const u8 *pmkid, bool is_ml);
 #endif /* CONFIG_IEEE8021X_AUTH */
 
@@ -3179,7 +3179,7 @@ static u16 prepare_802_1x_dh_param(struct hostapd_data *hapd,
 static struct wpabuf *
 prepare_802_1x_auth_resp(struct hostapd_data *hapd, struct sta_info *sta,
 			 u16 auth_transaction, u16 status,
-			 struct rsn_pmksa_cache_entry *cached_pmk,
+			 struct rsn_pmksa_cache_entry_auth *cached_pmk,
 			 const u8 *eap_req, size_t eap_req_len)
 {
 	struct wpabuf *data;
@@ -3888,7 +3888,7 @@ ptk_done:
  */
 void ieee80211_send_eap_req(struct hostapd_data *hapd, struct sta_info *sta,
 			    u8 type, u16 auth_transaction, u16 status,
-			    struct rsn_pmksa_cache_entry *cached_pmk,
+			    struct rsn_pmksa_cache_entry_auth *cached_pmk,
 			    const u8 *eap_req, size_t eap_req_len)
 {
 	bool enc_assoc = ap_sta_support_enc_assoc(hapd,
@@ -3937,9 +3937,9 @@ void ieee80211_send_eap_req(struct hostapd_data *hapd, struct sta_info *sta,
 		size_t key_len =
 			wpa_cipher_key_len(sta->eap_auth_data.cipher);
 		const u8 *aa = hapd->own_addr;
-		struct rsn_pmksa_cache *pmksa =
+		struct rsn_pmksa_cache_auth *pmksa =
 			wpa_auth_get_pmksa_cache(hapd->wpa_auth, is_ml);
-		struct rsn_pmksa_cache_entry *entry;
+		struct rsn_pmksa_cache_entry_auth *entry;
 #ifdef CONFIG_TESTING_OPTIONS
 		bool force_kdk = hapd->conf->force_kdk_derivation;
 #else /* CONFIG_TESTING_OPTIONS */
@@ -4039,7 +4039,7 @@ out:
 
 /* Whether a PMKSA can be used with the AKM selected by the STA */
 static bool eap_auth_valid_pmksa(struct sta_info *sta,
-				 const struct rsn_pmksa_cache_entry *pmksa)
+				 const struct rsn_pmksa_cache_entry_auth *pmksa)
 {
 	if (pmksa->akmp != sta->eap_auth_data.akm) {
 		wpa_printf(MSG_DEBUG,
@@ -4158,7 +4158,7 @@ static void handle_auth_802_1x(struct hostapd_data *hapd, struct sta_info *sta,
 	if (auth_transaction == 1) {
 		struct wpa_ie_data data;
 		struct ieee802_11_elems elems;
-		struct rsn_pmksa_cache_entry *cached_pmk = NULL;
+		struct rsn_pmksa_cache_entry_auth *cached_pmk = NULL;
 		bool is_ml = ap_sta_is_mld(hapd, sta);
 		bool enc_assoc, pmkid_privacy;
 		size_t i;
@@ -4345,7 +4345,7 @@ static void handle_auth_802_1x(struct hostapd_data *hapd, struct sta_info *sta,
 	} else if (sta->eap_auth_data.auth_success &&
 		   wpa_key_mgmt_pqc(sta->eap_auth_data.akm)) {
 		struct ieee802_11_elems elems;
-		struct rsn_pmksa_cache_entry *cached_pmk = NULL;
+		struct rsn_pmksa_cache_entry_auth *cached_pmk = NULL;
 		const u8 *aa = hapd->own_addr;
 		int cipher = sta->eap_auth_data.cipher;
 
@@ -4491,7 +4491,7 @@ fail:
 
 static void handle_auth_fils_finish(struct hostapd_data *hapd,
 				    struct sta_info *sta, u16 resp,
-				    struct rsn_pmksa_cache_entry *pmksa,
+				    struct rsn_pmksa_cache_entry_auth *pmksa,
 				    struct wpabuf *erp_resp,
 				    const u8 *msk, size_t msk_len);
 
@@ -4515,7 +4515,7 @@ static void handle_auth_fils(struct hostapd_data *hapd, struct sta_info *sta,
 	struct ieee802_11_elems elems;
 	enum wpa_validate_result res;
 	struct wpa_ie_data rsn;
-	struct rsn_pmksa_cache_entry *pmksa = NULL;
+	struct rsn_pmksa_cache_entry_auth *pmksa = NULL;
 	struct wpa_state_machine *sm;
 
 	if (auth_transaction != WLAN_AUTH_TR_SEQ_SAE_COMMIT ||
@@ -4760,7 +4760,7 @@ fail:
 
 static void handle_auth_fils_finish(struct hostapd_data *hapd,
 				    struct sta_info *sta, u16 resp,
-				    struct rsn_pmksa_cache_entry *pmksa,
+				    struct rsn_pmksa_cache_entry_auth *pmksa,
 				    struct wpabuf *erp_resp,
 				    const u8 *msk, size_t msk_len)
 {
@@ -5378,13 +5378,14 @@ static int hapd_pasn_send_mlme(void *ctx, const u8 *data, size_t data_len,
 }
 
 
-static struct rsn_pmksa_cache_entry *
+static struct rsn_pmksa_cache_entry_auth *
 pmksa_cache_search(void *ctx, const u8 *spa, const u8 *pmkid, bool is_ml)
 {
 	struct hostapd_data *hapd = ctx;
-	struct rsn_pmksa_cache_entry *entry;
-	struct rsn_pmksa_cache *pmksa = wpa_auth_get_pmksa_cache(hapd->wpa_auth,
-								 is_ml);
+	struct rsn_pmksa_cache_entry_auth *entry;
+	struct rsn_pmksa_cache_auth *pmksa;
+
+	pmksa = wpa_auth_get_pmksa_cache(hapd->wpa_auth, is_ml);
 
 	entry = pmksa_cache_auth_get(pmksa, spa, pmkid);
 	if (entry)
@@ -8203,7 +8204,7 @@ skip_pmkid_update:
 
 		if (wpa_auth_uses_sae(sta->wpa_sm) &&
 		    sta->auth_alg == WLAN_AUTH_OPEN) {
-			struct rsn_pmksa_cache_entry *sa;
+			struct rsn_pmksa_cache_entry_auth *sa;
 			sa = wpa_auth_sta_get_pmksa(sta->wpa_sm);
 			if (!sa || !wpa_key_mgmt_sae(sa->akmp)) {
 				wpa_printf(MSG_DEBUG,
@@ -11239,8 +11240,8 @@ static void handle_assoc_cb(struct hostapd_data *hapd,
 	if (ok && status == WLAN_STATUS_SUCCESS && sta->epp_sta &&
 	    wpa_auth_ap_sta_support_pmkid_privacy(sta->wpa_sm)) {
 		bool is_ml = ap_sta_is_mld(hapd, sta);
-		struct rsn_pmksa_cache_entry *entry, *next;
-		struct rsn_pmksa_cache *pmksa, *t_pmksa;
+		struct rsn_pmksa_cache_entry_auth *entry, *next;
+		struct rsn_pmksa_cache_auth *pmksa, *t_pmksa;
 		const u8 *pmkid_cur, *pmkid_next;
 
 		switch (sta->auth_alg) {

@@ -906,8 +906,8 @@ struct nan_data {
 	u8 nira_nonce[NAN_NIRA_NONCE_LEN];
 	u8 nira_tag[NAN_NIRA_TAG_LEN];
 
-	struct rsn_pmksa_cache *initiator_pmksa;
-	struct rsn_pmksa_cache *responder_pmksa;
+	struct rsn_pmksa_cache_supp *initiator_pmksa;
+	struct rsn_pmksa_cache_auth *responder_pmksa;
 
 	struct wpa_igtk igtk;
 	u8 igtk_id;

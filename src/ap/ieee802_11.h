@@ -27,7 +27,7 @@ struct sae_pt;
 struct sae_password_entry;
 struct mld_info;
 struct mld_link_info;
-struct rsn_pmksa_cache_entry;
+struct rsn_pmksa_cache_entry_auth;
 
 enum link_parse_type {
 	LINK_PARSE_ASSOC,
@@ -329,7 +329,7 @@ u8 * hostapd_eid_eht_ml_tid_to_link_map(struct hostapd_data *hapd, u8 *eid);
 
 void ieee80211_send_eap_req(struct hostapd_data *hapd, struct sta_info *sta,
 			    u8 type, u16 auth_transaction, u16 status,
-			    struct rsn_pmksa_cache_entry *cached_pmk,
+			    struct rsn_pmksa_cache_entry_auth *cached_pmk,
 			    const u8 *eap_req, size_t eap_req_len);
 
 size_t hostapd_eid_uhr_capab_len(struct hostapd_data *hapd,

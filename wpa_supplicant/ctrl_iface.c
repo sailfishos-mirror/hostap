@@ -11339,7 +11339,7 @@ static int p2p_ctrl_get_pasn_ptk(struct wpa_supplicant *wpa_s, char *buf,
 static int wpas_ctrl_iface_pmksa_get(struct wpa_supplicant *wpa_s,
 				     const char *cmd, char *buf, size_t buflen)
 {
-	struct rsn_pmksa_cache_entry *entry;
+	struct rsn_pmksa_cache_entry_supp *entry;
 	struct wpa_ssid *ssid;
 	char *pos, *pos2, *end;
 	int ret;
@@ -11417,7 +11417,7 @@ static int wpas_ctrl_iface_pmksa_get(struct wpa_supplicant *wpa_s,
 static int wpas_ctrl_iface_pmksa_add(struct wpa_supplicant *wpa_s,
 				     char *cmd)
 {
-	struct rsn_pmksa_cache_entry *entry;
+	struct rsn_pmksa_cache_entry_supp *entry;
 	struct wpa_ssid *ssid;
 	char *pos, *pos2;
 	int ret = -1;

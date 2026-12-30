@@ -892,7 +892,7 @@ u8 * wpa_add_kde(u8 *pos, u32 kde, const u8 *data, size_t data_len,
 
 
 struct wpa_auth_okc_iter_data {
-	struct rsn_pmksa_cache_entry *pmksa;
+	struct rsn_pmksa_cache_entry_auth *pmksa;
 	const u8 *aa;
 	const u8 *spa;
 	const u8 *pmkid;
@@ -914,7 +914,7 @@ static int wpa_auth_okc_iter(struct wpa_authenticator *a, void *ctx)
 
 struct wpa_auth_link_iter_data {
 	struct wpa_authenticator *wpa_auth;
-	struct rsn_pmksa_cache_entry *pmksa;
+	struct rsn_pmksa_cache_entry_auth *pmksa;
 	const u8 *spa;
 	const u8 *pmkid;
 };
@@ -1404,7 +1404,7 @@ wpa_validate_wpa_ie(struct wpa_authenticator *wpa_auth,
 	if (!sm->epp || data.num_pmkid > 0)
 		sm->pmksa = NULL;
 	for (i = 0; i < data.num_pmkid; i++) {
-		struct rsn_pmksa_cache *pmksa = wpa_auth->pmksa;
+		struct rsn_pmksa_cache_auth *pmksa = wpa_auth->pmksa;
 
 		wpa_hexdump(MSG_DEBUG, "RSN IE: STA PMKID",
 			    &data.pmkid[i * PMKID_LEN], PMKID_LEN);

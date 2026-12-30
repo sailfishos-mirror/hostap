@@ -16,7 +16,7 @@ struct wps_event_m2d;
 struct wps_event_fail;
 struct tls_cert_data;
 struct wpa_cred;
-struct rsn_pmksa_cache_entry;
+struct rsn_pmksa_cache_entry_supp;
 enum nan_de_reason;
 enum nan_service_protocol_type;
 enum nan_cm_sa;
@@ -184,7 +184,7 @@ void wpas_notify_interworking_select_done(struct wpa_supplicant *wpa_s);
 void wpas_notify_anqp_query_done(struct wpa_supplicant *wpa_s,
 				 const u8 *dst, const char *result);
 void wpas_notify_pmk_cache_added(struct wpa_supplicant *wpa_s,
-				 struct rsn_pmksa_cache_entry *entry);
+				 struct rsn_pmksa_cache_entry_supp *entry);
 void wpas_notify_signal_change(struct wpa_supplicant *wpa_s);
 void wpas_notify_hs20_t_c_acceptance(struct wpa_supplicant *wpa_s,
 				     const char *url);

@@ -2867,7 +2867,7 @@ static void wpas_dpp_rx_peer_disc_resp(struct wpa_supplicant *wpa_s,
 #endif /* CONFIG_DPP2 */
 	u8 peer_version = 1;
 	struct dpp_introduction intro;
-	struct rsn_pmksa_cache_entry *entry;
+	struct rsn_pmksa_cache_entry_supp *entry;
 	struct os_time now;
 	struct os_reltime rnow;
 	os_time_t expiry;
@@ -4076,7 +4076,7 @@ wpas_dpp_rx_priv_peer_intro_notify(struct wpa_supplicant *wpa_s,
 	u16 connector_len, trans_id_len, version_len;
 	u8 peer_version = 1;
 	struct dpp_introduction intro;
-	struct rsn_pmksa_cache_entry *entry;
+	struct rsn_pmksa_cache_entry_supp *entry;
 	struct os_time now;
 	struct os_reltime rnow;
 	os_time_t expiry;

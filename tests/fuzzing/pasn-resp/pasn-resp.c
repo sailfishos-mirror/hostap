@@ -22,8 +22,8 @@
 
 struct eapol_state_machine;
 
-struct rsn_pmksa_cache_entry *
-pmksa_cache_auth_add(struct rsn_pmksa_cache *pmksa,
+struct rsn_pmksa_cache_entry_auth *
+pmksa_cache_auth_add(struct rsn_pmksa_cache_auth *pmksa,
 		     const u8 *pmk, size_t pmk_len, const u8 *pmkid,
 		     const u8 *kck, size_t kck_len,
 		     const u8 *aa, const u8 *spa, int session_timeout,
@@ -34,34 +34,34 @@ pmksa_cache_auth_add(struct rsn_pmksa_cache *pmksa,
 }
 
 
-struct rsn_pmksa_cache_entry *
-pmksa_cache_auth_get(struct rsn_pmksa_cache *pmksa,
+struct rsn_pmksa_cache_entry_auth *
+pmksa_cache_auth_get(struct rsn_pmksa_cache_auth *pmksa,
 		     const u8 *spa, const u8 *pmkid)
 {
 	return NULL;
 }
 
 
-struct rsn_pmksa_cache *
-pmksa_cache_auth_init(void (*free_cb)(struct rsn_pmksa_cache_entry *entry,
+struct rsn_pmksa_cache_auth *
+pmksa_cache_auth_init(void (*free_cb)(struct rsn_pmksa_cache_entry_auth *entry,
 				      void *ctx), void *ctx)
 {
 	return NULL;
 }
 
 
-void pmksa_cache_auth_deinit(struct rsn_pmksa_cache *pmksa)
+void pmksa_cache_auth_deinit(struct rsn_pmksa_cache_auth *pmksa)
 {
 }
 
 
-void pmksa_cache_free_entry(struct rsn_pmksa_cache *pmksa,
-			    struct rsn_pmksa_cache_entry *entry)
+void pmksa_cache_free_entry(struct rsn_pmksa_cache_auth *pmksa,
+			    struct rsn_pmksa_cache_entry_auth *entry)
 {
 }
 
 
-void pmksa_cache_auth_flush(struct rsn_pmksa_cache *pmksa)
+void pmksa_cache_auth_flush(struct rsn_pmksa_cache_auth *pmksa)
 {
 }
 

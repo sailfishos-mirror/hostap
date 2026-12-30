@@ -331,7 +331,7 @@ void rsn_preauth_candidate_process(struct wpa_sm *sm)
 
 	dl_list_for_each_safe(candidate, n, &sm->pmksa_candidates,
 			      struct rsn_pmksa_candidate, list) {
-		struct rsn_pmksa_cache_entry *p = NULL;
+		struct rsn_pmksa_cache_entry_supp *p = NULL;
 		p = pmksa_cache_get(sm->pmksa, candidate->bssid, sm->own_addr,
 				    NULL, NULL, 0);
 		if (!ether_addr_equal(sm->bssid, candidate->bssid) &&
@@ -482,7 +482,7 @@ void rsn_preauth_scan_result(struct wpa_sm *sm, const u8 *bssid,
 			     const u8 *ssid, const u8 *rsn)
 {
 	struct wpa_ie_data ie;
-	struct rsn_pmksa_cache_entry *pmksa;
+	struct rsn_pmksa_cache_entry_supp *pmksa;
 
 	if (ssid[1] != sm->ssid_len ||
 	    os_memcmp(ssid + 2, sm->ssid, sm->ssid_len) != 0)

@@ -636,8 +636,8 @@ struct pr_data {
 	struct dl_list dev_iks;
 
 	/* PMKSA cache for PASN-PMK authentication */
-	struct rsn_pmksa_cache *initiator_pmksa;
-	struct rsn_pmksa_cache *responder_pmksa;
+	struct rsn_pmksa_cache_supp *initiator_pmksa;
+	struct rsn_pmksa_cache_auth *responder_pmksa;
 
 	/* PR PASN request tracking - similar to pasn_params in wpa_supplicant
 	 */

@@ -405,7 +405,7 @@ static int wpa_supplicant_get_pmk(struct wpa_sm *sm,
 			forced_memzero(buf, sizeof(buf));
 			if (sm->proto == WPA_PROTO_RSN &&
 			    wpa_key_mgmt_ft(sm->key_mgmt)) {
-				struct rsn_pmksa_cache_entry *sa = NULL;
+				struct rsn_pmksa_cache_entry_supp *sa = NULL;
 				const u8 *fils_cache_id = NULL;
 
 #ifdef CONFIG_FILS
@@ -438,7 +438,7 @@ static int wpa_supplicant_get_pmk(struct wpa_sm *sm,
 		}
 #endif /* CONFIG_IEEE80211R */
 		if (res == 0) {
-			struct rsn_pmksa_cache_entry *sa = NULL;
+			struct rsn_pmksa_cache_entry_supp *sa = NULL;
 			const u8 *fils_cache_id = NULL;
 			enum rsn_hash_alg hash = sm->hash_alg;
 
@@ -3193,7 +3193,7 @@ static void wpa_supplicant_process_3_of_4(struct wpa_sm *sm,
 	 * same PMK. */
 	if (sm->proto == WPA_PROTO_RSN && wpa_key_mgmt_suite_b(sm->key_mgmt) &&
 	    !sm->cur_pmksa) {
-		struct rsn_pmksa_cache_entry *sa;
+		struct rsn_pmksa_cache_entry_supp *sa;
 
 		sa = pmksa_cache_add(sm->pmksa, sm->pmk, sm->pmk_len, NULL,
 				     sm->ptk.kck, sm->ptk.kck_len,
@@ -4498,7 +4498,7 @@ int wpa_sm_get_mib(struct wpa_sm *sm, char *buf, size_t buflen)
 #endif /* CONFIG_CTRL_IFACE */
 
 
-static void wpa_sm_pmksa_free_cb(struct rsn_pmksa_cache_entry *entry,
+static void wpa_sm_pmksa_free_cb(struct rsn_pmksa_cache_entry_supp *entry,
 				 void *ctx, enum pmksa_free_reason reason)
 {
 	struct wpa_sm *sm = ctx;
@@ -4540,7 +4540,7 @@ static void wpa_sm_pmksa_free_cb(struct rsn_pmksa_cache_entry *entry,
 }
 
 
-static bool wpa_sm_pmksa_is_current_cb(struct rsn_pmksa_cache_entry *entry,
+static bool wpa_sm_pmksa_is_current_cb(struct rsn_pmksa_cache_entry_supp *entry,
 				       void *ctx)
 {
 	struct wpa_sm *sm = ctx;
@@ -4549,7 +4549,7 @@ static bool wpa_sm_pmksa_is_current_cb(struct rsn_pmksa_cache_entry *entry,
 }
 
 
-static void wpa_sm_pmksa_notify_cb(struct rsn_pmksa_cache_entry *entry,
+static void wpa_sm_pmksa_notify_cb(struct rsn_pmksa_cache_entry_supp *entry,
 				   void *ctx)
 {
 	struct wpa_sm *sm = ctx;
@@ -6115,15 +6115,15 @@ int wpa_sm_pmksa_cache_list(struct wpa_sm *sm, char *buf, size_t len)
 }
 
 
-struct rsn_pmksa_cache_entry * wpa_sm_pmksa_cache_head(struct wpa_sm *sm)
+struct rsn_pmksa_cache_entry_supp * wpa_sm_pmksa_cache_head(struct wpa_sm *sm)
 {
 	return pmksa_cache_head(sm->pmksa);
 }
 
 
-struct rsn_pmksa_cache_entry *
+struct rsn_pmksa_cache_entry_supp *
 wpa_sm_pmksa_cache_add_entry(struct wpa_sm *sm,
-			     struct rsn_pmksa_cache_entry * entry)
+			     struct rsn_pmksa_cache_entry_supp *entry)
 {
 	return pmksa_cache_add_entry(sm->pmksa, entry);
 }
@@ -6151,11 +6151,9 @@ int wpa_sm_pmksa_exists(struct wpa_sm *sm, const u8 *bssid, const u8 *own_addr,
 }
 
 
-struct rsn_pmksa_cache_entry * wpa_sm_pmksa_cache_get(struct wpa_sm *sm,
-						      const u8 *aa,
-						      const u8 *pmkid,
-						      const void *network_ctx,
-						      int akmp)
+struct rsn_pmksa_cache_entry_supp *
+wpa_sm_pmksa_cache_get(struct wpa_sm *sm, const u8 *aa, const u8 *pmkid,
+		       const void *network_ctx, int akmp)
 {
 	if (sm->disable_pmksa_caching)
 		return NULL;
@@ -6168,7 +6166,7 @@ struct rsn_pmksa_cache_entry * wpa_sm_pmksa_cache_get(struct wpa_sm *sm,
 int wpa_sm_pmksa_get_pmk(struct wpa_sm *sm, const u8 *aa, const u8 **pmk,
 			 size_t *pmk_len, const u8 **pmkid)
 {
-	struct rsn_pmksa_cache_entry *pmksa;
+	struct rsn_pmksa_cache_entry_supp *pmksa;
 
 	pmksa = wpa_sm_pmksa_cache_get(sm, aa, NULL, NULL, 0);
 	if (!pmksa) {
@@ -6185,7 +6183,7 @@ int wpa_sm_pmksa_get_pmk(struct wpa_sm *sm, const u8 *aa, const u8 **pmk,
 
 
 void wpa_sm_pmksa_cache_remove(struct wpa_sm *sm,
-			       struct rsn_pmksa_cache_entry *entry)
+			       struct rsn_pmksa_cache_entry_supp *entry)
 {
 	if (sm && sm->pmksa)
 		pmksa_cache_remove(sm->pmksa, entry);
@@ -7766,14 +7764,14 @@ bool wpa_sm_uses_spp_amsdu(struct wpa_sm *sm)
 }
 
 
-struct rsn_pmksa_cache * wpa_sm_get_pmksa_cache(struct wpa_sm *sm)
+struct rsn_pmksa_cache_supp * wpa_sm_get_pmksa_cache(struct wpa_sm *sm)
 {
 	return sm ? sm->pmksa : NULL;
 }
 
 
 void wpa_sm_set_cur_pmksa(struct wpa_sm *sm,
-			  struct rsn_pmksa_cache_entry *entry)
+			  struct rsn_pmksa_cache_entry_supp *entry)
 {
 	if (sm)
 		sm->cur_pmksa = entry;

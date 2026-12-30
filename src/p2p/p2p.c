@@ -2026,15 +2026,18 @@ int p2p_pasn_get_pmk(struct p2p_data *p2p, struct p2p_device *dev,
 	struct pasn_data *pasn = dev->pasn;
 
 	*pmk_len = 0;
-	if (!pasn || !pasn->pmksa)
+	if (!pasn)
 		return -1;
-	if (pasn->pmksa == p2p->initiator_pmksa)
+
+	if (p2p->initiator_pmksa && pasn->pmksa_supp == p2p->initiator_pmksa)
 		return pasn_initiator_pmksa_cache_get(p2p->initiator_pmksa,
 						      pasn->peer_addr,
 						      pmkid, pmk, pmk_len);
-	return pasn_responder_pmksa_cache_get(p2p->responder_pmksa,
-					      pasn->peer_addr,
-					      pmkid, pmk, pmk_len);
+	if (p2p->responder_pmksa && pasn->pmksa_auth == p2p->responder_pmksa)
+		return pasn_responder_pmksa_cache_get(p2p->responder_pmksa,
+						      pasn->peer_addr,
+						      pmkid, pmk, pmk_len);
+	return -1;
 }
 #endif /* CONFIG_PASN */
 
@@ -6586,10 +6589,13 @@ void p2p_pasn_initialize(struct p2p_data *p2p, struct p2p_device *dev,
 	pasn = dev->pasn;
 
 	/* This needs to match the role even if something fails below */
-	if (dev->role == P2P_ROLE_PAIRING_INITIATOR)
-		pasn->pmksa = p2p->initiator_pmksa;
-	else
-		pasn->pmksa = p2p->responder_pmksa;
+	if (dev->role == P2P_ROLE_PAIRING_INITIATOR) {
+		pasn->pmksa_supp = p2p->initiator_pmksa;
+		pasn->pmksa_auth = NULL;
+	} else {
+		pasn->pmksa_supp = NULL;
+		pasn->pmksa_auth = p2p->responder_pmksa;
+	}
 
 	os_memcpy(pasn->own_addr, p2p->cfg->dev_addr, ETH_ALEN);
 	os_memcpy(pasn->peer_addr, addr, ETH_ALEN);
@@ -6819,7 +6825,7 @@ int p2p_initiate_pasn_auth(struct p2p_data *p2p, const u8 *addr, int freq)
 	if (!pasn)
 		return -1;
 
-	pasn_initiator_pmksa_cache_remove(pasn->pmksa, (u8 *)addr);
+	pasn_initiator_pmksa_cache_remove(pasn->pmksa_supp, addr);
 
 	req = p2p_build_go_neg_req(p2p, dev);
 	if (!req)
