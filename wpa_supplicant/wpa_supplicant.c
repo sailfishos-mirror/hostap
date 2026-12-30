@@ -7039,6 +7039,9 @@ int wpas_set_pkcs11_engine_and_module_path(struct wpa_supplicant *wpa_s,
 	}
 	wpa_sm_set_eapol(wpa_s->wpa, wpa_s->eapol);
 
+	/* The pkcs11 external password backend may use the module path */
+	wpas_init_ext_pw(wpa_s);
+
 	return 0;
 }
 
@@ -8317,9 +8320,87 @@ static int pcsc_reader_init(struct wpa_supplicant *wpa_s)
 }
 
 
+#ifdef CONFIG_EXT_PASSWORD_PKCS11
+
+/* Check if the query part of a PKCS#11 URI has the attribute name */
+static bool pkcs11_uri_has_query_attr(const char *uri, const char *name)
+{
+	size_t len = os_strlen(name);
+	const char *pos = os_strchr(uri, '?');
+
+	while (pos) {
+		pos++;
+		if (os_strncmp(pos, name, len) == 0 && pos[len] == '=')
+			return true;
+		pos = os_strchr(pos, '&');
+	}
+
+	return false;
+}
+
+
+/*
+ * Return the PKCS#11 URI of the pkcs11 backend. If the URI selects no module
+ * with module-path or module-name, add pkcs11_module_path, the PKCS#11 module
+ * of the EAP-TLS keys.
+ */
+static char * wpas_ext_pw_pkcs11_uri(struct wpa_supplicant *wpa_s,
+				     const char *uri)
+{
+#ifdef CONFIG_PKCS11_MODULE_PATH
+	const char *path = CONFIG_PKCS11_MODULE_PATH;
+#else /* CONFIG_PKCS11_MODULE_PATH */
+	const char *path = wpa_s->conf->pkcs11_module_path;
+#endif /* CONFIG_PKCS11_MODULE_PATH */
+	const char *sep = "?", *query;
+	size_t len;
+	char *res, *pos, *end;
+
+	if (!uri)
+		uri = "";
+	if (!path || !path[0] ||
+	    pkcs11_uri_has_query_attr(uri, "module-path") ||
+	    pkcs11_uri_has_query_attr(uri, "module-name"))
+		return os_strdup(uri);
+
+	query = os_strchr(uri, '?');
+	if (query) {
+		/* The query part can be empty or end with a separator. A '?' at
+		 * the end of a value, such as a PIN, is not a separator. */
+		query++;
+		len = os_strlen(query);
+		sep = len == 0 || query[len - 1] == '&' ? "" : "&";
+	}
+
+	/* Each character of the path may need percent-encoding */
+	len = os_strlen(uri) + 13 + 3 * os_strlen(path) + 1;
+	res = os_malloc(len);
+	if (!res)
+		return NULL;
+	pos = res;
+	end = res + len;
+	pos += os_snprintf(pos, end - pos, "%s%smodule-path=", uri, sep);
+	for (; *path; path++) {
+		unsigned char c = *path;
+
+		if (isalnum(c) || os_strchr("/-._~", c))
+			*pos++ = c;
+		else
+			pos += os_snprintf(pos, end - pos, "%%%02x", c);
+	}
+	*pos = '\0';
+
+	return res;
+}
+
+#endif /* CONFIG_EXT_PASSWORD_PKCS11 */
+
+
 int wpas_init_ext_pw(struct wpa_supplicant *wpa_s)
 {
-	char *val, *pos;
+	/* These may hold a PIN */
+	char *val, *pos, *uri = NULL;
+	size_t val_len;
 
 	ext_password_deinit(wpa_s->ext_pw);
 	wpa_s->ext_pw = NULL;
@@ -8331,14 +8412,27 @@ int wpas_init_ext_pw(struct wpa_supplicant *wpa_s)
 	val = os_strdup(wpa_s->conf->ext_password_backend);
 	if (val == NULL)
 		return -1;
+	val_len = os_strlen(val);
 	pos = os_strchr(val, ':');
 	if (pos)
 		*pos++ = '\0';
 
 	wpa_printf(MSG_DEBUG, "EXT PW: Initialize backend '%s'", val);
 
+#ifdef CONFIG_EXT_PASSWORD_PKCS11
+	if (os_strcmp(val, "pkcs11") == 0) {
+		uri = wpas_ext_pw_pkcs11_uri(wpa_s, pos);
+		if (!uri) {
+			bin_clear_free(val, val_len);
+			return -1;
+		}
+		pos = uri;
+	}
+#endif /* CONFIG_EXT_PASSWORD_PKCS11 */
+
 	wpa_s->ext_pw = ext_password_init(val, pos);
-	os_free(val);
+	bin_clear_free(val, val_len);
+	str_clear_free(uri);
 	if (wpa_s->ext_pw == NULL) {
 		wpa_printf(MSG_DEBUG, "EXT PW: Failed to initialize backend");
 		return -1;

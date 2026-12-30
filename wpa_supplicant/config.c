@@ -5960,7 +5960,8 @@ static const struct global_parse_data global_fields[] = {
 	{ STR(pkcs11_engine_path), 0 },
 #endif /* CONFIG_PKCS11_ENGINE_PATH */
 #ifndef CONFIG_PKCS11_MODULE_PATH
-	{ STR(pkcs11_module_path), 0 },
+	/* The pkcs11 external password backend may use this */
+	{ STR(pkcs11_module_path), CFG_CHANGED_EXT_PW_BACKEND },
 #endif /* CONFIG_PKCS11_MODULE_PATH */
 	{ STR(openssl_ciphers), 0 },
 	{ STR(pcsc_reader), 0 },
