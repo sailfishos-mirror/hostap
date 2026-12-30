@@ -619,6 +619,21 @@ static int wpas_p2p_disconnect_safely(struct wpa_supplicant *wpa_s,
 }
 
 
+/*
+ * Remove an own GO group based on a received frame. That frame may have been
+ * received on the GO interface and be still under processing by the AP mode
+ * code (or by the code iterating through the interfaces), so the data for the
+ * group cannot be freed before having returned to the eloop.
+ */
+static void wpas_p2ps_remove_go_group(struct wpa_supplicant *go_wpa_s)
+{
+	wpa_printf(MSG_DEBUG, "P2P: Schedule removal of empty group %s",
+		   go_wpa_s->ifname);
+	eloop_cancel_timeout(run_wpas_p2p_disconnect, go_wpa_s, NULL);
+	eloop_register_timeout(0, 0, run_wpas_p2p_disconnect, go_wpa_s, NULL);
+}
+
+
 /* Determine total number of clients in active groups where we are the GO */
 static unsigned int p2p_group_go_member_count(struct wpa_supplicant *wpa_s)
 {
@@ -1030,6 +1045,10 @@ static int wpas_p2p_group_delete(struct wpa_supplicant *wpa_s,
 	 */
 	wpa_s->global->p2p_go_wait_client.sec = 0;
 
+	/* A pending removal was for this group and must not be applied to
+	 * another group that is started later on the same interface. */
+	eloop_cancel_timeout(run_wpas_p2p_disconnect, wpa_s, NULL);
+
 	if (wpa_s->p2p_group_interface != NOT_P2P_GROUP_INTERFACE) {
 		struct wpa_global *global;
 		char *ifname;
@@ -1039,7 +1058,6 @@ static int wpas_p2p_group_delete(struct wpa_supplicant *wpa_s,
 		global = wpa_s->global;
 		ifname = os_strdup(wpa_s->ifname);
 		type = wpas_p2p_if_type(wpa_s->p2p_group_interface);
-		eloop_cancel_timeout(run_wpas_p2p_disconnect, wpa_s, NULL);
 		wpa_supplicant_remove_iface(wpa_s->global, wpa_s, 0);
 		wpa_s = global->ifaces;
 		if (wpa_s && ifname)
@@ -5331,7 +5349,7 @@ static void wpas_p2ps_prov_complete(void *ctx, enum p2p_status_code status,
 	if (status && status != P2P_SC_SUCCESS_DEFERRED) {
 		persistent_go = wpas_p2p_get_persistent_go(wpa_s);
 		if (go_wpa_s && !p2p_group_go_member_count(wpa_s))
-			wpas_p2p_group_remove(wpa_s, go_wpa_s->ifname);
+			wpas_p2ps_remove_go_group(go_wpa_s);
 
 		if (persistent_go && !persistent_go->num_p2p_clients) {
 			/* remove empty persistent GO */
@@ -5414,7 +5432,7 @@ static void wpas_p2ps_prov_complete(void *ctx, enum p2p_status_code status,
 
 	if (s) {
 		if (go_wpa_s && !p2p_group_go_member_count(wpa_s))
-			wpas_p2p_group_remove(wpa_s, go_wpa_s->ifname);
+			wpas_p2ps_remove_go_group(go_wpa_s);
 
 		if (persistent_go && s != persistent_go &&
 		    !persistent_go->num_p2p_clients) {
@@ -5536,7 +5554,7 @@ static void wpas_p2ps_prov_complete(void *ctx, enum p2p_status_code status,
 	}
 
 	if (go_wpa_s && !p2p_group_go_member_count(wpa_s))
-		wpas_p2p_group_remove(wpa_s, go_wpa_s->ifname);
+		wpas_p2ps_remove_go_group(go_wpa_s);
 
 	if (persistent_go && !persistent_go->num_p2p_clients) {
 		/* remove empty persistent GO */
@@ -6292,6 +6310,7 @@ void wpas_p2p_deinit(struct wpa_supplicant *wpa_s)
 
 	os_free(wpa_s->go_params);
 	wpa_s->go_params = NULL;
+	eloop_cancel_timeout(run_wpas_p2p_disconnect, wpa_s, NULL);
 	eloop_cancel_timeout(wpas_p2p_psk_failure_removal, wpa_s, NULL);
 	eloop_cancel_timeout(wpas_p2p_group_formation_timeout, wpa_s, NULL);
 	eloop_cancel_timeout(wpas_p2p_join_scan, wpa_s, NULL);
