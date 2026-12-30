@@ -20,6 +20,7 @@
 #include "ap_config.h"
 #include "p2p_hostapd.h"
 #include "hs20.h"
+#include "wpa_auth.h"
 #include "hw_features.h"
 #include "robust_av.h"
 #include "beacon.h"
@@ -132,8 +133,13 @@ int hostapd_build_ap_extra_ies(struct hostapd_data *hapd,
 		goto fail;
 
 	if (!hapd->conf->rsn_override_omit_rsnxe) {
+		bool rsno = hapd->conf->rsn_override_key_mgmt ||
+			hapd->conf->rsn_override_key_mgmt_2;
+
 		pos = hostapd_eid_rsnxe(hapd, buf, sizeof(buf),
-					hapd->conf->rsnxe_capab_mask);
+					wpa_auth_rsnxe_capab_mask(
+						hapd->conf->ieee80211w, rsno,
+						hapd->conf->rsnxe_capab_mask));
 		if (add_buf_data(&assocresp, buf, pos - buf) < 0)
 			goto fail;
 	}

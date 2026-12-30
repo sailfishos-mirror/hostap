@@ -650,7 +650,10 @@ int wpa_write_rsnxe(struct wpa_auth_config *conf, u8 *buf, size_t len)
 	size_t flen;
 
 	capab = rsnxe_capab(conf, conf->wpa_key_mgmt);
-	capab &= conf->rsnxe_capab_mask;
+	capab &= wpa_auth_rsnxe_capab_mask(conf->ieee80211w,
+					   conf->rsn_override_key_mgmt ||
+					   conf->rsn_override_key_mgmt_2,
+					   conf->rsnxe_capab_mask);
 
 	if (!capab)
 		return 0; /* no supported extended RSN capabilities */

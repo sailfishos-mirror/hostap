@@ -9267,9 +9267,15 @@ static u16 send_assoc_resp(struct hostapd_data *hapd, struct sta_info *sta,
 		goto rsnxe_done;
 	}
 #endif /* CONFIG_TESTING_OPTIONS */
-	if (!omit_rsnxe)
+	if (!omit_rsnxe) {
+		bool rsno = hapd->conf->rsn_override_key_mgmt ||
+			hapd->conf->rsn_override_key_mgmt_2;
+
 		p = hostapd_eid_rsnxe(hapd, p, end - p,
-				      hapd->conf->rsnxe_capab_mask);
+				      wpa_auth_rsnxe_capab_mask(
+					      hapd->conf->ieee80211w, rsno,
+					      hapd->conf->rsnxe_capab_mask));
+	}
 #ifdef CONFIG_TESTING_OPTIONS
 rsnxe_done:
 #endif /* CONFIG_TESTING_OPTIONS */

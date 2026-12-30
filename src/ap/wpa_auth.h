@@ -784,4 +784,27 @@ int wpa_write_eppke_rsne(const u8 *wpa_ie, size_t wpa_ie_len,
 			 int pairwise_cipher, enum mfp_options mfp,
 			 int group_mgmt_cipher);
 
+static inline u64 wpa_auth_rsnxe_capab_mask(enum mfp_options mfp,
+					    bool rsn_override,
+					    u64 capab_mask)
+{
+	const u64 epp_capab =
+		BIT_ULL(WLAN_RSNX_CAPAB_ASSOC_FRAME_ENCRYPTION) |
+		BIT_ULL(WLAN_RSNX_CAPAB_PMKSA_CACHING_PRIVACY) |
+		BIT_ULL(WLAN_RSNX_CAPAB_802_1X_IN_AUTH_FRAMES) |
+		BIT_ULL(WLAN_RSNX_CAPAB_UNAUTH_EPPKE);
+
+	/*
+	 * EPP requires MFP (IEEE Std 802.11bi-2026, 12.16.3). With RSN
+	 * overriding and an RSNE without MFP, e.g., in WPA3-Personal
+	 * Compatibility Mode, the EPP capabilities apply only to the RSNE
+	 * Override elements, so advertise them in the RSNXOE and the Security
+	 * Profile element only.
+	 */
+	if (mfp == NO_MGMT_FRAME_PROTECTION && rsn_override)
+		capab_mask &= ~epp_capab;
+
+	return capab_mask;
+}
+
 #endif /* WPA_AUTH_H */
