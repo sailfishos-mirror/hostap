@@ -248,6 +248,8 @@ struct sta_info {
 	int sa_query_count; /* number of pending SA Query requests;
 			     * 0 = no SA Query in progress */
 	int sa_query_timed_out;
+	unsigned int sa_query_prune:1; /* remove the association if the pending
+					* SA Query procedure times out */
 	u8 *sa_query_trans_id; /* buffer of WLAN_SA_QUERY_TR_ID_LEN *
 				* sa_query_count octets of pending SA Query
 				* transaction identifiers */

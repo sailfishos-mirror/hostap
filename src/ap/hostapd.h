@@ -891,7 +891,7 @@ int hostapd_register_probereq_cb(struct hostapd_data *hapd,
 					   int ssi_signal),
 				 void *ctx);
 void hostapd_prune_associations(struct hostapd_data *hapd, const u8 *addr,
-				int mld_assoc_link_id);
+				int mld_assoc_link_id, bool authenticated);
 
 /* drv_callbacks.c (TODO: move to somewhere else?) */
 int hostapd_notif_assoc(struct hostapd_data *hapd, const u8 *addr,

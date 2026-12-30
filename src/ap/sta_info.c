@@ -1766,6 +1766,7 @@ int ap_check_sa_query_timeout(struct hostapd_data *hapd, struct sta_info *sta)
 			       HOSTAPD_LEVEL_DEBUG,
 			       "association SA Query timed out");
 		ap_sta_set_sa_query_timeout(hapd, sta, 1);
+		sta->sa_query_prune = 0;
 		os_free(sta->sa_query_trans_id);
 		sta->sa_query_trans_id = NULL;
 		sta->sa_query_count = 0;
@@ -1783,14 +1784,22 @@ static void ap_sa_query_timer(void *eloop_ctx, void *timeout_ctx)
 	struct sta_info *sta = timeout_ctx;
 	unsigned int timeout, sec, usec;
 	u8 *trans_id, *nbuf;
+	bool prune = sta->sa_query_prune;
 
 	wpa_printf(MSG_DEBUG, "%s: SA Query timer for STA " MACSTR
 		   " (count=%d)",
 		   hapd->conf->iface, MAC2STR(sta->addr), sta->sa_query_count);
 
 	if (sta->sa_query_count > 0 &&
-	    ap_check_sa_query_timeout(hapd, sta))
+	    ap_check_sa_query_timeout(hapd, sta)) {
+		if (prune) {
+			wpa_printf(MSG_INFO,
+				   "%s: Prune association for " MACSTR,
+				   hapd->conf->iface, MAC2STR(sta->addr));
+			ap_sta_disassociate(hapd, sta, WLAN_REASON_UNSPECIFIED);
+		}
 		return;
+	}
 	if (sta->sa_query_count >= 1000)
 		return;
 
@@ -1842,6 +1851,7 @@ void ap_sta_stop_sa_query(struct hostapd_data *hapd, struct sta_info *sta)
 	os_free(sta->sa_query_trans_id);
 	sta->sa_query_trans_id = NULL;
 	sta->sa_query_count = 0;
+	sta->sa_query_prune = 0;
 }
 
 
@@ -1876,6 +1886,17 @@ const u8 * ap_sta_wpa_get_dpp_pkhash(struct hostapd_data *hapd,
 }
 
 
+/* Whether the network requires the STA to be authenticated, i.e., this is not
+ * an open network or a network using Opportunistic Wireless Encryption. */
+static bool ap_sta_authenticated(struct hostapd_data *hapd,
+				 struct sta_info *sta)
+{
+	if (hapd->conf->wpa)
+		return wpa_auth_sta_key_mgmt(sta->wpa_sm) != WPA_KEY_MGMT_OWE;
+	return hapd->conf->ieee802_1x;
+}
+
+
 bool ap_sta_set_authorized_flag(struct hostapd_data *hapd, struct sta_info *sta,
 				int authorized)
 {
@@ -1895,7 +1916,9 @@ bool ap_sta_set_authorized_flag(struct hostapd_data *hapd, struct sta_info *sta,
 #endif /* CONFIG_IEEE80211BE */
 		if (mld_assoc_link_id != -2)
 			hostapd_prune_associations(hapd, sta->addr,
-						   mld_assoc_link_id);
+						   mld_assoc_link_id,
+						   ap_sta_authenticated(hapd,
+									sta));
 		sta->flags |= WLAN_STA_AUTHORIZED;
 	} else {
 		sta->flags &= ~WLAN_STA_AUTHORIZED;
