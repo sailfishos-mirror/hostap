@@ -853,7 +853,7 @@ wpa_bss_update(struct wpa_supplicant *wpa_s, struct wpa_bss *bss,
 		unsigned int i, j;
 		bool update_current_bss = wpa_s->current_bss == bss;
 		bool update_ml_probe_bss = wpa_s->ml_connect_probe_bss == bss;
-		int update_link_bss = -1;
+		u16 update_link_bss = 0;
 #ifdef CONFIG_WNM
 		bool update_wnm_target = wpa_s->wnm_target_bss == bss;
 #endif /* CONFIG_WNM */
@@ -862,10 +862,8 @@ wpa_bss_update(struct wpa_supplicant *wpa_s, struct wpa_bss *bss,
 #endif /* CONFIG_INTERWORKING */
 
 		for (j = 0; j < MAX_NUM_MLD_LINKS; j++) {
-			if (wpa_s->links[j].bss == bss) {
-				update_link_bss = j;
-				break;
-			}
+			if (wpa_s->links[j].bss == bss)
+				update_link_bss |= BIT(j);
 		}
 
 		cwork = wpa_bss_check_pending_connect(wpa_s, bss);
@@ -888,8 +886,8 @@ wpa_bss_update(struct wpa_supplicant *wpa_s, struct wpa_bss *bss,
 			if (update_ml_probe_bss)
 				wpa_s->ml_connect_probe_bss = nbss;
 
-			if (update_link_bss >= 0)
-				wpa_s->links[update_link_bss].bss = nbss;
+			for_each_link(update_link_bss, j)
+				wpa_s->links[j].bss = nbss;
 
 #ifdef CONFIG_WNM
 			if (update_wnm_target)
