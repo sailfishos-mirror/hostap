@@ -2819,3 +2819,128 @@ def test_fils_sk_erp_vlan_not_accepted(dev, apdev, params):
         er.disable()
         dev[0].flush_scan_cache()
         dev[0].dump_monitor()
+
+def test_fils_auth_replay_pmf(dev, apdev, params):
+    """FILS Authentication frame replay during an association with PMF"""
+    check_fils_capa(dev[0])
+    check_erp_capa(dev[0])
+
+    start_erp_as(msk_dump=os.path.join(params['logdir'], "msk.lst"))
+
+    bssid = apdev[0]['bssid']
+    params = hostapd.wpa2_eap_params(ssid="fils")
+    params['wpa_key_mgmt'] = "FILS-SHA256"
+    params['auth_server_port'] = "18128"
+    params['erp_domain'] = 'example.com'
+    params['fils_realm'] = 'example.com'
+    params['ieee80211w'] = '2'
+    hapd = hostapd.add_ap(apdev[0], params)
+
+    dev[0].scan_for_bss(bssid, freq=2412)
+    dev[0].request("ERP_FLUSH")
+    id = dev[0].connect("fils", key_mgmt="FILS-SHA256",
+                        eap="PSK", identity="psk.user@example.com",
+                        password_hex="0123456789abcdef0123456789abcdef",
+                        erp="1", scan_freq="2412", ieee80211w="2")
+    hapd.wait_sta()
+    dev[0].request("DISCONNECT")
+    dev[0].wait_disconnected()
+    hapd.wait_sta_disconnect()
+
+    # Connect using FILS and store the Authentication frame
+    hapd.set("ext_mgmt_frame_handling", "1")
+    dev[0].dump_monitor()
+    dev[0].select_network(id, freq=2412)
+    auth = None
+    for i in range(20):
+        req = hapd.mgmt_rx()
+        if req is None:
+            break
+        if req['subtype'] == 11:
+            auth = req['frame']
+            break
+    if auth is None:
+        raise Exception("Authentication frame not seen")
+    cmd = "MGMT_RX_PROCESS freq=2412 datarate=0 ssi_signal=-30 frame="
+    if "OK" not in hapd.request(cmd + binascii.hexlify(auth).decode()):
+        raise Exception("MGMT_RX_PROCESS failed")
+    hapd.set("ext_mgmt_frame_handling", "0")
+    dev[0].wait_connected()
+    hapd.wait_sta()
+    hwsim_utils.test_connectivity(dev[0], hapd)
+
+    # Replay the frame with a different sequence number
+    hapd.set("ext_mgmt_frame_handling", "1")
+    for seq in [0x7770, 0x7780]:
+        frame = auth[0:22] + struct.pack('<H', seq) + auth[24:]
+        if "OK" not in hapd.request(cmd + binascii.hexlify(frame).decode()):
+            raise Exception("MGMT_RX_PROCESS failed")
+        time.sleep(0.1)
+    hapd.set("ext_mgmt_frame_handling", "0")
+    time.sleep(0.2)
+
+    # Verify that the keys of the association are still in use
+    dev[0].dump_monitor()
+    if "OK" not in hapd.request("REKEY_GTK"):
+        raise Exception("REKEY_GTK failed")
+    ev = dev[0].wait_event(["RSN: Group rekeying completed",
+                            "CTRL-EVENT-DISCONNECTED"], timeout=5)
+    if ev is None:
+        raise Exception("GTK rekey timed out")
+    if "CTRL-EVENT-DISCONNECTED" in ev:
+        raise Exception("Association was dropped: " + ev)
+    hwsim_utils.test_connectivity(dev[0], hapd)
+
+def test_fils_auth_reassoc_pmf(dev, apdev, params):
+    """FILS authentication replacing an existing association with PMF"""
+    check_fils_capa(dev[0])
+    check_erp_capa(dev[0])
+
+    start_erp_as(msk_dump=os.path.join(params['logdir'], "msk.lst"))
+
+    bssid = apdev[0]['bssid']
+    params = hostapd.wpa2_eap_params(ssid="fils")
+    params['wpa_key_mgmt'] = "FILS-SHA256"
+    params['auth_server_port'] = "18128"
+    params['erp_domain'] = 'example.com'
+    params['fils_realm'] = 'example.com'
+    params['ieee80211w'] = '2'
+    hapd = hostapd.add_ap(apdev[0], params)
+
+    dev[0].scan_for_bss(bssid, freq=2412)
+    dev[0].request("ERP_FLUSH")
+    id = dev[0].connect("fils", key_mgmt="FILS-SHA256",
+                        eap="PSK", identity="psk.user@example.com",
+                        password_hex="0123456789abcdef0123456789abcdef",
+                        erp="1", scan_freq="2412", ieee80211w="2")
+    hapd.wait_sta()
+    hwsim_utils.test_connectivity(dev[0], hapd)
+
+    for i in range(3):
+        # Drop the association without the AP noticing that
+        hapd.set("ext_mgmt_frame_handling", "1")
+        dev[0].request("DISCONNECT")
+        dev[0].wait_disconnected()
+        time.sleep(0.1)
+        hapd.dump_monitor()
+        hapd.set("ext_mgmt_frame_handling", "0")
+        if "[AUTHORIZED]" not in hapd.get_sta(dev[0].own_addr())['flags']:
+            raise Exception("STA entry missing")
+        dev[0].dump_monitor()
+        dev[0].select_network(id, freq=2412)
+        ev = dev[0].wait_event(["CTRL-EVENT-EAP-STARTED",
+                                "CTRL-EVENT-ASSOC-REJECT",
+                                "CTRL-EVENT-CONNECTED"], timeout=10)
+        if ev is None:
+            raise Exception("Connection using FILS timed out")
+        if "CTRL-EVENT-CONNECTED" not in ev:
+            raise Exception("Unexpected event: " + ev)
+        time.sleep(0.1)
+        hwsim_utils.test_connectivity(dev[0], hapd)
+        dev[0].dump_monitor()
+        if "OK" not in hapd.request("REKEY_GTK"):
+            raise Exception("REKEY_GTK failed")
+        ev = dev[0].wait_event(["RSN: Group rekeying completed"], timeout=5)
+        if ev is None:
+            raise Exception("GTK rekey timed out")
+        hapd.dump_monitor()
