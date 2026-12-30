@@ -215,7 +215,10 @@ def test_dpp_tcp_conf_resp_before_auth(dev, apdev):
     try:
         from Cryptodome.Cipher import AES
     except ImportError:
-        raise HwsimSkip("Cryptodome python module not available")
+        try:
+            from Crypto.Cipher import AES
+        except ImportError:
+            raise HwsimSkip("Cryptodome python module not available")
 
     id_c = dev[1].dpp_bootstrap_gen()
     uri_c = dev[1].request("DPP_BOOTSTRAP_GET_URI %d" % id_c)
