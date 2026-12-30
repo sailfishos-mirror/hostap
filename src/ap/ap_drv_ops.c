@@ -75,7 +75,8 @@ int hostapd_build_ap_extra_ies(struct hostapd_data *hapd,
 			       struct wpabuf **assocresp_ret)
 {
 	struct wpabuf *beacon = NULL, *proberesp = NULL, *assocresp = NULL;
-	u8 buf[208], *pos, *end = &buf[0] + sizeof(buf);
+	/* Time Advertisement and Time Zone elements are added together */
+	u8 buf[2 * (2 + 255)], *pos, *end = &buf[0] + sizeof(buf);
 #ifdef CONFIG_P2P
 	u8 rsn_override[3 * (2 + 255)];
 	size_t len;
