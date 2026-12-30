@@ -50,7 +50,7 @@ EAP_TLS_FLAGS_MORE = 0x40
 EAP_TLS_FLAGS_START = 0x20
 EAP_TLS_FLAGS_OUTER_TLV_LEN = 0x10
 
-def tls_connection(server, max_version=None, session=None):
+def tls_connection(server, max_version=None, session=None, client_cert=None):
     ctx = OpenSSL.SSL.Context(OpenSSL.SSL.TLS_METHOD)
     if max_version is None:
         max_version = OpenSSL.SSL.TLS1_2_VERSION
@@ -60,6 +60,9 @@ def tls_connection(server, max_version=None, session=None):
     if server:
         ctx.use_certificate_file("auth_serv/server.pem")
         ctx.use_privatekey_file("auth_serv/server.key")
+    elif client_cert:
+        ctx.use_certificate_file("auth_serv/%s.pem" % client_cert)
+        ctx.use_privatekey_file("auth_serv/%s.key" % client_cert)
     conn = OpenSSL.SSL.Connection(ctx, None)
     if server:
         conn.set_accept_state()

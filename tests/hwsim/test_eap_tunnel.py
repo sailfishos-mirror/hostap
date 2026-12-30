@@ -623,3 +623,35 @@ def test_eap_tunnel_ttls_tls13_resumption_success_ind(dev, apdev):
             raise Exception("Session resumption failed")
     finally:
         peer.close()
+
+def test_eap_tls_tls13_resumption_same_session(dev, apdev):
+    """EAP-TLS server and the same TLS v1.3 session resumed multiple times"""
+    check_openssl()
+    params = int_eap_server_params()
+    params["tls_flags"] = "[ENABLE-TLSv1.3]"
+    params["tls_session_lifetime"] = "60"
+    hapd = start_radius_eap_server(apdev[0], params)
+    check_tls13_support(hapd)
+
+    session = None
+    for i in range(6):
+        logger.info("Authentication attempt %d" % (i + 1))
+        peer = EmulatedPeer("erp-tls@example.com")
+        try:
+            data = peer.tls_connect(EAP_TYPE_TLS, 0,
+                                    max_version=OpenSSL.SSL.TLS1_3_VERSION,
+                                    session=session, client_cert="user")
+            if data != b'\x00':
+                raise Exception("Protected success indication not received")
+            peer.tls_send(EAP_TYPE_TLS, 0, b'')
+            if peer.code != RADIUS_ACCESS_ACCEPT:
+                raise Exception("Authentication failed")
+            if session is None:
+                session = peer.conn.get_session()
+            # Prevent OpenSSL from marking the session not resumable when
+            # freeing the connection
+            peer.conn.set_shutdown(OpenSSL.SSL.SENT_SHUTDOWN)
+        finally:
+            peer.close()
+    if not hapd.ping():
+        raise Exception("No response to PING")
