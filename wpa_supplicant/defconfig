@@ -566,7 +566,7 @@ CONFIG_WIFI_DISPLAY=y
 #CONFIG_EXT_PASSWORD_TEST=y
 # File-based backend to read passwords from an external file.
 #CONFIG_EXT_PASSWORD_FILE=y
-# PKCS#11 external password backend. It reads passwords from data objects
+# PKCS#11 external password backend. It keeps passwords in data objects
 # on a PKCS#11 token, such as a TPM, a TEE or a smart card. It needs
 # libp11-kit (pkg-config p11-kit-1). See ext_password_backend in
 # wpa_supplicant.conf.

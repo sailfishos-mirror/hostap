@@ -7,7 +7,7 @@
  *
  * Passwords are data objects (CKO_DATA) on a PKCS#11 token. The object label
  * (CKA_LABEL) is the password name and the object value (CKA_VALUE) is the
- * password.
+ * password. Objects stored by the backend are private token objects.
  *
  * The backend parameter is a PKCS#11 URI (RFC 7512) that selects the token. The
  * scheme "pkcs11:" is also the backend name, so it is given only once:
@@ -346,7 +346,7 @@ static bool is_pin_error(CK_RV rv)
 }
 
 
-static int open_session(struct ext_password_pkcs11_data *data,
+static int open_session(struct ext_password_pkcs11_data *data, bool rw,
 			CK_FUNCTION_LIST **module, CK_SESSION_HANDLE *session)
 {
 	CK_SLOT_ID slot;
@@ -362,8 +362,9 @@ static int open_session(struct ext_password_pkcs11_data *data,
 	if (find_token(data, module, &slot) < 0)
 		return -1;
 
-	rv = (*module)->C_OpenSession(slot, CKF_SERIAL_SESSION, NULL, NULL,
-				      session);
+	rv = (*module)->C_OpenSession(slot, CKF_SERIAL_SESSION |
+				      (rw ? CKF_RW_SESSION : 0),
+				      NULL, NULL, session);
 	if (rv != CKR_OK) {
 		wpa_printf(MSG_ERROR, "EXT PW PKCS11: C_OpenSession failed: %s",
 			   p11_kit_strerror(rv));
@@ -483,7 +484,7 @@ static struct wpabuf * ext_password_pkcs11_get(void *ctx, const char *name)
 
 	wpa_printf(MSG_DEBUG, "EXT PW PKCS11: get(%s)", name);
 
-	if (open_session(data, &module, &session) < 0)
+	if (open_session(data, false, &module, &session) < 0)
 		return NULL;
 
 	if (find_objects(module, session, name, has_pin(data), &objects,
@@ -535,9 +536,93 @@ out:
 }
 
 
+/**
+ * ext_password_pkcs11_set - Store a password on the PKCS#11 token
+ * @ctx: The PKCS#11 password backend
+ * @name: CKA_LABEL of the data object holding the password
+ * @pw: Password to store
+ * Returns: 0 on success, -1 on failure
+ *
+ * Create a new private object, then destroy the old private objects with the
+ * same label. Public objects are left alone, because they are not used when
+ * there is a PIN. Without a PIN the new object could only be public, so nothing
+ * is stored.
+ *
+ * CKA_VALUE is not updated in place, because SoftHSM and OP-TEE refuse it,
+ * and tpm2-pkcs11 accepts it but loses the value.
+ */
+static int ext_password_pkcs11_set(void *ctx, const char *name,
+				   const struct wpabuf *pw)
+{
+	struct ext_password_pkcs11_data *data = ctx;
+	CK_OBJECT_HANDLE *objects = NULL, object;
+	CK_FUNCTION_LIST *module;
+	CK_SESSION_HANDLE session;
+	CK_OBJECT_CLASS class = CKO_DATA;
+	CK_BBOOL ck_true = CK_TRUE;
+	CK_ATTRIBUTE templ[] = {
+		{ CKA_CLASS, &class, sizeof(class) },
+		{ CKA_TOKEN, &ck_true, sizeof(ck_true) },
+		{ CKA_PRIVATE, &ck_true, sizeof(ck_true) },
+		{ CKA_LABEL, (void *) name, os_strlen(name) },
+		{ CKA_VALUE, (void *) wpabuf_head(pw), wpabuf_len(pw) },
+	};
+	size_t count, i;
+	int ret = -1;
+	CK_RV rv;
+
+	wpa_printf(MSG_DEBUG, "EXT PW PKCS11: set(%s)", name);
+
+	if (!has_pin(data)) {
+		wpa_printf(MSG_ERROR,
+			   "EXT PW PKCS11: Cannot store password '%s' without a PIN",
+			   name);
+		return -1;
+	}
+
+	if (open_session(data, true, &module, &session) < 0)
+		return -1;
+
+	if (find_objects(module, session, name, true, &objects, &count) < 0)
+		goto out;
+
+	rv = module->C_CreateObject(session, templ, ARRAY_SIZE(templ), &object);
+	if (rv != CKR_OK) {
+		wpa_printf(MSG_ERROR,
+			   "EXT PW PKCS11: Cannot store password '%s': %s",
+			   name, p11_kit_strerror(rv));
+		goto out;
+	}
+
+	for (i = 0; i < count; i++) {
+		rv = module->C_DestroyObject(session, objects[i]);
+		if (rv != CKR_OK) {
+			wpa_printf(MSG_ERROR,
+				   "EXT PW PKCS11: Cannot remove an old '%s': %s",
+				   name, p11_kit_strerror(rv));
+			/* Keep the old password if it is still complete, but
+			 * never leave the label without any password */
+			if (i == 0 &&
+			    module->C_DestroyObject(session, object) != CKR_OK)
+				wpa_printf(MSG_ERROR,
+					   "EXT PW PKCS11: Cannot remove the new '%s'",
+					   name);
+			goto out;
+		}
+	}
+	ret = 0;
+
+out:
+	os_free(objects);
+	close_session(module, session);
+	return ret;
+}
+
+
 const struct ext_password_backend ext_password_pkcs11 = {
 	.name = "pkcs11",
 	.init = ext_password_pkcs11_init,
 	.deinit = ext_password_pkcs11_deinit,
 	.get = ext_password_pkcs11_get,
+	.set = ext_password_pkcs11_set,
 };
