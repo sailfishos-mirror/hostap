@@ -3723,6 +3723,125 @@ def test_eht_mld_btm_neighbor_invalid_ml(dev, apdev):
         if dev[0].get_status_field("wpa_state") != "COMPLETED":
             raise Exception("STA not connected anymore")
 
+def eht_auth_frame(bssid, sa, mld_addr=None, seq=0x100):
+    mac = lambda a: binascii.unhexlify(a.replace(':', ''))
+    frame = struct.pack('<HH', 0x00b0, 0)
+    frame += mac(bssid) + mac(sa) + mac(bssid)
+    # Open System authentication
+    frame += struct.pack('<HHHH', seq << 4, 0, 1, 0)
+    if mld_addr:
+        # Basic Multi-Link element with only the MLD MAC Address
+        mle = struct.pack('<BHB', 107, 0, 7) + mac(mld_addr)
+        frame += struct.pack('BB', 255, len(mle)) + mle
+    return frame
+
+def run_eht_mld_auth_other_link_pmf(dev, apdev, mld):
+    """Unprotected Authentication frame on another link of the AP MLD"""
+    with HWSimRadio(use_mlo=True) as (hapd_radio, hapd_iface), \
+        HWSimRadio(use_mlo=True) as (wpas_radio, wpas_iface):
+        ssid = "mld_ap"
+        passphrase = 'qwertyuiop'
+        params = eht_mld_ap_wpa2_params(ssid, passphrase, key_mgmt="SAE",
+                                        mfp="2", pwe='2')
+        hapd0 = eht_mld_enable_ap(hapd_iface, 0, params)
+        params['channel'] = '6'
+        hapd1 = eht_mld_enable_ap(hapd_iface, 1, params)
+
+        if mld:
+            sta = WpaSupplicant(global_iface='/tmp/wpas-wlan5')
+            sta.interface_add(wpas_iface)
+            sta.set("sae_pwe", "1")
+            sta.set("mld_force_single_link", "1")
+        else:
+            sta = dev[0]
+        check_sae_capab(sta)
+        sta.set("sae_groups", "")
+        sta.connect(ssid, sae_password=passphrase, key_mgmt="SAE",
+                    ieee80211w="2", scan_freq="2412",
+                    disable_eht="0" if mld else "1")
+        hapd0.wait_sta()
+        hwsim_utils.test_connectivity(sta, hapd0)
+        addr = sta.own_addr()
+        if "FAIL" not in hapd1.request("STA " + addr):
+            raise Exception("STA entry present on the other link")
+
+        ifname = apdev[1]["ifname"]
+        subprocess.check_call(["ip", "link", "set", "dev", ifname, "down"])
+        sock = start_monitor(ifname, freq=2437)
+        try:
+            sta.dump_monitor()
+            bssid0 = hapd0.own_addr()
+            bssid1 = hapd1.own_addr()
+            frames = [(2437, eht_auth_frame(bssid1, "02:11:22:33:44:55",
+                                            mld_addr=addr, seq=0x100)),
+                      (2437, eht_auth_frame(bssid1, addr, seq=0x101))]
+            if mld:
+                # A frame without the Multi-Link element on the link that was
+                # used for association must not make the AP MLD ignore the
+                # association when processing a frame on the other link.
+                frames += [(2412, eht_auth_frame(bssid0, addr, seq=0x102)),
+                           (2437, eht_auth_frame(bssid1, addr, seq=0x103))]
+            for freq, frame in frames:
+                subprocess.check_call(["iw", ifname, "set", "freq", str(freq)])
+                sock.send(radiotap_build() + frame)
+                ev = sta.wait_event(["CTRL-EVENT-DISCONNECTED"], timeout=2)
+                if ev is not None:
+                    raise Exception("Association with PMF was dropped")
+                info = hapd0.get_sta(addr)
+                if "flags" not in info or "[AUTHORIZED]" not in info['flags']:
+                    raise Exception("STA entry was removed")
+                hwsim_utils.test_connectivity(sta, hapd0)
+        finally:
+            sock.close()
+            stop_monitor(ifname)
+
+def test_eht_mld_auth_other_link_pmf(dev, apdev):
+    """Authentication frame on another link of AP MLD and non-MLD STA with PMF"""
+    run_eht_mld_auth_other_link_pmf(dev, apdev, False)
+
+def test_eht_mld_auth_other_link_pmf_mld(dev, apdev):
+    """Authentication frame on another link of AP MLD and non-AP MLD with PMF"""
+    run_eht_mld_auth_other_link_pmf(dev, apdev, True)
+
+def test_eht_mld_reconnect_other_link_pmf(dev, apdev):
+    """Non-AP MLD reconnecting on another link without the AP MLD noticing disconnection"""
+    with HWSimRadio(use_mlo=True) as (hapd_radio, hapd_iface), \
+        HWSimRadio(use_mlo=True) as (wpas_radio, wpas_iface):
+        ssid = "mld_ap"
+        passphrase = 'qwertyuiop'
+        params = eht_mld_ap_wpa2_params(ssid, passphrase, key_mgmt="SAE",
+                                        mfp="2", pwe='2')
+        hapd0 = eht_mld_enable_ap(hapd_iface, 0, params)
+        params['channel'] = '6'
+        hapd1 = eht_mld_enable_ap(hapd_iface, 1, params)
+
+        wpas = WpaSupplicant(global_iface='/tmp/wpas-wlan5')
+        wpas.interface_add(wpas_iface)
+        check_sae_capab(wpas)
+        wpas.set("sae_pwe", "1")
+        wpas.set("sae_groups", "")
+        wpas.set("mld_force_single_link", "1")
+        id = wpas.connect(ssid, sae_password=passphrase, key_mgmt="SAE",
+                          ieee80211w="2", scan_freq="2412")
+        hapd0.wait_sta()
+
+        # Hide the disconnection from the AP
+        hapd0.set("ext_mgmt_frame_handling", "1")
+        wpas.request("DISCONNECT")
+        wpas.wait_disconnected()
+        time.sleep(0.1)
+        hapd0.dump_monitor()
+        hapd0.set("ext_mgmt_frame_handling", "0")
+        if "[AUTHORIZED]" not in hapd0.get_sta(wpas.own_addr())['flags']:
+            raise Exception("STA entry missing")
+
+        wpas.set_network(id, "scan_freq", "2437")
+        wpas.dump_monitor()
+        wpas.request("RECONNECT")
+        wpas.wait_connected(timeout=30)
+        hapd1.wait_sta()
+        hwsim_utils.test_connectivity(wpas, hapd1)
+
 def eht_mld_eap_params(ssid):
     params = eht_mld_ap_wpa2_params(ssid, key_mgmt="WPA-EAP-SHA256", mfp="2")
     eap = int_eap_server_params()
