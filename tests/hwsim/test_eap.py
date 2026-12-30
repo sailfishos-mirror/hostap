@@ -624,6 +624,13 @@ def test_eap_teap_client_cert(dev, apdev):
 
 def test_eap_sim_fast_reauth_limit(dev, apdev):
     """EAP-SIM fast re-authentication limit with default identity requests"""
+    run_eap_sim_fast_reauth_limit(dev, apdev)
+
+def test_eap_sim_fast_reauth_limit_no_id_req(dev, apdev):
+    """EAP-SIM fast re-authentication limit without a new identity request"""
+    run_eap_sim_fast_reauth_limit(dev, apdev, eap_sim_id="7")
+
+def run_eap_sim_fast_reauth_limit(dev, apdev, eap_sim_id=None):
     check_hlr_auc_gw_support()
     check_eap_capa(dev[0], "SIM")
 
@@ -656,6 +663,8 @@ def test_eap_sim_fast_reauth_limit(dev, apdev):
     params = int_eap_server_params()
     params["eap_sim_db"] = "unix:/tmp/hlr_auc_gw.sock"
     params["eap_sim_aka_fast_reauth_limit"] = "2"
+    if eap_sim_id:
+        params["eap_sim_id"] = eap_sim_id
     hapd = hostapd.add_ap(apdev[0], params)
     try:
         dev[0].set("external_sim", "1")
@@ -680,6 +689,58 @@ def test_eap_sim_fast_reauth_limit(dev, apdev):
         dev[0].request("REMOVE_NETWORK all")
     finally:
         dev[0].set("external_sim", "0")
+
+def test_eap_aka_fast_reauth_limit_no_id_req(dev, apdev):
+    """EAP-AKA fast re-authentication limit without a new identity request"""
+    run_eap_aka_fast_reauth_limit_no_id_req(dev, apdev, "AKA",
+                                            "0232010000000000",
+                                            "90dca4eda45b53cf0f12d7c9c3bc6a89:cb9cccc4b9258e6dca4760379fb82581:000000000123")
+
+def test_eap_aka_prime_fast_reauth_limit_no_id_req(dev, apdev):
+    """EAP-AKA' fast re-authentication limit without a new identity request"""
+    run_eap_aka_fast_reauth_limit_no_id_req(dev, apdev, "AKA'",
+                                            "6555444333222111",
+                                            "5122250214c33e723a5dd523fc145fc0:981d464c7c52eb6e5036234984ad0bcf:000000000123")
+
+def run_eap_aka_fast_reauth_limit_no_id_req(dev, apdev, method, identity,
+                                            password):
+    check_hlr_auc_gw_support()
+    check_eap_capa(dev[0], method)
+
+    params = int_eap_server_params()
+    params["eap_sim_db"] = "unix:/tmp/hlr_auc_gw.sock"
+    params["eap_sim_aka_fast_reauth_limit"] = "2"
+    params["eap_sim_id"] = "7"
+    hapd = hostapd.add_ap(apdev[0], params)
+
+    # Use the failure testing counters to detect which requests the server
+    # builds. The initial value is large enough to not trigger a failure.
+    count = "1000:"
+    id_req = count + "eap_aka_build_identity"
+    reauth_req = count + "eap_aka_build_reauth"
+    id_res = []
+    reauth_res = []
+    try:
+        for i in range(5):
+            if "OK" not in hapd.request("TEST_ALLOC_FAIL " + id_req) or \
+               "OK" not in hapd.request("TEST_FAIL " + reauth_req):
+                raise HwsimSkip("TEST_ALLOC_FAIL/TEST_FAIL not supported")
+            if i == 0:
+                eap_connect(dev[0], hapd, method, identity, password=password)
+            else:
+                eap_reauth(dev[0], method)
+                hapd.wait_4way_hs()
+            id_res.append(hapd.request("GET_ALLOC_FAIL") != id_req)
+            reauth_res.append(hapd.request("GET_FAIL") != reauth_req)
+    finally:
+        hapd.request("TEST_ALLOC_FAIL 0:")
+        hapd.request("TEST_FAIL 0:")
+
+    if reauth_res != [False, True, True, False, True]:
+        raise Exception("Unexpected fast re-authentication sequence: " +
+                        str(reauth_res))
+    if id_res != [True, False, False, False, False]:
+        raise Exception("Unexpected identity request sequence: " + str(id_res))
 
 def test_eap_pwd_inbuf_left(dev, apdev):
     """EAP-pwd server rebuilding Commit when inbuf is left from ID exchange"""
