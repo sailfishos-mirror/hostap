@@ -8009,7 +8009,7 @@ def test_wps_ext_proto_m8_no_encr_settings(dev, apdev):
     send_wsc_msg(dev[0], bssid, build_eap_failure(eap_id))
     dev[0].wait_disconnected()
 
-def wps_start_ext_reg(apdev, dev):
+def wps_start_ext_reg(apdev, dev, conffile=None):
     addr = dev.own_addr()
     bssid = apdev['bssid']
     ssid = "test-wps-conf"
@@ -8018,7 +8018,18 @@ def wps_start_ext_reg(apdev, dev):
               "wpa_passphrase": "12345678", "wpa": "2",
               "wpa_key_mgmt": "WPA-PSK", "rsn_pairwise": "CCMP",
               "ap_pin": appin}
-    hapd = hostapd.add_ap(apdev, params)
+    if conffile:
+        with open(conffile, "w") as f:
+            f.write("driver=nl80211\n")
+            f.write("hw_mode=g\n")
+            f.write("channel=1\n")
+            f.write("interface=%s\n" % apdev['ifname'])
+            f.write("ctrl_interface=/var/run/hostapd\n")
+            for name, value in params.items():
+                f.write("%s=%s\n" % (name, value))
+        hapd = hostapd.add_bss(apdev, apdev['ifname'], conffile)
+    else:
+        hapd = hostapd.add_ap(apdev, params)
 
     dev.scan_for_bss(bssid, freq="2412")
     hapd.request("SET ext_eapol_frame_io 1")
@@ -8028,8 +8039,8 @@ def wps_start_ext_reg(apdev, dev):
 
     return addr, bssid, hapd
 
-def wps_run_ap_settings_proto(dev, apdev, ap_settings, success):
-    addr, bssid, hapd = wps_start_ext_reg(apdev[0], dev[0])
+def wps_run_ap_settings_proto(dev, apdev, ap_settings, success, conffile=None):
+    addr, bssid, hapd = wps_start_ext_reg(apdev[0], dev[0], conffile)
     wps_ext_eap_identity_req(dev[0], hapd, bssid)
     wps_ext_eap_identity_resp(hapd, dev[0], addr)
 
@@ -8124,6 +8135,34 @@ def wps_run_ap_settings_proto(dev, apdev, ap_settings, success):
                                  eap_code=2)
         send_wsc_msg(hapd, addr, nack)
         dev[0].wait_disconnected()
+
+def test_wps_ext_ap_settings_config_file(dev, apdev):
+    """WPS and AP Settings with control characters and configuration file"""
+    conffile = "/tmp/wps_ext_ap_settings_config_file.conf"
+    # WPA2-Enterprise does not use Network Key
+    settings = build_wsc_attr(ATTR_NETWORK_INDEX, '\x01')
+    settings += build_wsc_attr(ATTR_SSID, "test")
+    settings += build_wsc_attr(ATTR_AUTH_TYPE, '\x00\x10')
+    settings += build_wsc_attr(ATTR_ENCR_TYPE, '\x00\x08')
+    settings += build_wsc_attr(ATTR_NETWORK_KEY,
+                               "12345678\nap_max_inactivity=77")
+    settings += build_wsc_attr(ATTR_MAC_ADDR, binascii.unhexlify(apdev[0]['bssid'].replace(':', '')))
+    try:
+        wps_run_ap_settings_proto(dev, apdev, settings, True, conffile)
+        with open(conffile, "r") as f:
+            lines = f.read().splitlines()
+        logger.info("Updated configuration: " + str(lines))
+        if "ssid=test" not in lines:
+            raise Exception("Configuration file was not updated")
+        for l in lines:
+            if l.startswith("ap_max_inactivity") or \
+               l.startswith("wpa_passphrase"):
+                raise Exception("Network Key written into configuration file: " + l)
+    finally:
+        try:
+            os.remove(conffile)
+        except:
+            pass
 
 def test_wps_ext_ap_settings_success(dev, apdev):
     """WPS and AP Settings: success"""
