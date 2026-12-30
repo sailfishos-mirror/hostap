@@ -16,6 +16,7 @@ struct ext_password_backend {
 	void * (*init)(const char *params);
 	void (*deinit)(void *ctx);
 	struct wpabuf * (*get)(void *ctx, const char *name);
+	int (*set)(void *ctx, const char *name, const struct wpabuf *pw);
 };
 
 struct wpabuf * ext_password_alloc(size_t len);

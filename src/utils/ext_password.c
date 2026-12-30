@@ -84,6 +84,38 @@ struct wpabuf * ext_password_get(struct ext_password_data *data,
 }
 
 
+/**
+ * ext_password_can_set - Check if the external backend can store passwords
+ * @data: External password backend
+ * Returns: %true if ext_password_set() is supported, %false if not
+ */
+bool ext_password_can_set(struct ext_password_data *data)
+{
+	return data && data->backend->set;
+}
+
+
+/**
+ * ext_password_set - Store a password in the external backend
+ * @data: External password backend
+ * @name: Name of the password to store
+ * @pw: Password to store
+ * Returns: 0 on success, -1 on failure or if the backend cannot store
+ *
+ * An existing password with the same name is replaced.
+ */
+int ext_password_set(struct ext_password_data *data, const char *name,
+		     const struct wpabuf *pw)
+{
+	if (!ext_password_can_set(data)) {
+		wpa_printf(MSG_DEBUG,
+			   "EXT PW: Backend does not support storing passwords");
+		return -1;
+	}
+	return data->backend->set(data->priv, name, pw);
+}
+
+
 struct wpabuf * ext_password_alloc(size_t len)
 {
 	struct wpabuf *buf;

@@ -19,6 +19,9 @@ void ext_password_deinit(struct ext_password_data *data);
 
 struct wpabuf * ext_password_get(struct ext_password_data *data,
 				 const char *name);
+bool ext_password_can_set(struct ext_password_data *data);
+int ext_password_set(struct ext_password_data *data, const char *name,
+		     const struct wpabuf *pw);
 void ext_password_free(struct wpabuf *pw);
 
 #else /* CONFIG_EXT_PASSWORD */
@@ -26,6 +29,8 @@ void ext_password_free(struct wpabuf *pw);
 #define ext_password_init(b, p) ((void *) 1)
 #define ext_password_deinit(d) do { } while (0)
 #define ext_password_get(d, n) (NULL)
+#define ext_password_can_set(d) (false)
+#define ext_password_set(d, n, p) (-1)
 #define ext_password_free(p) do { } while (0)
 
 #endif /* CONFIG_EXT_PASSWORD */
