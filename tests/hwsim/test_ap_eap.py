@@ -4339,6 +4339,34 @@ def test_ap_wpa2_eap_fast_prov(dev, apdev):
     dev[0].wait_disconnected()
     dev[0].dump_monitor()
 
+def test_ap_wpa2_eap_fast_prov_long_identity(dev, apdev, params):
+    """EAP-FAST and PAC provisioning with a long identity"""
+    check_eap_capa(dev[0], "FAST")
+    if "OK" not in dev[0].request("SET blob fast_pac_long_id "):
+        raise Exception("Could not set blob")
+    user_file = os.path.join(params['logdir'],
+                             "eap_fast_prov_long_identity.eap_user")
+    identity = 200 * "u"
+    with open(user_file, "w") as f:
+        f.write('"FAST" FAST\n')
+        f.write('"%s" MSCHAPV2 "password" [2]\n' % identity)
+
+    params = int_eap_server_params()
+    params['eap_user_file'] = user_file
+    params['pac_opaque_encr_key'] = "000102030405060708090a0b0c0d0e0f"
+    params['eap_fast_a_id'] = "101112131415161718191a1b1c1d1e1f"
+    params['eap_fast_a_id_info'] = "test server"
+    hapd = hostapd.add_ap(apdev[0], params)
+
+    dev[0].connect("test-wpa2-eap", key_mgmt="WPA-EAP", eap="FAST",
+                   identity=identity, anonymous_identity="FAST",
+                   password="password",
+                   ca_cert="auth_serv/ca.pem", phase2="auth=MSCHAPV2",
+                   phase1="fast_provisioning=2",
+                   pac_file="blob://fast_pac_long_id", scan_freq="2412")
+    hapd.wait_sta()
+    hapd.ping()
+
 def test_ap_wpa2_eap_fast_eap_vendor(dev, apdev):
     """WPA2-Enterprise connection using EAP-FAST/EAP-vendor"""
     check_eap_capa(dev[0], "FAST")
