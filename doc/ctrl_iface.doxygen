@@ -379,6 +379,13 @@ Get network variables. Network id can be received from the
 
 Save the current configuration.
 
+With the pkcs11 external password backend (ext_password_backend=pkcs11:...),
+a new passphrase or PSK set on a network with psk=ext:<name> is first stored
+in the backend as <name>. Only psk=ext:<name> is written to the configuration
+file. Saving fails if the backend cannot store the value, or if networks with
+the same <name> have different new values. See ext_password_backend in
+wpa_supplicant.conf for more details.
+
 
 \subsection ctrl_iface_P2P_FIND P2P_FIND
 

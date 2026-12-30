@@ -3155,6 +3155,12 @@ DBusMessage * wpas_dbus_handler_save_config(DBusMessage *message,
 			"Not allowed to update configuration (update_config=0)");
 	}
 
+#ifdef CONFIG_EXT_PASSWORD
+	if (wpas_ext_password_store(wpa_s) < 0)
+		return wpas_dbus_error_unknown_error(
+			message, "Failed to store external PSKs");
+#endif /* CONFIG_EXT_PASSWORD */
+
 	ret = wpa_config_write(wpa_s->confname, wpa_s->conf);
 	if (ret)
 		return wpas_dbus_error_unknown_error(

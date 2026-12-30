@@ -8443,6 +8443,282 @@ int wpas_init_ext_pw(struct wpa_supplicant *wpa_s)
 }
 
 
+/* The configuration file parser truncates lines of 2000 characters or more */
+#define EXT_PSK_NAME_MAX_LEN 255
+
+/*
+ * Check the name of an external PSK. It is written to the configuration file as
+ * is, so it must read back as the same name: not too long, no control
+ * characters, no '#', which starts a comment, and no space at the end.
+ */
+bool wpas_valid_ext_psk_name(const char *name)
+{
+	size_t len = os_strlen(name);
+
+	return len > 0 && len <= EXT_PSK_NAME_MAX_LEN &&
+		!has_ctrl_char((const u8 *) name, len) &&
+		!os_strchr(name, '#') && name[len - 1] != ' ';
+}
+
+
+#ifdef CONFIG_EXT_PASSWORD
+
+/*
+ * Check if a network has a new PSK for the external password backend. A memory
+ * only PSK must not be stored, and the other modes use only the inline value.
+ * Read-only and temporary networks are not written to the configuration file.
+ */
+static bool wpas_has_new_ext_psk(struct wpa_ssid *ssid)
+{
+	return ssid->ext_psk && (ssid->passphrase || ssid->psk_set) &&
+		!ssid->mem_only_psk && ssid->mode == WPAS_MODE_INFRA &&
+		!ssid->ro && !ssid->temporary;
+}
+
+
+static bool wpas_same_inline_psk(struct wpa_ssid *a, struct wpa_ssid *b)
+{
+	if (a->passphrase && b->passphrase)
+		return os_strcmp(a->passphrase, b->passphrase) == 0;
+	return !a->passphrase && !b->passphrase &&
+		os_memcmp(a->psk, b->psk, PMK_LEN) == 0;
+}
+
+
+/*
+ * Without a configuration file of its own, the P2P Device interface loads the
+ * file of its parent. It does not use the infrastructure networks, so its
+ * copies of them only get old.
+ */
+static bool wpas_p2p_dev_shares_config(struct wpa_supplicant *wpa_s)
+{
+	return wpa_s->p2p_mgmt && wpa_s->parent && wpa_s->parent != wpa_s &&
+		wpa_s->confname && wpa_s->parent->confname &&
+		os_strcmp(wpa_s->confname, wpa_s->parent->confname) == 0;
+}
+
+
+/* Check if a new PSK on another interface would go to the same backend */
+static bool wpas_same_ext_pw_backend(struct wpa_supplicant *wpa_s,
+				     struct wpa_supplicant *iface)
+{
+	return iface->conf->update_config &&
+		iface->conf->ext_password_backend &&
+		os_strcmp(iface->conf->ext_password_backend,
+			  wpa_s->conf->ext_password_backend) == 0 &&
+		!wpas_p2p_dev_shares_config(iface);
+}
+
+
+/* Check if a new PSK can be stored without losing another one */
+static int wpas_check_new_ext_psk(struct wpa_supplicant *wpa_s,
+				  struct wpa_ssid *ssid)
+{
+	struct wpa_supplicant *iface;
+	struct wpa_ssid *other;
+
+	if (!wpas_valid_ext_psk_name(ssid->ext_psk)) {
+		wpa_msg(wpa_s, MSG_INFO,
+			"EXT PW: Invalid name of the external PSK of network id=%d",
+			ssid->id);
+		return -1;
+	}
+
+	/* Networks with the same name share the stored PSK, also on other
+	 * interfaces, so two different new ones cannot be stored */
+	for (iface = wpa_s->global->ifaces; iface; iface = iface->next) {
+		if (!wpas_same_ext_pw_backend(wpa_s, iface))
+			continue;
+		for (other = iface->conf->ssid; other; other = other->next) {
+			if (!wpas_has_new_ext_psk(other) ||
+			    os_strcmp(ssid->ext_psk, other->ext_psk) != 0 ||
+			    wpas_same_inline_psk(ssid, other))
+				continue;
+			wpa_msg(wpa_s, MSG_INFO,
+				"EXT PW: Networks id=%d and id=%d (%s) have different new PSKs for '%s'",
+				ssid->id, other->id, iface->ifname,
+				ssid->ext_psk);
+			return -1;
+		}
+	}
+
+	return 0;
+}
+
+
+/* wpa_config_write() creates a new file in the directory of the old one */
+static bool wpas_config_file_writable(const char *name)
+{
+	char *dir, *pos;
+	bool res;
+
+	if (!name)
+		return false;
+	dir = os_strdup(name);
+	if (!dir)
+		return false;
+	pos = os_strrchr(dir, '/');
+	if (pos)
+		pos[1] = '\0';
+	res = access(pos ? dir : ".", W_OK) == 0;
+	os_free(dir);
+	return res;
+}
+
+
+/* Drop the inline PSK and use the stored one, as psk=ext:<name> does */
+static int wpas_use_stored_ext_psk(struct wpa_ssid *ssid)
+{
+	size_t len = 4 + os_strlen(ssid->ext_psk) + 1;
+	char *ext;
+	int ret;
+
+	ext = os_malloc(len);
+	if (!ext)
+		return -1;
+	os_snprintf(ext, len, "ext:%s", ssid->ext_psk);
+	ret = wpa_config_set(ssid, "psk", ext, 0);
+	os_free(ext);
+	if (ret < 0)
+		return -1;
+	forced_memzero(ssid->psk, PMK_LEN);
+	return 0;
+}
+
+
+/*
+ * After a PSK was stored, drop the same inline PSK of other networks with that
+ * name. Otherwise, it would be a conflict with the next new PSK. Another
+ * interface may use another PKCS#11 module, or its PIN may have been refused, so
+ * keep its copy if it cannot read the stored value.
+ */
+static int wpas_drop_stored_ext_psk(struct wpa_supplicant *wpa_s,
+				    struct wpa_ssid *stored,
+				    const struct wpabuf *pw)
+{
+	struct wpa_supplicant *iface;
+	struct wpa_ssid *ssid;
+
+	for (iface = wpa_s->global->ifaces; iface; iface = iface->next) {
+		if (!iface->ext_pw || !wpas_same_ext_pw_backend(wpa_s, iface))
+			continue;
+		for (ssid = iface->conf->ssid; ssid; ssid = ssid->next) {
+			if (ssid == stored || !wpas_has_new_ext_psk(ssid) ||
+			    os_strcmp(ssid->ext_psk, stored->ext_psk) != 0 ||
+			    !wpas_same_inline_psk(ssid, stored))
+				continue;
+			if (iface != wpa_s) {
+				struct wpabuf *cur;
+				bool same;
+
+				cur = ext_password_get(iface->ext_pw,
+						       ssid->ext_psk);
+				same = cur && wpabuf_cmp(cur, pw) == 0;
+				ext_password_free(cur);
+				if (!same)
+					continue;
+			}
+			if (wpas_use_stored_ext_psk(ssid) < 0)
+				return -1;
+		}
+	}
+
+	return wpas_use_stored_ext_psk(stored);
+}
+
+
+/**
+ * wpas_ext_password_store - Store new PSKs of networks using an external PSK
+ * @wpa_s: Pointer to wpa_supplicant data
+ * Returns: 0 on success, -1 if a PSK could not be stored
+ *
+ * When a new passphrase or PSK is set on a network with psk=ext:<name>, the
+ * network keeps the name. Before the configuration is written, store the new
+ * value in the external password backend as <name> and drop the inline
+ * value. The configuration file then has only psk=ext:<name>.
+ *
+ * Backends that cannot store passwords are skipped, and saving the
+ * configuration works as before. If the backend could not be initialized,
+ * this fails for a network with a new value, because that would be lost. It also
+ * fails, before anything is stored, if networks with the same name have
+ * different new values, if a name would not read back from the configuration
+ * file, or if the file cannot be written.
+ *
+ * For a P2P Device interface that shares the configuration file with its parent
+ * interface, this stores the new PSKs of the parent.
+ */
+int wpas_ext_password_store(struct wpa_supplicant *wpa_s)
+{
+	struct wpa_ssid *ssid;
+	bool found = false;
+
+	if (wpas_p2p_dev_shares_config(wpa_s))
+		wpa_s = wpa_s->parent;
+
+	if (!wpa_s->conf->ext_password_backend ||
+	    (wpa_s->ext_pw && !ext_password_can_set(wpa_s->ext_pw)))
+		return 0;
+
+	/* Check everything before the first change of the stored passwords */
+	for (ssid = wpa_s->conf->ssid; ssid; ssid = ssid->next) {
+		if (!wpas_has_new_ext_psk(ssid))
+			continue;
+		if (wpas_check_new_ext_psk(wpa_s, ssid) < 0)
+			return -1;
+		found = true;
+	}
+	if (!found)
+		return 0;
+	if (!wpas_config_file_writable(wpa_s->confname)) {
+		wpa_msg(wpa_s, MSG_INFO,
+			"EXT PW: Not storing the PSKs, because the configuration file cannot be written");
+		return -1;
+	}
+
+	for (ssid = wpa_s->conf->ssid; ssid; ssid = ssid->next) {
+		struct wpabuf *pw;
+		int ret;
+
+		if (!wpas_has_new_ext_psk(ssid))
+			continue;
+
+		if (ssid->passphrase) {
+			pw = wpabuf_alloc_copy(ssid->passphrase,
+					       os_strlen(ssid->passphrase));
+		} else {
+			char hex[2 * PMK_LEN + 1];
+
+			wpa_snprintf_hex(hex, sizeof(hex), ssid->psk, PMK_LEN);
+			pw = wpabuf_alloc_copy(hex, 2 * PMK_LEN);
+			forced_memzero(hex, sizeof(hex));
+		}
+		if (!pw)
+			return -1;
+
+		ret = ext_password_set(wpa_s->ext_pw, ssid->ext_psk, pw);
+		if (ret < 0) {
+			wpabuf_clear_free(pw);
+			wpa_msg(wpa_s, MSG_INFO,
+				"EXT PW: Could not store the PSK of network id=%d as '%s'",
+				ssid->id, ssid->ext_psk);
+			return -1;
+		}
+
+		ret = wpas_drop_stored_ext_psk(wpa_s, ssid, pw);
+		wpabuf_clear_free(pw);
+		if (ret < 0)
+			return -1;
+		wpa_printf(MSG_DEBUG,
+			   "EXT PW: Stored the PSK of network id=%d as '%s'",
+			   ssid->id, ssid->ext_psk);
+	}
+
+	return 0;
+}
+
+#endif /* CONFIG_EXT_PASSWORD */
+
+
 #ifdef CONFIG_FST
 
 static const u8 * wpas_fst_get_bssid_cb(void *ctx)
