@@ -1435,8 +1435,11 @@ class WpaSupplicant:
                 vals[name] = value
         return vals
 
-    def mgmt_rx(self, timeout=5):
-        ev = self.wait_event(["MGMT-RX"], timeout=timeout)
+    def mgmt_rx(self, timeout=5, p2p_dev=False):
+        if p2p_dev:
+            ev = self.wait_global_event(["MGMT-RX"], timeout=timeout)
+        else:
+            ev = self.wait_event(["MGMT-RX"], timeout=timeout)
         if ev is None:
             return None
         return self.mgmt_rx_parse(ev)
@@ -1444,6 +1447,8 @@ class WpaSupplicant:
     def mgmt_rx_parse(self, ev):
         msg = {}
         items = ev.split(' ')
+        if "IFNAME=" in items[0]:
+            items.pop(0)
         field, val = items[1].split('=')
         if field != "freq":
             raise Exception("Unexpected MGMT-RX event format: " + ev)

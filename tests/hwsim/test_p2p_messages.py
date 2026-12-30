@@ -1561,11 +1561,18 @@ def test_p2p_msg_go_neg_req(dev, apdev):
     hapd.mgmt_tx(msg)
     check_p2p_response(hapd, dialog_token, P2P_SC_FAIL_INCOMPATIBLE_PROV_METHOD)
 
-def mgmt_tx(dev, msg):
+def mgmt_tx(dev, msg, p2p_dev=False):
     for i in range(0, 20):
-        if "FAIL" in dev.request(msg):
+        if p2p_dev:
+            res = dev.p2pdev_request(msg)
+        else:
+            res = dev.request(msg)
+        if "FAIL" in res:
             raise Exception("Failed to send Action frame")
-        ev = dev.wait_event(["MGMT-TX-STATUS"], timeout=10)
+        if p2p_dev:
+            ev = dev.wait_global_event(["MGMT-TX-STATUS"], timeout=10)
+        else:
+            ev = dev.wait_event(["MGMT-TX-STATUS"], timeout=10)
         if ev is None:
             raise Exception("Timeout on MGMT-TX-STATUS")
         if "result=SUCCESS" in ev:
@@ -1574,8 +1581,8 @@ def mgmt_tx(dev, msg):
     if "result=SUCCESS" not in ev:
         raise Exception("Peer did not ack Action frame")
 
-def rx_go_neg_req(dev):
-    msg = dev.mgmt_rx()
+def rx_go_neg_req(dev, p2p_dev=False):
+    msg = dev.mgmt_rx(p2p_dev=p2p_dev)
     if msg is None:
         raise Exception("MGMT-RX timeout")
     p2p = parse_p2p_public_action(msg['payload'])
