@@ -213,18 +213,12 @@ static int tls_add_ca_from_keystore_encoded(X509_STORE *ctx,
 static int tls_openssl_ref_count = 0;
 static int tls_ex_idx_session = -1;
 
-struct tls_session_data {
-	struct dl_list list;
-	struct wpabuf *buf;
-};
-
 struct tls_context {
 	void (*event_cb)(void *ctx, enum tls_event ev,
 			 union tls_event_data *data);
 	void *cb_ctx;
 	int cert_in_cb;
 	char *ocsp_stapling_response;
-	struct dl_list sessions; /* struct tls_session_data */
 };
 
 static struct tls_context *tls_global = NULL;
@@ -293,7 +287,6 @@ static struct tls_context * tls_context_new(const struct tls_config *conf)
 	struct tls_context *context = os_zalloc(sizeof(*context));
 	if (context == NULL)
 		return NULL;
-	dl_list_init(&context->sessions);
 	if (conf) {
 		context->event_cb = conf->event_cb;
 		context->cb_ctx = conf->cb_ctx;
@@ -1203,54 +1196,47 @@ static int tls_engine_load_dynamic_opensc(const char *opensc_so_path)
 #endif /* OPENSSL_NO_ENGINE */
 
 
-static struct tls_session_data * get_session_data(struct tls_context *context,
-						  const struct wpabuf *buf)
+/*
+ * Each SSL_SESSION has its own copy of the success data. OpenSSL duplicates the
+ * session, including the ex data pointers, when issuing a new session ticket
+ * with TLS 1.3, so the data needs to be copied at that point to avoid multiple
+ * sessions with independent lifetimes pointing to the same buffer.
+ */
+
+static void tls_session_data_free_cb(void *parent, void *ptr,
+				     CRYPTO_EX_DATA *ad, int idx, long argl,
+				     void *argp)
 {
-	struct tls_session_data *data;
+	struct wpabuf *buf = ptr;
 
-	dl_list_for_each(data, &context->sessions, struct tls_session_data,
-			 list) {
-		if (data->buf == buf)
-			return data;
-	}
-
-	return NULL;
-}
-
-
-static void remove_session_cb(SSL_CTX *ctx, SSL_SESSION *sess)
-{
-	struct wpabuf *buf;
-	struct tls_context *context;
-	struct tls_session_data *found;
-
-	wpa_printf(MSG_DEBUG,
-		   "OpenSSL: Remove session %p (tls_ex_idx_session=%d)", sess,
-		   tls_ex_idx_session);
-
-	if (tls_ex_idx_session < 0)
-		return;
-	buf = SSL_SESSION_get_ex_data(sess, tls_ex_idx_session);
 	if (!buf)
 		return;
-
-	context = SSL_CTX_get_app_data(ctx);
-	SSL_SESSION_set_ex_data(sess, tls_ex_idx_session, NULL);
-	found = get_session_data(context, buf);
-	if (!found) {
-		wpa_printf(MSG_DEBUG,
-			   "OpenSSL: Do not free application session data %p (sess %p)",
-			   buf, sess);
-		return;
-	}
-
-	dl_list_del(&found->list);
-	os_free(found);
 	wpa_printf(MSG_DEBUG,
 		   "OpenSSL: Free application session data %p (sess %p)",
-		   buf, sess);
+		   buf, parent);
 	wpabuf_free(buf);
 }
+
+
+#ifndef OPENSSL_IS_BORINGSSL
+static int tls_session_data_dup_cb(CRYPTO_EX_DATA *to,
+#ifdef LIBRESSL_VERSION_NUMBER
+				   CRYPTO_EX_DATA *from, void *from_d,
+#elif OPENSSL_VERSION_NUMBER >= 0x30000000L
+				   const CRYPTO_EX_DATA *from, void **from_d,
+#else /* OpenSSL version < 3.0 */
+				   const CRYPTO_EX_DATA *from, void *from_d,
+#endif /* OpenSSL version < 3.0 */
+				   int idx, long argl, void *argp)
+{
+	struct wpabuf **buf = (struct wpabuf **) from_d;
+
+	if (!*buf)
+		return 1;
+	*buf = wpabuf_dup(*buf);
+	return *buf != NULL;
+}
+#endif /* OPENSSL_IS_BORINGSSL */
 
 
 void * tls_init(const struct tls_config *conf)
@@ -1396,7 +1382,6 @@ void * tls_init(const struct tls_config *conf)
 		SSL_CTX_set_session_id_context(ssl, (u8 *) "hostapd", 7);
 		SSL_CTX_set_session_cache_mode(ssl, SSL_SESS_CACHE_SERVER);
 		SSL_CTX_set_timeout(ssl, data->tls_session_lifetime);
-		SSL_CTX_sess_set_remove_cb(ssl, remove_session_cb);
 #if OPENSSL_VERSION_NUMBER >= 0x10101000L && \
 	!defined(LIBRESSL_VERSION_NUMBER) && \
 	!defined(OPENSSL_IS_BORINGSSL)
@@ -1414,7 +1399,13 @@ void * tls_init(const struct tls_config *conf)
 
 	if (tls_ex_idx_session < 0) {
 		tls_ex_idx_session = SSL_SESSION_get_ex_new_index(
-			0, NULL, NULL, NULL, NULL);
+			0, NULL, NULL,
+#ifdef OPENSSL_IS_BORINGSSL
+			NULL,
+#else /* OPENSSL_IS_BORINGSSL */
+			tls_session_data_dup_cb,
+#endif /* OPENSSL_IS_BORINGSSL */
+			tls_session_data_free_cb);
 		if (tls_ex_idx_session < 0) {
 			tls_deinit(data);
 			return NULL;
@@ -1456,7 +1447,6 @@ void tls_deinit(void *ssl_ctx)
 	struct tls_data *data = ssl_ctx;
 	SSL_CTX *ssl = data->ssl;
 	struct tls_context *context = SSL_CTX_get_app_data(ssl);
-	struct tls_session_data *sess_data;
 
 	if (data->tls_session_lifetime > 0) {
 		wpa_printf(MSG_DEBUG, "OpenSSL: Flush sessions");
@@ -1468,15 +1458,6 @@ void tls_deinit(void *ssl_ctx)
 		SSL_CTX_flush_sessions(ssl, 0);
 #endif /* OpenSSL version >= 3.4 */
 		wpa_printf(MSG_DEBUG, "OpenSSL: Flush sessions - done");
-	}
-	while ((sess_data = dl_list_first(&context->sessions,
-					  struct tls_session_data, list))) {
-		wpa_printf(MSG_DEBUG,
-			   "OpenSSL: Freeing not-flushed session data %p",
-			   sess_data->buf);
-		wpabuf_free(sess_data->buf);
-		dl_list_del(&sess_data->list);
-		os_free(sess_data);
 	}
 	if (context != tls_global)
 		os_free(context);
@@ -6345,7 +6326,6 @@ void tls_connection_set_success_data(struct tls_connection *conn,
 {
 	SSL_SESSION *sess;
 	struct wpabuf *old;
-	struct tls_session_data *sess_data = NULL;
 
 	if (tls_ex_idx_session < 0)
 		goto fail;
@@ -6353,27 +6333,15 @@ void tls_connection_set_success_data(struct tls_connection *conn,
 	if (!sess)
 		goto fail;
 	old = SSL_SESSION_get_ex_data(sess, tls_ex_idx_session);
+	if (SSL_SESSION_set_ex_data(sess, tls_ex_idx_session, data) != 1)
+		goto fail;
 	if (old) {
-		struct tls_session_data *found;
-
-		found = get_session_data(conn->context, old);
 		wpa_printf(MSG_DEBUG,
-			   "OpenSSL: Replacing old success data %p (sess %p)%s",
-			   old, sess, found ? "" : " (not freeing)");
-		if (found) {
-			dl_list_del(&found->list);
-			os_free(found);
-			wpabuf_free(old);
-		}
+			   "OpenSSL: Replaced old success data %p (sess %p)",
+			   old, sess);
+		wpabuf_free(old);
 	}
 
-	sess_data = os_zalloc(sizeof(*sess_data));
-	if (!sess_data ||
-	    SSL_SESSION_set_ex_data(sess, tls_ex_idx_session, data) != 1)
-		goto fail;
-
-	sess_data->buf = data;
-	dl_list_add(&conn->context->sessions, &sess_data->list);
 	wpa_printf(MSG_DEBUG, "OpenSSL: Stored success data %p (sess %p)",
 		   data, sess);
 	conn->success_data = 1;
@@ -6382,7 +6350,6 @@ void tls_connection_set_success_data(struct tls_connection *conn,
 fail:
 	wpa_printf(MSG_INFO, "OpenSSL: Failed to store success data");
 	wpabuf_free(data);
-	os_free(sess_data);
 }
 
 
