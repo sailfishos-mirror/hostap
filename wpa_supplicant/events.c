@@ -3324,20 +3324,23 @@ static int wpa_supplicant_use_own_rsne_params(struct wpa_supplicant *wpa_s,
 	 */
 	if (wpa_s->key_mgmt != ie.key_mgmt &&
 	    wpa_key_mgmt_wpa_psk_no_sae(ie.key_mgmt)) {
-		if (!ssid->psk_set) {
+		u8 psk[PMK_LEN];
+
+		if (wpa_supplicant_get_psk(wpa_s, bss, ssid, psk) < 0) {
 			wpa_dbg(wpa_s, MSG_INFO,
 				"No PSK available for association");
 			wpas_auth_failed(wpa_s, "NO_PSK_AVAILABLE", NULL);
 			return -1;
 		}
 
-		wpa_sm_set_pmk(wpa_s->wpa, ssid->psk, PMK_LEN, NULL, NULL);
+		wpa_sm_set_pmk(wpa_s->wpa, psk, PMK_LEN, NULL, NULL);
 		if (wpa_s->conf->key_mgmt_offload &&
 		    (wpa_s->drv_flags & WPA_DRIVER_FLAGS_KEY_MGMT_OFFLOAD) &&
 		    wpa_drv_set_key(wpa_s, -1, 0, NULL, 0, 0, NULL, 0,
-				    ssid->psk, PMK_LEN, KEY_FLAG_PMK))
+				    psk, PMK_LEN, KEY_FLAG_PMK))
 			wpa_dbg(wpa_s, MSG_ERROR,
 				"WPA: Cannot set PMK for key management offload");
+		forced_memzero(psk, sizeof(psk));
 	}
 
 	wpa_s->key_mgmt = ie.key_mgmt;
