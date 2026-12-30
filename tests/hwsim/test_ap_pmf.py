@@ -7,6 +7,7 @@
 from remotehost import remote_compatible
 import binascii
 import os
+import subprocess
 import time
 import logging
 logger = logging.getLogger()
@@ -2119,3 +2120,78 @@ def test_ap_pmf_protected_deauth_from_ap(dev, apdev):
 def test_ap_pmf_protected_deauth_from_sta(dev, apdev):
     """SAE and STA deauthenticating"""
     run_ap_pmf_protected_deauth(dev, apdev, False)
+
+def run_ap_pmf_same_addr_other_bss(dev, apdev, guest, respond=True):
+    ssid = "pmf-main"
+    params = hostapd.wpa2_params(ssid=ssid, passphrase="12345678")
+    params["wpa_key_mgmt"] = "WPA-PSK-SHA256"
+    params["ieee80211w"] = "2"
+    hapd = hostapd.add_ap(apdev[0], params)
+    guest["channel"] = "6"
+    hapd2 = hostapd.add_ap(apdev[1], guest)
+
+    dev[0].connect(ssid, psk="12345678", ieee80211w="2",
+                   key_mgmt="WPA-PSK-SHA256", scan_freq="2412")
+    hapd.wait_sta()
+    hwsim_utils.test_connectivity(dev[0], hapd)
+    addr = dev[0].own_addr()
+
+    wpas = WpaSupplicant(global_iface='/tmp/wpas-wlan5')
+    subprocess.check_call(["ip", "link", "set", "dev", "wlan5", "down"])
+    orig = wlan_addr("wlan5")
+    try:
+        subprocess.check_call(["ip", "link", "set", "dev", "wlan5",
+                               "address", addr])
+        wpas.interface_add("wlan5")
+        if not respond:
+            # Make the STA disappear without notifying the AP
+            hapd.set("ext_mgmt_frame_handling", "1")
+        dev[0].dump_monitor()
+        if "wpa_key_mgmt" in guest:
+            wpas.connect("guest", key_mgmt="OWE", ieee80211w="2",
+                         scan_freq="2437")
+        else:
+            wpas.connect("guest", key_mgmt="NONE", scan_freq="2437")
+        hapd2.wait_sta()
+        if respond:
+            ev = dev[0].wait_event(["CTRL-EVENT-DISCONNECTED"], timeout=3)
+            if ev is not None:
+                raise Exception("Association with PMF was dropped")
+            sta = hapd.get_sta(addr)
+            if "[AUTHORIZED]" not in sta['flags']:
+                raise Exception("STA is not authorized anymore")
+        else:
+            ev = hapd.wait_event(["AP-STA-DISCONNECTED"], timeout=5)
+            if ev is None:
+                raise Exception("Stale association was not pruned")
+            if hapd2.get_sta(addr)['addr'] != addr:
+                raise Exception("New association was removed")
+        wpas.request("DISCONNECT")
+        wpas.interface_remove("wlan5")
+    finally:
+        subprocess.call(["ip", "link", "set", "dev", "wlan5", "down"])
+        subprocess.call(["ip", "link", "set", "dev", "wlan5", "address", orig])
+    if respond:
+        hwsim_utils.test_connectivity(dev[0], hapd)
+
+def wlan_addr(ifname):
+    with open("/sys/class/net/%s/address" % ifname) as f:
+        return f.read().strip()
+
+def test_ap_pmf_same_addr_other_bss_open(dev, apdev):
+    """PMF association and the same address used in an open BSS"""
+    run_ap_pmf_same_addr_other_bss(dev, apdev, {"ssid": "guest"})
+
+def test_ap_pmf_same_addr_other_bss_owe(dev, apdev):
+    """PMF association and the same address used in an OWE BSS"""
+    if "OWE" not in dev[0].get_capability("key_mgmt"):
+        raise HwsimSkip("OWE not supported")
+    run_ap_pmf_same_addr_other_bss(dev, apdev,
+                                   {"ssid": "guest", "wpa": "2",
+                                    "ieee80211w": "2", "wpa_key_mgmt": "OWE",
+                                    "rsn_pairwise": "CCMP"})
+
+def test_ap_pmf_moved_to_open_bss(dev, apdev):
+    """PMF association is pruned after STA moved to an open BSS"""
+    run_ap_pmf_same_addr_other_bss(dev, apdev, {"ssid": "guest"},
+                                   respond=False)
