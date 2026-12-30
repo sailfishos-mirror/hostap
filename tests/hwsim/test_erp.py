@@ -8,6 +8,7 @@ import binascii
 import logging
 logger = logging.getLogger()
 import os
+import struct
 import time
 
 import hostapd
@@ -737,3 +738,55 @@ def test_erp_local_errors(dev, apdev):
         wait_fail_trigger(dev[0], "GET_FAIL")
         dev[0].request("REMOVE_NETWORK all")
         dev[0].wait_disconnected()
+
+def test_erp_initiate_reauth_start_invalid_resp(dev, apdev):
+    """Invalid EAP-Response to EAP-Initiate/Re-auth-Start"""
+    params = int_eap_server_params()
+    params['erp_send_reauth_start'] = '1'
+    params['erp_domain'] = 'example.com'
+    params['eap_server_erp'] = '1'
+    hapd = hostapd.add_ap(apdev[0], params)
+    bssid = hapd.own_addr()
+
+    dev[0].request("ERP_FLUSH")
+    try:
+        hapd.request("SET ext_eapol_frame_io 1")
+        dev[0].request("SET ext_eapol_frame_io 1")
+        dev[0].connect("test-wpa2-eap", key_mgmt="WPA-EAP",
+                       eap="PAX", identity="pax.user@example.com",
+                       password_hex="0123456789abcdef0123456789abcdef",
+                       scan_freq="2412", wait_connect=False)
+        eap_id = None
+        for i in range(5):
+            ev = hapd.wait_event(["EAPOL-TX"], timeout=5)
+            if ev is None:
+                break
+            frame = binascii.unhexlify(ev.split(' ')[2])
+            # EAP-Initiate/Re-auth-Start
+            if len(frame) > 8 and frame[1] == 0 and frame[4] == 5 and \
+               frame[8] == 1:
+                eap_id = frame[5]
+                break
+        if eap_id is None:
+            raise Exception("EAP-Initiate/Re-auth-Start not seen")
+        # EAP-Response with Type 0
+        eap = struct.pack('>BBHB', 2, eap_id, 5, 0)
+        frame = struct.pack('>BBH', 2, 0, len(eap)) + eap
+        res = hapd.request("EAPOL_RX %s %s" % (dev[0].own_addr(),
+                                               binascii.hexlify(frame).decode()))
+        if "OK" not in res:
+            raise Exception("EAPOL_RX to hostapd failed")
+        time.sleep(0.1)
+        hapd.ping()
+    finally:
+        dev[0].request("SET ext_eapol_frame_io 0")
+    hapd.request("SET ext_eapol_frame_io 0")
+    dev[0].request("REMOVE_NETWORK all")
+    dev[0].wait_disconnected()
+    dev[0].dump_monitor()
+
+    # Verify that the authentication server continues to work
+    dev[0].connect("test-wpa2-eap", key_mgmt="WPA-EAP",
+                   eap="PAX", identity="pax.user@example.com",
+                   password_hex="0123456789abcdef0123456789abcdef",
+                   scan_freq="2412")
