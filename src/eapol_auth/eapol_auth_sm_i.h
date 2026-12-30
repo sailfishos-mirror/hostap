@@ -169,6 +169,9 @@ struct eapol_state_machine {
 
 	struct eapol_authenticator *eapol;
 
+	void *ctx; /* context pointer to use in callbacks with sta; this can
+		    * differ from eapol->conf.ctx when struct
+		    * eapol_authenticator is shared by the links of an AP MLD */
 	void *sta; /* station context pointer to use in callbacks */
 
 	u64 acct_multi_session_id;

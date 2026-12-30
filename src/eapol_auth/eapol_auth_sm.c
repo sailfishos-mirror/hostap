@@ -27,16 +27,16 @@ static const struct eapol_callbacks eapol_cb;
 /* EAPOL state machines are described in IEEE Std 802.1X-2004, Chap. 8.2 */
 
 #define setPortAuthorized() \
-sm->eapol->cb.set_port_authorized(sm->eapol->conf.ctx, sm->sta, 1)
+sm->eapol->cb.set_port_authorized(sm->ctx, sm->sta, 1)
 #define setPortUnauthorized() \
-sm->eapol->cb.set_port_authorized(sm->eapol->conf.ctx, sm->sta, 0)
+sm->eapol->cb.set_port_authorized(sm->ctx, sm->sta, 0)
 
 /* procedures */
 #define txCannedFail() eapol_auth_tx_canned_eap(sm, 0)
 #define txCannedSuccess() eapol_auth_tx_canned_eap(sm, 1)
 #define txReq() eapol_auth_tx_req(sm)
-#define abortAuth() sm->eapol->cb.abort_auth(sm->eapol->conf.ctx, sm->sta)
-#define txKey() sm->eapol->cb.tx_key(sm->eapol->conf.ctx, sm->sta)
+#define abortAuth() sm->eapol->cb.abort_auth(sm->ctx, sm->sta)
+#define txKey() sm->eapol->cb.tx_key(sm->ctx, sm->sta)
 #define processKey() do { } while (0)
 
 
@@ -97,7 +97,7 @@ static void eapol_auth_tx_canned_eap(struct eapol_state_machine *sm,
 	eapol_auth_vlogger(sm->eapol, sm->addr, EAPOL_LOGGER_DEBUG,
 			   "Sending canned EAP packet %s (identifier %d)",
 			   success ? "SUCCESS" : "FAILURE", eap.identifier);
-	sm->eapol->cb.eapol_send(sm->eapol->conf.ctx, sm->sta,
+	sm->eapol->cb.eapol_send(sm->ctx, sm->sta,
 				 IEEE802_1X_TYPE_EAP_PACKET,
 				 (u8 *) &eap, sizeof(eap));
 	sm->dot1xAuthEapolFramesTx++;
@@ -136,7 +136,7 @@ static void eapol_auth_tx_req(struct eapol_state_machine *sm)
 	eapol_auth_vlogger(sm->eapol, sm->addr, EAPOL_LOGGER_DEBUG,
 			   "Sending EAP Packet (identifier %d)",
 			   sm->last_eap_id);
-	sm->eapol->cb.eapol_send(sm->eapol->conf.ctx, sm->sta,
+	sm->eapol->cb.eapol_send(sm->ctx, sm->sta,
 				 IEEE802_1X_TYPE_EAP_PACKET,
 				 wpabuf_head(sm->eap_if->eapReqData),
 				 wpabuf_len(sm->eap_if->eapReqData));
@@ -246,7 +246,7 @@ SM_STATE(AUTH_PAE, DISCONNECTED)
 	sm->reAuthCount = 0;
 	sm->eapolLogoff = false;
 	if (!from_initialize && !pre_auth_logoff) {
-		if (sm->eapol->cb.finished(sm->eapol->conf.ctx, sm->sta, 0,
+		if (sm->eapol->cb.finished(sm->ctx, sm->sta, 0,
 					   sm->flags & EAPOL_SM_PREAUTH,
 					   logoff)) {
 			wpa_printf(MSG_DEBUG,
@@ -308,7 +308,7 @@ SM_STATE(AUTH_PAE, HELD)
 				   "%d (%s)", sm->eap_type_supp,
 				   eap_server_get_name(0, sm->eap_type_supp));
 	}
-	sm->eapol->cb.finished(sm->eapol->conf.ctx, sm->sta, 0,
+	sm->eapol->cb.finished(sm->ctx, sm->sta, 0,
 			       sm->flags & EAPOL_SM_PREAUTH, false);
 }
 
@@ -339,7 +339,7 @@ SM_STATE(AUTH_PAE, AUTHENTICATED)
 			   extra);
 	if (sm->authSuccess)
 		sm->authenticated++;
-	sm->eapol->cb.finished(sm->eapol->conf.ctx, sm->sta, 1,
+	sm->eapol->cb.finished(sm->ctx, sm->sta, 1,
 			       sm->flags & EAPOL_SM_PREAUTH, false);
 }
 
@@ -649,7 +649,7 @@ SM_STATE(REAUTH_TIMER, REAUTHENTICATE)
 	SM_ENTRY_MA(REAUTH_TIMER, REAUTHENTICATE, reauth_timer);
 
 	sm->reAuthenticate = true;
-	sm->eapol->cb.eapol_event(sm->eapol->conf.ctx, sm->sta,
+	sm->eapol->cb.eapol_event(sm->ctx, sm->sta,
 				  EAPOL_AUTH_REAUTHENTICATE);
 }
 
@@ -802,7 +802,7 @@ SM_STEP(CTRL_DIR)
 struct eapol_state_machine *
 eapol_auth_alloc(struct eapol_authenticator *eapol, const u8 *addr,
 		 int flags, const struct wpabuf *assoc_wps_ie,
-		 const struct wpabuf *assoc_p2p_ie, void *sta_ctx,
+		 const struct wpabuf *assoc_p2p_ie, void *ctx, void *sta_ctx,
 		 const char *identity, const char *radius_cui)
 {
 	struct eapol_state_machine *sm;
@@ -822,6 +822,7 @@ eapol_auth_alloc(struct eapol_authenticator *eapol, const u8 *addr,
 	sm->flags = flags;
 
 	sm->eapol = eapol;
+	sm->ctx = ctx;
 	sm->sta = sta_ctx;
 
 	/* Set default values for state machine constants */
@@ -916,16 +917,15 @@ void eapol_auth_free(struct eapol_state_machine *sm)
 }
 
 
-static int eapol_sm_sta_entry_alive(struct eapol_authenticator *eapol,
+static int eapol_sm_sta_entry_alive(struct eapol_state_machine *sm,
 				    const u8 *addr)
 {
-	return eapol->cb.sta_entry_alive(eapol->conf.ctx, addr);
+	return sm->eapol->cb.sta_entry_alive(sm->ctx, addr);
 }
 
 
 static void eapol_sm_step_loop(struct eapol_state_machine *sm)
 {
-	struct eapol_authenticator *eapol = sm->eapol;
 	u8 addr[ETH_ALEN];
 	unsigned int prev_auth_pae, prev_be_auth, prev_reauth_timer,
 		prev_auth_key_tx, prev_key_rx, prev_ctrl_dir;
@@ -951,21 +951,21 @@ restart:
 
 	SM_STEP_RUN(AUTH_PAE);
 	if (!sm->pending_free &&
-	    (sm->initializing || eapol_sm_sta_entry_alive(eapol, addr)))
+	    (sm->initializing || eapol_sm_sta_entry_alive(sm, addr)))
 		SM_STEP_RUN(BE_AUTH);
 	if (!sm->pending_free &&
-	    (sm->initializing || eapol_sm_sta_entry_alive(eapol, addr)))
+	    (sm->initializing || eapol_sm_sta_entry_alive(sm, addr)))
 		SM_STEP_RUN(REAUTH_TIMER);
 #ifdef CONFIG_WEP
 	if (!sm->pending_free &&
-	    (sm->initializing || eapol_sm_sta_entry_alive(eapol, addr)))
+	    (sm->initializing || eapol_sm_sta_entry_alive(sm, addr)))
 		SM_STEP_RUN(AUTH_KEY_TX);
 	if (!sm->pending_free &&
-	    (sm->initializing || eapol_sm_sta_entry_alive(eapol, addr)))
+	    (sm->initializing || eapol_sm_sta_entry_alive(sm, addr)))
 		SM_STEP_RUN(KEY_RX);
 #endif /* CONFIG_WEP */
 	if (!sm->pending_free &&
-	    (sm->initializing || eapol_sm_sta_entry_alive(eapol, addr)))
+	    (sm->initializing || eapol_sm_sta_entry_alive(sm, addr)))
 		SM_STEP_RUN(CTRL_DIR);
 	if (sm->pending_free)
 		return;
@@ -983,7 +983,7 @@ restart:
 		return;
 	}
 
-	if (eapol_sm_sta_entry_alive(eapol, addr) && sm->eap) {
+	if (eapol_sm_sta_entry_alive(sm, addr) && sm->eap) {
 		if (eap_server_sm_step(sm->eap)) {
 			if (--max_steps > 0)
 				goto restart;
@@ -1001,14 +1001,14 @@ restart:
 				return;
 			}
 			sm->eapol->cb.aaa_send(
-				sm->eapol->conf.ctx, sm->sta,
+				sm->ctx, sm->sta,
 				wpabuf_head(sm->eap_if->aaaEapRespData),
 				wpabuf_len(sm->eap_if->aaaEapRespData));
 		}
 	}
 
-	if (eapol_sm_sta_entry_alive(eapol, addr))
-		sm->eapol->cb.eapol_event(sm->eapol->conf.ctx, sm->sta,
+	if (eapol_sm_sta_entry_alive(sm, addr))
+		sm->eapol->cb.eapol_event(sm->ctx, sm->sta,
 					  EAPOL_AUTH_SM_CHANGE);
 }
 
