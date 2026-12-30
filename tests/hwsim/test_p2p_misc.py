@@ -1809,3 +1809,25 @@ def test_p2p2_invitation_reject_after_auth2(dev, apdev):
     finally:
         for i in range(2):
             dev[i].global_request("SET persistent_reconnect 0")
+
+def run_p2p2_password_role_swap(dev, passwords):
+    p2p2_start(dev)
+    devs = [dev[0], dev[1]]
+    for password in passwords:
+        pw = " password=" + password
+        p2p2_auth(devs[1], devs[0], method=2, extra=pw)
+        p2p2_listen_on_peer_freq(devs[1], devs[0])
+        p2p2_connect(devs[0], devs[1], method=32, extra=pw)
+        p2p2_check_group_formation(devs)
+        for i in range(2):
+            devs[i].p2p_stop_find()
+            devs[i].dump_monitor()
+        devs.reverse()
+
+def test_p2p2_password_role_swap(dev, apdev):
+    """P2P2 pairing with password and PASN roles swapped"""
+    run_p2p2_password_role_swap(dev, ["975310123", "975310123"])
+
+def test_p2p2_password_role_swap_new_password(dev, apdev):
+    """P2P2 pairing with PASN roles swapped and a new password"""
+    run_p2p2_password_role_swap(dev, ["975310123", "135792468"])
