@@ -17,7 +17,8 @@ from hwsim import HWSimRadio
 
 from test_nan import (NanDevice, nan_sync_discovery, nan_sync_verify_event,
                       split_nan_event, check_nan_capab, hwsim_nan_radios,
-                      run_nan_pairing)
+                      run_nan_pairing, _nan_auth_frame,
+                      _nan_held_auth, _nan_process_frame)
 
 def check_idp_support(dev):
     res = dev.request("IDP_LIST")
@@ -228,7 +229,7 @@ def accept_idp_request(dev, peer_addr, channel=None, freq=None):
 
 def nan_idp_discovery_and_pair(pub, sub, service_name, pub_role="ap",
                                sub_role="sta", pub_cipher_suites=None,
-                               channel=None, freq=None):
+                               channel=None, freq=None, accept=None):
     """
     Perform NAN discovery and initiate IDP pairing.
     The publisher initiates IDP_REQUEST; the subscriber receives IDP-REQUEST
@@ -236,6 +237,7 @@ def nan_idp_discovery_and_pair(pub, sub, service_name, pub_role="ap",
     channel/freq: optional channel hint passed to IDP_REQUEST (e.g., channel=6
     freq=2437) to force 2.4 GHz in hwsim when the initiator is STA role and
     the responder would otherwise pick an unsupported 5 GHz channel.
+    accept: optional function(pub, sub) for accepting the IDP request.
     Returns: (pid, sid, paddr, saddr, pub_session_id, sub_session_id)
     """
     pub.set("npk_caching", "1")
@@ -295,7 +297,9 @@ def nan_idp_discovery_and_pair(pub, sub, service_name, pub_role="ap",
 
     # When the subscriber is AP (pub_role=sta), pass the channel hint so the
     # responder-AP picks 2.4 GHz instead of 5 GHz (which hwsim cannot use).
-    if sub_role == "ap" and channel is not None and freq is not None:
+    if accept:
+        accept(pub, sub)
+    elif sub_role == "ap" and channel is not None and freq is not None:
         accept_idp_request(sub.wpas, req['peer'], channel=channel, freq=freq)
     else:
         accept_idp_request(sub.wpas, req['peer'])
@@ -361,6 +365,68 @@ def test_nan_idp_basic_ap_sta(dev, apdev, params):
 
             terminate_all_idp_sessions(pub.wpas, peer_dev=sub.wpas)
             logger.info("=== Test Completed Successfully ===")
+
+def run_nan_idp_unexpected_auth(accept):
+    with hwsim_nan_radios(count=2) as [wpas1, wpas2]:
+        nan_idp_setup_devices(wpas1, wpas2)
+        with nan_idp_devices(wpas1, wpas2) as (pub, sub):
+            nan_idp_discovery_and_pair(pub, sub, "test_service",
+                                       accept=accept)
+            terminate_all_idp_sessions(pub.wpas, peer_dev=sub.wpas)
+
+def nan_idp_unexpected_m3(status):
+    def accept(pub, sub):
+        # The initiator is waiting for M2
+        paddr = pub.wpas.own_addr()
+        saddr = sub.wpas.own_addr()
+        pub.wpas.request("SET ext_mgmt_frame_handling 1")
+        try:
+            _nan_process_frame(pub.wpas, 2437,
+                               _nan_auth_frame(paddr, saddr, pub.cluster_id,
+                                               3, status))
+        finally:
+            pub.wpas.request("SET ext_mgmt_frame_handling 0")
+        accept_idp_request(sub.wpas, paddr)
+    return accept
+
+def nan_idp_unexpected_m2(status):
+    def accept(pub, sub):
+        paddr = pub.wpas.own_addr()
+        saddr = sub.wpas.own_addr()
+        pub.wpas.dump_monitor()
+        pub.wpas.request("SET ext_mgmt_frame_handling 1")
+        try:
+            accept_idp_request(sub.wpas, paddr)
+            # The responder is waiting for M3
+            freq, m2 = _nan_held_auth(pub.wpas)
+            sub.wpas.request("SET ext_mgmt_frame_handling 1")
+            try:
+                _nan_process_frame(sub.wpas, freq,
+                                   _nan_auth_frame(saddr, paddr,
+                                                   pub.cluster_id, 2, status,
+                                                   bytes(m2[30:])))
+            finally:
+                sub.wpas.request("SET ext_mgmt_frame_handling 0")
+            _nan_process_frame(pub.wpas, freq, m2)
+        finally:
+            pub.wpas.request("SET ext_mgmt_frame_handling 0")
+    return accept
+
+def test_nan_idp_unexpected_m3_on_initiator(dev, apdev, params):
+    """NAN IDP and unexpected PASN M3 on the initiator"""
+    run_nan_idp_unexpected_auth(nan_idp_unexpected_m3(0))
+
+def test_nan_idp_unexpected_m3_failure_on_initiator(dev, apdev, params):
+    """NAN IDP and unexpected PASN M3 with failure on the initiator"""
+    run_nan_idp_unexpected_auth(nan_idp_unexpected_m3(1))
+
+def test_nan_idp_unexpected_m2_on_responder(dev, apdev, params):
+    """NAN IDP and unexpected PASN M2 on the responder"""
+    run_nan_idp_unexpected_auth(nan_idp_unexpected_m2(0))
+
+def test_nan_idp_unexpected_m2_failure_on_responder(dev, apdev, params):
+    """NAN IDP and unexpected PASN M2 with failure on the responder"""
+    run_nan_idp_unexpected_auth(nan_idp_unexpected_m2(1))
 
 @remote_compatible
 def test_nan_idp_with_two_cipher(dev, apdev, params):
