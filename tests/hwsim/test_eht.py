@@ -5,6 +5,8 @@
 # See README for more details.
 
 import binascii
+import os
+import struct
 import subprocess
 import tempfile
 
@@ -18,6 +20,8 @@ import mld
 from tshark import run_tshark
 from test_gas import hs20_ap_params
 from test_dpp import check_dpp_capab, wait_auth_success
+from test_sae import check_sae_capab
+from eap_utils import int_eap_server_params
 from test_rrm import build_beacon_request, run_req_beacon, BeaconReport
 from p2p_utils import *
 import utils
@@ -3718,3 +3722,100 @@ def test_eht_mld_btm_neighbor_invalid_ml(dev, apdev):
                 raise Exception("No BSS Transition Management Response: " + desc)
         if dev[0].get_status_field("wpa_state") != "COMPLETED":
             raise Exception("STA not connected anymore")
+
+def eht_mld_eap_params(ssid):
+    params = eht_mld_ap_wpa2_params(ssid, key_mgmt="WPA-EAP-SHA256", mfp="2")
+    eap = int_eap_server_params()
+    for k in ['eap_user_file', 'ca_cert', 'server_cert', 'private_key',
+              'dh_file', 'eap_server', 'ieee8021x']:
+        params[k] = eap[k]
+    return params
+
+def run_eht_mld_eap_second_link(dev, radius):
+    with HWSimRadio(use_mlo=True) as (hapd_radio, hapd_iface):
+        ssid = "mld_ap_eap"
+        if radius:
+            params = eht_mld_ap_wpa2_params(ssid, key_mgmt="WPA-EAP-SHA256",
+                                            mfp="2")
+            eap = hostapd.wpa2_eap_params(ssid=ssid)
+            for k in ['ieee8021x', 'auth_server_addr', 'auth_server_port',
+                      'auth_server_shared_secret', 'nas_identifier']:
+                params[k] = eap[k]
+        else:
+            params = eht_mld_eap_params(ssid)
+        hapd0 = eht_mld_enable_ap(hapd_iface, 0, params)
+        params['channel'] = '6'
+        hapd1 = eht_mld_enable_ap(hapd_iface, 1, params)
+
+        # Non-MLD STA using the second link and then the first one
+        for hapd, freq in [(hapd1, "2437"), (hapd0, "2412")]:
+            dev[0].connect(ssid, key_mgmt="WPA-EAP-SHA256", ieee80211w="2",
+                           eap="PAX", identity="pax.user@example.com",
+                           password_hex="0123456789abcdef0123456789abcdef",
+                           bssid=hapd.own_addr(), scan_freq=freq,
+                           disable_eht="1")
+            hapd.wait_sta()
+            hwsim_utils.test_connectivity(dev[0], hapd)
+            dev[0].request("REMOVE_NETWORK all")
+            dev[0].wait_disconnected()
+            hapd.wait_sta_disconnect()
+            dev[0].dump_monitor()
+
+def test_eht_mld_eap_second_link(dev, apdev):
+    """AP MLD and non-MLD STA using EAP on the second link"""
+    run_eht_mld_eap_second_link(dev, False)
+
+def set_iface_addr(ifname, addr):
+    for cmd in [["down"], ["address", addr], ["up"]]:
+        subprocess.check_call(["ip", "link", "set", "dev", ifname] + cmd)
+    time.sleep(0.2)
+
+def test_eht_mld_eap_same_addr_two_links(dev, apdev):
+    """AP MLD and EAP failure with the same STA address on two links"""
+    addr = "02:00:00:00:77:01"
+    orig = [dev[0].own_addr(), dev[1].own_addr()]
+    try:
+        for i in range(2):
+            set_iface_addr(dev[i].ifname, addr)
+        run_eht_mld_eap_same_addr_two_links(dev, addr)
+    finally:
+        dev[0].request("SET ext_eapol_frame_io 0")
+        for i in range(2):
+            dev[i].request("REMOVE_NETWORK all")
+            set_iface_addr(dev[i].ifname, orig[i])
+
+def run_eht_mld_eap_same_addr_two_links(dev, addr):
+    with HWSimRadio(use_mlo=True) as (hapd_radio, hapd_iface):
+        ssid = "mld_ap_eap"
+        params = eht_mld_eap_params(ssid)
+        hapd0 = eht_mld_enable_ap(hapd_iface, 0, params)
+        params['channel'] = '6'
+        hapd1 = eht_mld_enable_ap(hapd_iface, 1, params)
+
+        # Leave the first authentication pending to maintain the STA entry
+        dev[0].request("SET ext_eapol_frame_io 1")
+        for i, hapd, freq in [(0, hapd0, "2412"), (1, hapd1, "2437")]:
+            dev[i].connect(ssid, key_mgmt="WPA-EAP-SHA256", ieee80211w="2",
+                           eap="PAX", identity="pax.user@example.com",
+                           password_hex="ff23456789abcdef0123456789abcdef",
+                           bssid=hapd.own_addr(), scan_freq=freq,
+                           disable_eht="1", wait_connect=False)
+            ev = dev[i].wait_event(["Associated with"], timeout=10)
+            if ev is None:
+                raise Exception("Association not reported")
+
+        # The failure on the second link must not have impact on the first link
+        ev = dev[1].wait_event(["CTRL-EVENT-EAP-FAILURE"], timeout=10)
+        if ev is None:
+            raise Exception("EAP failure not reported")
+        dev[1].wait_disconnected()
+        dev[1].request("REMOVE_NETWORK all")
+        end = os.times()[4] + 8
+        while os.times()[4] < end:
+            time.sleep(0.5)
+            if not hapd0.ping():
+                raise Exception("No response to PING")
+        if "FAIL" in hapd0.request("STA " + addr):
+            raise Exception("STA entry was removed from the first link")
+        if "FAIL" not in hapd1.request("STA " + addr):
+            raise Exception("STA entry was not removed from the second link")
