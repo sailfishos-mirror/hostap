@@ -233,7 +233,7 @@ static int eap_tls_params_from_conf(struct eap_sm *sm,
 
 	params->openssl_ciphers = config->openssl_ciphers;
 
-	sm->ext_cert_check = !!(params->flags & TLS_CONN_EXT_CERT_CHECK);
+	data->ext_cert_check = !!(params->flags & TLS_CONN_EXT_CERT_CHECK);
 
 	if (!phase2)
 		data->client_cert_conf = params->client_cert ||
@@ -593,6 +593,9 @@ static int eap_tls_process_input(struct eap_sm *sm, struct eap_ssl_data *data,
 		WPA_ASSERT(data->tls_out == NULL);
 	}
 	appl_data = NULL;
+	/* The TLS event callback is shared by the Phase 1 and Phase 2
+	 * connections, so select the value for the current one. */
+	sm->ext_cert_check = data->ext_cert_check;
 	data->tls_out = tls_connection_handshake(data->ssl_ctx, data->conn,
 						 msg, &appl_data);
 
