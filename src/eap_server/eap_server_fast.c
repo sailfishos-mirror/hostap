@@ -749,6 +749,8 @@ static struct wpabuf * eap_fast_build_pac(struct eap_sm *sm,
 		sizeof(struct pac_tlv_hdr) + EAP_FAST_PAC_KEY_LEN +
 		sizeof(struct pac_tlv_hdr) + pac_len +
 		data->srv_id_len + srv_id_info_len + 100 + sizeof(*result);
+	if (sm->identity)
+		buf_len += sizeof(struct pac_tlv_hdr) + sm->identity_len;
 	buf = wpabuf_alloc(buf_len);
 	if (buf == NULL) {
 		os_free(pac_opaque);
