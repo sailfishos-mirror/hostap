@@ -3524,8 +3524,54 @@ int wpas_update_random_addr_disassoc(struct wpa_supplicant *wpa_s)
 }
 
 
+#ifdef CONFIG_SAE
+/**
+ * wpas_get_sae_password - Get the SAE password of a network
+ * @wpa_s: Pointer to wpa_supplicant data
+ * @ssid: Network
+ * Returns: Allocated password or %NULL if there is none
+ *
+ * This reads the external password storage if the network has no inline
+ * password. The caller frees the password with str_clear_free().
+ */
+char * wpas_get_sae_password(struct wpa_supplicant *wpa_s,
+			     struct wpa_ssid *ssid)
+{
+	struct wpabuf *pw;
+	char *password;
+
+	if (ssid->sae_password)
+		return os_strdup(ssid->sae_password);
+	if (ssid->passphrase)
+		return os_strdup(ssid->passphrase);
+	if (!ssid->ext_psk)
+		return NULL;
+
+	pw = ext_password_get(wpa_s->ext_pw, ssid->ext_psk);
+	if (!pw) {
+		wpa_msg(wpa_s, MSG_INFO,
+			"SAE: No password found from external storage");
+		return NULL;
+	}
+	password = dup_binstr(wpabuf_head(pw), wpabuf_len(pw));
+	ext_password_free(pw);
+	return password;
+}
+#endif /* CONFIG_SAE */
+
+
+/**
+ * wpa_s_setup_sae_pt - Derive the SAE PT of a network if it is needed
+ * @wpa_s: Pointer to wpa_supplicant data
+ * @ssid: Network
+ * @commit_password: Password of the SAE commit that needs PT now, or %NULL to
+ *	prepare PT for a coming connection
+ *
+ * An external password can change at any time, so PT is not prepared from it.
+ * It is derived when the SAE commit is built.
+ */
 void wpa_s_setup_sae_pt(struct wpa_supplicant *wpa_s, struct wpa_ssid *ssid,
-			bool force)
+			const char *commit_password)
 {
 #ifdef CONFIG_SAE
 	struct wpa_config *conf = wpa_s->conf;
@@ -3542,7 +3588,9 @@ void wpa_s_setup_sae_pt(struct wpa_supplicant *wpa_s, struct wpa_ssid *ssid,
 	if (!groups || groups[0] <= 0)
 		groups = default_groups;
 
-	password = ssid->sae_password;
+	password = commit_password;
+	if (!password)
+		password = ssid->sae_password;
 	if (!password)
 		password = ssid->passphrase;
 
@@ -3555,7 +3603,7 @@ void wpa_s_setup_sae_pt(struct wpa_supplicant *wpa_s, struct wpa_ssid *ssid,
 	    (!wpa_key_mgmt_sae(ssid->key_mgmt) && !sec_prof_sae) ||
 	    (sae_pwe == SAE_PWE_HUNT_AND_PECK && !ssid->sae_password_id &&
 	     !(wpa_key_mgmt_sae_ext_key(ssid->key_mgmt) || sec_prof_sae) &&
-	     !force &&
+	     !commit_password &&
 	     !sae_pk_valid_password(password)) ||
 	    sae_pwe == SAE_PWE_FORCE_HUNT_AND_PECK) {
 		/* PT derivation not needed */
@@ -3706,7 +3754,7 @@ void wpa_supplicant_associate(struct wpa_supplicant *wpa_s,
 		wpa_s_clear_sae_rejected(wpa_s);
 
 #ifdef CONFIG_SAE
-	wpa_s_setup_sae_pt(wpa_s, ssid, false);
+	wpa_s_setup_sae_pt(wpa_s, ssid, NULL);
 #endif /* CONFIG_SAE */
 
 	if (rand_style > WPAS_MAC_ADDR_STYLE_PERMANENT) {
@@ -6789,7 +6837,7 @@ void wpa_supplicant_select_network(struct wpa_supplicant *wpa_s,
 	wpa_s->last_owe_group = 0;
 	if (ssid) {
 		ssid->owe_transition_bss_select_count = 0;
-		wpa_s_setup_sae_pt(wpa_s, ssid, false);
+		wpa_s_setup_sae_pt(wpa_s, ssid, NULL);
 	}
 
 	if (wpa_s->connect_without_scan || request_new_scan ||

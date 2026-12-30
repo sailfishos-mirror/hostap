@@ -10,7 +10,6 @@
 
 #include "common.h"
 #include "utils/eloop.h"
-#include "utils/ext_password.h"
 #include "common/dragonfly.h"
 #include "common/ieee802_11_defs.h"
 #include "common/ieee802_11_common.h"
@@ -294,47 +293,6 @@ static struct wpabuf * sme_auth_build_sae_commit(struct wpa_supplicant *wpa_s,
 	}
 #endif /* CONFIG_TESTING_OPTIONS */
 
-	if (ssid->sae_password) {
-		password = os_strdup(ssid->sae_password);
-		if (!password) {
-			wpa_dbg(wpa_s, MSG_INFO,
-				"SAE: Failed to allocate password");
-			goto fail;
-		}
-	}
-	if (!password && ssid->passphrase) {
-		password = os_strdup(ssid->passphrase);
-		if (!password) {
-			wpa_dbg(wpa_s, MSG_INFO,
-				"SAE: Failed to allocate password");
-			goto fail;
-		}
-	}
-	if (!password && ssid->ext_psk) {
-		struct wpabuf *pw = ext_password_get(wpa_s->ext_pw,
-						     ssid->ext_psk);
-
-		if (!pw) {
-			wpa_msg(wpa_s, MSG_INFO,
-				"SAE: No password found from external storage");
-			goto fail;
-		}
-
-		password = os_malloc(wpabuf_len(pw) + 1);
-		if (!password) {
-			wpa_dbg(wpa_s, MSG_INFO,
-				"SAE: Failed to allocate password");
-			goto fail;
-		}
-		os_memcpy(password, wpabuf_head(pw), wpabuf_len(pw));
-		password[wpabuf_len(pw)] = '\0';
-		ext_password_free(pw);
-	}
-	if (!password) {
-		wpa_printf(MSG_DEBUG, "SAE: No password available");
-		goto fail;
-	}
-
 	if (reuse && wpa_s->sme.sae.tmp &&
 	    ether_addr_equal(addr, wpa_s->sme.sae.tmp->bssid)) {
 		wpa_printf(MSG_DEBUG,
@@ -343,6 +301,13 @@ static struct wpabuf * sme_auth_build_sae_commit(struct wpa_supplicant *wpa_s,
 		use_pk = wpa_s->sme.sae.pk;
 		goto reuse_data;
 	}
+
+	password = wpas_get_sae_password(wpa_s, ssid);
+	if (!password) {
+		wpa_printf(MSG_DEBUG, "SAE: No password available");
+		goto fail;
+	}
+
 	if (sme_set_sae_group(wpa_s, external) < 0) {
 		wpa_printf(MSG_DEBUG, "SAE: Failed to select group");
 		goto fail;
@@ -434,7 +399,7 @@ static struct wpabuf * sme_auth_build_sae_commit(struct wpa_supplicant *wpa_s,
 	}
 
 	if (use_pt && !ssid->pt)
-		wpa_s_setup_sae_pt(wpa_s, ssid, true);
+		wpa_s_setup_sae_pt(wpa_s, ssid, password);
 	if (use_pt &&
 	    sae_prepare_commit_pt(&wpa_s->sme.sae, ssid->pt,
 				  wpa_s->own_addr, addr,
@@ -3242,7 +3207,7 @@ static int sme_handle_external_auth_start(struct wpa_supplicant *wpa_s,
 	}
 
 	/* Make sure PT is derived */
-	wpa_s_setup_sae_pt(wpa_s, ssid, false);
+	wpa_s_setup_sae_pt(wpa_s, ssid, NULL);
 
 	if (sme_external_auth_send_sae_commit(wpa_s, ext_auth->bssid,
 					      ssid) < 0)
