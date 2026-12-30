@@ -2100,8 +2100,18 @@ skip_digest_oid:
 }
 
 
-static int x509_valid_issuer(const struct x509_certificate *cert)
+static int x509_valid_issuer(const struct x509_certificate *cert,
+			     bool trust_anchor)
 {
+	/* Certificates before X.509v3 do not have extensions and as such, do
+	 * not indicate whether they are for a CA. Accept them only as an
+	 * explicitly configured trust anchor (RFC 5280, 6.1.4 (k)). */
+	if (!trust_anchor && cert->version != X509_CERT_V3) {
+		wpa_printf(MSG_DEBUG,
+			   "X509: Certificate that is not v3 used as an intermediate CA");
+		return -1;
+	}
+
 	if ((cert->extensions_present & X509_EXT_BASIC_CONSTRAINTS) &&
 	    !cert->ca) {
 		wpa_printf(MSG_DEBUG, "X509: Non-CA certificate used as an "
@@ -2124,6 +2134,23 @@ static int x509_valid_issuer(const struct x509_certificate *cert)
 	}
 
 	return 0;
+}
+
+
+/* Compare the subject name and public key instead of the full certificate since
+ * the peer may send a different version of the trusted CA certificate. */
+static bool x509_is_trust_anchor(struct x509_certificate *trusted,
+				 struct x509_certificate *cert)
+{
+	for (; trusted; trusted = trusted->next) {
+		if (x509_name_compare(&trusted->subject, &cert->subject) == 0 &&
+		    trusted->public_key_len == cert->public_key_len &&
+		    os_memcmp(trusted->public_key, cert->public_key,
+			      cert->public_key_len) == 0)
+			return true;
+	}
+
+	return false;
 }
 
 
@@ -2187,7 +2214,10 @@ int x509_certificate_chain_validate(struct x509_certificate *trusted,
 				return -1;
 			}
 
-			if (x509_valid_issuer(cert->next) < 0) {
+			if (x509_valid_issuer(cert->next,
+					      x509_is_trust_anchor(
+						      trusted, cert->next)) <
+			    0) {
 				*reason = X509_VALIDATE_BAD_CERTIFICATE;
 				return -1;
 			}
@@ -2222,7 +2252,7 @@ int x509_certificate_chain_validate(struct x509_certificate *trusted,
 		if (trust) {
 			wpa_printf(MSG_DEBUG, "X509: Found issuer from the "
 				   "list of trusted certificates");
-			if (x509_valid_issuer(trust) < 0) {
+			if (x509_valid_issuer(trust, true) < 0) {
 				*reason = X509_VALIDATE_BAD_CERTIFICATE;
 				return -1;
 			}
