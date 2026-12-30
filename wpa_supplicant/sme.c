@@ -2173,8 +2173,9 @@ static void sme_send_authentication(struct wpa_supplicant *wpa_s,
 			wpa_dbg(wpa_s, MSG_DEBUG,
 				"SAE enabled, but target BSS does not advertise RSN");
 		} else if (wpa_parse_wpa_ie(rsn, 2 + rsn[1], &ied)) {
-			wpa_printf(MSG_DEBUG, "SME: Failed parsing RSNE data");
-			return;
+			/* The BSS can still be used based on the WPA element */
+			wpa_dbg(wpa_s, MSG_DEBUG,
+				"SAE enabled, but failed to parse RSNE from the target BSS");
 #ifdef CONFIG_DPP
 		} else if ((ssid->key_mgmt & WPA_KEY_MGMT_DPP) &&
 			   (ied.key_mgmt & WPA_KEY_MGMT_DPP)) {
@@ -2264,8 +2265,8 @@ static void sme_send_authentication(struct wpa_supplicant *wpa_s,
 			wpa_dbg(wpa_s, MSG_DEBUG,
 				"EPPKE: Target BSS does not advertise RSN");
 		} else if (wpa_parse_wpa_ie(rsn, 2 + rsn[1], &ied)) {
-			wpa_printf(MSG_DEBUG, "SME: Failed parsing RSNE data");
-			return;
+			wpa_dbg(wpa_s, MSG_DEBUG,
+				"EPPKE: Failed to parse RSNE from the target BSS");
 		} else if (ied.key_mgmt & WPA_KEY_MGMT_EPPKE &&
 			   wpas_eppke_ap_capable(wpa_s, bss, true)) {
 			wpa_dbg(wpa_s, MSG_DEBUG, "Using EPPKE auth_alg");
