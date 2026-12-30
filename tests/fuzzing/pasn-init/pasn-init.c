@@ -35,18 +35,25 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 	u8 own_addr[ETH_ALEN], bssid[ETH_ALEN];
 	struct rsn_pmksa_cache_supp *pmksa;
 
+	if (size > 10000)
+		return 0;
+
 	wpa_fuzzer_set_debug_level();
 
 	if (os_program_init())
 		return 0;
 
-	if (!eloop_init())
+	if (eloop_init()) {
+		wpa_printf(MSG_ERROR, "Failed to initialize event loop");
+		os_program_deinit();
 		return 0;
+	}
+
+	os_memset(&pasn, 0, sizeof(pasn));
 
 	pmksa = pmksa_cache_init(NULL, NULL, NULL, NULL, NULL);
 	if (!pmksa)
 		goto fail;
-	os_memset(&pasn, 0, sizeof(pasn));
 	pasn.send_mgmt = pasn_send_mgmt;
 	pasn_set_initiator_pmksa(&pasn, pmksa);
 	hwaddr_aton("02:00:00:00:00:00", own_addr);
