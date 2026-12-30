@@ -84,6 +84,12 @@ struct eap_ssl_data {
 	 * client_cert_conf: Whether client certificate has been configured
 	 */
 	bool client_cert_conf;
+
+	/**
+	 * ext_cert_check - Whether external server certificate validation is
+	 * required for this TLS connection
+	 */
+	bool ext_cert_check;
 };
 
 
