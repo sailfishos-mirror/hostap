@@ -1438,6 +1438,35 @@ def test_p2p2_pasn_peer_available_later(dev, apdev):
     p2p2_listen_on_peer_freq(dev[1], dev[0])
     p2p2_check_group_formation(dev)
 
+def test_p2p2_pasn_unexpected_auth_during_retries(dev, apdev):
+    """P2P2 and unexpected Authentication frame during PASN retries"""
+    p2p2_start(dev)
+    p2p2_bootstrap_only(dev, 1, 1)
+    addr0 = dev[0].p2p_dev_addr()
+    addr1 = dev[1].p2p_dev_addr()
+    freq = dev[0].get_peer(addr1)['listen_freq']
+    dev[1].p2p_stop_find()
+    time.sleep(1.5)
+    p2p2_connect(dev[0], dev[1], provdisc=False)
+    time.sleep(0.5)
+
+    # Authentication frame 1 without an Action frame is rejected
+    frame = struct.pack('<HH', 11 << 4, 0) + mac(addr0) + mac(addr1)
+    frame += mac(addr0) + struct.pack('<H', 0)
+    frame += pasn_auth1(p2p_attr_capability())
+    dev[0].request("SET ext_mgmt_frame_handling 1")
+    try:
+        p2p2_mgmt_rx_process(dev[0], {'freq': freq, 'datarate': 0,
+                                      'ssi_signal': -30, 'frame': frame})
+    finally:
+        dev[0].request("SET ext_mgmt_frame_handling 0")
+
+    time.sleep(0.5)
+    if p2p2_pasn_work(dev[0]) is None:
+        raise Exception("PASN not waiting for the peer")
+    p2p2_listen_on_peer_freq(dev[1], dev[0])
+    p2p2_check_group_formation(dev)
+
 def test_p2p2_cancel_queued_pasn(dev, apdev):
     """P2P2 and P2P_CANCEL before PASN authentication has been started"""
     p2p2_start(dev)
