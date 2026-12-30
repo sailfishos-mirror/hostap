@@ -2889,11 +2889,16 @@ int anqp_send_req(struct wpa_supplicant *wpa_s, const u8 *dst, int freq,
 }
 
 
+/* Maximum number of ANQP-elements to store in the generic list for a BSS; this
+ * does not apply to the Venue URL ANQP-element */
+#define MAX_ANQP_EXTRA_ELEMS 100
+
 static void anqp_add_extra(struct wpa_supplicant *wpa_s,
 			   struct wpa_bss_anqp *anqp, u16 info_id,
 			   const u8 *data, size_t slen, bool protected_response)
 {
 	struct wpa_bss_anqp_elem *tmp, *elem = NULL;
+	unsigned int count = 0;
 
 	if (!anqp)
 		return;
@@ -2904,9 +2909,17 @@ static void anqp_add_extra(struct wpa_supplicant *wpa_s,
 			elem = tmp;
 			break;
 		}
+		count++;
 	}
 
 	if (!elem) {
+		if (count >= MAX_ANQP_EXTRA_ELEMS &&
+		    info_id != ANQP_VENUE_URL) {
+			wpa_printf(MSG_DEBUG,
+				   "ANQP: Too many ANQP-elements - ignore Info ID %u",
+				   info_id);
+			return;
+		}
 		elem = os_zalloc(sizeof(*elem));
 		if (!elem)
 			return;
