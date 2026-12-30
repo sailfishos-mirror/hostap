@@ -1134,7 +1134,7 @@ static int idp_pasn_rx_m3(struct wpa_supplicant *wpa_s,
 		wpa_printf(MSG_INFO,
 			   "IDP-PASN: Unexpected PASN M3 status code %u from peer "
 			   MACSTR,
-			   MAC2STR(mgmt->sa), status_code);
+			   status_code, MAC2STR(mgmt->sa));
 		goto fail;
 	}
 
