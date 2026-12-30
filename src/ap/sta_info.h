@@ -296,6 +296,11 @@ struct sta_info {
 #endif /* CONFIG_TAXONOMY */
 
 #ifdef CONFIG_FILS
+	/* RSN state machine of a FILS authentication exchange that was started
+	 * while the STA had an association with PMF. This replaces wpa_sm once
+	 * the (Re)Association Request frame has been validated. */
+	struct wpa_state_machine *fils_wpa_sm;
+	u16 fils_auth_alg; /* auth_alg to use with fils_wpa_sm */
 	u8 fils_snonce[NONCE_LEN];
 	u8 fils_session[FILS_SESSION_LEN];
 	u8 fils_erp_pmkid[PMKID_LEN];
@@ -459,6 +464,7 @@ int ap_sta_re_add(struct hostapd_data *hapd, struct sta_info *sta);
 struct wpa_state_machine * ap_sta_ft_auth_sm(struct hostapd_data *hapd,
 					     struct sta_info *sta);
 void ap_sta_free_ft_auth_sm(struct sta_info *sta);
+void ap_sta_free_fils_auth_sm(struct sta_info *sta);
 
 void ap_free_sta_pasn(struct hostapd_data *hapd, struct sta_info *sta);
 

@@ -501,6 +501,7 @@ void ap_free_sta(struct hostapd_data *hapd, struct sta_info *sta)
 	os_free(sta->supp_op_classes);
 
 #ifdef CONFIG_FILS
+	ap_sta_free_fils_auth_sm(sta);
 	os_free(sta->fils_pending_assoc_req);
 	wpabuf_free(sta->fils_hlp_resp);
 	wpabuf_free(sta->hlp_dhcp_discover);
@@ -1099,6 +1100,9 @@ static void ap_sta_disconnect_common(struct hostapd_data *hapd,
 #ifdef CONFIG_IEEE80211R_AP
 	ap_sta_free_ft_auth_sm(sta);
 #endif /* CONFIG_IEEE80211R_AP */
+#ifdef CONFIG_FILS
+	ap_sta_free_fils_auth_sm(sta);
+#endif /* CONFIG_FILS */
 }
 
 
@@ -2313,3 +2317,20 @@ struct wpa_state_machine * ap_sta_ft_auth_sm(struct hostapd_data *hapd,
 }
 
 #endif /* CONFIG_IEEE80211R_AP */
+
+
+#ifdef CONFIG_FILS
+/**
+ * ap_sta_free_fils_auth_sm - Drop a pending FILS authentication exchange
+ * @sta: STA entry
+ *
+ * This drops the state of a FILS authentication exchange that was started while
+ * the STA had an association with PMF and that has not been used for a
+ * (re)association.
+ */
+void ap_sta_free_fils_auth_sm(struct sta_info *sta)
+{
+	wpa_auth_sta_deinit(sta->fils_wpa_sm);
+	sta->fils_wpa_sm = NULL;
+}
+#endif /* CONFIG_FILS */

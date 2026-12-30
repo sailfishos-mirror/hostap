@@ -3118,6 +3118,17 @@ static void handle_auth_fils_finish(struct hostapd_data *hapd,
 				    struct sta_info *sta, u16 resp,
 				    struct wpabuf *data, int pub);
 
+
+/*
+ * RSN state machine to use for FILS authentication. This is separate from the
+ * one used by an existing association with PMF.
+ */
+static struct wpa_state_machine * fils_auth_sm(struct sta_info *sta)
+{
+	return sta->fils_wpa_sm ? sta->fils_wpa_sm : sta->wpa_sm;
+}
+
+
 void handle_auth_fils(struct hostapd_data *hapd, struct sta_info *sta,
 		      const u8 *pos, size_t len, u16 auth_alg,
 		      u16 auth_transaction, u16 status_code,
@@ -3131,6 +3142,7 @@ void handle_auth_fils(struct hostapd_data *hapd, struct sta_info *sta,
 	enum wpa_validate_result res;
 	struct wpa_ie_data rsn;
 	struct rsn_pmksa_cache_entry *pmksa = NULL;
+	struct wpa_state_machine *sm;
 
 	if (auth_transaction != WLAN_AUTH_TR_SEQ_SAE_COMMIT ||
 	    status_code != WLAN_STATUS_SUCCESS)
@@ -3232,19 +3244,36 @@ void handle_auth_fils(struct hostapd_data *hapd, struct sta_info *sta,
 		goto fail;
 	}
 
-	if (!sta->wpa_sm)
-		sta->wpa_sm = wpa_auth_sta_init(hapd->wpa_auth, sta->addr,
-						NULL);
-	if (!sta->wpa_sm) {
+	ap_sta_free_fils_auth_sm(sta);
+	if ((sta->flags & WLAN_STA_MFP) && ap_sta_is_authorized(sta) &&
+	    cb == handle_auth_fils_finish) {
+		/*
+		 * PMF was negotiated for the existing association. The
+		 * Authentication frame is not protected, so the existing
+		 * association must not be modified based on it. Process the
+		 * exchange with a separate state machine and replace the
+		 * existing association only after the (Re)Association Request
+		 * frame has been validated in handle_assoc().
+		 */
+		sta->fils_wpa_sm = wpa_auth_sta_init(hapd->wpa_auth, sta->addr,
+						     NULL);
+		sm = sta->fils_wpa_sm;
+	} else {
+		if (!sta->wpa_sm)
+			sta->wpa_sm = wpa_auth_sta_init(hapd->wpa_auth,
+							sta->addr, NULL);
+		sm = sta->wpa_sm;
+	}
+	if (!sm) {
 		wpa_printf(MSG_DEBUG,
 			   "FILS: Failed to initialize RSN state machine");
 		resp = WLAN_STATUS_UNSPECIFIED_FAILURE;
 		goto fail;
 	}
 
-	wpa_auth_set_rsn_selection(sta->wpa_sm, elems.rsn_selection,
+	wpa_auth_set_rsn_selection(sm, elems.rsn_selection,
 				   elems.rsn_selection_len);
-	res = wpa_validate_wpa_ie(hapd->wpa_auth, sta->wpa_sm,
+	res = wpa_validate_wpa_ie(hapd->wpa_auth, sm,
 				  hapd->iface->freq,
 				  elems.rsn_ie - 2, elems.rsn_ie_len + 2,
 				  elems.rsnxe ? elems.rsnxe - 2 : NULL,
@@ -3288,10 +3317,10 @@ void handle_auth_fils(struct hostapd_data *hapd, struct sta_info *sta,
 			num--;
 		}
 	}
-	if (pmksa && wpa_auth_sta_key_mgmt(sta->wpa_sm) != pmksa->akmp) {
+	if (pmksa && wpa_auth_sta_key_mgmt(sm) != pmksa->akmp) {
 		wpa_printf(MSG_DEBUG,
 			   "FILS: Matching PMKSA cache entry has different AKMP (0x%x != 0x%x) - ignore",
-			   wpa_auth_sta_key_mgmt(sta->wpa_sm), pmksa->akmp);
+			   wpa_auth_sta_key_mgmt(sm), pmksa->akmp);
 		pmksa = NULL;
 	}
 	if (pmksa)
@@ -3330,7 +3359,7 @@ void handle_auth_fils(struct hostapd_data *hapd, struct sta_info *sta,
 			/* Calculate pending PMKID here so that we do not need
 			 * to maintain a copy of the EAP-Initiate/Reauth
 			 * message. */
-			if (fils_pmkid_erp(wpa_auth_sta_key_mgmt(sta->wpa_sm),
+			if (fils_pmkid_erp(wpa_auth_sta_key_mgmt(sm),
 					   elems.wrapped_data,
 					   elems.wrapped_data_len,
 					   sta->fils_erp_pmkid) == 0)
@@ -3378,6 +3407,7 @@ prepare_auth_resp_fils(struct hostapd_data *hapd,
 	size_t pmk_len = 0;
 	u8 pmk_buf[PMK_LEN_MAX];
 	struct wpabuf *pub = NULL;
+	struct wpa_state_machine *sm = fils_auth_sm(sta);
 
 	if (*resp != WLAN_STATUS_SUCCESS)
 		goto fail;
@@ -3444,11 +3474,11 @@ prepare_auth_resp_fils(struct hostapd_data *hapd,
 	/* MDE when using FILS+FT (already included in ie,ielen with RSNE) */
 
 #ifdef CONFIG_IEEE80211R_AP
-	if (wpa_key_mgmt_ft(wpa_auth_sta_key_mgmt(sta->wpa_sm))) {
+	if (wpa_key_mgmt_ft(wpa_auth_sta_key_mgmt(sm))) {
 		/* FTE[R1KH-ID,R0KH-ID] when using FILS+FT */
 		int res;
 
-		res = wpa_auth_write_fte(hapd->wpa_auth, sta->wpa_sm,
+		res = wpa_auth_write_fte(hapd->wpa_auth, sm,
 					 wpabuf_put(data, 0),
 					 wpabuf_tailroom(data));
 		if (res < 0) {
@@ -3490,7 +3520,7 @@ prepare_auth_resp_fils(struct hostapd_data *hapd,
 		wpabuf_put_u8(data, WLAN_EID_EXT_WRAPPED_DATA);
 		wpabuf_put_buf(data, erp_resp);
 
-		if (fils_rmsk_to_pmk(wpa_auth_sta_key_mgmt(sta->wpa_sm),
+		if (fils_rmsk_to_pmk(wpa_auth_sta_key_mgmt(sm),
 				     msk, msk_len, sta->fils_snonce, fils_nonce,
 				     sta->fils_dh_ss ?
 				     wpabuf_head(sta->fils_dh_ss) : NULL,
@@ -3526,7 +3556,7 @@ prepare_auth_resp_fils(struct hostapd_data *hapd,
 			}
 
 			sta->fils_erp_pmkid_set = 0;
-			wpa_auth_add_fils_pmk_pmkid(sta->wpa_sm, pmk, pmk_len,
+			wpa_auth_add_fils_pmk_pmkid(sm, pmk, pmk_len,
 						    sta->fils_erp_pmkid);
 			if (!hapd->conf->disable_pmksa_caching &&
 			    wpa_auth_pmksa_add2(
@@ -3534,7 +3564,7 @@ prepare_auth_resp_fils(struct hostapd_data *hapd,
 				    pmk, pmk_len,
 				    sta->fils_erp_pmkid,
 				    session_timeout,
-				    wpa_auth_sta_key_mgmt(sta->wpa_sm),
+				    wpa_auth_sta_key_mgmt(sm),
 				    NULL, ap_sta_is_mld(hapd, sta),
 				    sta->eapol_sm) < 0) {
 				wpa_printf(MSG_ERROR,
@@ -3568,7 +3598,7 @@ prepare_auth_resp_fils(struct hostapd_data *hapd,
 	/* The group keys are delivered in the (Re)Association Response frame,
 	 * i.e., before the STA gets bound to the VLAN, so select the correct
 	 * group now. */
-	if (wpa_auth_sta_set_vlan(sta->wpa_sm, hapd->wpa_auth,
+	if (wpa_auth_sta_set_vlan(sm, hapd->wpa_auth,
 				  sta->vlan_id) < 0) {
 		wpa_printf(MSG_INFO, "FILS: Failed to set VLAN");
 		*resp = WLAN_STATUS_UNSPECIFIED_FAILURE;
@@ -3577,7 +3607,7 @@ prepare_auth_resp_fils(struct hostapd_data *hapd,
 		goto fail;
 	}
 
-	if (fils_auth_pmk_to_ptk(sta->wpa_sm, pmk, pmk_len,
+	if (fils_auth_pmk_to_ptk(sm, pmk, pmk_len,
 				 sta->fils_snonce, fils_nonce,
 				 sta->fils_dh_ss ?
 				 wpabuf_head(sta->fils_dh_ss) : NULL,
@@ -3624,9 +3654,15 @@ static void handle_auth_fils_finish(struct hostapd_data *hapd,
 			       HOSTAPD_LEVEL_DEBUG,
 			       "authentication OK (FILS)");
 		sta->flags |= WLAN_STA_AUTH;
-		wpa_auth_sm_event(sta->wpa_sm, WPA_AUTH);
-		sta->auth_alg = pub ? WLAN_AUTH_FILS_SK_PFS : WLAN_AUTH_FILS_SK;
+		wpa_auth_sm_event(fils_auth_sm(sta), WPA_AUTH);
+		auth_alg = pub ? WLAN_AUTH_FILS_SK_PFS : WLAN_AUTH_FILS_SK;
+		if (sta->fils_wpa_sm)
+			sta->fils_auth_alg = auth_alg;
+		else
+			sta->auth_alg = auth_alg;
 		mlme_authenticate_indication(hapd, sta);
+	} else {
+		ap_sta_free_fils_auth_sm(sta);
 	}
 }
 
@@ -4977,6 +5013,12 @@ static void handle_auth(struct hostapd_data *hapd,
 	if (auth_alg != WLAN_AUTH_FT && auth_transaction == 1)
 		ap_sta_free_ft_auth_sm(sta);
 #endif /* CONFIG_IEEE80211R_AP */
+#ifdef CONFIG_FILS
+	/* A new authentication exchange replaces a pending FILS authentication
+	 * exchange. */
+	if (auth_transaction == 1)
+		ap_sta_free_fils_auth_sm(sta);
+#endif /* CONFIG_FILS */
 
 #if defined(CONFIG_ENC_ASSOC) || defined(CONFIG_IEEE8021X_AUTH)
 	if (auth_transaction == 1 &&
@@ -7725,29 +7767,29 @@ static struct sta_info * handle_mlo_translate(struct hostapd_data *hapd,
 #endif /* CONFIG_IEEE80211BE */
 
 
-#ifdef CONFIG_IEEE80211R_AP
+#if defined(CONFIG_IEEE80211R_AP) || defined(CONFIG_FILS)
 /*
- * The FTE MIC in a Reassociation Request frame was verified with the PTK from
- * an FT authentication exchange that was started while the STA had an
- * association with PMF. Replace that association with the new one.
+ * A (Re)Association Request frame was verified with the keys from an FT or FILS
+ * authentication exchange that was started while the STA had an association with
+ * PMF. Replace that association with the new one that uses new_sm.
  */
-static int ft_replace_pmf_assoc(struct hostapd_data *hapd,
-				struct sta_info *sta)
+static int replace_pmf_assoc(struct hostapd_data *hapd, struct sta_info *sta,
+			     struct wpa_state_machine *new_sm, u16 auth_alg)
 {
 	struct wpa_state_machine *sm = sta->wpa_sm;
 
 	wpa_printf(MSG_DEBUG,
-		   "FT: Replace existing association of " MACSTR
-		   " after validation of the Reassociation Request frame",
+		   "%s: Replace existing association of " MACSTR
+		   " after validation of the (Re)Association Request frame",
+		   auth_alg == WLAN_AUTH_FT ? "FT" : "FILS",
 		   MAC2STR(sta->addr));
 #ifdef CONFIG_IEEE80211BE
 	clear_wpa_sm_for_each_partner_link(hapd, sta);
 	clear_wpa_sm_for_all_sta(hapd, sm);
 #endif /* CONFIG_IEEE80211BE */
 	wpa_auth_sta_deinit(sm);
-	sta->wpa_sm = sta->ft_wpa_sm;
-	sta->ft_wpa_sm = NULL;
-	sta->auth_alg = WLAN_AUTH_FT;
+	sta->wpa_sm = NULL;
+	sta->auth_alg = auth_alg;
 	/* A pending SA Query procedure was for the replaced association and
 	 * its timeout must not be applied to the new one. */
 	ap_sta_stop_sa_query(hapd, sta);
@@ -7756,8 +7798,10 @@ static int ft_replace_pmf_assoc(struct hostapd_data *hapd,
 	    !(hapd->conf->mesh & MESH_ENABLED) && !sta->added_unassoc) {
 		/* Clean up the driver STA entry to avoid issues with any
 		 * maintained state from the previous association. */
-		if (ap_sta_re_add(hapd, sta) < 0)
+		if (ap_sta_re_add(hapd, sta) < 0) {
+			wpa_auth_sta_deinit(new_sm);
 			return -1;
+		}
 		sta->flags |= WLAN_STA_AUTH;
 	} else {
 		/* The driver STA entry is replaced in add_associated_sta().
@@ -7767,13 +7811,18 @@ static int ft_replace_pmf_assoc(struct hostapd_data *hapd,
 		sta->flags &= ~WLAN_STA_ASSOC;
 	}
 
-	/* The VLAN was set for the STA during the FT authentication exchange
+	/* Take the new state machine into use only after the possible removal of
+	 * the STA entries on the other links since that clears the pointer to
+	 * the state machine on all the links. */
+	sta->wpa_sm = new_sm;
+
+	/* The VLAN was set for the STA during the authentication exchange
 	 * when the new state machine was not yet in use. */
 	ap_sta_bind_vlan(hapd, sta);
 
 	return 0;
 }
-#endif /* CONFIG_IEEE80211R_AP */
+#endif /* CONFIG_IEEE80211R_AP || CONFIG_FILS */
 
 
 static void handle_assoc(struct hostapd_data *hapd,
@@ -7793,7 +7842,10 @@ static void handle_assoc(struct hostapd_data *hapd,
 	int omit_rsnxe = 0;
 	bool set_beacon = false;
 	bool mld_addrs_not_translated = false;
-	bool ft_validated = false;
+	bool validated = false;
+#ifdef CONFIG_FILS
+	bool fils_decrypted = false;
+#endif /* CONFIG_FILS */
 
 	if (len < IEEE80211_HDRLEN + (reassoc ? sizeof(mgmt->u.reassoc_req) :
 				      sizeof(mgmt->u.assoc_req))) {
@@ -8007,18 +8059,56 @@ static void handle_assoc(struct hostapd_data *hapd,
 	if (reassoc && wpa_ft_auth_completed(sta->ft_wpa_sm) &&
 	    wpa_ft_validate_reassoc(sta->ft_wpa_sm, pos, left, false) ==
 	    WLAN_STATUS_SUCCESS) {
-		if (ft_replace_pmf_assoc(hapd, sta) < 0) {
+		struct wpa_state_machine *new_sm = sta->ft_wpa_sm;
+
+		sta->ft_wpa_sm = NULL;
+		if (replace_pmf_assoc(hapd, sta, new_sm, WLAN_AUTH_FT) < 0) {
 			resp = WLAN_STATUS_AP_UNABLE_TO_HANDLE_NEW_STA;
 			goto fail;
 		}
-		ft_validated = true;
+		validated = true;
 	}
 #endif /* CONFIG_IEEE80211R_AP */
 
-	/* SA Query procedure is not used if the Reassociation Request frame
-	 * is part of FT protocol and the MIC in it has already shown that it
-	 * was sent by the STA that has the existing association. */
-	if (hapd->conf->wpa && !ft_validated &&
+#ifdef CONFIG_FILS
+	if (sta->fils_wpa_sm) {
+		int res;
+
+		tmp = os_memdup(pos, left);
+		if (!tmp) {
+			resp = WLAN_STATUS_UNSPECIFIED_FAILURE;
+			goto fail;
+		}
+
+		res = fils_decrypt_assoc(sta->fils_wpa_sm, sta->fils_session,
+					 mgmt, len, tmp, left);
+		if (res < 0) {
+			/* Not from the STA that completed the pending FILS
+			 * authentication exchange */
+			os_free(tmp);
+			tmp = NULL;
+		} else {
+			struct wpa_state_machine *new_sm = sta->fils_wpa_sm;
+
+			sta->fils_wpa_sm = NULL;
+			if (replace_pmf_assoc(hapd, sta, new_sm,
+					      sta->fils_auth_alg) < 0) {
+				resp = WLAN_STATUS_AP_UNABLE_TO_HANDLE_NEW_STA;
+				goto fail;
+			}
+			pos = tmp;
+			left = res;
+			validated = true;
+			fils_decrypted = true;
+		}
+	}
+#endif /* CONFIG_FILS */
+
+	/* SA Query procedure is not used if the (Re)Association Request frame
+	 * is part of FT protocol or FILS authentication and the MIC in it has
+	 * already shown that it was sent by the STA that has the existing
+	 * association. */
+	if (hapd->conf->wpa && !validated &&
 	    check_sa_query(hapd, sta, reassoc, pos, left,
 			   fc & WLAN_FC_PROTECTED)) {
 		resp = WLAN_STATUS_ASSOC_REJECTED_TEMPORARILY;
@@ -8032,9 +8122,10 @@ static void handle_assoc(struct hostapd_data *hapd,
 	sta->capability = capab_info;
 
 #ifdef CONFIG_FILS
-	if (sta->auth_alg == WLAN_AUTH_FILS_SK ||
-	    sta->auth_alg == WLAN_AUTH_FILS_SK_PFS ||
-	    sta->auth_alg == WLAN_AUTH_FILS_PK) {
+	if (!fils_decrypted &&
+	    (sta->auth_alg == WLAN_AUTH_FILS_SK ||
+	     sta->auth_alg == WLAN_AUTH_FILS_SK_PFS ||
+	     sta->auth_alg == WLAN_AUTH_FILS_PK)) {
 		int res;
 
 		/* The end of the payload is encrypted. Need to decrypt it
@@ -8136,6 +8227,9 @@ static void handle_assoc(struct hostapd_data *hapd,
 	 * association cannot be used for a later one. */
 	ap_sta_free_ft_auth_sm(sta);
 #endif /* CONFIG_IEEE80211R_AP */
+#ifdef CONFIG_FILS
+	ap_sta_free_fils_auth_sm(sta);
+#endif /* CONFIG_FILS */
 
 	if ((sta->flags & WLAN_STA_MFP) && sta->sa_query_timed_out) {
 		wpa_printf(MSG_DEBUG, "Allowing %sassociation after timed out "
