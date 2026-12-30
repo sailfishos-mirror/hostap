@@ -9095,7 +9095,10 @@ skip_update:
 
 #ifdef CONFIG_FILS
 	if (fils_auth) {
-		if (fils_set_tk(sta->wpa_sm) < 0) {
+		/* The TK is already in use if the STA retransmitted the
+		 * (Re)Association Request frame. */
+		if (!wpa_auth_sta_fils_tk_already_set(sta->wpa_sm) &&
+		    fils_set_tk(sta->wpa_sm) < 0) {
 			wpa_printf(MSG_DEBUG, "FILS: TK configuration failed");
 			ap_sta_disconnect(hapd, sta, sta->addr,
 					  WLAN_REASON_UNSPECIFIED);
