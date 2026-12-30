@@ -7387,6 +7387,42 @@ def run_ext_cert_check(dev, apdev, net_id):
     dev[0].request("REMOVE_NETWORK all")
     dev[0].wait_disconnected()
 
+def test_eap_ttls_ext_cert_check_reauth(dev, apdev):
+    """EAP-TTLS/EAP-TLS and external server certification validation in reauth"""
+    check_ext_cert_check_support(dev[0])
+    params = int_eap_server_params()
+    hapd = hostapd.add_ap(apdev[0], params)
+    dev[0].connect("test-wpa2-eap", key_mgmt="WPA-EAP", eap="TTLS",
+                   anonymous_identity="ttls",
+                   identity="/C=FI/O=w1.fi/CN=Test User",
+                   ca_cert="auth_serv/ca.pem",
+                   ca_cert2="auth_serv/ca.pem",
+                   client_cert2="auth_serv/user.pem",
+                   private_key2="auth_serv/user.key",
+                   phase1="tls_ext_cert_check=1", phase2="autheap=TLS",
+                   scan_freq="2412", wait_connect=False)
+    for i in range(3):
+        if i > 0:
+            dev[0].dump_monitor()
+            dev[0].request("REAUTHENTICATE")
+        ev = dev[0].wait_event(["CTRL-REQ-EXT_CERT_CHECK",
+                                "CTRL-EVENT-EAP-SUCCESS",
+                                "CTRL-EVENT-EAP-FAILURE"], timeout=10)
+        if ev is None:
+            raise Exception("No external certificate check request")
+        if "CTRL-REQ-EXT_CERT_CHECK" not in ev:
+            raise Exception("External certificate check skipped (%d): %s" % (i, ev))
+        id = ev.split(':')[0].split('-')[-1]
+        dev[0].request("CTRL-RSP-EXT_CERT_CHECK-" + id + ":good")
+        ev = dev[0].wait_event(["CTRL-EVENT-EAP-SUCCESS",
+                                "CTRL-EVENT-EAP-FAILURE"], timeout=10)
+        if ev is None or "CTRL-EVENT-EAP-SUCCESS" not in ev:
+            raise Exception("EAP authentication did not succeed")
+        ev = dev[0].wait_event(["WPA: Key negotiation completed"], timeout=10)
+        if ev is None:
+            raise Exception("Key negotiation did not complete")
+        hapd.wait_4way_hs()
+
 def test_eap_tls_errors(dev, apdev):
     """EAP-TLS error cases"""
     params = int_eap_server_params()
