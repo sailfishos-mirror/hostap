@@ -5783,6 +5783,7 @@ static void wpas_start_assoc_cb(struct wpa_radio_work *work, int deinit)
 	unsigned int cipher_pairwise, cipher_group, cipher_group_mgmt;
 	struct wpa_driver_associate_params params;
 	u8 psk[PMK_LEN];
+	char *ext_sae_password = NULL;
 #if defined(CONFIG_WEP) || defined(IEEE8021X_EAPOL)
 	int wep_keys_set = 0;
 #endif /* CONFIG_WEP || IEEE8021X_EAPOL */
@@ -6127,6 +6128,17 @@ static void wpas_start_assoc_cb(struct wpa_radio_work *work, int deinit)
 			params.psk = psk;
 	}
 
+#ifdef CONFIG_SAE
+	/* The driver may also select SAE later from the allowed AKMs */
+	if ((wpa_s->drv_flags2 & WPA_DRIVER_FLAGS2_SAE_OFFLOAD_STA) &&
+	    (wpa_key_mgmt_sae(params.key_mgmt_suite) ||
+	     wpa_key_mgmt_sae(params.allowed_key_mgmts)) &&
+	    !ssid->sae_password && !ssid->passphrase && ssid->ext_psk) {
+		ext_sae_password = wpas_get_sae_password(wpa_s, ssid);
+		params.passphrase = ext_sae_password;
+	}
+#endif /* CONFIG_SAE */
+
 	if ((wpa_s->drv_flags2 & WPA_DRIVER_FLAGS2_SAE_OFFLOAD_STA) &&
 	    wpa_key_mgmt_sae(params.key_mgmt_suite)) {
 		params.auth_alg = WPA_AUTH_ALG_SAE;
@@ -6135,6 +6147,9 @@ static void wpas_start_assoc_cb(struct wpa_radio_work *work, int deinit)
 			params.sae_password_id = ssid->sae_password_id;
 		} else if (ssid->passphrase) {
 			params.passphrase = ssid->passphrase;
+		} else if (ext_sae_password) {
+			params.sae_password = ext_sae_password;
+			params.sae_password_id = ssid->sae_password_id;
 		} else if (ssid->pmk_valid &&
 			   pmksa_cache_set_current(wpa_s->wpa, NULL,
 						   bss ? bss->bssid :
@@ -6230,6 +6245,7 @@ static void wpas_start_assoc_cb(struct wpa_radio_work *work, int deinit)
 			if (wpas_p2p_handle_frequency_conflicts(
 				    wpa_s, target_freq, ssid) < 0) {
 				wpas_connect_work_done(wpa_s);
+				str_clear_free(ext_sae_password);
 				os_free(wpa_ie);
 				return;
 			}
@@ -6271,6 +6287,7 @@ static void wpas_start_assoc_cb(struct wpa_radio_work *work, int deinit)
 		wpa_msg(wpa_s, MSG_INFO,
 			"PQC AKM cannot be used without IEEE 802.1X authentication and (Re)Association frame encryption");
 		forced_memzero(psk, sizeof(psk));
+		str_clear_free(ext_sae_password);
 		os_free(wpa_ie);
 		wpas_connection_failed(wpa_s, true, wpa_s->pending_bssid, NULL);
 		wpa_supplicant_set_state(wpa_s, WPA_DISCONNECTED);
@@ -6281,6 +6298,7 @@ static void wpas_start_assoc_cb(struct wpa_radio_work *work, int deinit)
 
 	ret = wpa_drv_associate(wpa_s, &params);
 	forced_memzero(psk, sizeof(psk));
+	str_clear_free(ext_sae_password);
 	os_free(wpa_ie);
 	if (ret < 0) {
 		wpa_msg(wpa_s, MSG_INFO, "Association request to the driver "
