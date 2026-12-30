@@ -666,7 +666,13 @@ static int hapd_wps_cred_cb(struct hostapd_data *hapd, void *ctx)
 #endif /* CONFIG_NO_TKIP */
 		fprintf(nconf, "\n");
 
-		if (cred->key_len >= 8 && cred->key_len < 64) {
+		if (!(cred->auth_type & (WPS_AUTH_WPA2PSK | WPS_AUTH_WPAPSK))) {
+			/* The Network Key has been validated only for the
+			 * personal types and is not used with the enterprise
+			 * types, so do not write it into the file. */
+			wpa_printf(MSG_DEBUG,
+				   "WPS: Ignore Network Key for WPA/WPA2-Enterprise");
+		} else if (cred->key_len >= 8 && cred->key_len < 64) {
 			fprintf(nconf, "wpa_passphrase=");
 			for (i = 0; i < cred->key_len; i++)
 				fputc(cred->key[i], nconf);
