@@ -556,6 +556,73 @@ static int wpa_supplicant_get_pmk(struct wpa_sm *sm,
 }
 
 
+#ifdef CONFIG_PQC
+
+static bool wpa_sm_pqc_rekey(struct wpa_sm *sm)
+{
+	return wpa_key_mgmt_pqc(sm->key_mgmt) && sm->ptk_set &&
+		sm->security_profile;
+}
+
+
+/*
+ * IEEE P802.11bt/D1.1, 12.7.6.2: Derive the PTK of a PQC PTK rekey from the
+ * shared secrets and the transcript of msg 1/4 and msg 2/4 with the Key MIC
+ * field of msg 2/4 set to 0.
+ */
+static int wpa_pqc_rekey_derive_ptk(struct wpa_sm *sm, const u8 *msg2,
+				    size_t msg2_len, size_t mic_offset,
+				    size_t mic_len, struct wpa_ptk *ptk)
+{
+	const struct ieee80211_pqc_profile *profile;
+	const u8 *ikm = sm->pmk, *ap_rsnxe;
+	size_t ikm_len = sm->pmk_len, kdk_len, ap_rsnxe_len;
+	u8 t[SHA512_MAC_LEN];
+	size_t t_len = sizeof(t);
+	int ret;
+
+	profile = pqc_profile_get(sm->security_profile->number);
+	if (!profile)
+		return -1;
+
+	ap_rsnxe = wpa_sm_get_ap_rsnxe(sm, &ap_rsnxe_len);
+	if (sm->force_kdk_derivation ||
+	    (sm->secure_ltf &&
+	     ieee802_11_rsnx_capab(ap_rsnxe, WLAN_RSNX_CAPAB_SECURE_LTF)))
+		kdk_len = WPA_KDK_MAX_LEN;
+	else
+		kdk_len = 0;
+
+	if (pqc_transcript_2msg(profile->hash,
+				wpabuf_head(sm->pqc_rekey_msg1),
+				wpabuf_len(sm->pqc_rekey_msg1),
+				msg2, msg2_len, mic_offset, mic_len,
+				t, &t_len) < 0)
+		return -1;
+
+	ret = pqc_pmk_to_ptk(ikm, ikm_len, sm->own_addr,
+			     wpa_sm_get_auth_addr(sm), profile->hash,
+			     sm->pairwise_cipher,
+			     sm->pqc_rekey_dhss ?
+			     wpabuf_head(sm->pqc_rekey_dhss) : NULL,
+			     sm->pqc_rekey_dhss ?
+			     wpabuf_len(sm->pqc_rekey_dhss) : 0,
+			     wpabuf_head(sm->pqc_rekey_ml_kem_ss), t, t_len,
+			     ptk, kdk_len);
+	forced_memzero(t, sizeof(t));
+
+#ifdef CONFIG_PASN
+	if (!ret && sm->secure_ltf &&
+	    ieee802_11_rsnx_capab(ap_rsnxe, WLAN_RSNX_CAPAB_SECURE_LTF))
+		ret = wpa_ltf_keyseed(ptk, sm->key_mgmt, sm->pairwise_cipher);
+#endif /* CONFIG_PASN */
+
+	return ret;
+}
+
+#endif /* CONFIG_PQC */
+
+
 /**
  * wpa_supplicant_send_2_of_4 - Send message 2 of WPA/RSN 4-Way Handshake
  * @sm: Pointer to WPA state machine data from wpa_sm_init()
@@ -754,6 +821,19 @@ int wpa_supplicant_send_2_of_4(struct wpa_sm *sm, const unsigned char *dst,
 #endif /* CONFIG_TESTING_OPTIONS */
 
 	os_memcpy(reply->key_nonce, nonce, WPA_NONCE_LEN);
+
+#ifdef CONFIG_PQC
+	if (sm->pqc_rekey_msg1) {
+		/* The Key MIC field is still 0 */
+		if (wpa_pqc_rekey_derive_ptk(sm, rbuf, rlen, key_mic - rbuf,
+					     mic_len, ptk) < 0) {
+			wpa_printf(MSG_INFO,
+				   "RSN: PQC PTK derivation for PTK rekeying failed");
+			os_free(rbuf);
+			return -1;
+		}
+	}
+#endif /* CONFIG_PQC */
 
 	wpa_dbg(sm->ctx->msg_ctx, MSG_DEBUG, "WPA: Sending EAPOL-Key 2/4");
 	return wpa_eapol_key_send(sm, ptk, ver, dst, ETH_P_EAPOL, rbuf, rlen,
@@ -1002,6 +1082,7 @@ failed:
 static void wpa_supplicant_process_1_of_4(struct wpa_sm *sm,
 					  const unsigned char *src_addr,
 					  const struct wpa_eapol_key *key,
+					  const u8 *pdu, size_t pdu_len,
 					  u16 ver, const u8 *key_data,
 					  size_t key_data_len,
 					  enum frame_encryption encrypted)
@@ -1012,6 +1093,13 @@ static void wpa_supplicant_process_1_of_4(struct wpa_sm *sm,
 	u8 *kde, *kde_buf = NULL;
 	size_t kde_len;
 	size_t mlo_kde_len = 0;
+	bool pqc_rekey = false;
+#ifdef CONFIG_PQC
+	struct wpabuf *pqc_elem = NULL, *pqc_msg1 = NULL;
+	struct wpabuf *pqc_dhss = NULL, *pqc_ml_kem_ss = NULL;
+
+	pqc_rekey = wpa_sm_pqc_rekey(sm);
+#endif /* CONFIG_PQC */
 
 	if (encrypted == FRAME_NOT_ENCRYPTED && sm->tk_set &&
 	    wpa_sm_pmf_enabled(sm)) {
@@ -1084,7 +1172,32 @@ static void wpa_supplicant_process_1_of_4(struct wpa_sm *sm,
 	/* Calculate PTK which will be stored as a temporary PTK until it has
 	 * been verified when processing message 3/4. */
 	ptk = &sm->tptk;
-	if (wpa_derive_ptk(sm, src_addr, key, ptk) < 0)
+#ifdef CONFIG_PQC
+	if (pqc_rekey) {
+		if (ie.num_pqc_parameter != 1) {
+			wpa_printf(MSG_INFO,
+				   "RSN: Invalid number of PQC Parameter elements (%u) in EAPOL-Key msg 1/4 of PTK rekeying",
+				   ie.num_pqc_parameter);
+			goto failed;
+		}
+		pqc_elem = pqc_rekey_respond(sm->security_profile->number,
+					     ie.pqc_parameter,
+					     ie.pqc_parameter_len,
+					     &pqc_dhss, &pqc_ml_kem_ss);
+		pqc_msg1 = wpabuf_alloc_copy(pdu, pdu_len);
+		if (!pqc_elem || !pqc_msg1)
+			goto failed;
+		/*
+		 * The PTK is derived once msg 2/4 has been built. The hash
+		 * algorithm is needed before that for the Key MIC length.
+		 */
+		os_memset(ptk, 0, sizeof(*ptk));
+		ptk->hash_alg = pqc_profile_get(
+			sm->security_profile->number)->hash;
+	}
+#endif /* CONFIG_PQC */
+
+	if (!pqc_rekey && wpa_derive_ptk(sm, src_addr, key, ptk) < 0)
 		goto failed;
 	if (sm->pairwise_cipher == WPA_CIPHER_TKIP)
 		wpas_swap_tkip_mic_keys(ptk);
@@ -1102,6 +1215,9 @@ static void wpa_supplicant_process_1_of_4(struct wpa_sm *sm,
 			    2 + RSN_SELECTOR_LEN + 3 +
 			    sm->assoc_rsnxe_len +
 			    2 + RSN_SELECTOR_LEN + 1 +
+#ifdef CONFIG_PQC
+			    (pqc_elem ? wpabuf_len(pqc_elem) : 0) +
+#endif /* CONFIG_PQC */
 			    2 + RSN_SELECTOR_LEN + 2 + mlo_kde_len);
 
 	if (!kde_buf)
@@ -1192,16 +1308,45 @@ static void wpa_supplicant_process_1_of_4(struct wpa_sm *sm,
 		kde_len = pos - kde;
 	}
 
-	if (wpa_supplicant_send_2_of_4(sm, wpa_sm_get_auth_addr(sm), key, ver,
-				       sm->snonce, kde, kde_len, ptk) < 0)
+#ifdef CONFIG_PQC
+	if (pqc_elem) {
+		os_memcpy(kde + kde_len, wpabuf_head(pqc_elem),
+			  wpabuf_len(pqc_elem));
+		kde_len += wpabuf_len(pqc_elem);
+		sm->pqc_rekey_msg1 = pqc_msg1;
+		sm->pqc_rekey_dhss = pqc_dhss;
+		sm->pqc_rekey_ml_kem_ss = pqc_ml_kem_ss;
+	}
+#endif /* CONFIG_PQC */
+
+	res = wpa_supplicant_send_2_of_4(sm, wpa_sm_get_auth_addr(sm), key, ver,
+					 sm->snonce, kde, kde_len, ptk);
+#ifdef CONFIG_PQC
+	sm->pqc_rekey_msg1 = NULL;
+	sm->pqc_rekey_dhss = NULL;
+	sm->pqc_rekey_ml_kem_ss = NULL;
+#endif /* CONFIG_PQC */
+	if (res < 0)
 		goto failed;
 
 	os_free(kde_buf);
 	os_memcpy(sm->anonce, key->key_nonce, WPA_NONCE_LEN);
+#ifdef CONFIG_PQC
+	wpabuf_free(pqc_elem);
+	wpabuf_free(pqc_msg1);
+	wpabuf_clear_free(pqc_dhss);
+	wpabuf_clear_free(pqc_ml_kem_ss);
+#endif /* CONFIG_PQC */
 	return;
 
 failed:
 	os_free(kde_buf);
+#ifdef CONFIG_PQC
+	wpabuf_free(pqc_elem);
+	wpabuf_free(pqc_msg1);
+	wpabuf_clear_free(pqc_dhss);
+	wpabuf_clear_free(pqc_ml_kem_ss);
+#endif /* CONFIG_PQC */
 	wpa_sm_deauthenticate(sm, WLAN_REASON_UNSPECIFIED);
 }
 
@@ -4337,6 +4482,7 @@ int wpa_sm_rx_eapol(struct wpa_sm *sm, const u8 *src_addr,
 		} else {
 			/* 1/4 4-Way Handshake */
 			wpa_supplicant_process_1_of_4(sm, src_addr, key,
+						      tmp, data_len,
 						      ver, key_data,
 						      key_data_len,
 						      encrypted);

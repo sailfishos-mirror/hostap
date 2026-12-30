@@ -206,6 +206,12 @@ struct wpa_sm {
 	unsigned int n_pasn_r1kh;
 #endif /* CONFIG_PASN */
 #endif /* CONFIG_IEEE80211R */
+#ifdef CONFIG_PQC
+	/* PQC PTK rekey: inputs for the PTK derivation once msg 2/4 is built */
+	const struct wpabuf *pqc_rekey_msg1;
+	const struct wpabuf *pqc_rekey_dhss;
+	const struct wpabuf *pqc_rekey_ml_kem_ss;
+#endif /* CONFIG_PQC */
 	u16 pasn_group;
 
 #ifdef CONFIG_P2P
