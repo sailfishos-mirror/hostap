@@ -6175,7 +6175,8 @@ static const struct global_parse_data global_fields[] = {
 
 bool wpa_config_sensitive_global_param(const char *s)
 {
-	return os_strcmp(s, "pcsc_pin") == 0;
+	return os_strcmp(s, "pcsc_pin") == 0 ||
+		os_strcmp(s, "ext_password_backend") == 0;
 }
 
 

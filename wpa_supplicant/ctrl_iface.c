@@ -14260,6 +14260,7 @@ static bool sensitive_command(const char *c)
 		"NAN_NDP_RESPONSE ",
 #endif /* CONFIG_NAN */
 		"SET pcsc_pin ",
+		"SET ext_password_backend ",
 		"SET blob ",
 	};
 	unsigned int i;
