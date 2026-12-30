@@ -2144,3 +2144,45 @@ def test_gas_anqp_max(dev, apdev):
     hapd = hostapd.add_ap(apdev[0], params)
     bssid = apdev[0]['bssid']
     anqp_check_fetch(dev[0], bssid, "258,261,263", "Venue Name")
+
+@long_duration_test
+def test_gas_comeback_endless(dev, apdev):
+    """GAS server postponing the response endlessly"""
+    hapd = start_ap(apdev[0])
+    bssid = apdev[0]['bssid']
+    dev[0].scan_for_bss(bssid, freq="2412", force_scan=True)
+    hapd.set("ext_mgmt_frame_handling", "1")
+    dev[0].dump_monitor()
+
+    anqp_get(dev[0], bssid, 263)
+    query = gas_rx(hapd)
+    gas = parse_gas(query['payload'])
+    dialog_token = gas['dialog_token']
+    resp = action_response(query)
+    resp['payload'] = anqp_initial_resp(dialog_token, 0, comeback_delay=1500) + struct.pack('<H', 0)
+    send_gas_resp(hapd, resp)
+
+    start = os.times()[4]
+    count = 0
+    while True:
+        if os.times()[4] - start > 135:
+            raise Exception("GAS query was not stopped")
+        query = hapd.mgmt_rx(timeout=5)
+        if query is None:
+            break
+        if query['subtype'] != 13 or \
+           parse_gas(query['payload'])['action'] != 12:
+            continue
+        count += 1
+        resp = action_response(query)
+        # Status code 95 = GAS query response outstanding
+        resp['payload'] = struct.pack('<BBBHBH', 4, 13, dialog_token, 95, 0,
+                                      1500) + anqp_adv_proto() + struct.pack('<H', 0)
+        send_gas_resp(hapd, resp)
+    if count < 10:
+        raise Exception("Too few comeback requests seen: %d" % count)
+    expect_gas_result(dev[0], "TIMEOUT")
+    hapd.set("ext_mgmt_frame_handling", "0")
+
+    # Verify that other radio work can be started
+    dev[0].scan_for_bss(bssid, freq="2412", force_scan=True)
