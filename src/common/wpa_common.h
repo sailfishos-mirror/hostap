@@ -843,6 +843,13 @@ int pasn_pmk_to_ptk(const u8 *pmk, size_t pmk_len,
 size_t pasn_mic_len(enum rsn_hash_alg alg);
 
 size_t wpa_hash_len(enum rsn_hash_alg hash);
+
+int pqc_transcript_2msg(enum rsn_hash_alg hash,
+			const u8 *msg1, size_t msg1_len,
+			const u8 *msg2, size_t msg2_len,
+			size_t msg2_mic_offset, size_t mic_len,
+			u8 *t, size_t *t_len);
+
 int pqc_pmk_to_ptk(const u8 *pmk, size_t pmk_len, const u8 *spa, const u8 *aa,
 		   enum rsn_hash_alg hash, int cipher,
 		   const u8 *dhss, size_t dhss_len, const u8 *ml_kem_ss,

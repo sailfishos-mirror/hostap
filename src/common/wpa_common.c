@@ -2022,6 +2022,72 @@ size_t wpa_hash_len(enum rsn_hash_alg hash)
 
 
 #ifdef CONFIG_PQC
+
+/**
+ * pqc_transcript_2msg - Transcript hash of a two message exchange
+ * @hash: Hash algorithm of the PQC profile
+ * @msg1: First message
+ * @msg1_len: Length of @msg1
+ * @msg2: Second message
+ * @msg2_len: Length of @msg2
+ * @msg2_mic_offset: Offset of the MIC field in @msg2
+ * @mic_len: Length of the MIC field in @msg2
+ * @t: Buffer for the transcript hash
+ * @t_len: Buffer size on input; transcript hash length on output
+ * Returns: 0 on success, -1 on failure
+ */
+int pqc_transcript_2msg(enum rsn_hash_alg hash,
+			const u8 *msg1, size_t msg1_len,
+			const u8 *msg2, size_t msg2_len,
+			size_t msg2_mic_offset, size_t mic_len,
+			u8 *t, size_t *t_len)
+{
+	struct crypto_hash *ctx;
+	enum crypto_hash_alg alg;
+	u8 len[4], zero[SHA512_MAC_LEN / 2];
+
+	if (msg2_mic_offset + mic_len > msg2_len || mic_len > sizeof(zero))
+		return -1;
+
+	switch (hash) {
+	case RSN_HASH_SHA256:
+		alg = CRYPTO_HASH_ALG_SHA256;
+		break;
+	case RSN_HASH_SHA384:
+		alg = CRYPTO_HASH_ALG_SHA384;
+		break;
+	case RSN_HASH_SHA512:
+		alg = CRYPTO_HASH_ALG_SHA512;
+		break;
+	default:
+		return -1;
+	}
+
+	ctx = crypto_hash_init(alg, NULL, 0);
+	if (!ctx)
+		return -1;
+
+	/*
+	 * Each message is preceded by its length as a 4-octet little endian
+	 * value, and the MIC field of the second message is set to 0 (see
+	 * IEEE P802.11bt/D1.1, 12.17.4).
+	 */
+	WPA_PUT_LE32(len, msg1_len);
+	crypto_hash_update(ctx, len, sizeof(len));
+	crypto_hash_update(ctx, msg1, msg1_len);
+
+	os_memset(zero, 0, sizeof(zero));
+	WPA_PUT_LE32(len, msg2_len);
+	crypto_hash_update(ctx, len, sizeof(len));
+	crypto_hash_update(ctx, msg2, msg2_mic_offset);
+	crypto_hash_update(ctx, zero, mic_len);
+	crypto_hash_update(ctx, msg2 + msg2_mic_offset + mic_len,
+			   msg2_len - msg2_mic_offset - mic_len);
+
+	return crypto_hash_finish(ctx, t, t_len) ? -1 : 0;
+}
+
+
 /**
  * pqc_pmk_to_ptk - Derive PTK from PMK for PQC cases
  * @pmk: PMK buffer
