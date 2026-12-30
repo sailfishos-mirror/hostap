@@ -30,4 +30,8 @@ extern const struct ext_password_backend ext_password_test;
 extern const struct ext_password_backend ext_password_file;
 #endif /* CONFIG_EXT_PASSWORD_FILE */
 
+#ifdef CONFIG_EXT_PASSWORD_PKCS11
+extern const struct ext_password_backend ext_password_pkcs11;
+#endif /* CONFIG_EXT_PASSWORD_PKCS11 */
+
 #endif /* EXT_PASSWORD_I_H */

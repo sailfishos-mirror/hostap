@@ -566,6 +566,11 @@ CONFIG_WIFI_DISPLAY=y
 #CONFIG_EXT_PASSWORD_TEST=y
 # File-based backend to read passwords from an external file.
 #CONFIG_EXT_PASSWORD_FILE=y
+# PKCS#11 external password backend. It reads passwords from data objects
+# on a PKCS#11 token, such as a TPM, a TEE or a smart card. It needs
+# libp11-kit (pkg-config p11-kit-1). See ext_password_backend in
+# wpa_supplicant.conf.
+#CONFIG_EXT_PASSWORD_PKCS11=y
 
 # Enable Fast Session Transfer (FST)
 #CONFIG_FST=y
@@ -714,7 +719,8 @@ CONFIG_DPP2=y
 # paths (root-owned, non-writable regular file under /usr/lib with root-owned
 # ancestor directories) before dlopen()ing them. Disabled by default to avoid
 # affecting deployments that run wpa_supplicant as a non-root user with shared
-# libraries in a custom directory owned by that user.
+# libraries in a custom directory owned by that user. It also applies to the
+# module-path of the pkcs11 external password backend.
 #CONFIG_TLS_ENGINE_TRUSTED_PATH=y
 
 # Post quantum cryptography (IEEE P802.11bt)

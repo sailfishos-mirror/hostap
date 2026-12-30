@@ -1993,6 +1993,16 @@ CFLAGS += -DCONFIG_EXT_PASSWORD_FILE
 NEED_EXT_PASSWORD=y
 endif
 
+ifdef CONFIG_EXT_PASSWORD_PKCS11
+OBJS += ../src/utils/ext_password_pkcs11.o
+CFLAGS += -DCONFIG_EXT_PASSWORD_PKCS11
+P11KIT_CFLAGS := $(shell $(PKG_CONFIG) --cflags p11-kit-1)
+P11KIT_LIBS := $(shell $(PKG_CONFIG) --libs p11-kit-1)
+CFLAGS += $(P11KIT_CFLAGS)
+LIBS += $(P11KIT_LIBS)
+NEED_EXT_PASSWORD=y
+endif
+
 ifdef NEED_EXT_PASSWORD
 OBJS += ../src/utils/ext_password.o
 CFLAGS += -DCONFIG_EXT_PASSWORD
@@ -2327,6 +2337,11 @@ endif
 
 ifdef CONFIG_EXT_PASSWORD_FILE
 LIBPASNSO += ../src/utils/ext_password_file.c
+endif
+
+ifdef CONFIG_EXT_PASSWORD_PKCS11
+LIBPASNSO += ../src/utils/ext_password_pkcs11.c
+LIBPASNSO_DEP += $(P11KIT_LIBS)
 endif
 
 ifdef CONFIG_EXT_PASSWORD_TEST

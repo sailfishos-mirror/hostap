@@ -1199,7 +1199,7 @@ fi.w1.wpa_supplicant1.CreateInterface.
 
       <li>
 	<h3>ExtPasswordBackend - s - (read/write)</h3>
-	<p>External password backend or an empty string if none</p>
+	<p>External password backend or an empty string if none. The value can have up to 226 characters. Set a longer one, for example a long PKCS#11 URI, in the configuration file.</p>
       </li>
 
       <li>

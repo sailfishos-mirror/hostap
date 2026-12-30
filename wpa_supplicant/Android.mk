@@ -1767,6 +1767,12 @@ L_CFLAGS += -DCONFIG_EXT_PASSWORD_FILE
 NEED_EXT_PASSWORD=y
 endif
 
+ifdef CONFIG_EXT_PASSWORD_PKCS11
+OBJS += src/utils/ext_password_pkcs11.c
+L_CFLAGS += -DCONFIG_EXT_PASSWORD_PKCS11
+NEED_EXT_PASSWORD=y
+endif
+
 ifdef NEED_EXT_PASSWORD
 OBJS += src/utils/ext_password.c
 L_CFLAGS += -DCONFIG_EXT_PASSWORD
@@ -1862,6 +1868,10 @@ endif
 
 ifdef CONFIG_EXT_PASSWORD_FILE
 PASNOBJS += src/utils/ext_password_file.c
+endif
+
+ifdef CONFIG_EXT_PASSWORD_PKCS11
+PASNOBJS += src/utils/ext_password_pkcs11.c
 endif
 
 ifdef CONFIG_EXT_PASSWORD_TEST
@@ -2028,6 +2038,9 @@ LOCAL_C_INCLUDES := $(INCLUDES)
 ifeq ($(DBUS), y)
 LOCAL_SHARED_LIBRARIES += libdbus
 endif
+ifdef CONFIG_EXT_PASSWORD_PKCS11
+LOCAL_SHARED_LIBRARIES += libp11-kit
+endif
 ifeq ($(WPA_SUPPLICANT_USE_BINDER), y)
 LOCAL_SHARED_LIBRARIES += libbinder libutils
 LOCAL_STATIC_LIBRARIES += libwpa_binder libwpa_binder_interface
@@ -2118,5 +2131,8 @@ LOCAL_C_INCLUDES = $(INCLUDES)
 LOCAL_SHARED_LIBRARIES := libc libcutils liblog
 ifeq ($(CONFIG_TLS), openssl)
 LOCAL_SHARED_LIBRARIES := libcrypto libssl
+endif
+ifdef CONFIG_EXT_PASSWORD_PKCS11
+LOCAL_SHARED_LIBRARIES += libp11-kit
 endif
 include $(BUILD_SHARED_LIBRARY)

@@ -23,6 +23,9 @@ static const struct ext_password_backend *backends[] = {
 #ifdef CONFIG_EXT_PASSWORD_FILE
 	&ext_password_file,
 #endif /* CONFIG_EXT_PASSWORD_FILE */
+#ifdef CONFIG_EXT_PASSWORD_PKCS11
+	&ext_password_pkcs11,
+#endif /* CONFIG_EXT_PASSWORD_PKCS11 */
 	NULL
 };
 
