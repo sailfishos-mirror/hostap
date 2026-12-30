@@ -4586,3 +4586,32 @@ def test_sae_accept_h2e_without_use(dev, apdev):
     finally:
         dev[0].set("rsnxe_override_assoc", "NULL")
         dev[0].set("rsnxe_override_eapol", "NULL")
+
+def test_sae_unsupported_rsne_version(dev, apdev):
+    """SAE enabled and WPA AP with unsupported RSNE version"""
+    skip_without_tkip(dev[0])
+    check_sae_capab(dev[0])
+    ssid = "test-sae"
+    params = {"ssid": ssid, "wpa": "1", "wpa_key_mgmt": "WPA-PSK",
+              "wpa_pairwise": "CCMP", "wpa_passphrase": "87654321",
+              "vendor_elements": "30020200"}
+    hapd = hostapd.add_ap(apdev[0], params)
+
+    dev[0].set("sae_groups", "")
+    dev[0].connect(ssid, psk="12345678", key_mgmt="WPA-PSK SAE",
+                   scan_freq="2412", wait_connect=False)
+    ev = dev[0].wait_event(["CTRL-EVENT-SCAN-RESULTS"], timeout=5)
+    if ev is None:
+        raise Exception("Scan not completed")
+    time.sleep(1)
+    hapd.disable()
+
+    # Verify that the failed attempt does not prevent new connections
+    params = hostapd.wpa2_params(ssid=ssid, passphrase="12345678")
+    hapd2 = hostapd.add_ap(apdev[1], params)
+    ev = dev[0].wait_event(["CTRL-EVENT-CONNECTED"], timeout=20)
+    if ev is None:
+        work = dev[0].request("RADIO_WORK show")
+        raise Exception("Could not connect to the valid AP (radio work: %s)" % work.strip())
+    if hapd2.own_addr() not in ev:
+        raise Exception("Connected to unexpected AP: " + ev)
