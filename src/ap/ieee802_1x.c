@@ -2074,6 +2074,26 @@ ieee802_1x_receive_auth(struct radius_msg *msg, struct radius_msg *req,
 	 * as well to find the correct station. */
 	sm = ieee802_1x_search_radius_identifier(
 		hapd, hdr->identifier, radius_msg_get_hdr(req)->authenticator);
+#ifdef CONFIG_IEEE80211BE
+	if (!sm && hapd->conf->mld_ap && hapd->mld) {
+		struct hostapd_data *link;
+
+		/* The RADIUS client of the first BSS is shared by all the links
+		 * of the AP MLD, so the request can have been for a station
+		 * that has its association on another link. */
+		for_each_mld_link(link, hapd) {
+			if (link == hapd)
+				continue;
+			sm = ieee802_1x_search_radius_identifier(
+				link, hdr->identifier,
+				radius_msg_get_hdr(req)->authenticator);
+			if (sm) {
+				hapd = link;
+				break;
+			}
+		}
+	}
+#endif /* CONFIG_IEEE80211BE */
 	if (!sm) {
 		wpa_printf(MSG_DEBUG,
 			   "IEEE 802.1X: Could not find matching station for this RADIUS message");
