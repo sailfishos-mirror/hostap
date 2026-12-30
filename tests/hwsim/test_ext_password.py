@@ -379,3 +379,49 @@ def test_ext_password_eppke(dev, apdev):
             raise Exception("EPPKE not used")
     finally:
         dev[0].set("sae_pwe", "0")
+
+def test_ext_password_save_config(dev, apdev, params):
+    """External password storage and SAVE_CONFIG"""
+    hapd = hostapd.add_ap(apdev[0],
+                          hostapd.wpa2_params(ssid="ext-pw-psk",
+                                              passphrase="12345678"))
+    params_sae = hostapd.wpa2_params(ssid="ext-pw-sae", passphrase="12345678")
+    params_sae['wpa_key_mgmt'] = 'SAE'
+    params_sae['ieee80211w'] = '2'
+    hapd2 = hostapd.add_ap(apdev[1], params_sae)
+    config = os.path.join(params['logdir'], 'ext_password_save_config.conf')
+    with open(config, "w") as f:
+        f.write("update_config=1\n")
+        f.write("ext_password_backend=test:psk1=12345678\n")
+
+    wpas = WpaSupplicant(global_iface='/tmp/wpas-wlan5')
+    try:
+        wpas.interface_add("wlan5", config=config)
+        check_sae_capab(wpas)
+        wpas.connect("ext-pw-psk", raw_psk="ext:psk1", scan_freq="2412",
+                     only_add_network=True)
+        wpas.connect("ext-pw-sae", raw_psk="ext:psk1", key_mgmt="SAE",
+                     ieee80211w="2", scan_freq="2412", only_add_network=True)
+        if "OK" not in wpas.request("SAVE_CONFIG"):
+            raise Exception("Failed to save configuration file")
+        with open(config, "r") as f:
+            data = f.read()
+        logger.info("Configuration file contents: " + data)
+        if data.count("psk=ext:psk1") != 2:
+            raise Exception("Networks with an external PSK were not saved")
+
+        wpas.interface_remove("wlan5")
+        wpas.interface_add("wlan5", config=config)
+        for ssid in ["ext-pw-psk", "ext-pw-sae"]:
+            ids = [n['id'] for n in wpas.list_networks() if n['ssid'] == ssid]
+            if len(ids) != 1:
+                raise Exception("Saved network not found: " + ssid)
+            wpas.select_network(ids[0])
+            wpas.wait_connected()
+            wpas.request("DISCONNECT")
+            wpas.wait_disconnected()
+    finally:
+        try:
+            wpas.interface_remove("wlan5")
+        except:
+            pass
