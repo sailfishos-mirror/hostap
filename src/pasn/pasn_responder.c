@@ -660,13 +660,18 @@ int handle_auth_pasn_resp(struct pasn_data *pasn, const u8 *own_addr,
 	if (false) {
 #ifdef CONFIG_ENC_ASSOC
 	} else if (pasn->auth_alg == WLAN_AUTH_EPPKE) {
+		enum mfp_options mfp = pasn->ieee80211w;
 		int res;
+
+		/* All security profiles require MFP */
+		if (pasn->sec_prof_enabled && pasn->sec_prof_used)
+			mfp = MGMT_FRAME_PROTECTION_REQUIRED;
 
 		res = wpa_write_eppke_rsne(pasn->rsn_ie, pasn->rsn_ie_len,
 					   wpabuf_put(buf, 0),
 					   wpabuf_tailroom(buf),
 					   pmkid, pasn->akmp, pasn->cipher,
-					   pasn->ieee80211w);
+					   mfp, pasn->group_mgmt_cipher);
 		if (res < 0)
 			goto fail;
 

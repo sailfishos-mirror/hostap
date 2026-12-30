@@ -541,7 +541,8 @@ int wpa_write_802_1x_rsne(struct wpa_authenticator *wpa_auth, u8 *buf,
 int wpa_write_eppke_rsne(const u8 *wpa_ie, size_t wpa_ie_len,
 			 u8 *buf, size_t len,
 			 const u8 *pmkid, int akmp,
-			 int pairwise_cipher, enum mfp_options mfp)
+			 int pairwise_cipher, enum mfp_options mfp,
+			 int group_mgmt_cipher)
 {
 	struct rsn_ie_hdr *hdr;
 	struct wpa_ie_data data;
@@ -560,6 +561,23 @@ int wpa_write_eppke_rsne(const u8 *wpa_ie, size_t wpa_ie_len,
 			   "EPPKE: No valid AP RSNE as a starting point");
 		return -1;
 	}
+
+	/*
+	 * The AP's RSNE MFP configuration might differ from the one used for
+	 * this STA, e.g., when the STA uses a security profile or an AKM that
+	 * is enabled only in the RSNOE/RSNO2E. In that case, the AP's RSNE
+	 * might not include the Group Management Cipher Suite field either.
+	 */
+	data.capabilities &= ~(WPA_CAPABILITY_MFPC | WPA_CAPABILITY_MFPR);
+	if (mfp != NO_MGMT_FRAME_PROTECTION)
+		data.capabilities |= WPA_CAPABILITY_MFPC;
+
+	if (mfp == MGMT_FRAME_PROTECTION_REQUIRED)
+		data.capabilities |= WPA_CAPABILITY_MFPR;
+
+	if (group_mgmt_cipher)
+		data.mgmt_group_cipher = group_mgmt_cipher;
+
 	pos = rsne_write_data(buf, len, pos, data.group_cipher, pairwise_cipher,
 			      akmp, data.capabilities, pmkid, mfp,
 			      data.mgmt_group_cipher, false, false);
