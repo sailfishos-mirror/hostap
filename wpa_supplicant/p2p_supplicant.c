@@ -5327,9 +5327,9 @@ static void wpas_p2ps_prov_complete(void *ctx, enum p2p_status_code status,
 	}
 
 	go_wpa_s = wpas_p2p_get_go_group(wpa_s);
-	persistent_go = wpas_p2p_get_persistent_go(wpa_s);
 
 	if (status && status != P2P_SC_SUCCESS_DEFERRED) {
+		persistent_go = wpas_p2p_get_persistent_go(wpa_s);
 		if (go_wpa_s && !p2p_group_go_member_count(wpa_s))
 			wpas_p2p_group_remove(wpa_s, go_wpa_s->ifname);
 
@@ -5407,6 +5407,10 @@ static void wpas_p2ps_prov_complete(void *ctx, enum p2p_status_code status,
 
 	if (save_config)
 		p2p_config_write(wpa_s);
+
+	/* The cleanup above may have removed persistent groups, so this can be
+	 * fetched only now. */
+	persistent_go = wpas_p2p_get_persistent_go(wpa_s);
 
 	if (s) {
 		if (go_wpa_s && !p2p_group_go_member_count(wpa_s))
