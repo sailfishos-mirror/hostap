@@ -3765,6 +3765,10 @@ def test_eht_mld_eap_second_link(dev, apdev):
     """AP MLD and non-MLD STA using EAP on the second link"""
     run_eht_mld_eap_second_link(dev, False)
 
+def test_eht_mld_eap_second_link_radius(dev, apdev):
+    """AP MLD and non-MLD STA using EAP on the second link with RADIUS"""
+    run_eht_mld_eap_second_link(dev, True)
+
 def set_iface_addr(ifname, addr):
     for cmd in [["down"], ["address", addr], ["up"]]:
         subprocess.check_call(["ip", "link", "set", "dev", ifname] + cmd)
