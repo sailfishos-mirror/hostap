@@ -850,9 +850,30 @@ int pqc_transcript_2msg(enum rsn_hash_alg hash,
 			size_t msg2_mic_offset, size_t mic_len,
 			u8 *t, size_t *t_len);
 
+struct crypto_ecdh;
+struct crypto_ml_kem;
+
+struct pqc_rekey {
+	const struct ieee80211_pqc_profile *profile;
+	u8 sec_prof;
+	struct crypto_ecdh *ecdh;
+	struct crypto_ml_kem *ml_kem;
+
+	/* own PQC Parameter element, for retransmits */
+	struct wpabuf *elem;
+
+	/* first message for the transcript */
+	struct wpabuf *msg1;
+};
+
+void pqc_rekey_deinit(struct pqc_rekey *pqc);
+struct wpabuf * pqc_rekey_init(struct pqc_rekey *pqc, int sec_prof);
 struct wpabuf * pqc_rekey_respond(int sec_prof, const u8 *param,
 				  size_t param_len, struct wpabuf **dhss,
 				  struct wpabuf **ml_kem_ss);
+int pqc_rekey_finish(struct pqc_rekey *pqc, const u8 *param,
+		     size_t param_len, struct wpabuf **dhss,
+		     struct wpabuf **ml_kem_ss);
 
 int pqc_pmk_to_ptk(const u8 *pmk, size_t pmk_len, const u8 *spa, const u8 *aa,
 		   enum rsn_hash_alg hash, int cipher,
