@@ -1042,6 +1042,13 @@ static int idp_pasn_rx_m2(struct wpa_supplicant *wpa_s,
 		return -1;
 	ctx = session->pasn_ctx;
 
+	if (!ctx->is_initiator) {
+		wpa_printf(MSG_DEBUG,
+			   "IDP-PASN: Ignore unexpected PASN M2 from " MACSTR,
+			   MAC2STR(mgmt->sa));
+		return -1;
+	}
+
 	if (status_code != WLAN_STATUS_SUCCESS) {
 		wpa_printf(MSG_INFO, "IDP-PASN: Peer " MACSTR
 			   " refused the request, status %u",
@@ -1115,6 +1122,13 @@ static int idp_pasn_rx_m3(struct wpa_supplicant *wpa_s,
 	if (!session || !session->pasn_ctx)
 		return -1;
 	ctx = session->pasn_ctx;
+
+	if (ctx->is_initiator) {
+		wpa_printf(MSG_DEBUG,
+			   "IDP-PASN: Ignore unexpected PASN M3 from " MACSTR,
+			   MAC2STR(mgmt->sa));
+		return -1;
+	}
 
 	if (status_code != WLAN_STATUS_SUCCESS) {
 		wpa_printf(MSG_INFO,
