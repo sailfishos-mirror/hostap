@@ -104,6 +104,7 @@ static int init_hapd(struct arg_ctx *ctx)
 	hapd->driver = &ctx->driver;
 	os_memcpy(hapd->own_addr, "\x02\x00\x00\x00\x03\x00", ETH_ALEN);
 	hapd->iface = &ctx->iface;
+	hapd->iface->state = HAPD_IFACE_ENABLED;
 	hapd->iface->conf = hostapd_config_defaults();
 	if (!hapd->iface->conf)
 		return -1;
@@ -130,6 +131,9 @@ static int init_hapd(struct arg_ctx *ctx)
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 {
 	struct arg_ctx ctx;
+
+	if (size > 10000)
+		return 0;
 
 	wpa_fuzzer_set_debug_level();
 
