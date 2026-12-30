@@ -137,15 +137,15 @@ def drop_p2p_public_action(dev, subtypes):
     # periods without any received frames.
     end = time.monotonic() + 20
     while time.monotonic() < end:
-        rx = dev.mgmt_rx(timeout=1)
+        rx = dev.mgmt_rx(timeout=1, p2p_dev=True)
         if rx is None:
             continue
         if rx['subtype'] == 13 and \
            rx['payload'][0:6] == b'\x04\x09\x50\x6f\x9a\x09' and \
            rx['payload'][6] in subtypes:
-            dev.set("ext_mgmt_frame_handling", "0")
+            dev.p2pdev_request("SET ext_mgmt_frame_handling 0")
             return
-        dev.request("MGMT_RX_PROCESS freq={} datarate={} ssi_signal={} frame={}".format(rx['freq'], rx['datarate'], rx['ssi_signal'], binascii.hexlify(rx['frame']).decode()))
+        dev.p2pdev_request("MGMT_RX_PROCESS freq={} datarate={} ssi_signal={} frame={}".format(rx['freq'], rx['datarate'], rx['ssi_signal'], binascii.hexlify(rx['frame']).decode()))
     raise Exception("P2P Public Action frame not received")
 
 def finish_go_invite_auth(dev):
@@ -161,7 +161,7 @@ def test_p2p_go_invite_auth_resp_lost(dev):
     """P2P GO inviting a client to join and Invitation Response lost"""
     try:
         start_go_invite_auth(dev)
-        dev[0].set("ext_mgmt_frame_handling", "1")
+        dev[0].p2pdev_request("SET ext_mgmt_frame_handling 1")
         dev[0].global_request("P2P_INVITE group=" + dev[0].group_ifname +
                               " peer=" + dev[1].p2p_dev_addr())
         # P2P Invitation Response (4) or Provision Discovery Request (7) if the
@@ -170,7 +170,7 @@ def test_p2p_go_invite_auth_resp_lost(dev):
         drop_p2p_public_action(dev[0], [4, 7])
         finish_go_invite_auth(dev)
     finally:
-        dev[0].set("ext_mgmt_frame_handling", "0")
+        dev[0].p2pdev_request("SET ext_mgmt_frame_handling 0")
 
 def test_p2p_go_invite_auth_pd_resp_lost(dev):
     """P2P GO inviting a client to join and Provision Discovery Response lost"""
@@ -181,12 +181,12 @@ def test_p2p_go_invite_auth_pd_resp_lost(dev):
         ev = dev[1].wait_global_event(["P2P-INVITATION-ACCEPTED"], timeout=10)
         if ev is None:
             raise Exception("Invitation not accepted")
-        dev[1].set("ext_mgmt_frame_handling", "1")
+        dev[1].p2pdev_request("SET ext_mgmt_frame_handling 1")
         # Provision Discovery Response
         drop_p2p_public_action(dev[1], [8])
         finish_go_invite_auth(dev)
     finally:
-        dev[1].set("ext_mgmt_frame_handling", "0")
+        dev[1].p2pdev_request("SET ext_mgmt_frame_handling 0")
 
 @remote_compatible
 def test_p2p_go_invite_unknown(dev):

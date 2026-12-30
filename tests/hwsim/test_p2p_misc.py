@@ -94,7 +94,7 @@ def pd_exchange(hapd, dev, req):
 
 def action_tx(dev, dst, freq, payload):
     mgmt_tx(dev, "MGMT_TX {} {} freq={} wait_time=200 no_cck=1 action={}".format(
-        dst, dst, freq, binascii.hexlify(payload).decode()))
+        dst, dst, freq, binascii.hexlify(payload).decode()), p2p_dev=True)
 
 def inject(sock, fc, da, sa, payload, count=1):
     frame = struct.pack('<HH', fc, 0) + mac(da) + mac(sa) + mac(da)
@@ -372,12 +372,12 @@ def sd_start(dev):
     """Start service discovery with raw frame processing on dev[0]"""
     addr0 = dev[0].p2p_dev_addr()
     dev[1].global_request("P2P_SERV_DISC_REQ " + addr0 + " 02000001")
-    dev[0].request("SET ext_mgmt_frame_handling 1")
+    dev[0].p2pdev_request("SET ext_mgmt_frame_handling 1")
 
 def sd_rx_req(dev, action, timeout=10):
     end = time.time() + timeout
     while time.time() < end:
-        msg = dev.mgmt_rx(timeout=1)
+        msg = dev.mgmt_rx(timeout=1, p2p_dev=True)
         if msg and msg['subtype'] == MGMT_SUBTYPE_ACTION and \
            msg['payload'][0] == ACTION_CATEG_PUBLIC and \
            msg['payload'][1] == action:
@@ -413,10 +413,10 @@ def test_p2p_sd_invalid_response(dev):
         payload += anqp_adv_proto() + struct.pack('<H', 0)
         action_tx(dev[0], addr1, req['freq'], payload)
         dev[0].p2p_stop_find()
-        dev[0].request("SET ext_mgmt_frame_handling 0")
+        dev[0].p2pdev_request("SET ext_mgmt_frame_handling 0")
         sd_check_find_continues(dev[1], dev[2], addr2)
     finally:
-        dev[0].request("SET ext_mgmt_frame_handling 0")
+        dev[0].p2pdev_request("SET ext_mgmt_frame_handling 0")
 
 def test_p2p_sd_repeated_failure(dev):
     """P2P service discovery with a peer that always indicates failure"""
@@ -428,7 +428,7 @@ def test_p2p_sd_repeated_failure(dev):
         count = 0
         end = time.time() + 5
         while time.time() < end and count < 50:
-            msg = dev[0].mgmt_rx(timeout=0.5)
+            msg = dev[0].mgmt_rx(timeout=0.5, p2p_dev=True)
             if not msg or msg['subtype'] != MGMT_SUBTYPE_ACTION or \
                msg['payload'][0] != ACTION_CATEG_PUBLIC or \
                msg['payload'][1] != GAS_INITIAL_REQUEST:
@@ -450,7 +450,7 @@ def test_p2p_sd_repeated_failure(dev):
         if count >= 50:
             raise Exception("SD query was sent continuously")
     finally:
-        dev[0].request("SET ext_mgmt_frame_handling 0")
+        dev[0].p2pdev_request("SET ext_mgmt_frame_handling 0")
 
 def sd_comeback_start(dev, delay=1):
     addr1 = dev[1].p2p_dev_addr()
@@ -477,10 +477,10 @@ def test_p2p_sd_no_comeback_response(dev):
         dev[1].p2p_find(social=True)
         sd_comeback_start(dev)
         dev[0].p2p_stop_find()
-        dev[0].request("SET ext_mgmt_frame_handling 0")
+        dev[0].p2pdev_request("SET ext_mgmt_frame_handling 0")
         sd_check_find_continues(dev[1], dev[2], addr2)
     finally:
-        dev[0].request("SET ext_mgmt_frame_handling 0")
+        dev[0].p2pdev_request("SET ext_mgmt_frame_handling 0")
 
 def sd_resp_frag(tlvs, total):
     # ANQP header, OUI, P2P OUI type, Service Update Indicator, TLVs
@@ -529,7 +529,7 @@ def test_p2p_sd_fragment_order(dev):
         if ev is not None:
             raise Exception("SD response with a missing fragment accepted")
     finally:
-        dev[0].request("SET ext_mgmt_frame_handling 0")
+        dev[0].p2pdev_request("SET ext_mgmt_frame_handling 0")
 
 def sd_tlv(val):
     return struct.pack('<HBBB', 3 + len(val), 2, 1, 0) + val
@@ -579,7 +579,7 @@ def test_p2p_sd_dialog_token(dev):
         sd_comeback_resp(dev, req, 0, False, sd_resp_frag(tlv, len(tlv)))
         sd_check_resp(dev[1], tlv)
     finally:
-        dev[0].request("SET ext_mgmt_frame_handling 0")
+        dev[0].p2pdev_request("SET ext_mgmt_frame_handling 0")
 
 def test_p2p_sd_slow_response(dev):
     """P2P service discovery with a peer that needs more time to respond"""
@@ -601,11 +601,11 @@ def test_p2p_sd_slow_response(dev):
                     raise
         sd_check_resp(dev[1], sd_tlv(b'test'))
     finally:
-        dev[0].request("SET ext_mgmt_frame_handling 0")
+        dev[0].p2pdev_request("SET ext_mgmt_frame_handling 0")
 
 def sd_start_broadcast(dev):
     dev[1].global_request("P2P_SERV_DISC_REQ 00:00:00:00:00:00 02000001")
-    dev[0].request("SET ext_mgmt_frame_handling 1")
+    dev[0].p2pdev_request("SET ext_mgmt_frame_handling 1")
     dev[1].p2p_find(social=True)
 
 def test_p2p_sd_broadcast_retry(dev):
@@ -626,7 +626,7 @@ def test_p2p_sd_broadcast_retry(dev):
         else:
             raise Exception("Completed broadcast query sent again")
     finally:
-        dev[0].request("SET ext_mgmt_frame_handling 0")
+        dev[0].p2pdev_request("SET ext_mgmt_frame_handling 0")
 
 def test_p2p_sd_broadcast_no_response(dev):
     """P2P broadcast service discovery query without response"""
@@ -636,7 +636,7 @@ def test_p2p_sd_broadcast_no_response(dev):
         count = 0
         end = time.time() + 15
         while time.time() < end:
-            msg = dev[0].mgmt_rx(timeout=0.5)
+            msg = dev[0].mgmt_rx(timeout=0.5, p2p_dev=True)
             if msg and msg['subtype'] == MGMT_SUBTYPE_ACTION and \
                msg['payload'][0] == ACTION_CATEG_PUBLIC and \
                msg['payload'][1] == GAS_INITIAL_REQUEST:
@@ -644,10 +644,10 @@ def test_p2p_sd_broadcast_no_response(dev):
         logger.info("Number of received queries: %d" % count)
         if count != 5:
             raise Exception("Unexpected number of broadcast query attempts: %d" % count)
-        dev[0].request("SET ext_mgmt_frame_handling 0")
+        dev[0].p2pdev_request("SET ext_mgmt_frame_handling 0")
         sd_check_find_continues(dev[1], dev[2], dev[2].p2p_dev_addr())
     finally:
-        dev[0].request("SET ext_mgmt_frame_handling 0")
+        dev[0].p2pdev_request("SET ext_mgmt_frame_handling 0")
 
 def test_p2p_sd_broadcast_cancel(dev):
     """P2P broadcast service discovery query canceled while pending"""
@@ -655,7 +655,7 @@ def test_p2p_sd_broadcast_cancel(dev):
         sd_discover(dev)
         dev[1].global_request("P2P_SERV_DISC_REQ 00:00:00:00:00:00 02000001")
         id2 = dev[1].global_request("P2P_SERV_DISC_REQ 00:00:00:00:00:00 02000002")
-        dev[0].request("SET ext_mgmt_frame_handling 1")
+        dev[0].p2pdev_request("SET ext_mgmt_frame_handling 1")
         dev[1].p2p_find(social=True)
 
         # Broadcast queries are processed in the order they were added
@@ -675,7 +675,7 @@ def test_p2p_sd_broadcast_cancel(dev):
         else:
             raise Exception("Completed broadcast query sent again")
     finally:
-        dev[0].request("SET ext_mgmt_frame_handling 0")
+        dev[0].p2pdev_request("SET ext_mgmt_frame_handling 0")
 
 def test_p2p_sd_comeback_delay(dev):
     """P2P service discovery and GAS comeback delay"""
@@ -701,7 +701,7 @@ def test_p2p_sd_comeback_delay(dev):
         sd_comeback_resp(dev, req, 0, False, sd_resp_frag(tlv, len(tlv)))
         sd_check_resp(dev[1], tlv)
     finally:
-        dev[0].request("SET ext_mgmt_frame_handling 0")
+        dev[0].p2pdev_request("SET ext_mgmt_frame_handling 0")
 
 def test_p2p_sd_comeback_delay_too_long(dev):
     """P2P service discovery and too long GAS comeback delay"""
@@ -718,10 +718,10 @@ def test_p2p_sd_comeback_delay_too_long(dev):
         action_tx(dev[0], dev[1].p2p_dev_addr(), req['freq'], payload)
         req = sd_rx_req(dev[0], GAS_INITIAL_REQUEST)
         dev[0].p2p_stop_find()
-        dev[0].request("SET ext_mgmt_frame_handling 0")
+        dev[0].p2pdev_request("SET ext_mgmt_frame_handling 0")
         sd_check_find_continues(dev[1], dev[2], addr2)
     finally:
-        dev[0].request("SET ext_mgmt_frame_handling 0")
+        dev[0].p2pdev_request("SET ext_mgmt_frame_handling 0")
 
 def test_p2p_sd_unicast_after_broadcast(dev):
     """P2P service discovery with peer specific and broadcast queries"""
@@ -752,11 +752,11 @@ def test_p2p_go_neg_resp_dialog_token(dev):
         raise Exception("Peer not found")
     dev[0].p2p_stop_find()
     try:
-        dev[1].request("SET ext_mgmt_frame_handling 1")
+        dev[1].p2pdev_request("SET ext_mgmt_frame_handling 1")
         dev[0].dump_monitor()
         if "OK" not in dev[0].global_request("P2P_CONNECT " + addr1 + " pbc"):
             raise Exception("P2P_CONNECT failed")
-        req = rx_go_neg_req(dev[1])
+        req = rx_go_neg_req(dev[1], p2p_dev=True)
         for token, status in [((req['dialog_token'] + 7) % 256,
                                P2P_SC_FAIL_LIMIT_REACHED),
                               (req['dialog_token'],
@@ -767,7 +767,7 @@ def test_p2p_go_neg_resp_dialog_token(dev):
             action_tx(dev[1], addr0, req['freq'], msg['payload'])
         check_p2p_go_neg_fail_event(dev[0], P2P_SC_FAIL_REJECTED_BY_USER)
     finally:
-        dev[1].request("SET ext_mgmt_frame_handling 0")
+        dev[1].p2pdev_request("SET ext_mgmt_frame_handling 0")
 
 def test_p2p_go_neg_peer_flood(dev, apdev):
     """P2P GO Negotiation and large number of new peers"""
@@ -884,13 +884,13 @@ def test_p2p_invitation_during_invitation(dev, apdev):
     msg['payload'] += ie_p2p(attrs)
 
     try:
-        dev[1].request("SET ext_mgmt_frame_handling 1")
+        dev[1].p2pdev_request("SET ext_mgmt_frame_handling 1")
         invite(dev[0], dev[1])
         count = 0
         end = time.time() + 10
         while time.time() < end and count < 6:
             inject(sock, MGMT_SUBTYPE_ACTION << 4, addr0, sa, msg['payload'])
-            rx = dev[1].mgmt_rx(timeout=0.02)
+            rx = dev[1].mgmt_rx(timeout=0.02, p2p_dev=True)
             if not rx or rx['subtype'] != MGMT_SUBTYPE_ACTION:
                 continue
             req = parse_p2p_public_action(rx['payload'])
@@ -904,7 +904,7 @@ def test_p2p_invitation_during_invitation(dev, apdev):
             raise Exception("Not enough Invitation Request frames received")
     finally:
         stop_monitor(apdev[1]["ifname"])
-        dev[1].request("SET ext_mgmt_frame_handling 0")
+        dev[1].p2pdev_request("SET ext_mgmt_frame_handling 0")
         dev[0].p2p_stop_find()
         dev[1].p2p_stop_find()
 
@@ -1073,15 +1073,15 @@ def test_p2p2_remove_identity(dev):
     p2p2_persistent_group(dev, dev[1], dev[0])
     dira_addr, nonce, tag = dev[1].group_request("P2P_GET_DIRA").split()
     cmd = "P2P_VALIDATE_DIRA " + dira_addr + " nonce=" + nonce + " tag=" + tag
-    if "FAIL" in dev[0].request(cmd):
+    if "FAIL" in dev[0].p2pdev_request(cmd):
         raise Exception("DIRA validation failed")
     dev[1].remove_group()
     dev[0].wait_go_ending_session()
-    if "OK" not in dev[0].request("P2P_REMOVE_IDENTITY"):
+    if "OK" not in dev[0].p2pdev_request("P2P_REMOVE_IDENTITY"):
         raise Exception("P2P_REMOVE_IDENTITY failed")
-    if "FAIL" not in dev[0].request(cmd):
+    if "FAIL" not in dev[0].p2pdev_request(cmd):
         raise Exception("DIRA validation succeeded without identity")
-    if "OK" not in dev[0].request("P2P_REMOVE_IDENTITY"):
+    if "OK" not in dev[0].p2pdev_request("P2P_REMOVE_IDENTITY"):
         raise Exception("P2P_REMOVE_IDENTITY without identities failed")
 
 def test_p2p2_bootstrapping_comeback_after_0(dev, apdev):
@@ -1277,19 +1277,19 @@ def test_p2p2_cancel_bootstrapping_request(dev, apdev):
     p2p2_start(dev)
     p2p2_listen_on_peer_freq(dev[1], dev[0])
     # Reply to the request only after it has been canceled
-    dev[1].request("SET ext_mgmt_frame_handling 1")
+    dev[1].p2pdev_request("SET ext_mgmt_frame_handling 1")
     try:
         p2p2_connect(dev[0], dev[1])
-        msg = dev[1].mgmt_rx(timeout=10)
+        msg = dev[1].mgmt_rx(timeout=10, p2p_dev=True)
         if msg is None:
             raise Exception("PD Request not received")
         res = dev[0].global_request("P2P_CANCEL")
-        if "OK" not in dev[1].request("MGMT_RX_PROCESS freq={} datarate={} ssi_signal={} frame={}".format(
+        if "OK" not in dev[1].p2pdev_request("MGMT_RX_PROCESS freq={} datarate={} ssi_signal={} frame={}".format(
                 msg['freq'], msg['datarate'], msg['ssi_signal'],
                 binascii.hexlify(msg['frame']).decode())):
             raise Exception("MGMT_RX_PROCESS failed")
     finally:
-        dev[1].request("SET ext_mgmt_frame_handling 0")
+        dev[1].p2pdev_request("SET ext_mgmt_frame_handling 0")
     ev = dev[1].wait_global_event(["P2P-BOOTSTRAP-REQUEST"], timeout=5)
     if ev is None:
         raise Exception("Bootstrap request event not received")
@@ -1323,7 +1323,7 @@ def test_p2p2_cancel_bootstrapping_comeback(dev, apdev):
     p2p2_check_group_formation(dev)
 
 def p2p2_pasn_work(dev):
-    for w in dev.request("RADIO_WORK show").splitlines():
+    for w in dev.p2pdev_request("RADIO_WORK show").splitlines():
         if w.startswith("p2p-pasn-start-auth@"):
             return w
     return None
@@ -1348,17 +1348,17 @@ def test_p2p2_cancel_pasn(dev, apdev):
     p2p2_start(dev)
     p2p2_listen_on_peer_freq(dev[1], dev[0])
     # Acknowledge the Authentication frame without replying to it
-    dev[1].request("SET ext_mgmt_frame_handling 1")
+    dev[1].p2pdev_request("SET ext_mgmt_frame_handling 1")
     try:
         p2p2_connect(dev[0], dev[1], provdisc=False)
-        msg = dev[1].mgmt_rx(timeout=10)
+        msg = dev[1].mgmt_rx(timeout=10, p2p_dev=True)
         if msg is None:
             raise Exception("Authentication frame not received")
         before = p2p2_pasn_work(dev[0])
         res = dev[0].global_request("P2P_CANCEL")
         after = p2p2_pasn_work(dev[0])
     finally:
-        dev[1].request("SET ext_mgmt_frame_handling 0")
+        dev[1].p2pdev_request("SET ext_mgmt_frame_handling 0")
     if before is None or ":1:" not in before:
         raise Exception("PASN radio work not started")
     if "OK" not in res:
@@ -1454,12 +1454,12 @@ def test_p2p2_pasn_unexpected_auth_during_retries(dev, apdev):
     frame = struct.pack('<HH', 11 << 4, 0) + mac(addr0) + mac(addr1)
     frame += mac(addr0) + struct.pack('<H', 0)
     frame += pasn_auth1(p2p_attr_capability())
-    dev[0].request("SET ext_mgmt_frame_handling 1")
+    dev[0].p2pdev_request("SET ext_mgmt_frame_handling 1")
     try:
         p2p2_mgmt_rx_process(dev[0], {'freq': freq, 'datarate': 0,
                                       'ssi_signal': -30, 'frame': frame})
     finally:
-        dev[0].request("SET ext_mgmt_frame_handling 0")
+        dev[0].p2pdev_request("SET ext_mgmt_frame_handling 0")
 
     time.sleep(0.5)
     if p2p2_pasn_work(dev[0]) is None:
@@ -1470,17 +1470,17 @@ def test_p2p2_pasn_unexpected_auth_during_retries(dev, apdev):
 def test_p2p2_cancel_queued_pasn(dev, apdev):
     """P2P2 and P2P_CANCEL before PASN authentication has been started"""
     p2p2_start(dev)
-    id = dev[0].request("RADIO_WORK add test-work")
+    id = dev[0].p2pdev_request("RADIO_WORK add test-work")
     if "FAIL" in id:
         raise Exception("Failed to add radio work")
-    ev = dev[0].wait_event(["EXT-RADIO-WORK-START"], timeout=5)
+    ev = dev[0].wait_global_event(["EXT-RADIO-WORK-START"], timeout=5)
     if ev is None:
         raise Exception("Test radio work not started")
     p2p2_connect(dev[0], dev[1], provdisc=False)
     before = p2p2_pasn_work(dev[0])
     res = dev[0].global_request("P2P_CANCEL")
     after = p2p2_pasn_work(dev[0])
-    dev[0].request("RADIO_WORK done " + id)
+    dev[0].p2pdev_request("RADIO_WORK done " + id)
     if before is None or ":0:" not in before:
         raise Exception("PASN radio work not queued: " + str(before))
     if "OK" not in res:
@@ -1619,7 +1619,7 @@ def pasn_auth1_without_wrapper(auth1, pmkid=None):
     return p2p2[0:6] + ies + p2p2[6:]
 
 def p2p2_mgmt_rx_process(dev, msg):
-    if "OK" not in dev.request("MGMT_RX_PROCESS freq={} datarate={} ssi_signal={} frame={}".format(
+    if "OK" not in dev.p2pdev_request("MGMT_RX_PROCESS freq={} datarate={} ssi_signal={} frame={}".format(
             msg['freq'], msg['datarate'], msg['ssi_signal'],
             binascii.hexlify(msg['frame']).decode())):
         raise Exception("MGMT_RX_PROCESS failed")
@@ -1627,7 +1627,7 @@ def p2p2_mgmt_rx_process(dev, msg):
 def p2p2_rx_pasn(dev, trans, timeout=10):
     end = time.time() + timeout
     while time.time() < end:
-        msg = dev.mgmt_rx(timeout=0.1)
+        msg = dev.mgmt_rx(timeout=0.1, p2p_dev=True)
         if msg and msg['subtype'] == MGMT_SUBTYPE_AUTH and \
            struct.unpack('<HH', msg['payload'][0:4]) == (7, trans):
             return msg
@@ -1665,7 +1665,7 @@ def run_p2p2_pasn_auth1_on_initiator(dev, apdev, extra="", peer_extra="",
     p2p2_listen_on_peer_freq(dev[1], dev[0])
     freq = dev[0].get_peer(dev[1].p2p_dev_addr())['listen_freq']
     sock = start_monitor(apdev[1]["ifname"], freq=freq)
-    dev[1].request("SET ext_mgmt_frame_handling 1")
+    dev[1].p2pdev_request("SET ext_mgmt_frame_handling 1")
     try:
         p2p2_connect(dev[0], dev[1], method=method, extra=extra,
                      provdisc=False)
@@ -1677,7 +1677,7 @@ def run_p2p2_pasn_auth1_on_initiator(dev, apdev, extra="", peer_extra="",
         p2p2_mgmt_rx_process(dev[1], auth1)
         p2p2_process_auth3(dev[1])
     finally:
-        dev[1].request("SET ext_mgmt_frame_handling 0")
+        dev[1].p2pdev_request("SET ext_mgmt_frame_handling 0")
         stop_monitor(apdev[1]["ifname"])
     p2p2_check_group_formation(dev)
     return auth1
@@ -1694,14 +1694,14 @@ def test_p2p2_pasn_auth1_on_initiator(dev, apdev):
     time.sleep(0.05)
     dev[0].p2p_listen()
     sock = start_monitor(apdev[1]["ifname"], freq=freq)
-    dev[1].request("SET ext_mgmt_frame_handling 1")
+    dev[1].p2pdev_request("SET ext_mgmt_frame_handling 1")
     try:
         # Verify that the device is on its Listen channel
         add_peer(dev[0], sock, "02:00:00:00:00:01", freq)
         dev[1].p2p_listen()
         p2p2_inject_auth1_without_wrapper(sock, dev[0], dev[1], auth1)
     finally:
-        dev[1].request("SET ext_mgmt_frame_handling 0")
+        dev[1].p2pdev_request("SET ext_mgmt_frame_handling 0")
         stop_monitor(apdev[1]["ifname"])
 
 def test_p2p2_pasn_auth1_on_initiator_password(dev, apdev):
@@ -1718,7 +1718,7 @@ def test_p2p2_pasn_auth1_after_failed_auth2(dev, apdev):
     addr1 = dev[1].p2p_dev_addr()
     freq = dev[0].get_peer(addr1)['listen_freq']
     sock = start_monitor(apdev[1]["ifname"], freq=freq)
-    dev[1].request("SET ext_mgmt_frame_handling 1")
+    dev[1].p2pdev_request("SET ext_mgmt_frame_handling 1")
     try:
         p2p2_connect(dev[0], dev[1], provdisc=False)
         auth1 = p2p2_rx_pasn(dev[1], 1)
@@ -1727,7 +1727,7 @@ def test_p2p2_pasn_auth1_after_failed_auth2(dev, apdev):
         inject_pasn_auth2_reject(sock, addr0, addr1)
         p2p2_inject_auth1_without_wrapper(sock, dev[0], dev[1], auth1)
     finally:
-        dev[1].request("SET ext_mgmt_frame_handling 0")
+        dev[1].p2pdev_request("SET ext_mgmt_frame_handling 0")
         stop_monitor(apdev[1]["ifname"])
         dev[0].global_request("P2P_CANCEL")
 
@@ -1746,7 +1746,7 @@ def p2p2_reject_after_auth2(dev, apdev, start):
     freq = dev[0].get_peer(addr1)['listen_freq']
     pid = find_wpas_process(dev[0])
     sock = start_monitor(apdev[1]["ifname"], freq=freq)
-    dev[1].request("SET ext_mgmt_frame_handling 1")
+    dev[1].p2pdev_request("SET ext_mgmt_frame_handling 1")
     try:
         start()
         auth1 = p2p2_rx_pasn(dev[1], 1)
@@ -1763,7 +1763,7 @@ def p2p2_reject_after_auth2(dev, apdev, start):
             os.kill(pid, signal.SIGCONT)
         p2p2_process_auth3(dev[1])
     finally:
-        dev[1].request("SET ext_mgmt_frame_handling 0")
+        dev[1].p2pdev_request("SET ext_mgmt_frame_handling 0")
         stop_monitor(apdev[1]["ifname"])
 
 def test_p2p2_pasn_password_reject_after_auth2(dev, apdev):
