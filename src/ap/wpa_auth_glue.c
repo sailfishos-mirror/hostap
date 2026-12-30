@@ -770,6 +770,10 @@ static int hostapd_wpa_auth_for_each_sta(
 		if (sta->ft_wpa_sm && cb(sta->ft_wpa_sm, cb_ctx))
 			return 1;
 #endif /* CONFIG_IEEE80211R_AP */
+#ifdef CONFIG_FILS
+		if (sta->fils_wpa_sm && cb(sta->fils_wpa_sm, cb_ctx))
+			return 1;
+#endif /* CONFIG_FILS */
 	}
 	return 0;
 }
