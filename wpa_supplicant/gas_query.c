@@ -32,6 +32,13 @@
 
 #define GAS_QUERY_MAX_COMEBACK_DELAY 60000
 
+/* Maximum time in seconds for the responder to keep postponing the response
+ * with new comeback delays. The pending query prevents other radio work, like
+ * scans, from being started. A DPP Configurator can use this mechanism to wait
+ * for the configuration to be determined, so allow sufficient time for DPP
+ * to match the timeout for its full operation. */
+#define GAS_QUERY_MAX_COMEBACK_TIME 120
+
 #define GAS_QUERY_WAIT_TIME_RECOVER 5000
 #define GAS_QUERY_RECOVER_TIMEOUT 25
 
@@ -60,6 +67,7 @@ struct gas_query_pending {
 	struct wpabuf *adv_proto;
 	struct wpabuf *resp;
 	struct os_reltime last_oper;
+	struct os_reltime first_comeback; /* first response with a delay */
 	void (*cb)(void *ctx, const u8 *dst, u8 dialog_token,
 		   enum gas_query_result result,
 		   const struct wpabuf *adv_proto,
@@ -456,6 +464,19 @@ static void gas_query_tx_comeback_req_delay(struct gas_query *gas,
 					    u16 comeback_delay)
 {
 	unsigned int secs, usecs;
+	struct os_reltime now;
+
+	os_get_reltime(&now);
+	if (!os_reltime_initialized(&query->first_comeback)) {
+		query->first_comeback = now;
+	} else if (os_reltime_expired(&now, &query->first_comeback,
+				      GAS_QUERY_MAX_COMEBACK_TIME)) {
+		wpa_printf(MSG_DEBUG, "GAS: " MACSTR
+			   " keeps postponing the response - stop query",
+			   MAC2STR(query->addr));
+		gas_query_done(gas, query, GAS_QUERY_TIMEOUT);
+		return;
+	}
 
 	if (comeback_delay > 1 && query->offchannel_tx_started) {
 		offchannel_send_action_done(gas->wpa_s);
