@@ -1238,6 +1238,9 @@ static void wpa_free_sta_sm(struct wpa_state_machine *sm)
 	os_free(sm->assoc_resp_ftie);
 	wpabuf_free(sm->ft_pending_req_ies);
 #endif /* CONFIG_IEEE80211R_AP */
+#ifdef CONFIG_PQC
+	pqc_rekey_deinit(&sm->pqc_rekey);
+#endif /* CONFIG_PQC */
 	os_free(sm->last_rx_eapol_key);
 	os_free(sm->wpa_ie);
 	os_free(sm->rsnxe);
@@ -2417,6 +2420,14 @@ void __wpa_send_eapol(struct wpa_authenticator *wpa_auth,
 #endif /* CONFIG_TESTING_OPTIONS */
 	}
 
+#ifdef CONFIG_PQC
+	/* EAPOL-Key msg 1/4 of a PQC PTK rekey is part of the transcript */
+	if (sm->pqc_rekey.elem && pairwise && !(key_info & WPA_KEY_INFO_MIC)) {
+		wpabuf_free(sm->pqc_rekey.msg1);
+		sm->pqc_rekey.msg1 = wpabuf_alloc_copy(hdr, len);
+	}
+#endif /* CONFIG_PQC */
+
 	wpa_auth_set_eapol(wpa_auth, sm->addr, WPA_EAPOL_inc_EapolFramesTx, 1);
 	wpa_hexdump(MSG_DEBUG, "Send EAPOL-Key msg", hdr, len);
 	wpa_auth_send_eapol(wpa_auth, sm->addr, (u8 *) hdr, len,
@@ -2721,6 +2732,9 @@ SM_STATE(WPA_PTK, INITIALIZE)
 	}
 
 	sm->keycount = 0;
+#ifdef CONFIG_PQC
+	pqc_rekey_deinit(&sm->pqc_rekey);
+#endif /* CONFIG_PQC */
 	if (sm->GUpdateStationKeys)
 		wpa_gkeydone_sta(sm);
 	if (sm->wpa == WPA_VERSION_WPA)
@@ -3052,6 +3066,9 @@ SM_STATE(WPA_PTK, PTKSTART)
 #ifdef CONFIG_TESTING_OPTIONS
 	struct wpa_auth_config *conf = &sm->wpa_auth->conf;
 #endif /* CONFIG_TESTING_OPTIONS */
+#ifdef CONFIG_PQC
+	struct wpabuf *pqc_elem = NULL;
+#endif /* CONFIG_PQC */
 
 	SM_ENTRY_MA(WPA_PTK, PTKSTART, wpa_ptk);
 	sm->PTKRequest = false;
@@ -3074,10 +3091,40 @@ SM_STATE(WPA_PTK, PTKSTART)
 	if (conf->eapol_m1_elements)
 		buf_len += wpabuf_len(conf->eapol_m1_elements);
 #endif /* CONFIG_TESTING_OPTIONS */
+#ifdef CONFIG_PQC
+	/*
+	 * With a PQC AKM, the initial PTK is derived during authentication, so
+	 * the 4-way handshake is only used for PTK rekeying.
+	 */
+	if (wpa_key_mgmt_pqc(sm->wpa_key_mgmt) && sm->security_profile) {
+		if (sm->TimeoutCtr == 1 || !sm->pqc_rekey.elem)
+			pqc_elem = pqc_rekey_init(&sm->pqc_rekey,
+						  sm->security_profile->number);
+		else
+			pqc_elem = wpabuf_dup(sm->pqc_rekey.elem);
+		if (!pqc_elem) {
+			/*
+			 * PTK rekeying cannot be completed without the PQC
+			 * Parameter element, so disconnect the STA instead of
+			 * leaving the state machine without a timeout.
+			 */
+			wpa_printf(MSG_INFO,
+				   "RSN: Failed to build PQC Parameter for PTK rekeying - disconnect");
+			sm->Disconnect = true;
+			return;
+		}
+		buf_len += wpabuf_len(pqc_elem);
+	}
+#endif /* CONFIG_PQC */
 
 	buf = os_zalloc(buf_len);
-	if (!buf)
+	if (!buf) {
+#ifdef CONFIG_PQC
+		wpabuf_free(pqc_elem);
+#endif /* CONFIG_PQC */
+
 		return;
+	}
 
 	wpa_auth_logger(sm->wpa_auth, wpa_auth_get_spa(sm), LOGGER_DEBUG,
 			"sending 1/4 msg of 4-Way Handshake");
@@ -3189,6 +3236,15 @@ SM_STATE(WPA_PTK, PTKSTART)
 		kde_len += wpabuf_len(conf->eapol_m1_elements);
 	}
 #endif /* CONFIG_TESTING_OPTIONS */
+
+#ifdef CONFIG_PQC
+	if (pqc_elem) {
+		os_memcpy(buf + kde_len, wpabuf_head(pqc_elem),
+			  wpabuf_len(pqc_elem));
+		kde_len += wpabuf_len(pqc_elem);
+		wpabuf_free(pqc_elem);
+	}
+#endif /* CONFIG_PQC */
 
 	key_info = WPA_KEY_INFO_ACK | WPA_KEY_INFO_KEY_TYPE;
 	if (sm->pairwise_set && sm->wpa != WPA_VERSION_WPA)
@@ -3943,6 +3999,107 @@ static int wpa_auth_validate_ml_kdes_m2(struct wpa_state_machine *sm,
 }
 
 
+#ifdef CONFIG_PQC
+
+static int wpa_pqc_rekey_derive_ptk(struct wpa_state_machine *sm,
+				    struct wpa_ptk *ptk)
+{
+	struct ieee802_1x_hdr *hdr;
+	struct wpa_eapol_ie_parse kde;
+	struct wpabuf *dhss = NULL, *ml_kem_ss = NULL;
+	const u8 *ikm, *key_data, *mic;
+	size_t ikm_len, mic_len, msg2_len, kdk_len;
+	struct wpa_eapol_key *msg1_key;
+	const struct wpa_eapol_key *msg2_key;
+	u8 t[SHA512_MAC_LEN];
+	size_t t_len = sizeof(t);
+	u16 key_data_len;
+	int ret = -1;
+
+	if (!sm->pqc_rekey.msg1 ||
+	    wpabuf_len(sm->pqc_rekey.msg1) <
+	    sizeof(struct ieee802_1x_hdr) + sizeof(struct wpa_eapol_key))
+		return -1;
+
+	mic_len = wpa_mic_len(sm->wpa_key_mgmt, sm->pmk_len, sm->hash_alg,
+			      sm->pasn_group);
+	hdr = (struct ieee802_1x_hdr *) sm->last_rx_eapol_key;
+	msg2_len = sm->last_rx_eapol_key_len;
+	mic = (const u8 *) (hdr + 1) + sizeof(struct wpa_eapol_key);
+	key_data = mic + mic_len + 2;
+
+	/*
+	 * Retransmitted msg 1/4 frames differ only in the Key Replay Counter
+	 * field and only the latest one is stored. Use the Key Replay Counter
+	 * of msg 2/4 so that the transcript covers the msg 1/4 that the
+	 * Supplicant actually replied to.
+	 */
+	msg1_key = (struct wpa_eapol_key *)
+		(wpabuf_mhead_u8(sm->pqc_rekey.msg1) +
+		 sizeof(struct ieee802_1x_hdr));
+	msg2_key = (const struct wpa_eapol_key *) (hdr + 1);
+	os_memcpy(msg1_key->replay_counter, msg2_key->replay_counter,
+		  WPA_REPLAY_COUNTER_LEN);
+	key_data_len = WPA_GET_BE16(mic + mic_len);
+
+	if (key_data_len > msg2_len - sizeof(*hdr) -
+	    sizeof(struct wpa_eapol_key) - mic_len - 2 ||
+	    wpa_parse_kde_ies(key_data, key_data_len, &kde) < 0 ||
+	    kde.num_pqc_parameter != 1) {
+		wpa_printf(MSG_DEBUG,
+			   "RSN: No valid PQC Parameter in EAPOL-Key msg 2/4");
+		return -1;
+	}
+
+	ikm = sm->PMK;
+	ikm_len = sm->pmk_len;
+
+	if (sm->wpa_auth->conf.force_kdk_derivation ||
+	    (sm->wpa_auth->conf.secure_ltf &&
+	     ieee802_11_rsnx_capab(sm->rsnxe, WLAN_RSNX_CAPAB_SECURE_LTF)))
+		kdk_len = WPA_KDK_MAX_LEN;
+	else
+		kdk_len = 0;
+
+	/*
+	 * Derive the PTK from the shared secrets of the PQC Parameter element
+	 * of msg 2/4 and the transcript (see IEEE P802.11bt/D1.1, 12.7.6.3).
+	 */
+	if (pqc_rekey_finish(&sm->pqc_rekey, kde.pqc_parameter,
+			     kde.pqc_parameter_len, &dhss, &ml_kem_ss) < 0 ||
+	    pqc_transcript_2msg(sm->pqc_rekey.profile->hash,
+				wpabuf_head(sm->pqc_rekey.msg1),
+				wpabuf_len(sm->pqc_rekey.msg1),
+				(const u8 *) hdr, msg2_len,
+				mic - (const u8 *) hdr, mic_len,
+				t, &t_len) < 0 ||
+	    pqc_pmk_to_ptk(ikm, ikm_len, wpa_auth_get_spa(sm),
+			   wpa_auth_get_aa(sm), sm->pqc_rekey.profile->hash,
+			   sm->pairwise, dhss ? wpabuf_head(dhss) : NULL,
+			   dhss ? wpabuf_len(dhss) : 0,
+			   wpabuf_head(ml_kem_ss), t, t_len, ptk, kdk_len) < 0)
+		goto out;
+
+#ifdef CONFIG_PASN
+	if (sm->wpa_auth->conf.secure_ltf &&
+	    ieee802_11_rsnx_capab(sm->rsnxe, WLAN_RSNX_CAPAB_SECURE_LTF) &&
+	    wpa_ltf_keyseed(ptk, sm->wpa_key_mgmt, sm->pairwise)) {
+		wpa_printf(MSG_DEBUG, "PQC: LTF keyseed derivation failed");
+		goto out;
+	}
+#endif /* CONFIG_PASN */
+
+	ret = 0;
+out:
+	wpabuf_clear_free(dhss);
+	wpabuf_clear_free(ml_kem_ss);
+	forced_memzero(t, sizeof(t));
+	return ret;
+}
+
+#endif /* CONFIG_PQC */
+
+
 SM_STATE(WPA_PTK, PTKCALCNEGOTIATING)
 {
 	struct wpa_authenticator *wpa_auth = sm->wpa_auth;
@@ -3981,6 +4138,18 @@ SM_STATE(WPA_PTK, PTKCALCNEGOTIATING)
 	 * WPA-PSK: iterate through possible PSKs and select the one matching
 	 * the packet */
 	for (;;) {
+#ifdef CONFIG_PQC
+		if (sm->pqc_rekey.elem) {
+			ok = wpa_pqc_rekey_derive_ptk(sm, &PTK) == 0 &&
+				wpa_verify_key_mic(sm->wpa_key_mgmt,
+						   sm->pmk_len, &PTK,
+						   sm->last_rx_eapol_key,
+						   sm->last_rx_eapol_key_len,
+						   sm->pasn_group) == 0;
+			break;
+		}
+#endif /* CONFIG_PQC */
+
 		if (wpa_key_mgmt_wpa_psk(sm->wpa_key_mgmt) &&
 		    !wpa_key_mgmt_sae(sm->wpa_key_mgmt)) {
 			pmk = wpa_auth_get_psk(sm->wpa_auth, sm->addr,
@@ -4327,7 +4496,9 @@ SM_STATE(WPA_PTK, PTKCALCNEGOTIATING)
 	sm->MICVerified = true;
 
 #ifdef CONFIG_IEEE80211R_AP
-	if (wpa_key_mgmt_ft(sm->wpa_key_mgmt) && !sm->ft_completed) {
+	/* A PQC PTK rekey does not derive new PMK-R0/PMK-R1 */
+	if (wpa_key_mgmt_ft(sm->wpa_key_mgmt) && !sm->ft_completed &&
+	    !wpa_key_mgmt_pqc(sm->wpa_key_mgmt)) {
 		wpa_printf(MSG_DEBUG, "FT: Store PMK-R0/PMK-R1");
 		wpa_auth_ft_store_keys(sm, pmk_r0, pmk_r1, pmk_r0_name,
 				       key_len);
@@ -5592,6 +5763,9 @@ SM_STATE(WPA_PTK, PTKINITDONE)
 {
 	SM_ENTRY_MA(WPA_PTK, PTKINITDONE, wpa_ptk);
 	sm->EAPOLKeyReceived = false;
+#ifdef CONFIG_PQC
+	pqc_rekey_deinit(&sm->pqc_rekey);
+#endif /* CONFIG_PQC */
 
 	if (wpa_auth_validate_ml_kdes_m4(sm) < 0) {
 		wpa_sta_disconnect(sm->wpa_auth, sm->addr,

@@ -158,6 +158,10 @@ struct wpa_state_machine {
 
 	int pending_1_of_4_timeout;
 
+#ifdef CONFIG_PQC
+	struct pqc_rekey pqc_rekey;
+#endif /* CONFIG_PQC */
+
 #ifdef CONFIG_P2P
 	u8 ip_addr[4];
 	unsigned int ip_addr_bit;
