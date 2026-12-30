@@ -17,6 +17,7 @@ from tshark import run_tshark, run_tshark_json
 import hashlib
 import json
 import os
+import struct
 import statistics
 import subprocess
 import time
@@ -2997,6 +2998,90 @@ def _nan_held_auth(wpas, timeout=5):
         if frame[0:2] == "b0":
             return split_nan_event(ev)['freq'], bytearray.fromhex(frame)
     raise Exception("Authentication frame not seen")
+
+def _nan_auth_frame(da, sa, bssid, trans, status, elems=b""):
+    """Build a PASN Authentication frame"""
+    return bytes.fromhex("b0000000") + \
+        bytes.fromhex(da.replace(':', '')) + \
+        bytes.fromhex(sa.replace(':', '')) + \
+        bytes.fromhex(bssid.replace(':', '')) + bytes.fromhex("0000") + \
+        struct.pack('<HHH', 7, trans, status) + elems
+
+def _nan_get_nan_element(auth):
+    """Return the NAN element of an Authentication frame"""
+    pos = 30
+    while pos + 2 <= len(auth):
+        end = pos + 2 + auth[pos + 1]
+        if auth[pos] == 221 and \
+           auth[pos + 2:pos + 6] == bytes.fromhex("506f9a13"):
+            return bytes(auth[pos:end])
+        pos = end
+    raise Exception("No NAN element in the Authentication frame")
+
+def run_nan_pairing_unexpected_auth(on_responder, trans, status):
+    """Unauthenticated Authentication frame that does not match the role"""
+    with hwsim_nan_radios(count=2) as [wpas1, wpas2], \
+        NanDevice(wpas1, "nan0") as pub, NanDevice(wpas2, "nan1") as sub:
+        pid, sid, paddr, saddr = nan_sync_discovery(pub, sub, "test_service",
+                                                    pssi="aabbccdd",
+                                                    sssi="ddbbccaa",
+                                                    unsolicited=0)
+        pub.pairing_request(sub, sid, pid, "SAE", responder=True,
+                            password="nanpassword")
+        pub.wpas.dump_monitor()
+        sub.wpas.dump_monitor()
+        pub.wpas.request("SET ext_mgmt_frame_handling 1")
+        try:
+            sub.pairing_request(pub, sid, pid, "SAE", responder=False,
+                                password="nanpassword")
+            # The initiator is waiting for M2 and the responder for M1
+            freq, m1 = _nan_held_auth(pub.wpas)
+
+            # M2 is recognized based on the NAN element
+            elems = _nan_get_nan_element(m1) if trans == 2 else b""
+            if on_responder:
+                _nan_process_frame(pub.wpas, freq,
+                                   _nan_auth_frame(paddr, saddr,
+                                                   pub.cluster_id, trans,
+                                                   status, elems))
+            else:
+                sub.wpas.request("SET ext_mgmt_frame_handling 1")
+                try:
+                    _nan_process_frame(sub.wpas, freq,
+                                       _nan_auth_frame(saddr, paddr,
+                                                       pub.cluster_id, trans,
+                                                       status, elems))
+                finally:
+                    sub.wpas.request("SET ext_mgmt_frame_handling 0")
+
+            _nan_process_frame(pub.wpas, freq, m1)
+            freq, m3 = _nan_held_auth(pub.wpas)
+            _nan_process_frame(pub.wpas, freq, m3)
+        finally:
+            pub.wpas.request("SET ext_mgmt_frame_handling 0")
+
+        for d in [sub, pub]:
+            ev = d.wpas.wait_event(["NAN-PAIRING-STATUS"], timeout=5)
+            if ev is None:
+                raise Exception("Pairing result not seen on " + d.ifname)
+            if "status=success" not in ev:
+                raise Exception("Pairing failed on " + d.ifname + ": " + ev)
+
+def test_nan_pairing_unexpected_m3_on_initiator(dev, apdev, params):
+    """NAN pairing and unexpected PASN M3 on the initiator"""
+    run_nan_pairing_unexpected_auth(False, 3, 0)
+
+def test_nan_pairing_unexpected_m3_failure_on_initiator(dev, apdev, params):
+    """NAN pairing and unexpected PASN M3 with failure on the initiator"""
+    run_nan_pairing_unexpected_auth(False, 3, 1)
+
+def test_nan_pairing_unexpected_m2_on_responder(dev, apdev, params):
+    """NAN pairing and unexpected PASN M2 on the responder"""
+    run_nan_pairing_unexpected_auth(True, 2, 0)
+
+def test_nan_pairing_unexpected_m2_failure_on_responder(dev, apdev, params):
+    """NAN pairing and unexpected PASN M2 with failure on the responder"""
+    run_nan_pairing_unexpected_auth(True, 2, 1)
 
 def test_nan_pairing_failed_second_m1(dev, apdev, params):
     """NAN NM-TK of a failed pairing removed after a rejected second M1"""
