@@ -2404,6 +2404,15 @@ int nan_pairing_auth_rx(struct nan_data *nan_data,
 			return -1;
 		}
 
+		if (peer->pairing.self_pairing_role !=
+		    (auth_transaction == 2 ? NAN_PAIRING_ROLE_INITIATOR :
+		     NAN_PAIRING_ROLE_RESPONDER)) {
+			wpa_printf(MSG_DEBUG,
+				   "NAN: Pairing: Unexpected Auth%u frame",
+				   auth_transaction);
+			return -1;
+		}
+
 		if (status_code != WLAN_STATUS_SUCCESS) {
 			struct pasn_data *pasn = peer->pairing.pasn;
 
