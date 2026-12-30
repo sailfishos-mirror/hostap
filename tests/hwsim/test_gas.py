@@ -2145,6 +2145,44 @@ def test_gas_anqp_max(dev, apdev):
     bssid = apdev[0]['bssid']
     anqp_check_fetch(dev[0], bssid, "258,261,263", "Venue Name")
 
+def anqp_get_elems(dev, hapd, bssid, elems):
+    anqp_get(dev, bssid, 263)
+    query = gas_rx(hapd)
+    gas = parse_gas(query['payload'])
+    resp = action_response(query)
+    resp['payload'] = anqp_initial_resp(gas['dialog_token'], 0) + struct.pack('<H', len(elems)) + elems
+    send_gas_resp(hapd, resp)
+    expect_gas_result(dev, "SUCCESS")
+
+def test_gas_anqp_many_unknown_elements(dev, apdev):
+    """ANQP response with a large number of unknown elements"""
+    hapd = start_ap(apdev[0])
+    bssid = apdev[0]['bssid']
+    dev[0].scan_for_bss(bssid, freq="2412", force_scan=True)
+    hapd.set("ext_mgmt_frame_handling", "1")
+    dev[0].dump_monitor()
+
+    elems = b''
+    for i in range(150):
+        elems += struct.pack('<HH', 1000 + i, 0)
+    anqp_get_elems(dev[0], hapd, bssid, elems)
+
+    count = len([i for i in dev[0].get_bss(bssid) if i.startswith("anqp[")])
+    logger.info("Number of stored elements: %d" % count)
+    if count < 10:
+        raise Exception("ANQP-elements not stored")
+    if count > 100:
+        raise Exception("Too many ANQP-elements stored: %d" % count)
+
+    # The limit on unknown elements does not apply to Venue URL
+    venue_url = struct.pack('BB', 4, 1) + b'url'
+    elems = struct.pack('<HH', 277, len(venue_url)) + venue_url
+    anqp_get_elems(dev[0], hapd, bssid, elems)
+    hapd.set("ext_mgmt_frame_handling", "0")
+    bss = dev[0].get_bss(bssid)
+    if bss.get("anqp[277]") != "040175726c":
+        raise Exception("Venue URL not stored")
+
 @long_duration_test
 def test_gas_comeback_endless(dev, apdev):
     """GAS server postponing the response endlessly"""
