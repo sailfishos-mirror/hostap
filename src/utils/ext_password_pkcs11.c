@@ -12,14 +12,15 @@
  * The backend parameter is a PKCS#11 URI (RFC 7512) that selects the token. The
  * scheme "pkcs11:" is also the backend name, so it is given only once:
  *
- * ext_password_backend=pkcs11:token=wifi?pin-value=1234
+ * ext_password_backend=pkcs11:token=wifi?pin-source=file:/etc/pin
  *
  * p11-kit parses the URI and loads the PKCS#11 modules. If the URI has
  * module-path, only that module is loaded. With CONFIG_TLS_ENGINE_TRUSTED_PATH
  * it must pass os_lib_path_trusted(). Otherwise the modules registered in the
  * p11-kit configuration are used, or only the one named by module-name. The
  * first token that matches the module, slot and token attributes is used. The
- * user PIN comes from pin-value.
+ * user PIN comes from pin-value or from the first line of the pin-source file,
+ * not from both.
  */
 
 #include "includes.h"
@@ -41,6 +42,7 @@ struct ext_password_pkcs11_data {
 	CK_FUNCTION_LIST **modules; /* NULL terminated */
 	int registered; /* modules of the p11-kit configuration */
 	P11KitUri *uri;
+	const char *pin_file; /* path from pin-source, or NULL */
 	bool pin_refused; /* do not use the PIN again */
 };
 
@@ -48,7 +50,7 @@ struct ext_password_pkcs11_data {
 /* A login is done only when the URI has a PIN */
 static bool has_pin(struct ext_password_pkcs11_data *data)
 {
-	return p11_kit_uri_get_pin_value(data->uri) != NULL;
+	return p11_kit_uri_get_pin_value(data->uri) || data->pin_file;
 }
 
 
@@ -150,6 +152,25 @@ static void * ext_password_pkcs11_init(const char *params)
 		goto fail;
 	}
 
+	/* Refuse a URI with both PIN attributes (RFC 7512, 2.3) */
+	if (p11_kit_uri_get_pin_value(data->uri) &&
+	    p11_kit_uri_get_pin_source(data->uri)) {
+		wpa_printf(MSG_ERROR,
+			   "EXT PW PKCS11: pin-value and pin-source cannot be used together");
+		goto fail;
+	}
+
+	data->pin_file = p11_kit_uri_get_pin_source(data->uri);
+	if (data->pin_file) {
+		if (str_starts(data->pin_file, "file:"))
+			data->pin_file += 5;
+		if (data->pin_file[0] != '/') {
+			wpa_printf(MSG_ERROR,
+				   "EXT PW PKCS11: pin-source must be file:<path> or <path>, with an absolute path");
+			goto fail;
+		}
+	}
+
 	path = p11_kit_uri_get_module_path(data->uri);
 	if (path) {
 		data->modules = load_module(path);
@@ -170,7 +191,7 @@ static void * ext_password_pkcs11_init(const char *params)
 
 	if (!has_pin(data))
 		wpa_printf(MSG_WARNING,
-			   "EXT PW PKCS11: No pin-value in the PKCS#11 URI - only public objects can be read");
+			   "EXT PW PKCS11: No pin-value or pin-source in the PKCS#11 URI - only public objects can be read");
 
 	return data;
 
@@ -284,6 +305,31 @@ static int find_token(struct ext_password_pkcs11_data *data,
 }
 
 
+/* Get the PIN from pin-value or the first line of the pin-source file */
+static char * get_pin(struct ext_password_pkcs11_data *data)
+{
+	const char *value = p11_kit_uri_get_pin_value(data->uri);
+	char *buf, *pin;
+	size_t len;
+
+	if (value)
+		return os_strdup(value);
+
+	buf = os_readfile(data->pin_file, &len);
+	if (!buf) {
+		wpa_printf(MSG_ERROR, "EXT PW PKCS11: Cannot read PIN from %s",
+			   data->pin_file);
+		return NULL;
+	}
+	pin = dup_binstr(buf, len);
+	bin_clear_free(buf, len);
+	if (!pin)
+		return NULL;
+	pin[strcspn(pin, "\r\n")] = '\0';
+	return pin;
+}
+
+
 static void close_session(CK_FUNCTION_LIST *module, CK_SESSION_HANDLE session)
 {
 	module->C_CloseSession(session);
@@ -304,7 +350,7 @@ static int open_session(struct ext_password_pkcs11_data *data,
 			CK_FUNCTION_LIST **module, CK_SESSION_HANDLE *session)
 {
 	CK_SLOT_ID slot;
-	const char *pin;
+	char *pin;
 	CK_RV rv;
 
 	if (data->pin_refused) {
@@ -328,16 +374,20 @@ static int open_session(struct ext_password_pkcs11_data *data,
 	if (!has_pin(data))
 		return 0;
 
-	pin = p11_kit_uri_get_pin_value(data->uri);
+	pin = get_pin(data);
+	if (!pin)
+		goto fail;
 	if (!pin[0]) {
 		/* Do not waste a login attempt */
 		wpa_printf(MSG_ERROR, "EXT PW PKCS11: The PIN is empty");
+		os_free(pin);
 		goto fail;
 	}
 	/* All sessions of the module share the login state, so do not log
 	 * out here. */
 	rv = (*module)->C_Login(*session, CKU_USER, (CK_UTF8CHAR_PTR) pin,
 				os_strlen(pin));
+	str_clear_free(pin);
 	if (rv != CKR_OK && rv != CKR_USER_ALREADY_LOGGED_IN) {
 		wpa_printf(MSG_ERROR, "EXT PW PKCS11: C_Login failed: %s",
 			   p11_kit_strerror(rv));
