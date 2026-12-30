@@ -21,6 +21,7 @@ from hwsim import HWSimRadio
 from tshark import run_tshark
 from test_eht import eht_mld_ap_wpa2_params, eht_mld_enable_ap, eht_verify_status
 from test_eap_pqc import check_mldsa_support
+from test_ap_psk import parse_eapol
 
 logger = logging.getLogger()
 
@@ -3918,3 +3919,184 @@ def test_ieee8021x_auth_pqc_sta_no_assoc_enc(dev, apdev):
     hapd2 = hostapd.add_ap(apdev[1], pqc_ap_params(ssid2))
     pqc_connect(dev[0], ssid2)
     hapd2.wait_sta()
+
+def pqc_wait_ptk_rekey(dev, hapd):
+    """Wait for a PTK rekey and verify the connection is still usable"""
+    ev = dev.wait_event(["WPA: Key negotiation completed",
+                         "CTRL-EVENT-DISCONNECTED"], timeout=10)
+    if ev is None:
+        raise Exception("PTK rekey timed out")
+
+    if "CTRL-EVENT-DISCONNECTED" in ev:
+        raise Exception("Disconnected during PTK rekey")
+
+    hapd.wait_ptkinitdone(dev.own_addr())
+    hwsim_utils.test_connectivity(dev, hapd)
+
+def run_ieee8021x_auth_pqc_ptk_rekey(dev, apdev, profile):
+    check_pqc_capab(dev[0])
+    ssid = "test-pqc-rekey"
+    params = pqc_ap_params(ssid, str(profile))
+    params["wpa_ptk_rekey"] = "2"
+    hapd = hostapd.add_ap(apdev[0], params)
+    pqc_connect(dev[0], ssid, str(profile), eap_params=EAP_PSK_PARAMS)
+    hapd.wait_sta()
+    hwsim_utils.test_connectivity(dev[0], hapd)
+    for i in range(2):
+        pqc_wait_ptk_rekey(dev[0], hapd)
+
+def log_hexdump(line):
+    return binascii.unhexlify(line.strip().split('): ', 1)[1].replace(' ', ''))
+
+def test_ieee8021x_auth_pqc_ptk_rekey_transcript(dev, apdev, params):
+    """PTK rekeying with the PQC AKM: transcript covers the full EAPOL-Key PDUs"""
+    run_ieee8021x_auth_pqc_ptk_rekey(dev, apdev, SECURITY_PROFILE_8021X_PQC_2)
+    dev[0].request("DISCONNECT")
+    dev[0].wait_disconnected()
+    dev[0].relog()
+
+    # IEEE P802.11bt/D1.1, 12.17.4: the EAPOL-Key PDU starts at Protocol
+    # Version; Key MIC of msg 2/4 set to 0. Profile 18 uses SHA-384.
+    mic_offset = 4 + 1 + 2 + 2 + 8 + 32 + 16 + 8 + 8
+    mic_len = 24
+    msg1 = None
+    checked = 0
+    with open(os.path.join(params['logdir'], 'log0'), 'r') as f:
+        for l in f.readlines():
+            if "WPA: RX EAPOL-Key - hexdump" in l:
+                msg1 = log_hexdump(l)
+                key_info = struct.unpack('>H', msg1[5:7])[0]
+
+                if key_info & 0x0100:
+                    msg1 = None
+            elif "RSN: PQC: T - hexdump" in l and msg1:
+                t = log_hexdump(l)
+            elif "WPA: TX EAPOL-Key - hexdump" in l and msg1:
+                msg2 = bytearray(log_hexdump(l))
+                msg2[mic_offset:mic_offset + mic_len] = mic_len * b'\x00'
+                data = struct.pack('<I', len(msg1)) + msg1 + \
+                    struct.pack('<I', len(msg2)) + bytes(msg2)
+
+                if hashlib.sha384(data).digest() != t:
+                    raise Exception("Transcript does not cover the full EAPOL-Key PDUs")
+
+                checked += 1
+                msg1 = None
+    if checked < 2:
+        raise Exception("Only %d rekey transcripts found" % checked)
+
+def test_ieee8021x_auth_pqc_ptk_rekey_profile_16(dev, apdev):
+    """PTK rekeying with the PQC AKM and security profile 16"""
+    run_ieee8021x_auth_pqc_ptk_rekey(dev, apdev, 16)
+
+def test_ieee8021x_auth_pqc_ptk_rekey_profile_17(dev, apdev):
+    """PTK rekeying with the PQC AKM and security profile 17"""
+    run_ieee8021x_auth_pqc_ptk_rekey(dev, apdev, 17)
+
+def test_ieee8021x_auth_pqc_ptk_rekey_profile_18(dev, apdev):
+    """PTK rekeying with the PQC AKM and security profile 18"""
+    run_ieee8021x_auth_pqc_ptk_rekey(dev, apdev, 18)
+
+def test_ieee8021x_auth_pqc_ptk_rekey_profile_19(dev, apdev):
+    """PTK rekeying with the PQC AKM and security profile 19"""
+    run_ieee8021x_auth_pqc_ptk_rekey(dev, apdev, 19)
+
+def test_ieee8021x_auth_pqc_ptk_rekey_extra_pqc_param(dev, apdev):
+    """PTK rekeying with the PQC AKM and two PQC Parameters in msg 1/4"""
+    check_pqc_capab(dev[0])
+    ssid = "test-pqc-rekey"
+    params = pqc_ap_params(ssid)
+    params["wpa_ptk_rekey"] = "2"
+    params["eapol_m1_elements"] = binascii.hexlify(
+        pqc_parameter_elem(SECURITY_PROFILE_8021X_PQC_2, 0)).decode()
+
+    hapd = hostapd.add_ap(apdev[0], params)
+    pqc_connect(dev[0], ssid, eap_params=EAP_PSK_PARAMS)
+
+    hapd.wait_sta()
+    ev = dev[0].wait_event(["WPA: Key negotiation completed",
+                            "CTRL-EVENT-DISCONNECTED"], timeout=10)
+    if ev is None:
+        raise Exception("No disconnection on invalid msg 1/4")
+
+    if "CTRL-EVENT-DISCONNECTED" not in ev:
+        raise Exception("PTK rekey accepted two PQC Parameters")
+
+    if "reason=1 locally_generated=1" not in ev:
+        raise Exception("Unexpected disconnection reason: " + ev)
+
+def pqc_relay_eapol(src, dst, peer):
+    """Forward the next EAPOL frame from src to dst and return it"""
+    ev = src.wait_event(["EAPOL-TX"], timeout=5)
+    if ev is None:
+        raise Exception("EAPOL frame not sent")
+
+    frame = ev.split(' ')[2]
+    if "OK" not in dst.request("EAPOL_RX " + peer + " " + frame):
+        raise Exception("EAPOL_RX failed")
+
+    return binascii.unhexlify(frame)
+
+def test_ieee8021x_auth_pqc_ptk_rekey_msg1_retry(dev, apdev):
+    """PTK rekeying with the PQC AKM: reply to an earlier msg 1/4"""
+    check_pqc_capab(dev[0])
+    ssid = "test-pqc-rekey"
+    hapd = hostapd.add_ap(apdev[0], pqc_ap_params(ssid))
+    pqc_connect(dev[0], ssid, eap_params=EAP_PSK_PARAMS)
+    hapd.wait_sta()
+    hwsim_utils.test_connectivity(dev[0], hapd)
+
+    bssid = hapd.own_addr()
+    addr = dev[0].own_addr()
+    hapd.set("ext_eapol_frame_io", "1")
+    dev[0].set("ext_eapol_frame_io", "1")
+    try:
+        if "OK" not in hapd.request("REKEY_PTK " + addr):
+            raise Exception("REKEY_PTK failed")
+
+        # Hold back the first msg 1/4 until the AP retransmits it
+        msg1 = []
+        for i in range(2):
+            ev = hapd.wait_event(["EAPOL-TX"], timeout=5)
+            if ev is None:
+                raise Exception("msg 1/4 (%d) not sent" % (i + 1))
+
+            msg1.append(binascii.unhexlify(ev.split(' ')[2]))
+
+        # The retransmission differs only in the Key Replay Counter field
+        # (octets 9-16: after the EAPOL header, Descriptor Type, Key
+        # Information and Key Length fields).
+        replay = [parse_eapol(m)['rsn_replay_counter'] for m in msg1]
+        if replay[0] == replay[1] or \
+           msg1[0][:9] + msg1[0][17:] != msg1[1][:9] + msg1[1][17:]:
+            raise Exception("Unexpected msg 1/4 retransmission")
+
+        # Reply to the first msg 1/4
+        res = dev[0].request("EAPOL_RX " + bssid + " " +
+                             binascii.hexlify(msg1[0]).decode())
+        if "OK" not in res:
+            raise Exception("EAPOL_RX to wpa_supplicant failed")
+
+        msg2 = parse_eapol(pqc_relay_eapol(dev[0], hapd, addr))
+        if msg2['rsn_replay_counter'] != replay[0]:
+            raise Exception("msg 2/4 does not reply to the first msg 1/4")
+
+        # The AP accepts msg 2/4 (and sends msg 3/4, which has the Key MIC
+        # bit set) only if its transcript covers the msg 1/4 that the STA
+        # replied to. Otherwise, it retransmits msg 1/4.
+        msg3 = parse_eapol(pqc_relay_eapol(hapd, dev[0], bssid))
+        if not (msg3['rsn_key_info'] & 0x0100):
+            raise Exception("msg 2/4 was not accepted (no msg 3/4)")
+
+        # msg 4/4
+        pqc_relay_eapol(dev[0], hapd, addr)
+    finally:
+        hapd.set("ext_eapol_frame_io", "0")
+        dev[0].set("ext_eapol_frame_io", "0")
+
+    ev = dev[0].wait_event(["WPA: Key negotiation completed",
+                            "CTRL-EVENT-DISCONNECTED"], timeout=5)
+    if ev is None or "CTRL-EVENT-DISCONNECTED" in ev:
+        raise Exception("PTK rekey failed")
+
+    hwsim_utils.test_connectivity(dev[0], hapd)
