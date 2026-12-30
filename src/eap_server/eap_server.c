@@ -255,6 +255,8 @@ SM_STATE(EAP, INITIALIZE)
 	}
 	sm->m = NULL;
 	sm->user_eap_method_index = 0;
+	/* Do not use the identity from a previous authentication */
+	sm->sim_aka_permanent[0] = '\0';
 
 	if (sm->cfg->backend_auth) {
 		sm->currentMethod = EAP_TYPE_NONE;
