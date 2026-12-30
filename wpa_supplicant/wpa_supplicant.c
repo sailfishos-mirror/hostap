@@ -1952,9 +1952,9 @@ wpas_set_mgmt_group_cipher(struct wpa_supplicant *wpa_s,
  * This function obtains the PSK for a network, either included inline in the
  * config or retrieved from an external database.
  */
-static int wpa_supplicant_get_psk(struct wpa_supplicant *wpa_s,
-				  struct wpa_bss *bss, struct wpa_ssid *ssid,
-				  u8 *psk)
+int wpa_supplicant_get_psk(struct wpa_supplicant *wpa_s,
+			   struct wpa_bss *bss, struct wpa_ssid *ssid,
+			   u8 *psk)
 {
 	if (ssid->psk_set) {
 		wpa_hexdump_key(MSG_MSGDUMP, "PSK (set in config)",
