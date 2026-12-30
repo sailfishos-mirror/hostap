@@ -2158,17 +2158,21 @@ static int sme_send_authentication(struct wpa_supplicant *wpa_s,
 			    * FT-SAE-EXT-KEY), not the EPPKE AKM suite itself.
 			    * Accept either the legacy RSNE EPPKE AKM or a
 			    * matching EPPKE sub-profile in the Security
-			    * Profile element.
+			    * Profile element. The base AKM of profiles 1 and 2
+			    * might be advertised only in the Security Profile
+			    * element as well.
 			    */
-			   ((ied.key_mgmt & WPA_KEY_MGMT_EPPKE) ||
+			   (((ied.key_mgmt & WPA_KEY_MGMT_EPPKE) &&
+			     wpa_key_mgmt_sae_ext_key(ied.key_mgmt)) ||
 			    (wpas_security_profile_active(wpa_s) &&
 			     security_profile_has_eppke(
 				     wpa_bss_get_ie_ext(
 					     bss,
 					     WLAN_EID_EXT_SECURITY_PROFILE),
-				     ssid->key_mgmt))) &&
+				     ssid->key_mgmt &
+				     (WPA_KEY_MGMT_SAE_EXT_KEY |
+				      WPA_KEY_MGMT_FT_SAE_EXT_KEY)))) &&
 			   wpa_key_mgmt_sae_ext_key(ssid->key_mgmt) &&
-			   wpa_key_mgmt_sae_ext_key(ied.key_mgmt) &&
 			   !wpas_is_sae_avoided(wpa_s, ssid, &ied) &&
 			   wpas_eppke_ap_capable(wpa_s, bss, false)) {
 			wpa_dbg(wpa_s, MSG_DEBUG,
