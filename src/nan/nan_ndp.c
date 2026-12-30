@@ -467,15 +467,26 @@ static int nan_ndp_attr_handle_res(struct nan_data *nan, struct nan_peer *peer,
 	}
 
 	opt_len = 0;
-	if (status == NAN_NDP_STATUS_CONTINUED ||
-	    status == NAN_NDP_STATUS_ACCEPTED) {
-		if (!(ndp_attr->ndp_ctrl &
-		      NAN_NDP_CTRL_RESPONDER_NDI_PRESENT)) {
+	if (ndp_attr->ndp_ctrl & NAN_NDP_CTRL_RESPONDER_NDI_PRESENT) {
+		/*
+		 * The specification allows the Responder NDI only when the
+		 * status is 'Continued' or 'Accepted', but some
+		 * implementations include it also in a rejected response.
+		 * Accept it, as otherwise the rest of the attribute could not
+		 * be parsed and the rejection would not be indicated to the
+		 * upper layers.
+		 */
+		if (status != NAN_NDP_STATUS_ACCEPTED &&
+		    status != NAN_NDP_STATUS_CONTINUED)
 			wpa_printf(MSG_DEBUG,
-				   "NAN: NDP: resp: without responder NDI");
-			return -1;
-		}
+				   "NAN: NDP: resp: Responder NDI in a non-accepted/continued response");
+
 		opt_len += ETH_ALEN;
+	} else if (status == NAN_NDP_STATUS_CONTINUED ||
+		   status == NAN_NDP_STATUS_ACCEPTED) {
+		wpa_printf(MSG_DEBUG,
+			   "NAN: NDP: resp: without responder NDI");
+		return -1;
 	}
 
 	if (ndp_len < (sizeof(struct ieee80211_ndp) + opt_len)) {
