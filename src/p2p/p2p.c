@@ -7443,6 +7443,8 @@ static int p2p_handle_pasn_auth(struct p2p_data *p2p, struct p2p_device *dev,
 				"PASN Responder: Handle Auth 3 failed");
 			return -1;
 		}
+		wpabuf_free(pasn->frame);
+		pasn->frame = NULL;
 #ifdef CONFIG_TESTING_OPTIONS
 		p2p_pasn_store_ptk(p2p, &pasn->ptk);
 #endif /* CONFIG_TESTING_OPTIONS */
@@ -7519,9 +7521,6 @@ int p2p_pasn_auth_rx(struct p2p_data *p2p, const struct ieee80211_mgmt *mgmt,
 
 	pasn = dev->pasn;
 
-	wpabuf_free(pasn->frame);
-	pasn->frame = NULL;
-
 	pasn_register_callbacks(pasn, p2p->cfg->cb_ctx,
 				p2p->cfg->pasn_send_mgmt,
 				p2p->cfg->pasn_validate_pmkid,
@@ -7531,6 +7530,10 @@ int p2p_pasn_auth_rx(struct p2p_data *p2p, const struct ieee80211_mgmt *mgmt,
 
 	if (dev->role == P2P_ROLE_PAIRING_INITIATOR &&
 	    auth_transaction == WLAN_AUTH_TR_SEQ_PASN_AUTH2) {
+		/* Authentication frame 1 does not need to be sent again */
+		wpabuf_free(pasn->frame);
+		pasn->frame = NULL;
+
 		/*
 		 * The contents of the frame is processed from
 		 * p2p_pasn_verify_auth2() once the frame has been validated.
