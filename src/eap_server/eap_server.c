@@ -386,6 +386,16 @@ SM_STATE(EAP, INTEGRITY_CHECK)
 		return;
 	}
 
+	if (!sm->m) {
+		/* EAP-Initiate/Re-auth-Start has been sent, but no EAP method
+		 * has been selected yet. An EAP-Response with Type 0 matches
+		 * currentMethod (EAP_TYPE_NONE) in this state. */
+		wpa_printf(MSG_DEBUG,
+			   "EAP: Ignore EAP-Response without a selected method");
+		sm->ignore = true;
+		return;
+	}
+
 	if (sm->m->check) {
 		sm->ignore = sm->m->check(sm, sm->eap_method_priv,
 					  sm->eap_if.eapRespData);
