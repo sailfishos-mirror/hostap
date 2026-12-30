@@ -1981,6 +1981,17 @@ static int wpa_supplicant_get_psk(struct wpa_supplicant *wpa_s,
 		struct wpabuf *pw = ext_password_get(wpa_s->ext_pw,
 						     ssid->ext_psk);
 		char pw_str[64 + 1];
+#ifndef CONFIG_NO_PBKDF2
+		const u8 *ssid_buf = ssid->ssid;
+		size_t ssid_len = ssid->ssid_len;
+
+		/* The BSS entry of a hidden network may not have the SSID, so
+		 * use it only if the network has no SSID */
+		if (!ssid_len && bss) {
+			ssid_buf = bss->ssid;
+			ssid_len = bss->ssid_len;
+		}
+#endif /* CONFIG_NO_PBKDF2 */
 
 		if (!pw) {
 			wpa_msg(wpa_s, MSG_INFO,
@@ -2000,9 +2011,9 @@ static int wpa_supplicant_get_psk(struct wpa_supplicant *wpa_s,
 		pw_str[wpabuf_len(pw)] = '\0';
 
 #ifndef CONFIG_NO_PBKDF2
-		if (wpabuf_len(pw) >= 8 && wpabuf_len(pw) < 64 && bss)
+		if (wpabuf_len(pw) >= 8 && wpabuf_len(pw) < 64 && ssid_len)
 		{
-			if (pbkdf2_sha1(pw_str, bss->ssid, bss->ssid_len,
+			if (pbkdf2_sha1(pw_str, ssid_buf, ssid_len,
 					4096, psk, PMK_LEN) != 0) {
 				wpa_msg(wpa_s, MSG_WARNING,
 					"Error in pbkdf2_sha1()");
