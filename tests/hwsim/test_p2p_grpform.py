@@ -154,6 +154,18 @@ def test_grpform_pd(dev):
 
 def test_grpform_ext_listen(dev):
     """P2P group formation with extended listen timing enabled"""
+    run_grpform_ext_listen(dev)
+
+def test_grpform_ext_listen_cli_probe(dev):
+    """P2P group formation with extended listen timing and p2p_cli_probe=1"""
+    try:
+        if "OK" not in dev[0].global_request("SET p2p_cli_probe 1"):
+            raise Exception("Failed to set p2p_cli_probe")
+        run_grpform_ext_listen(dev)
+    finally:
+        dev[0].global_request("SET p2p_cli_probe 0")
+
+def run_grpform_ext_listen(dev):
     addr0 = dev[0].p2p_dev_addr()
     try:
         if "FAIL" not in dev[0].global_request("P2P_EXT_LISTEN 100"):
