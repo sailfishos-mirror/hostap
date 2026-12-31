@@ -1530,6 +1530,46 @@ def p2p2_bootstrap_only(dev, method, peer_method, extra=""):
     if ev is None:
         raise Exception("Bootstrapping not completed")
 
+def p2p2_check_only_bootstrapping(dev):
+    ev = dev[0].wait_global_event(["P2P-BOOTSTRAP-SUCCESS"], timeout=15)
+    if ev is None:
+        raise Exception("Bootstrapping not completed")
+    ev = dev[0].wait_global_event(["P2P-GO-NEG-SUCCESS", "P2P-GO-NEG-FAILURE",
+                                   "P2P-GROUP-STARTED"], timeout=2)
+    if ev is not None:
+        raise Exception("Unexpected GO Negotiation after P2P_PROV_DISC: " + ev)
+
+    # The peer is still authorized and the new parameters are used
+    p2p2_listen_on_peer_freq(dev[1], dev[0])
+    p2p2_connect(dev[0], dev[1], provdisc=False)
+    p2p2_check_group_formation(dev)
+
+def test_p2p2_prov_disc_after_auth(dev, apdev):
+    """P2P2 P2P_PROV_DISC does not start PASN after P2P_CONNECT auth"""
+    p2p2_start(dev)
+    # Leave behind parameters from a P2P_CONNECT command that is not used
+    p2p2_auth(dev[0], dev[1])
+    p2p2_auth(dev[1], dev[0])
+    p2p2_listen_on_peer_freq(dev[1], dev[0])
+    if "FAIL" in dev[0].global_request("P2P_PROV_DISC " + dev[1].p2p_dev_addr() + " bstrapmethod=1"):
+        raise Exception("P2P_PROV_DISC failed")
+    p2p2_check_only_bootstrapping(dev)
+
+def test_p2p2_prov_disc_comeback_after_auth(dev, apdev):
+    """P2P2 P2P_PROV_DISC with comeback does not start PASN after P2P_CONNECT auth"""
+    p2p2_start(dev)
+    # Leave behind parameters from a P2P_CONNECT command that is not used
+    p2p2_auth(dev[0], dev[1])
+    p2p2_listen_on_peer_freq(dev[1], dev[0])
+    if "FAIL" in dev[0].global_request("P2P_PROV_DISC " + dev[1].p2p_dev_addr() + " bstrapmethod=1"):
+        raise Exception("P2P_PROV_DISC failed")
+    ev = dev[1].wait_global_event(["P2P-BOOTSTRAP-REQUEST"], timeout=10)
+    if ev is None:
+        raise Exception("Bootstrap request event not received")
+    p2p2_auth(dev[1], dev[0])
+    p2p2_listen_on_peer_freq(dev[1], dev[0])
+    p2p2_check_only_bootstrapping(dev)
+
 def run_p2p2_password_after_opportunistic(dev, unauthorize):
     p2p2_start(dev)
     addr0 = dev[0].p2p_dev_addr()
