@@ -2604,6 +2604,28 @@ int wpa_auth_sm_event(struct wpa_state_machine *sm, enum wpa_event event)
 			break;
 		}
 
+#ifdef CONFIG_IEEE8021X_AUTH
+		if (event == WPA_REAUTH_EAPOL && !sm->started &&
+		    sm->auth_alg == WLAN_AUTH_802_1X &&
+		    sm->wpa_ptk_state != WPA_PTK_INITIALIZE) {
+			/*
+			 * The initial PTK was derived during IEEE 802.1X
+			 * authentication in Authentication frames, so the state
+			 * machine is in use even though it was not started.
+			 * Initializing it now would remove the PTK that is
+			 * needed for exchanging the EAPOL frames.
+			 *
+			 * Wait for the new EAP authentication to be completed
+			 * before starting the 4-way handshake and use the PMK
+			 * from that instead of the one from the previous
+			 * authentication. INITPMK clears keyRun, but it was not
+			 * used for the initial PTK.
+			 */
+			wpa_auth_set_eapol(sm->wpa_auth, sm->addr,
+					   WPA_EAPOL_keyRun, false);
+			sm->pmksa = NULL;
+		} else
+#endif /* CONFIG_IEEE8021X_AUTH */
 		if (!sm->started) {
 			/*
 			 * When using WPS, we may end up here if the STA

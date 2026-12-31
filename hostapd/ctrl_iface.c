@@ -3203,6 +3203,16 @@ static int hostapd_ctrl_iface_eapol_reauth(struct hostapd_data *hapd,
 	if (!sta || !sta->eapol_sm)
 		return -1;
 
+#ifdef CONFIG_IEEE8021X_AUTH
+	/*
+	 * The initial PTK was derived without the 4-way handshake, so prepare
+	 * the state machine to run it with the new PMK once EAP authentication
+	 * has been completed.
+	 */
+	if (sta->epp_eap_done)
+		wpa_auth_sm_event(sta->wpa_sm, WPA_REAUTH_EAPOL);
+#endif /* CONFIG_IEEE8021X_AUTH */
+
 	eapol_auth_reauthenticate(sta->eapol_sm);
 	return 0;
 }
