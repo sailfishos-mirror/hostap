@@ -418,6 +418,74 @@ def test_discovery_auto(dev):
     if "peer_go=1" not in ev0:
         raise Exception("peer_go incorrect in PD response from GO")
 
+def wpas_pid(ifname):
+    for pid in os.listdir("/proc"):
+        if not pid.isdigit():
+            continue
+        try:
+            with open("/proc/" + pid + "/cmdline", "rb") as f:
+                args = f.read().split(b'\0')
+        except OSError:
+            continue
+        if args[0].endswith(b"wpa_supplicant") and \
+           b"-i" + ifname.encode() in args:
+            return int(pid)
+    raise HwsimSkip("Could not find the wpa_supplicant process for " + ifname)
+
+def test_discovery_auto_during_find(dev):
+    """P2P provision discovery with auto GO/dev selection during p2p_find scan"""
+    dev[0].flush_scan_cache()
+    addr0 = dev[0].p2p_dev_addr()
+    addr1 = dev[1].p2p_dev_addr()
+    pid = wpas_pid(dev[0].ifname)
+
+    dev[1].p2p_listen()
+    if not dev[0].discover_peer(addr1):
+        raise Exception("Device discovery timed out")
+    dev[0].p2p_stop_find()
+    dev[1].p2p_stop_find()
+
+    # Start the GO on a channel that is not covered by the p2p_find scan so that
+    # it can be found only with the scan that is started for P2P_PROV_DISC.
+    dev[1].p2p_start_go(freq="2417")
+    time.sleep(0.5)
+    dev[0].dump_monitor()
+
+    dev[0].p2p_find(social=True)
+    ev = dev[0].wait_global_event(["CTRL-EVENT-SCAN-STARTED"], timeout=5)
+    if ev is None:
+        raise Exception("p2p_find did not start a scan")
+    # Use the lowest scheduling priority for wpa_supplicant to make the kernel
+    # complete aborting of the ongoing scan before the next scan is requested.
+    # Without this, the next scan request would likely be rejected as busy.
+    policy = os.sched_getscheduler(pid)
+    param = os.sched_getparam(pid)
+    os.sched_setscheduler(pid, os.SCHED_IDLE, os.sched_param(0))
+    try:
+        res = dev[0].global_request("P2P_PROV_DISC " + addr1 + " display auto")
+    finally:
+        os.sched_setscheduler(pid, policy, param)
+    if "OK" not in res:
+        raise Exception("P2P_PROV_DISC failed")
+
+    ev = dev[1].wait_global_event(["P2P-PROV-DISC-SHOW-PIN"], timeout=15)
+    if ev is None:
+        raise Exception("Provision discovery timed out (GO)")
+    if addr0 not in ev:
+        raise Exception("Dev0 not in provision discovery event")
+    if " group=" not in ev:
+        raise Exception("Group parameter missing from GO")
+    ev = dev[0].wait_global_event(["P2P-PROV-DISC-ENTER-PIN",
+                                   "P2P-PROV-DISC-FAILURE"], timeout=15)
+    if ev is None:
+        raise Exception("Provision discovery timed out")
+    if "P2P-PROV-DISC-FAILURE" in ev:
+        raise Exception("Provision discovery failed")
+    if addr1 not in ev:
+        raise Exception("Dev1 not in provision discovery event")
+    if "peer_go=1" not in ev:
+        raise Exception("peer_go incorrect in PD response from GO")
+
 def test_discovery_stop(dev):
     """P2P device discovery and p2p_stop_find"""
     addr0 = dev[0].p2p_dev_addr()
