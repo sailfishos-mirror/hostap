@@ -326,6 +326,19 @@ static void wpas_p2p_scan_res_handler(struct wpa_supplicant *wpa_s,
 }
 
 
+/* Start a join scan that was waiting for the previous P2P scan to complete */
+static void wpas_p2p_continue_deferred_join_scan(struct wpa_supplicant *wpa_s)
+{
+	if (!wpa_s->p2p_join_scan_deferred)
+		return;
+
+	/* Start the scan from a timeout to complete processing of the previous
+	 * scan first. */
+	eloop_cancel_timeout(wpas_p2p_join_scan, wpa_s, NULL);
+	eloop_register_timeout(0, 0, wpas_p2p_join_scan, wpa_s, NULL);
+}
+
+
 static void wpas_p2p_scan_res_fail_handler(struct wpa_supplicant *wpa_s)
 {
 	if (wpa_s->p2p_scan_work) {
@@ -341,6 +354,7 @@ static void wpas_p2p_scan_res_fail_handler(struct wpa_supplicant *wpa_s)
 	wpa_dbg(wpa_s, MSG_DEBUG,
 		"P2P: Failed to get scan results - try to continue");
 	wpas_p2p_scan_res_handled(wpa_s);
+	wpas_p2p_continue_deferred_join_scan(wpa_s);
 }
 
 
@@ -6486,6 +6500,7 @@ static void wpas_p2p_check_join_scan_limit(struct wpa_supplicant *wpa_s)
 			   " for join operationg - stop join attempt",
 			   MAC2STR(wpa_s->pending_join_iface_addr));
 		eloop_cancel_timeout(wpas_p2p_join_scan, wpa_s, NULL);
+		wpa_s->p2p_join_scan_deferred = false;
 		if (wpa_s->p2p_auto_pd) {
 			wpa_s->p2p_auto_pd = 0;
 			wpa_msg_global(wpa_s, MSG_INFO,
@@ -6826,6 +6841,30 @@ static void wpas_p2p_join_scan_req(struct wpa_supplicant *wpa_s, int freq,
 	int freqs[2] = { 0, 0 };
 	unsigned int bands;
 
+	if (wpa_s->p2p_scan_work) {
+		bool still_waiting = wpa_s->p2p_join_scan_deferred;
+
+		/*
+		 * The previous P2P scan (e.g., from a stopped p2p_find) has not
+		 * yet been completed. Wait for that to happen to avoid
+		 * processing its results as if they were for the join scan. The
+		 * timeout here is only for the case where the completion of the
+		 * previous scan is delayed or not indicated at all.
+		 */
+		wpa_printf(MSG_DEBUG,
+			   "P2P: Wait for the previous P2P scan to complete before starting scan for join");
+		wpa_s->p2p_join_scan_deferred = true;
+		wpa_s->p2p_join_scan_deferred_freq = freq;
+		/* The SSID, if specified, is stored in p2p_join_ssid */
+		wpa_s->p2p_join_scan_deferred_ssid = ssid && ssid_len;
+		eloop_cancel_timeout(wpas_p2p_join_scan, wpa_s, NULL);
+		eloop_register_timeout(1, 0, wpas_p2p_join_scan, wpa_s, NULL);
+		if (still_waiting)
+			wpas_p2p_check_join_scan_limit(wpa_s);
+		return;
+	}
+	wpa_s->p2p_join_scan_deferred = false;
+
 	os_memset(&params, 0, sizeof(params));
 
 	/* P2P Wildcard SSID */
@@ -6927,6 +6966,17 @@ static void wpas_p2p_join_scan_req(struct wpa_supplicant *wpa_s, int freq,
 static void wpas_p2p_join_scan(void *eloop_ctx, void *timeout_ctx)
 {
 	struct wpa_supplicant *wpa_s = eloop_ctx;
+
+	if (wpa_s->p2p_join_scan_deferred) {
+		bool use_ssid = wpa_s->p2p_join_scan_deferred_ssid;
+
+		wpas_p2p_join_scan_req(wpa_s,
+				       wpa_s->p2p_join_scan_deferred_freq,
+				       use_ssid ? wpa_s->p2p_join_ssid : NULL,
+				       use_ssid ? wpa_s->p2p_join_ssid_len : 0);
+		return;
+	}
+
 	wpas_p2p_join_scan_req(wpa_s, 0, NULL, 0);
 }
 
@@ -9070,6 +9120,7 @@ static void wpas_p2p_scan_res_ignore_search(struct wpa_supplicant *wpa_s,
 	 * continue pending tasks.
 	 */
 	wpas_p2p_scan_res_handled(wpa_s);
+	wpas_p2p_continue_deferred_join_scan(wpa_s);
 }
 
 
@@ -9079,6 +9130,7 @@ static void wpas_p2p_stop_find_oper(struct wpa_supplicant *wpa_s)
 	wpa_s->global->p2p_long_listen = 0;
 	eloop_cancel_timeout(wpas_p2p_long_listen_timeout, wpa_s, NULL);
 	eloop_cancel_timeout(wpas_p2p_join_scan, wpa_s, NULL);
+	wpa_s->p2p_join_scan_deferred = false;
 
 	if (wpa_s->global->p2p)
 		p2p_stop_find(wpa_s->global->p2p);
@@ -10097,6 +10149,11 @@ int wpas_p2p_cancel(struct wpa_supplicant *wpa_s)
 	if (wpa_s->scan_res_handler == wpas_p2p_scan_res_join) {
 		wpa_printf(MSG_DEBUG, "P2P: Stop pending scan for join");
 		wpa_s->scan_res_handler = wpas_p2p_scan_res_ignore;
+		found = 1;
+	}
+
+	if (wpa_s->p2p_join_scan_deferred) {
+		wpa_printf(MSG_DEBUG, "P2P: Stop deferred scan for join");
 		found = 1;
 	}
 

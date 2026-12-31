@@ -1234,6 +1234,9 @@ struct wpa_supplicant {
 	u8 p2p_join_ssid[SSID_MAX_LEN];
 	size_t p2p_join_ssid_len;
 	int p2p_join_scan_count;
+	bool p2p_join_scan_deferred;
+	bool p2p_join_scan_deferred_ssid;
+	int p2p_join_scan_deferred_freq;
 	int auto_pd_scan_retry;
 	int force_long_sd;
 	u16 pending_pd_config_methods;
