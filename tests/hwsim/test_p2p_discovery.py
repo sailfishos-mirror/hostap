@@ -486,6 +486,54 @@ def test_discovery_auto_during_find(dev):
     if "peer_go=1" not in ev:
         raise Exception("peer_go incorrect in PD response from GO")
 
+def test_discovery_auto_pd_retry(dev):
+    """P2P provision discovery with auto GO/dev selection and lost request"""
+    dev[0].flush_scan_cache()
+    addr0 = dev[0].p2p_dev_addr()
+    addr1 = dev[1].p2p_dev_addr()
+
+    dev[1].p2p_listen()
+    if not dev[0].discover_peer(addr1):
+        raise Exception("Device discovery timed out")
+    dev[0].p2p_stop_find()
+    dev[0].dump_monitor()
+    dev[1].dump_monitor()
+
+    try:
+        # Drop the first Provision Discovery Request. The frame is acknowledged,
+        # but there is no response to it.
+        dev[1].p2pdev_request("SET ext_mgmt_frame_handling 1")
+        if "OK" not in dev[0].global_request("P2P_PROV_DISC " + addr1 + " display auto"):
+            raise Exception("P2P_PROV_DISC failed")
+        found = False
+        for i in range(20):
+            msg = dev[1].mgmt_rx(timeout=15, p2p_dev=True)
+            if msg is None:
+                break
+            # P2P Public Action frame, Provision Discovery Request
+            if msg['subtype'] == 13 and \
+               msg['payload'][0:7] == b'\x04\x09\x50\x6f\x9a\x09\x07':
+                found = True
+                break
+        if not found:
+            raise Exception("Provision Discovery Request not seen")
+    finally:
+        dev[1].p2pdev_request("SET ext_mgmt_frame_handling 0")
+
+    ev = dev[1].wait_global_event(["P2P-PROV-DISC-SHOW-PIN"], timeout=15)
+    if ev is None:
+        raise Exception("Provision Discovery Request not retried")
+    if addr0 not in ev:
+        raise Exception("Dev0 not in provision discovery event")
+    ev = dev[0].wait_global_event(["P2P-PROV-DISC-ENTER-PIN",
+                                   "P2P-PROV-DISC-FAILURE"], timeout=15)
+    if ev is None:
+        raise Exception("Provision discovery timed out")
+    if "P2P-PROV-DISC-FAILURE" in ev:
+        raise Exception("Provision discovery failed")
+    if addr1 not in ev:
+        raise Exception("Dev1 not in provision discovery event")
+
 def test_discovery_stop(dev):
     """P2P device discovery and p2p_stop_find"""
     addr0 = dev[0].p2p_dev_addr()
