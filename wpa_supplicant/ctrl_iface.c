@@ -5964,7 +5964,7 @@ static int wpa_supplicant_ctrl_iface_bss(struct wpa_supplicant *wpa_s,
 			bss = NULL;
 #endif /* CONFIG_P2P */
 	} else if (hwaddr_aton(cmd, bssid) == 0)
-		bss = wpa_bss_get_bssid(wpa_s, bssid);
+		bss = wpa_bss_get_bssid_latest(wpa_s, bssid);
 	else {
 		struct wpa_bss *tmp;
 		i = atoi(cmd);
