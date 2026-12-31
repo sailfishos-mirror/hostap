@@ -534,6 +534,67 @@ def test_discovery_auto_pd_retry(dev):
     if addr1 not in ev:
         raise Exception("Dev1 not in provision discovery event")
 
+def run_discovery_pd_go_no_resp(dev, param):
+    dev[0].flush_scan_cache()
+    addr1 = dev[1].p2p_dev_addr()
+
+    dev[1].p2p_start_go(freq="2412")
+    if not dev[0].discover_peer(addr1, social=True):
+        raise Exception("GO not found")
+    dev[0].p2p_stop_find()
+    dev[0].dump_monitor()
+    dev[1].dump_monitor()
+
+    events = ["P2P-PROV-DISC-FAILURE", "P2P-PROV-DISC-ENTER-PIN",
+              "WPS-PIN-ACTIVE", "WPS-PBC-ACTIVE", "P2P-GROUP-STARTED"]
+    count = 0
+    ev = None
+    try:
+        # Drop all Provision Discovery Requests. The frames are acknowledged,
+        # but there is no response to them.
+        if "FAIL" in dev[1].p2pdev_request("SET ext_mgmt_frame_handling 1"):
+            raise Exception("Failed to enable external management frame handling")
+        if "OK" not in dev[0].global_request("P2P_PROV_DISC " + addr1 + " display " + param):
+            raise Exception("P2P_PROV_DISC failed")
+        end = time.time() + 120
+        while ev is None and time.time() < end:
+            msg = dev[1].mgmt_rx(timeout=0.2, p2p_dev=True)
+            if msg:
+                # P2P Public Action frame, Provision Discovery Request
+                if msg['subtype'] == 13 and \
+                   msg['payload'][0:7] == b'\x04\x09\x50\x6f\x9a\x09\x07':
+                    count += 1
+                else:
+                    # Process other frames to allow the GO to be found
+                    dev[1].p2pdev_request("MGMT_RX_PROCESS freq=%s datarate=0 ssi_signal=-30 frame=%s" % (msg['freq'], binascii.hexlify(msg['frame']).decode()))
+            ev = dev[0].wait_global_event(events, timeout=0.01)
+    finally:
+        dev[1].p2pdev_request("SET ext_mgmt_frame_handling 0")
+
+    logger.info("Number of Provision Discovery Requests: %d" % count)
+    if ev is None:
+        raise Exception("Provision discovery failure not reported")
+    if "P2P-PROV-DISC-FAILURE" not in ev:
+        raise Exception("Unexpected event: " + ev)
+    if addr1 not in ev:
+        raise Exception("Dev1 not in provision discovery failure event")
+    if count < 2:
+        raise Exception("Provision Discovery Request not retried")
+    ev = dev[0].wait_global_event(events, timeout=1)
+    if ev is not None:
+        raise Exception("Unexpected event after failure: " + ev)
+    dev[1].remove_group()
+
+@long_duration_test
+def test_discovery_auto_go_no_resp(dev):
+    """P2P provision discovery with auto GO/dev selection and no response from GO"""
+    run_discovery_pd_go_no_resp(dev, "auto")
+
+@long_duration_test
+def test_discovery_join_go_no_resp(dev):
+    """P2P provision discovery for join and no response from GO"""
+    run_discovery_pd_go_no_resp(dev, "join")
+
 def test_discovery_stop(dev):
     """P2P device discovery and p2p_stop_find"""
     addr0 = dev[0].p2p_dev_addr()
