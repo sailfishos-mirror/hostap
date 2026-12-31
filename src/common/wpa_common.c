@@ -2621,6 +2621,7 @@ int wpa_auth_8021x_mic(int akmp, enum rsn_hash_alg hash_alg,
 {
 	size_t mic_len;
 	u8 *buf;
+	u8 hash[SHA512_MAC_LEN];
 	int ret = -1;
 	size_t buf_len = 2 * ETH_ALEN + data_len + frame_len;
 
@@ -2663,26 +2664,30 @@ int wpa_auth_8021x_mic(int akmp, enum rsn_hash_alg hash_alg,
 		wpa_printf(MSG_DEBUG, "MIC: HMAC-SHA512");
 		mic_len = 32;
 
-		if (hmac_sha512(kck, kck_len, buf, buf_len, mic) < 0)
+		if (hmac_sha512(kck, kck_len, buf, buf_len, hash) < 0)
 			goto out;
 	} else if (hash_alg == RSN_HASH_SHA384 ||
 		   wpa_key_mgmt_sha384(akmp)) {
 		wpa_printf(MSG_DEBUG, "MIC: HMAC-SHA384");
 		mic_len = 24;
 
-		if (hmac_sha384(kck, kck_len, buf, buf_len, mic) < 0)
+		if (hmac_sha384(kck, kck_len, buf, buf_len, hash) < 0)
 			goto out;
 	} else {
 		wpa_printf(MSG_DEBUG, "MIC: HMAC-SHA256");
 		mic_len = 16;
 
-		if (hmac_sha256(kck, kck_len, buf, buf_len, mic) < 0)
+		if (hmac_sha256(kck, kck_len, buf, buf_len, hash) < 0)
 			goto out;
 	}
 
+	/* The MIC is the first half of the HMAC output and the buffer from the
+	 * caller has room only for that (WPA_1X_MAX_MIC_LEN). */
+	os_memcpy(mic, hash, mic_len);
 	wpa_hexdump_key(MSG_DEBUG, "802.1X: Calculated MIC", mic, mic_len);
 	ret = 0;
 out:
+	forced_memzero(hash, sizeof(hash));
 	bin_clear_free(buf, buf_len);
 	return ret;
 }
