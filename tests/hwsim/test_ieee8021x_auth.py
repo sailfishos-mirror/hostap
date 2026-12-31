@@ -4152,3 +4152,65 @@ def test_ieee8021x_auth_pqc_ptk_rekey_msg1_retry_both(dev, apdev):
         raise Exception("PTK rekey failed")
 
     hwsim_utils.test_connectivity(dev[0], hapd)
+
+def wait_eap_reauth(dev, hapd):
+    """Wait for EAP reauthentication and the following 4-way handshake"""
+    ev = dev.wait_event(["CTRL-EVENT-EAP-SUCCESS",
+                         "CTRL-EVENT-DISCONNECTED"], timeout=10)
+    if ev is None:
+        raise Exception("EAP reauthentication timed out")
+    if "CTRL-EVENT-DISCONNECTED" in ev:
+        raise Exception("Disconnected during EAP reauthentication")
+
+    ev = dev.wait_event(["WPA: Key negotiation completed",
+                         "CTRL-EVENT-DISCONNECTED"], timeout=5)
+    if ev is None:
+        raise Exception("No 4-way handshake after EAP reauthentication")
+    if "CTRL-EVENT-DISCONNECTED" in ev:
+        raise Exception("Disconnected after EAP reauthentication")
+
+    hapd.wait_ptkinitdone(dev.own_addr())
+    hwsim_utils.test_connectivity(dev, hapd)
+
+def run_eap_reauth_and_ptk_rekey(dev, hapd):
+    """Request EAP reauthentication and PTK rekeying after that"""
+    addr = dev.own_addr()
+    for i in range(2):
+        dev.dump_monitor()
+        if "OK" not in hapd.request("EAPOL_REAUTH " + addr):
+            raise Exception("EAPOL_REAUTH failed")
+        wait_eap_reauth(dev, hapd)
+
+        dev.dump_monitor()
+        if "OK" not in hapd.request("REKEY_PTK " + addr):
+            raise Exception("REKEY_PTK failed")
+        pqc_wait_ptk_rekey(dev, hapd)
+
+def start_ieee8021x_auth_eap_reauth(dev, apdev, eap_reauth_period=None):
+    ssid = "test-ieee8021x-auth-reauth"
+    params = hostapd.wpa2_eap_params(ssid=ssid)
+    params["wpa_key_mgmt"] = "WPA-EAP-SHA256"
+    params["ieee80211w"] = "2"
+    params["eap_using_authentication_frames"] = "1"
+    params["assoc_frame_encryption"] = "1"
+    params["pmksa_caching_privacy"] = "1"
+    if eap_reauth_period:
+        params["eap_reauth_period"] = eap_reauth_period
+    hapd = hostapd.add_ap(apdev[0], params)
+    dev[0].connect(ssid, key_mgmt="WPA-EAP-SHA256", ieee80211w="2",
+                   scan_freq="2412", pmksa_privacy="1",
+                   eap_over_auth_frame="1", **EAP_PSK_PARAMS)
+    hapd.wait_sta()
+    hwsim_utils.test_connectivity(dev[0], hapd)
+    return hapd
+
+def test_ieee8021x_auth_eap_reauth(dev, apdev):
+    """IEEE 802.1X Authentication frames and periodic EAP reauthentication"""
+    hapd = start_ieee8021x_auth_eap_reauth(dev, apdev, eap_reauth_period="2")
+    for i in range(3):
+        wait_eap_reauth(dev[0], hapd)
+
+def test_ieee8021x_auth_eap_reauth_ptk_rekey(dev, apdev):
+    """IEEE 802.1X Authentication frames and PTK rekeying after EAP reauthentication"""
+    hapd = start_ieee8021x_auth_eap_reauth(dev, apdev)
+    run_eap_reauth_and_ptk_rekey(dev[0], hapd)
