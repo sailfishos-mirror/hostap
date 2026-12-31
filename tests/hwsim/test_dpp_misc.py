@@ -560,6 +560,15 @@ def process_until(dev, events, timeout=5, freq=2412):
             return ev
     raise Exception("Too many frames")
 
+def dpp_wait_auth_conf_timeout(dev):
+    """Wait for the Responder to stop waiting for Authentication Confirm"""
+    ev = dev.wait_event(["DPP-AUTH-SUCCESS",
+                         "DPP-FAIL No Auth Confirm received"], timeout=5)
+    if ev is None:
+        raise Exception("Authentication Confirm timeout not reported")
+    if "DPP-AUTH-SUCCESS" in ev:
+        raise Exception("Authentication completed with removed key (Responder)")
+
 def test_dpp_bootstrap_remove_during_auth(dev, apdev):
     """DPP bootstrapping information removed during authentication"""
     check_dpp_capab(dev[0], min_ver=2)
@@ -572,9 +581,7 @@ def test_dpp_bootstrap_remove_during_auth(dev, apdev):
         if "OK" not in dev[0].request("DPP_BOOTSTRAP_REMOVE *"):
             raise Exception("DPP_BOOTSTRAP_REMOVE failed")
         process_frame(dev[1], msg['frame'])
-        ev = dev[0].wait_event(["DPP-AUTH-SUCCESS"], timeout=1)
-        if ev is not None:
-            raise Exception("Authentication completed with removed key (Responder)")
+        dpp_wait_auth_conf_timeout(dev[0])
         check_alive(dev[0])
         dev[0].dump_monitor()
         dev[1].dump_monitor()
@@ -590,6 +597,9 @@ def test_dpp_bootstrap_remove_during_auth(dev, apdev):
         if ev is not None:
             raise Exception("Authentication completed with removed key (Initiator)")
         check_alive(dev[1])
+        # The Responder uses a similar timeout, so make sure that its failure
+        # event is not left pending for the next exchange.
+        dpp_wait_auth_conf_timeout(dev[0])
         ext_mgmt(dev[1], False)
         dev[0].dump_monitor()
         dev[1].dump_monitor()
