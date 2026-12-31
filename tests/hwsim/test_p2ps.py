@@ -1044,7 +1044,13 @@ def test_p2ps_pd_follow_on_status_failure(dev):
 
 def test_p2ps_client_probe(dev):
     """P2PS CLI discoverability on operating channel"""
-    cli_probe = dev[0].global_request("SET p2p_cli_probe 1")
+    try:
+        run_p2ps_client_probe(dev)
+    finally:
+        dev[0].global_request("SET p2p_cli_probe 0")
+
+def run_p2ps_client_probe(dev):
+    dev[0].global_request("SET p2p_cli_probe 1")
     p2ps_connect_p2ps_method(dev, keep_group=True)
     [adv_id, rcvd_svc_name] = p2ps_exact_seek(i_dev=dev[2], r_dev=dev[0],
                                               svc_name='org.wi-fi.wfds.send.rx',
