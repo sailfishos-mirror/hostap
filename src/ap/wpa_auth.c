@@ -2946,6 +2946,33 @@ static int wpa_auth_sm_ptk_update(struct wpa_state_machine *sm)
 }
 
 
+/*
+ * Get the length of the PMK that is derived from the MSK and the hash algorithm
+ * for deriving the PMKID from that PMK.
+ */
+static size_t wpa_auth_get_pmk_len(struct wpa_state_machine *sm,
+				   enum rsn_hash_alg *hash)
+{
+	*hash = RSN_HASH_NOT_SPECIFIED;
+
+#ifdef CONFIG_PQC
+	if (wpa_key_mgmt_pqc(sm->wpa_key_mgmt) && sm->security_profile) {
+		const struct ieee80211_pqc_profile *profile;
+
+		profile = pqc_profile_get(sm->security_profile->number);
+		if (profile) {
+			*hash = profile->hash;
+			return wpa_hash_len(profile->hash);
+		}
+	}
+#endif /* CONFIG_PQC */
+
+	if (wpa_key_mgmt_sha384(sm->wpa_key_mgmt))
+		return PMK_LEN_SUITE_B_192;
+	return PMK_LEN;
+}
+
+
 SM_STATE(WPA_PTK, INITPMK)
 {
 	u8 msk[2 * PMK_LEN];
@@ -2969,18 +2996,16 @@ SM_STATE(WPA_PTK, INITPMK)
 #endif /* CONFIG_DPP */
 	} else if (wpa_auth_get_msk(sm->wpa_auth, wpa_auth_get_spa(sm),
 				    msk, &len) == 0) {
-		unsigned int pmk_len;
+		enum rsn_hash_alg hash;
+		size_t pmk_len;
 
-		if (wpa_key_mgmt_sha384(sm->wpa_key_mgmt))
-			pmk_len = PMK_LEN_SUITE_B_192;
-		else
-			pmk_len = PMK_LEN;
+		pmk_len = wpa_auth_get_pmk_len(sm, &hash);
 		wpa_printf(MSG_DEBUG,
-			   "WPA: PMK from EAPOL state machine (MSK len=%zu PMK len=%u)",
+			   "WPA: PMK from EAPOL state machine (MSK len=%zu PMK len=%zu)",
 			   len, pmk_len);
 		if (len < pmk_len) {
 			wpa_printf(MSG_DEBUG,
-				   "WPA: MSK not long enough (%zu) to create PMK (%u)",
+				   "WPA: MSK not long enough (%zu) to create PMK (%zu)",
 				   len, pmk_len);
 			sm->Disconnect = true;
 			return;
@@ -3222,16 +3247,18 @@ SM_STATE(WPA_PTK, PTKSTART)
 			}
 #endif /* CONFIG_SAE */
 		} else {
+			enum rsn_hash_alg hash;
+
 			/*
 			 * Calculate PMKID since no PMKSA cache entry was
 			 * available with pre-calculated PMKID.
 			 */
+			wpa_auth_get_pmk_len(sm, &hash);
 			rsn_pmkid(sm->PMK, sm->pmk_len,
 				  wpa_auth_get_aa(sm),
 				  wpa_auth_get_spa(sm),
 				  &pmkid[2 + RSN_SELECTOR_LEN],
-				  sm->wpa_key_mgmt,
-				  RSN_HASH_NOT_SPECIFIED);
+				  sm->wpa_key_mgmt, hash);
 			wpa_hexdump(MSG_DEBUG,
 				    "RSN: Message 1/4 PMKID derived from PMK",
 				    &pmkid[2 + RSN_SELECTOR_LEN], PMKID_LEN);
@@ -7178,12 +7205,15 @@ int wpa_auth_pmksa_add(struct wpa_state_machine *sm, const u8 *pmk,
 		       int session_timeout, struct eapol_state_machine *eapol)
 {
 	struct rsn_pmksa_cache_auth *pmksa;
+	enum rsn_hash_alg hash;
+	size_t max_pmk_len;
 
 	if (!sm || sm->wpa != WPA_VERSION_WPA2 ||
 	    sm->wpa_auth->conf.disable_pmksa_caching)
 		return -1;
 
 	pmksa = sm->wpa_auth->pmksa;
+	max_pmk_len = wpa_auth_get_pmk_len(sm, &hash);
 
 #ifdef CONFIG_IEEE80211R_AP
 	if (pmk_len < 2 * PMK_LEN && wpa_key_mgmt_ft(sm->wpa_key_mgmt) &&
@@ -7196,18 +7226,15 @@ int wpa_auth_pmksa_add(struct wpa_state_machine *sm, const u8 *pmk,
 
 	if (pmk_len >= 2 * PMK_LEN && wpa_key_mgmt_ft(sm->wpa_key_mgmt) &&
 	    wpa_key_mgmt_wpa_ieee8021x(sm->wpa_key_mgmt) &&
-	    !wpa_key_mgmt_sha384(sm->wpa_key_mgmt)) {
+	    !wpa_key_mgmt_sha384(sm->wpa_key_mgmt) &&
+	    !wpa_key_mgmt_pqc(sm->wpa_key_mgmt)) {
 		/* Cache MPMK/XXKey instead of initial part from MSK */
 		pmk = pmk + PMK_LEN;
 		pmk_len = PMK_LEN;
 	} else
 #endif /* CONFIG_IEEE80211R_AP */
-	if (wpa_key_mgmt_sha384(sm->wpa_key_mgmt)) {
-		if (pmk_len > PMK_LEN_SUITE_B_192)
-			pmk_len = PMK_LEN_SUITE_B_192;
-	} else if (pmk_len > PMK_LEN) {
-		pmk_len = PMK_LEN;
-	}
+	if (pmk_len > max_pmk_len)
+		pmk_len = max_pmk_len;
 
 	wpa_hexdump_key(MSG_DEBUG, "RSN: Cache PMK", pmk, pmk_len);
 #ifdef CONFIG_IEEE80211BE
@@ -7218,8 +7245,7 @@ int wpa_auth_pmksa_add(struct wpa_state_machine *sm, const u8 *pmk,
 				 sm->PTK.kck, sm->PTK.kck_len,
 				 wpa_auth_get_aa(sm),
 				 wpa_auth_get_spa(sm), session_timeout,
-				 eapol, sm->wpa_key_mgmt,
-				 RSN_HASH_NOT_SPECIFIED))
+				 eapol, sm->wpa_key_mgmt, hash))
 		return 0;
 
 	return -1;
