@@ -4214,3 +4214,44 @@ def test_ieee8021x_auth_eap_reauth_ptk_rekey(dev, apdev):
     """IEEE 802.1X Authentication frames and PTK rekeying after EAP reauthentication"""
     hapd = start_ieee8021x_auth_eap_reauth(dev, apdev)
     run_eap_reauth_and_ptk_rekey(dev[0], hapd)
+
+def run_ieee8021x_auth_pqc_eap_reauth(dev, apdev, profile):
+    check_pqc_capab(dev[0])
+    ssid = "test-pqc-reauth"
+    hapd = hostapd.add_ap(apdev[0], pqc_ap_params(ssid, str(profile)))
+    pqc_connect(dev[0], ssid, str(profile), eap_params=EAP_PSK_PARAMS)
+    hapd.wait_sta()
+    hwsim_utils.test_connectivity(dev[0], hapd)
+
+    run_eap_reauth_and_ptk_rekey(dev[0], hapd)
+
+    # The PMKSA from EAP reauthentication has to be valid for PMKSA caching
+    dev[0].request("DISCONNECT")
+    dev[0].wait_disconnected()
+    hapd.wait_sta_disconnect()
+    dev[0].dump_monitor()
+    dev[0].request("RECONNECT")
+    ev = dev[0].wait_event(["CTRL-EVENT-EAP-STARTED",
+                            "CTRL-EVENT-CONNECTED"], timeout=15)
+    if ev is None:
+        raise Exception("Reconnect timed out")
+    if "CTRL-EVENT-EAP-STARTED" in ev:
+        raise Exception("Unexpected EAP exchange instead of PMKSA caching")
+    hapd.wait_sta()
+    hwsim_utils.test_connectivity(dev[0], hapd)
+
+def test_ieee8021x_auth_pqc_eap_reauth_profile_16(dev, apdev):
+    """EAP reauthentication with the PQC AKM and security profile 16 (64-octet PMK)"""
+    run_ieee8021x_auth_pqc_eap_reauth(dev, apdev, 16)
+
+def test_ieee8021x_auth_pqc_eap_reauth_profile_17(dev, apdev):
+    """EAP reauthentication with the PQC AKM and security profile 17 (32-octet PMK)"""
+    run_ieee8021x_auth_pqc_eap_reauth(dev, apdev, 17)
+
+def test_ieee8021x_auth_pqc_eap_reauth_profile_18(dev, apdev):
+    """EAP reauthentication with the PQC AKM and security profile 18 (48-octet PMK)"""
+    run_ieee8021x_auth_pqc_eap_reauth(dev, apdev, 18)
+
+def test_ieee8021x_auth_pqc_eap_reauth_profile_19(dev, apdev):
+    """EAP reauthentication with the PQC AKM and security profile 19 (64-octet PMK)"""
+    run_ieee8021x_auth_pqc_eap_reauth(dev, apdev, 19)
