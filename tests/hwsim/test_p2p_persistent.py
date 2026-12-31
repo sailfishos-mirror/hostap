@@ -530,16 +530,20 @@ def test_persistent_group_missed_inv_resp(dev):
     dev[0].dump_monitor()
     peer = dev[0].get_peer(addr)
     # Drop the first Invitation Response frame
-    if "FAIL" in dev[0].request("SET ext_mgmt_frame_handling 1"):
+    if "FAIL" in dev[0].p2pdev_request("SET ext_mgmt_frame_handling 1"):
         raise Exception("Failed to enable external management frame handling")
     cmd = "P2P_INVITE persistent=" + peer['persistent'] + " peer=" + addr
     dev[0].global_request(cmd)
-    rx_msg = dev[0].mgmt_rx()
-    if rx_msg is None:
-        raise Exception("MGMT-RX timeout (no Invitation Response)")
+    while True:
+        rx_msg = dev[0].mgmt_rx(p2p_dev=True)
+        if rx_msg is None:
+            raise Exception("MGMT-RX timeout (no Invitation Response)")
+        if rx_msg['subtype'] == 13 and \
+           rx_msg['payload'][0:7] == b'\x04\x09\x50\x6f\x9a\x09\x04':
+            break
     time.sleep(2)
     # Allow following Invitation Response frame to go through
-    if "FAIL" in dev[0].request("SET ext_mgmt_frame_handling 0"):
+    if "FAIL" in dev[0].p2pdev_request("SET ext_mgmt_frame_handling 0"):
         raise Exception("Failed to disable external management frame handling")
     time.sleep(1)
     # Force the P2P Client side to be on its Listen channel for retry
