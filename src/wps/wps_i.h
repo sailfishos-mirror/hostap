@@ -124,6 +124,14 @@ struct wps_data {
 	int ext_reg;
 	int int_reg;
 
+	/**
+	 * ext_reg_pending - Waiting for an ER to reply to the last message
+	 *
+	 * This is set when a message from the Enrollee has been sent to
+	 * external Registrars and no response to it has been used yet.
+	 */
+	bool ext_reg_pending;
+
 	struct wps_credential *new_ap_settings;
 
 	void *dh_ctx;

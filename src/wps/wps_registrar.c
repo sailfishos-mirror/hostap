@@ -2255,6 +2255,7 @@ struct wpabuf * wps_registrar_get_msg(struct wps_data *wps,
 			os_free(p);
 			if (wps->ext_reg == 0)
 				wps->ext_reg = 1;
+			wps->ext_reg_pending = false;
 			return msg;
 		}
 	}
@@ -3534,6 +3535,21 @@ enum wps_process_res wps_registrar_process_msg(struct wps_data *wps,
 	{
 		struct wps_parse_attr attr;
 		int type;
+
+		if (op_code == WSC_MSG && wps->ext_reg_pending) {
+			/*
+			 * This is the same message being processed again due to
+			 * an ER having sent something that was not a response
+			 * to it, e.g., M2/M2D from another ER after the
+			 * Enrollee had already replied to the first M2. Do not
+			 * send the message to the ERs again since that would
+			 * make the selected ER terminate the protocol run.
+			 */
+			wpa_printf(MSG_DEBUG,
+				   "WPS: Continue waiting for a response from an external Registrar");
+			return WPS_PENDING;
+		}
+
 		if (wps_parse_msg(msg, &attr) < 0 || attr.msg_type == NULL)
 			type = -1;
 		else
@@ -3544,8 +3560,10 @@ enum wps_process_res wps_registrar_process_msg(struct wps_data *wps,
 						wps->mac_addr_e,
 						UPNP_WPS_WLANEVENT_TYPE_EAP,
 						msg);
-		if (op_code == WSC_MSG)
+		if (op_code == WSC_MSG) {
+			wps->ext_reg_pending = true;
 			return WPS_PENDING;
+		}
 	} else if (wps->wps->wps_upnp && wps->ext_reg && op_code == WSC_MSG) {
 		wpa_printf(MSG_DEBUG, "WPS: Skip internal processing - using "
 			   "external Registrar");
