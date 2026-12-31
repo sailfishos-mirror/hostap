@@ -3940,6 +3940,7 @@ void ieee80211_send_eap_req(struct hostapd_data *hapd, struct sta_info *sta,
 		struct rsn_pmksa_cache_auth *pmksa =
 			wpa_auth_get_pmksa_cache(hapd->wpa_auth, is_ml);
 		struct rsn_pmksa_cache_entry_auth *entry;
+		enum rsn_hash_alg pmkid_hash = RSN_HASH_NOT_SPECIFIED;
 #ifdef CONFIG_TESTING_OPTIONS
 		bool force_kdk = hapd->conf->force_kdk_derivation;
 #else /* CONFIG_TESTING_OPTIONS */
@@ -3969,8 +3970,8 @@ void ieee80211_send_eap_req(struct hostapd_data *hapd, struct sta_info *sta,
 #ifdef CONFIG_PQC
 		} else if (wpa_key_mgmt_pqc(sta->eap_auth_data.akm) &&
 			   sta->eap_auth_data.pqc_profile) {
-			pmk_len = wpa_hash_len(
-				sta->eap_auth_data.pqc_profile->hash);
+			pmkid_hash = sta->eap_auth_data.pqc_profile->hash;
+			pmk_len = wpa_hash_len(pmkid_hash);
 #endif /* CONFIG_PQC */
 		} else if (wpa_key_mgmt_sha384(sta->eap_auth_data.akm))
 			pmk_len = PMK_LEN_SUITE_B_192;
@@ -4004,7 +4005,7 @@ void ieee80211_send_eap_req(struct hostapd_data *hapd, struct sta_info *sta,
 					     sta->eap_auth_data.ptk.kck_len,
 					     aa, sta->addr, 0, sta->eapol_sm,
 					     sta->eap_auth_data.akm,
-					     RSN_HASH_NOT_SPECIFIED);
+					     pmkid_hash);
 		if (!entry) {
 			wpa_printf(MSG_INFO, "Failed to add PMKSA entry");
 			goto out;

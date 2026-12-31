@@ -146,6 +146,7 @@ static int sme_get_pmk_for_1x_auth(struct wpa_supplicant *wpa_s,
 	int key_mgmt;
 	size_t len;
 	int res;
+	enum rsn_hash_alg hash = RSN_HASH_NOT_SPECIFIED;
 
 	peer_addr = sme_get_peer_addr(wpa_s, external);
 	key_mgmt = sme_get_key_mgmt(wpa_s, external);
@@ -180,8 +181,10 @@ static int sme_get_pmk_for_1x_auth(struct wpa_supplicant *wpa_s,
 #ifdef CONFIG_PQC
 	/* IEEE P802.11bt/D1.0, 12.7.1.3: PMK_bits is the hash output length */
 	if (wpa_key_mgmt_pqc(key_mgmt) && wpa_s->auth_1x &&
-	    wpa_s->auth_1x->pqc_profile)
-		len = wpa_hash_len(wpa_s->auth_1x->pqc_profile->hash);
+	    wpa_s->auth_1x->pqc_profile) {
+		hash = wpa_s->auth_1x->pqc_profile->hash;
+		len = wpa_hash_len(hash);
+	}
 #endif /* CONFIG_PQC */
 
 	res = eapol_sm_get_key(wpa_s->eapol, pmk_buf, len);
@@ -195,7 +198,7 @@ static int sme_get_pmk_for_1x_auth(struct wpa_supplicant *wpa_s,
 
 	pmksa_cache_add(pmksa_cache, pmk_buf, len, NULL, NULL, 0, peer_addr,
 			wpa_s->own_addr, ssid, key_mgmt, NULL,
-			WLAN_AUTH_802_1X, RSN_HASH_NOT_SPECIFIED);
+			WLAN_AUTH_802_1X, hash);
 
 	return 0;
 }

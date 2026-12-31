@@ -3707,6 +3707,9 @@ int wpa_pmk_r1_to_ptk(const u8 *pmk_r1, size_t pmk_r1_len,
  * See rsn_pmkid_suite_b_192()
  * AKM: 00-0F-AC:13, 00-0F-AC:15, 00-0F-AC:17
  * PMKID = Truncate-128(HMAC-SHA-384(PMK, "PMK Name" || AA || SPA))
+ * PQC AKMs:
+ * PMKID = Truncate-128(HMAC-Hash(PMK, "PMK Name" || AA || SPA)) with the hash
+ * algorithm of the PQC profile
  * Otherwise:
  * PMKID = Truncate-128(HMAC-SHA-1(PMK, "PMK Name" || AA || SPA))
  */
@@ -3721,6 +3724,22 @@ void rsn_pmkid(const u8 *pmk, size_t pmk_len, const u8 *aa, const u8 *spa,
 	addr[0] = (u8 *) title;
 	addr[1] = aa;
 	addr[2] = spa;
+
+#ifdef CONFIG_PQC
+	if (alg == RSN_HASH_NOT_SPECIFIED && wpa_key_mgmt_pqc(akmp)) {
+		/*
+		 * The length of the PMK is the output length of the hash
+		 * algorithm of the PQC profile, so it identifies the algorithm
+		 * for callers that do not know the profile.
+		 */
+		if (pmk_len == SHA512_MAC_LEN)
+			alg = RSN_HASH_SHA512;
+		else if (pmk_len == SHA384_MAC_LEN)
+			alg = RSN_HASH_SHA384;
+		else
+			alg = RSN_HASH_SHA256;
+	}
+#endif /* CONFIG_PQC */
 
 	if (0) {
 #ifdef CONFIG_SHA512
