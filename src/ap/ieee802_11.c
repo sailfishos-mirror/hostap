@@ -5627,8 +5627,9 @@ static void hapd_initialize_pasn(struct hostapd_data *hapd,
 					 ap_sta_is_mld(hapd, sta) : false));
 
 	pasn->comeback_after = hapd->conf->pasn_comeback_after;
-	pasn->comeback_idx = hapd->comeback_idx;
-	pasn->comeback_key =  hapd->comeback_key;
+	pasn->comeback_key = hapd->comeback_key;
+	pasn->last_comeback_key_update = &hapd->last_comeback_key_update;
+	pasn->comeback_idx = &hapd->comeback_idx;
 	pasn->comeback_pending_idx = hapd->comeback_pending_idx;
 
 	pasn->sec_prof_enabled = hapd->conf->security_profiles;
