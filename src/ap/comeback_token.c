@@ -40,6 +40,10 @@ int check_comeback_token(const u8 *comeback_key,
 	u16 token_idx;
 	u8 idx;
 
+	/* No tokens have been sent if the comeback state is not available */
+	if (!comeback_key || !comeback_pending_idx)
+		return -1;
+
 	if (token_len != SHA256_MAC_LEN ||
 	    comeback_token_hash(comeback_key, addr, &idx) < 0)
 		return -1;
@@ -81,6 +85,10 @@ auth_build_token_req(struct os_reltime *last_comeback_key_update,
 	size_t len[2];
 	u8 p_idx;
 	u16 token_idx;
+
+	if (!last_comeback_key_update || !comeback_key || !comeback_idx ||
+	    !comeback_pending_idx)
+		return NULL;
 
 	os_get_reltime(&now);
 	if (!os_reltime_initialized(last_comeback_key_update) ||
