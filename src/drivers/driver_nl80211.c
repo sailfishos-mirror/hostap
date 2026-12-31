@@ -8350,7 +8350,8 @@ static int wpa_driver_nl80211_set_mode_impl(
 	struct wpa_driver_nl80211_data *drv = bss->drv;
 	int ret = -1;
 	int i;
-	int was_ap = is_ap_interface(drv->nlmode);
+	enum nl80211_iftype old_nlmode = drv->nlmode;
+	int was_ap = is_ap_interface(old_nlmode);
 	int res;
 	int mode_switch_res;
 
@@ -8464,6 +8465,20 @@ done:
 			   "nl80211: Interface %s mode changed to non-P2P - re-enable 11b rates",
 			   bss->ifname);
 		nl80211_disable_11b_rates(drv, drv->ifindex, 0);
+	}
+
+	if (bss->nl_preq && nlmode != old_nlmode) {
+		/*
+		 * cfg80211 removes all frame registrations when the interface
+		 * type changes, so the previously enabled Probe Request
+		 * reporting is not functional anymore. Clear the state to allow
+		 * reporting to be enabled again when it is needed in the new
+		 * mode.
+		 */
+		wpa_printf(MSG_DEBUG,
+			   "nl80211: Clear Probe Request reporting nl_preq=%p due to mode change",
+			   bss->nl_preq);
+		nl80211_destroy_eloop_handle(&bss->nl_preq, 0);
 	}
 
 	if (is_ap_interface(nlmode)) {
