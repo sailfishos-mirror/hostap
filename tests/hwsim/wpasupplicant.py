@@ -1246,6 +1246,12 @@ class WpaSupplicant:
         raise Exception("Could not find BSS " + bssid + " in scan")
 
     def flush_scan_cache(self, freq=2417):
+        # mac80211 may still have a Probe Response frame from a scan that was
+        # completed just before this queued for processing and that frame would
+        # be added to the cfg80211 BSS table only after the scans below if those
+        # are started before the frame has been processed. Wait a bit to allow
+        # that to happen before clearing the entries.
+        time.sleep(0.02)
         for i in range(3):
             self.request("BSS_FLUSH 0")
             try:
