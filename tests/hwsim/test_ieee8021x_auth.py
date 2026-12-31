@@ -4304,3 +4304,60 @@ def test_ieee8021x_auth_pqc_pmksa_caching_eap_reauth(dev, apdev):
     pqc_connect(dev[0], ssid, "16", eap_params=EAP_PSK_PARAMS)
     hapd.wait_sta()
     run_pmksa_caching_eap_reauth_ptk_rekey(dev[0], hapd)
+
+def run_ieee8021x_auth_pqc_pmkid(dev, apdev, profile, hash_alg):
+    check_pqc_capab(dev[0])
+    ssid = "test-pqc-pmkid"
+    params = pqc_ap_params(ssid, str(profile))
+    # The PMKID from the initial association is replaced with PMKSA caching
+    # privacy, so disable that to be able to check the initial value.
+    params["pmksa_caching_privacy"] = "0"
+    hapd = hostapd.add_ap(apdev[0], params)
+    pqc_connect(dev[0], ssid, str(profile), eap_params=EAP_PSK_PARAMS)
+    hapd.wait_sta()
+
+    aa = binascii.unhexlify(hapd.own_addr().replace(':', ''))
+    spa = binascii.unhexlify(dev[0].own_addr().replace(':', ''))
+    id = dev[0].get_status_field("id")
+    pmkid, pmk = ieee8021x_auth_get_pmksa(dev[0], hapd, id)
+    expected = hmac.new(binascii.unhexlify(pmk), b"PMK Name" + aa + spa,
+                        hash_alg).hexdigest()[0:32]
+    if pmkid != expected:
+        raise Exception("Unexpected PMKID in wpa_supplicant: %s (expected %s)" %
+                        (pmkid, expected))
+    if expected not in hapd.request("PMKSA"):
+        raise Exception("Expected PMKID not found in hostapd")
+
+    reconnect_with_pmksa_caching(dev[0], hapd)
+
+    # Without a PMKSA cache entry, the AP derives the PMKID for EAPOL-Key msg
+    # 1/4 from the PMK. That needs to match the initial PMKID to avoid having to
+    # go through full EAP authentication.
+    hapd.request("PMKSA_FLUSH")
+    dev[0].dump_monitor()
+    if "OK" not in hapd.request("REKEY_PTK " + dev[0].own_addr()):
+        raise Exception("REKEY_PTK failed")
+    ev = dev[0].wait_event(["CTRL-EVENT-EAP-STARTED",
+                            "WPA: Key negotiation completed",
+                            "CTRL-EVENT-DISCONNECTED"], timeout=10)
+    if ev is None:
+        raise Exception("PTK rekey timed out")
+    if "WPA: Key negotiation completed" not in ev:
+        raise Exception("PMKID in msg 1/4 not accepted: " + ev)
+    hwsim_utils.test_connectivity(dev[0], hapd)
+
+def test_ieee8021x_auth_pqc_pmkid_profile_16(dev, apdev):
+    """PMKID with the PQC AKM and security profile 16 (SHA-512)"""
+    run_ieee8021x_auth_pqc_pmkid(dev, apdev, 16, hashlib.sha512)
+
+def test_ieee8021x_auth_pqc_pmkid_profile_17(dev, apdev):
+    """PMKID with the PQC AKM and security profile 17 (SHA-256)"""
+    run_ieee8021x_auth_pqc_pmkid(dev, apdev, 17, hashlib.sha256)
+
+def test_ieee8021x_auth_pqc_pmkid_profile_18(dev, apdev):
+    """PMKID with the PQC AKM and security profile 18 (SHA-384)"""
+    run_ieee8021x_auth_pqc_pmkid(dev, apdev, 18, hashlib.sha384)
+
+def test_ieee8021x_auth_pqc_pmkid_profile_19(dev, apdev):
+    """PMKID with the PQC AKM and security profile 19 (SHA-512)"""
+    run_ieee8021x_auth_pqc_pmkid(dev, apdev, 19, hashlib.sha512)
