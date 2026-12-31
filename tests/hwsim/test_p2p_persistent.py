@@ -547,6 +547,10 @@ def test_persistent_group_missed_inv_resp(dev):
     ev = dev[0].wait_global_event(["P2P-INVITATION-RESULT"], timeout=15)
     if ev is None:
         raise Exception("Invitation result timed out")
+    # Give the P2P Client side time to process TX status for the Invitation
+    # Response frame. P2P_STOP_FIND before that would drop the pending TX and
+    # the group formation timeout would not be rescheduled.
+    time.sleep(0.1)
     # Allow P2P Client side to continue connection-to-GO attempts
     dev[1].p2p_stop_find()
 
