@@ -9000,6 +9000,10 @@ int wpas_p2p_prov_disc(struct wpa_supplicant *wpa_s, const u8 *peer_addr,
 		wpa_s->p2p2 = true;
 		config_methods = 0;
 		wpa_s->p2p_bootstrap = bootstrap;
+		/* Only bootstrapping was requested, so do not continue to PASN
+		 * based on parameters from an earlier wpas_p2p_connect() call.
+		 */
+		wpa_s->p2p_pd_before_go_neg = 0;
 		wpas_p2p_set_bootstrap_peer(wpa_s, peer_addr);
 		p2p_set_req_bootstrap_method(wpa_s->global->p2p, peer_addr,
 					     bootstrap);
