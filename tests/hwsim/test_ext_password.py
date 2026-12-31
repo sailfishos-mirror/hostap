@@ -1241,6 +1241,32 @@ def test_ext_password_pkcs11_not_stored(dev, apdev, params):
         finally:
             p.stop()
 
+def test_ext_password_pkcs11_read_only(dev, apdev, params):
+    """External password storage on a PKCS#11 token and a read-only network"""
+    prefix = "ext_password_pkcs11_read_only"
+    module, env = softhsm_token(params, prefix)
+    uri = "pkcs11:token=wifi?module-path=%s&pin-value=1234" % module
+    # Not prefix.*: run-tests.py reads those files after the test
+    ro_conf = os.path.join(params['logdir'], 'conf-ro-' + prefix)
+    with open(ro_conf, "w") as f:
+        f.write('network={\n\tssid="ext-pw-ro"\n\tpsk=ext:ro1\n')
+        f.write('\tdisabled=1\n}\n')
+    with HWSimRadio() as (radio, iface):
+        p = Pkcs11Wpas(iface, params, prefix, env)
+        try:
+            wpas = p.start(uri, args=['-I', ro_conf])
+            ids = {n['ssid']: n['id'] for n in wpas.list_networks()}
+            wpas.set_network_quoted(ids["ext-pw-ro"], "psk", "12345678")
+            wpas.set_network_quoted(ids["ext-pw-psk"], "psk", "12345678")
+            p.save("12345678")
+            if softhsm_objects(module, env, "psk1") != 1:
+                raise Exception("PSK not stored")
+            # The read-only network is not saved, so its PSK is not stored
+            if softhsm_objects(module, env, "ro1") != 0:
+                raise Exception("PSK of a read-only network stored")
+        finally:
+            p.stop()
+
 def test_ext_password_pkcs11_module_name(dev, apdev, params):
     """External password storage on a PKCS#11 token with module-name"""
     prefix = "ext_password_pkcs11_module_name"
