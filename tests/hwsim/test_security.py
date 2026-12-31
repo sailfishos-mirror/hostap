@@ -411,11 +411,15 @@ def test_security_mld_vlan_other_sta(dev, apdev):
         HWSimRadio(use_mlo=True) as (wpas_radio2, wpas_iface2):
         hapd0, hapd1 = start_mld_vlan_ap(hapd_iface)
         wpas = mld_vlan_connect(wpas_iface, [hapd0, hapd1], 1)
-        hapd1.wait_sta()
+        # The connection is reported on both links. Process both events to avoid
+        # confusing them with the ones for the second STA.
+        for hapd in [hapd0, hapd1]:
+            hapd.wait_sta(addr=wpas.own_addr())
         hwsim_utils.test_connectivity_iface(wpas, hapd1, "brvlan1")
 
         wpas2 = mld_vlan_connect(wpas_iface2, [hapd0, hapd1], 0)
-        hapd0.wait_sta()
+        for hapd in [hapd0, hapd1]:
+            hapd.wait_sta(addr=wpas2.own_addr())
 
         for i in range(3):
             mld_reconf_link(wpas2, [hapd0, hapd1], 1, False)
@@ -623,7 +627,10 @@ def run_security_mld_remove_link_during_rekey(assoc_link):
         wpas.connect(ssid, sae_password="12345678", key_mgmt="SAE",
                      ieee80211w="2", scan_freq="2412 2437",
                      bssid=hapds[assoc_link].own_addr())
-        hapds[assoc_link].wait_sta()
+        # The connection is reported on both links. Process both events to avoid
+        # confusing them with the one for the second STA.
+        for hapd in hapds:
+            hapd.wait_sta(addr=wpas.own_addr())
         if "link_id=%d" % (1 - assoc_link) not in wpas.request("MLO_STATUS"):
             raise Exception("Second link not included in the association")
 
@@ -635,7 +642,7 @@ def run_security_mld_remove_link_during_rekey(assoc_link):
         wpas2.connect(ssid, sae_password="12345678", key_mgmt="SAE",
                       ieee80211w="2", scan_freq="2437",
                       bssid=hapd1.own_addr())
-        hapd1.wait_sta()
+        hapd1.wait_sta(addr=wpas2.own_addr())
         if "link_id=0" in wpas2.request("MLO_STATUS"):
             raise Exception("Unexpected link 0 for the second STA")
         hwsim_utils.test_connectivity(wpas2, hapd1)
