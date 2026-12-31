@@ -4186,19 +4186,20 @@ def run_eap_reauth_and_ptk_rekey(dev, hapd):
             raise Exception("REKEY_PTK failed")
         pqc_wait_ptk_rekey(dev, hapd)
 
-def start_ieee8021x_auth_eap_reauth(dev, apdev, eap_reauth_period=None):
+def start_ieee8021x_auth_eap_reauth(dev, apdev, eap_reauth_period=None,
+                                    privacy="1"):
     ssid = "test-ieee8021x-auth-reauth"
     params = hostapd.wpa2_eap_params(ssid=ssid)
     params["wpa_key_mgmt"] = "WPA-EAP-SHA256"
     params["ieee80211w"] = "2"
     params["eap_using_authentication_frames"] = "1"
     params["assoc_frame_encryption"] = "1"
-    params["pmksa_caching_privacy"] = "1"
+    params["pmksa_caching_privacy"] = privacy
     if eap_reauth_period:
         params["eap_reauth_period"] = eap_reauth_period
     hapd = hostapd.add_ap(apdev[0], params)
     dev[0].connect(ssid, key_mgmt="WPA-EAP-SHA256", ieee80211w="2",
-                   scan_freq="2412", pmksa_privacy="1",
+                   scan_freq="2412", pmksa_privacy=privacy,
                    eap_over_auth_frame="1", **EAP_PSK_PARAMS)
     hapd.wait_sta()
     hwsim_utils.test_connectivity(dev[0], hapd)
@@ -4255,3 +4256,51 @@ def test_ieee8021x_auth_pqc_eap_reauth_profile_18(dev, apdev):
 def test_ieee8021x_auth_pqc_eap_reauth_profile_19(dev, apdev):
     """EAP reauthentication with the PQC AKM and security profile 19 (64-octet PMK)"""
     run_ieee8021x_auth_pqc_eap_reauth(dev, apdev, 19)
+
+def reconnect_with_pmksa_caching(dev, hapd):
+    dev.request("DISCONNECT")
+    dev.wait_disconnected()
+    hapd.wait_sta_disconnect()
+    dev.dump_monitor()
+    dev.request("RECONNECT")
+    ev = dev.wait_event(["CTRL-EVENT-EAP-STARTED",
+                         "CTRL-EVENT-CONNECTED"], timeout=15)
+    if ev is None:
+        raise Exception("Reconnect timed out")
+    if "CTRL-EVENT-EAP-STARTED" in ev:
+        raise Exception("Unexpected EAP exchange instead of PMKSA caching")
+    hapd.wait_sta()
+    hwsim_utils.test_connectivity(dev, hapd)
+
+def test_ieee8021x_auth_pmksa_caching_eap_reauth(dev, apdev):
+    """IEEE 802.1X Authentication frames and periodic EAP reauthentication after PMKSA caching"""
+    hapd = start_ieee8021x_auth_eap_reauth(dev, apdev, eap_reauth_period="3")
+    reconnect_with_pmksa_caching(dev[0], hapd)
+    for i in range(2):
+        wait_eap_reauth(dev[0], hapd)
+
+def run_pmksa_caching_eap_reauth_ptk_rekey(dev, hapd):
+    reconnect_with_pmksa_caching(dev, hapd)
+    run_eap_reauth_and_ptk_rekey(dev, hapd)
+    # Verify the PMKSA from EAP reauthentication
+    reconnect_with_pmksa_caching(dev, hapd)
+    run_eap_reauth_and_ptk_rekey(dev, hapd)
+
+def test_ieee8021x_auth_pmksa_caching_eap_reauth_ptk_rekey(dev, apdev):
+    """IEEE 802.1X Authentication frames and EAP reauthentication and PTK rekeying after PMKSA caching"""
+    hapd = start_ieee8021x_auth_eap_reauth(dev, apdev)
+    run_pmksa_caching_eap_reauth_ptk_rekey(dev[0], hapd)
+
+def test_ieee8021x_auth_pmksa_caching_eap_reauth_ptk_rekey_no_privacy(dev, apdev):
+    """IEEE 802.1X Authentication frames and EAP reauthentication after PMKSA caching without privacy"""
+    hapd = start_ieee8021x_auth_eap_reauth(dev, apdev, privacy="0")
+    run_pmksa_caching_eap_reauth_ptk_rekey(dev[0], hapd)
+
+def test_ieee8021x_auth_pqc_pmksa_caching_eap_reauth(dev, apdev):
+    """EAP reauthentication and PTK rekeying with the PQC AKM after PMKSA caching"""
+    check_pqc_capab(dev[0])
+    ssid = "test-pqc-reauth"
+    hapd = hostapd.add_ap(apdev[0], pqc_ap_params(ssid, "16"))
+    pqc_connect(dev[0], ssid, "16", eap_params=EAP_PSK_PARAMS)
+    hapd.wait_sta()
+    run_pmksa_caching_eap_reauth_ptk_rekey(dev[0], hapd)
