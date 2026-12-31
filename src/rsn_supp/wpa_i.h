@@ -211,6 +211,15 @@ struct wpa_sm {
 	const struct wpabuf *pqc_rekey_msg1;
 	const struct wpabuf *pqc_rekey_dhss;
 	const struct wpabuf *pqc_rekey_ml_kem_ss;
+
+	/*
+	 * PTKs from the replies to the earlier transmissions of the pending
+	 * EAPOL-Key msg 1/4, newest first. The Authenticator might accept a
+	 * reply to any of its transmissions; sm->tptk covers the latest one.
+	 */
+#define PQC_REKEY_MAX_PREV_TPTK 3
+	struct wpa_ptk pqc_prev_tptk[PQC_REKEY_MAX_PREV_TPTK];
+	unsigned int num_pqc_prev_tptk;
 #endif /* CONFIG_PQC */
 	u16 pasn_group;
 

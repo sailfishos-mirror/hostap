@@ -620,6 +620,62 @@ static int wpa_pqc_rekey_derive_ptk(struct wpa_sm *sm, const u8 *msg2,
 	return ret;
 }
 
+
+static void wpa_pqc_rekey_clear_prev_tptk(struct wpa_sm *sm)
+{
+	os_memset(sm->pqc_prev_tptk, 0, sizeof(sm->pqc_prev_tptk));
+	sm->num_pqc_prev_tptk = 0;
+}
+
+
+/*
+ * The PTK of a PQC PTK rekey depends on the exact msg 1/4 and msg 2/4 frames,
+ * so each reply to a retransmitted msg 1/4 results in a different PTK. It is
+ * not known which one of the replies the Authenticator uses until msg 3/4 has
+ * been received, so keep the PTKs from the earlier replies.
+ */
+static void wpa_pqc_rekey_save_tptk(struct wpa_sm *sm, const u8 *anonce)
+{
+	if (!sm->tptk_set ||
+	    os_memcmp(sm->anonce, anonce, WPA_NONCE_LEN) != 0) {
+		/* Not a retransmission of the pending msg 1/4 */
+		wpa_pqc_rekey_clear_prev_tptk(sm);
+		return;
+	}
+
+	os_memmove(&sm->pqc_prev_tptk[1], &sm->pqc_prev_tptk[0],
+		   (PQC_REKEY_MAX_PREV_TPTK - 1) * sizeof(struct wpa_ptk));
+	os_memcpy(&sm->pqc_prev_tptk[0], &sm->tptk, sizeof(struct wpa_ptk));
+	if (sm->num_pqc_prev_tptk < PQC_REKEY_MAX_PREV_TPTK)
+		sm->num_pqc_prev_tptk++;
+}
+
+
+/* Move to using an earlier TPTK if that is what the Authenticator used */
+static void wpa_pqc_rekey_select_tptk(struct wpa_sm *sm,
+				      struct wpa_eapol_key *key, u16 ver,
+				      const u8 *buf, size_t len,
+				      const u8 *mic, size_t mic_len)
+{
+	unsigned int i;
+
+	for (i = 0; i < sm->num_pqc_prev_tptk; i++) {
+		const struct wpa_ptk *ptk = &sm->pqc_prev_tptk[i];
+
+		os_memset(key + 1, 0, mic_len);
+		if (wpa_eapol_key_mic(ptk->kck, ptk->kck_len, sm->key_mgmt,
+				      sm->hash_alg, ver, buf, len,
+				      (u8 *) (key + 1), sm->pasn_group) < 0 ||
+		    os_memcmp_const(mic, key + 1, mic_len) != 0)
+			continue;
+
+		wpa_dbg(sm->ctx->msg_ctx, MSG_DEBUG,
+			"RSN: Authenticator used an earlier EAPOL-Key msg 2/4 for PTK rekeying");
+		os_memcpy(&sm->tptk, ptk, sizeof(sm->tptk));
+		return;
+	}
+}
+
 #endif /* CONFIG_PQC */
 
 
@@ -1191,6 +1247,7 @@ static void wpa_supplicant_process_1_of_4(struct wpa_sm *sm,
 		 * The PTK is derived once msg 2/4 has been built. The hash
 		 * algorithm is needed before that for the Key MIC length.
 		 */
+		wpa_pqc_rekey_save_tptk(sm, key->key_nonce);
 		os_memset(ptk, 0, sizeof(*ptk));
 		ptk->hash_alg = pqc_profile_get(
 			sm->security_profile->number)->hash;
@@ -3804,6 +3861,9 @@ static void wpa_sm_tptk_to_ptk(struct wpa_sm *sm)
 	sm->ptk_set = 1;
 	os_memcpy(&sm->ptk, &sm->tptk, sizeof(sm->ptk));
 	os_memset(&sm->tptk, 0, sizeof(sm->tptk));
+#ifdef CONFIG_PQC
+	wpa_pqc_rekey_clear_prev_tptk(sm);
+#endif /* CONFIG_PQC */
 	sm->hash_alg = sm->ptk.hash_alg;
 
 	if (wpa_sm_pmf_enabled(sm)) {
@@ -3834,6 +3894,10 @@ static int wpa_supplicant_verify_eapol_key_mic(struct wpa_sm *sm,
 				     sm->pasn_group);
 
 	os_memcpy(mic, key + 1, mic_len);
+#ifdef CONFIG_PQC
+	if (sm->tptk_set)
+		wpa_pqc_rekey_select_tptk(sm, key, ver, buf, len, mic, mic_len);
+#endif /* CONFIG_PQC */
 	if (sm->tptk_set) {
 		os_memset(key + 1, 0, mic_len);
 		if (wpa_eapol_key_mic(sm->tptk.kck, sm->tptk.kck_len,
@@ -4807,6 +4871,9 @@ static void wpa_sm_clear_ptk(struct wpa_sm *sm)
 	os_memset(&sm->ptk, 0, sizeof(sm->ptk));
 	sm->tptk_set = 0;
 	os_memset(&sm->tptk, 0, sizeof(sm->tptk));
+#ifdef CONFIG_PQC
+	wpa_pqc_rekey_clear_prev_tptk(sm);
+#endif /* CONFIG_PQC */
 	os_memset(&sm->gtk, 0, sizeof(sm->gtk));
 	os_memset(&sm->gtk_wnm_sleep, 0, sizeof(sm->gtk_wnm_sleep));
 	os_memset(&sm->igtk, 0, sizeof(sm->igtk));
