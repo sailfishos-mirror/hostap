@@ -1351,6 +1351,62 @@ void ieee802_1x_receive(struct hostapd_data *hapd, const u8 *sa, const u8 *buf,
 }
 
 
+#ifdef CONFIG_IEEE8021X_AUTH
+/*
+ * PMKSA caching was used with IEEE 802.1X authentication utilizing
+ * Authentication frames, i.e., there was no EAP exchange that would have set up
+ * the EAPOL state machines. Set them up to already authenticated state to allow
+ * EAP reauthentication during the association.
+ */
+static void ieee802_1x_epp_pmksa_cached(struct hostapd_data *hapd,
+					struct sta_info *sta)
+{
+	struct rsn_pmksa_cache_entry_auth *pmksa;
+	struct eapol_state_machine *sm;
+
+	/* Do not leave the MSK from an earlier EAP authentication available */
+	if (sta->eapol_sm)
+		ieee802_1x_free_station(hapd, sta);
+
+	sm = ieee802_1x_alloc_eapol_sm(hapd, sta);
+	if (!sm) {
+		hostapd_logger(hapd, sta->addr, HOSTAPD_MODULE_IEEE8021X,
+			       HOSTAPD_LEVEL_INFO,
+			       "failed to allocate state machine");
+		return;
+	}
+	sta->eapol_sm = sm;
+
+	hostapd_logger(hapd, sta->addr, HOSTAPD_MODULE_IEEE8021X,
+		       HOSTAPD_LEVEL_DEBUG,
+		       "PMK from PMKSA cache - skip IEEE 802.1X/EAP");
+	sm->flags |= EAPOL_SM_FROM_PMKSA_CACHE;
+	sm->eap_if->portEnabled = true;
+	sm->keyRun = true;
+	sm->eap_if->eapKeyAvailable = true;
+	sm->auth_pae_state = AUTH_PAE_AUTHENTICATING;
+	sm->be_auth_state = BE_AUTH_SUCCESS;
+	sm->authSuccess = true;
+	sm->authFail = false;
+	/* The TK has already been configured */
+	sm->portValid = true;
+	if (sm->eap)
+		eap_sm_notify_cached(sm->eap);
+
+	pmksa = wpa_auth_sta_get_pmksa(sta->wpa_sm);
+	if (!pmksa)
+		pmksa = pmksa_cache_auth_get(
+			wpa_auth_get_pmksa_cache(hapd->wpa_auth,
+						 ap_sta_is_mld(hapd, sta)),
+			sta->addr, sta->eap_auth_data.epp_pmkid_cur);
+	pmksa_cache_to_eapol_data(hapd, pmksa, sm);
+
+	/* Use Data frames for EAP reauthentication */
+	sta->epp_eap_done = true;
+}
+#endif /* CONFIG_IEEE8021X_AUTH */
+
+
 /**
  * ieee802_1x_new_station - Start IEEE 802.1X authentication
  * @hapd: hostapd BSS data
@@ -1392,8 +1448,11 @@ void ieee802_1x_new_station(struct hostapd_data *hapd, struct sta_info *sta)
 
 #ifdef CONFIG_IEEE8021X_AUTH
 	if (sta->auth_alg == WLAN_AUTH_802_1X) {
-		wpa_printf(MSG_DEBUG,
-			   "IEEE 802.1X: Ignore STA - EAP in Authentication frames");
+		if (sta->epp_eap_done)
+			wpa_printf(MSG_DEBUG,
+				   "IEEE 802.1X: Ignore STA - EAP in Authentication frames");
+		else
+			ieee802_1x_epp_pmksa_cached(hapd, sta);
 		return;
 	}
 #endif /* CONFIG_IEEE8021X_AUTH */
