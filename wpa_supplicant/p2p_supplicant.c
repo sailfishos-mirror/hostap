@@ -3558,7 +3558,8 @@ static void wpas_prov_disc_fail(void *ctx, const u8 *peer,
 		return;
 	}
 
-	if (status == P2P_PROV_DISC_TIMEOUT_JOIN) {
+	if (status == P2P_PROV_DISC_TIMEOUT_JOIN &&
+	    wpa_s->pending_pd_before_join) {
 		wpa_s->pending_pd_before_join = 0;
 		wpa_printf(MSG_DEBUG, "P2P: Starting pending "
 			   "join-existing-group operation (no ACK for PD "
