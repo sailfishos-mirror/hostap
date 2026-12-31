@@ -165,6 +165,54 @@ def test_grpform_ext_listen_cli_probe(dev):
     finally:
         dev[0].global_request("SET p2p_cli_probe 0")
 
+def test_grpform_cli_probe_disable(dev):
+    """P2P client and p2p_cli_probe disabled during a connection"""
+    try:
+        run_grpform_cli_probe_disable(dev)
+    finally:
+        dev[0].global_request("SET p2p_cli_probe 0")
+
+def run_grpform_cli_probe_disable(dev):
+    addr2 = dev[2].p2p_dev_addr()
+
+    if "OK" not in dev[0].global_request("SET p2p_cli_probe 1"):
+        raise Exception("Failed to set p2p_cli_probe")
+    go_neg_pbc(i_dev=dev[0], r_dev=dev[1], r_listen=True,
+               i_freq="2417", r_freq="2417", i_intent=1, r_intent=15)
+    dev[2].p2p_find(freq=2417)
+    for i in range(20):
+        if dev[0].peer_known(addr2, full=False):
+            break
+        time.sleep(0.25)
+    else:
+        raise Exception("Probe Request frame not reported with p2p_cli_probe=1")
+    dev[2].p2p_stop_find()
+
+    # The new value takes effect when the current connection is terminated.
+    if "OK" not in dev[0].global_request("SET p2p_cli_probe 0"):
+        raise Exception("Failed to clear p2p_cli_probe")
+    remove_group(dev[0], dev[1])
+    for i in range(3):
+        dev[i].global_request("P2P_FLUSH")
+        dev[i].dump_monitor()
+
+    go_neg_pbc(i_dev=dev[0], r_dev=dev[1], r_listen=True,
+               i_freq="2417", r_freq="2417", i_intent=1, r_intent=15)
+    # Go through Listen state during the connection. Probe Request reporting
+    # needs to be disabled at the end of it.
+    if "OK" not in dev[0].global_request("P2P_LISTEN 1"):
+        raise Exception("P2P_LISTEN failed")
+    time.sleep(1.5)
+    dev[0].p2p_stop_find()
+    if dev[0].peer_known(addr2, full=False):
+        raise Exception("Unexpected peer entry before the second discovery")
+    dev[2].p2p_find(freq=2417)
+    time.sleep(2)
+    dev[2].p2p_stop_find()
+    if dev[0].peer_known(addr2, full=False):
+        raise Exception("Probe Request frame reported with p2p_cli_probe=0")
+    remove_group(dev[0], dev[1])
+
 def run_grpform_ext_listen(dev):
     addr0 = dev[0].p2p_dev_addr()
     try:
