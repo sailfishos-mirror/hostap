@@ -1030,6 +1030,45 @@ def test_pasn_comeback_multi(dev, apdev):
 
         check_pasn_ptk(dev[i], hapd, "CCMP")
 
+def test_pasn_comeback_two_sta(dev, apdev):
+    """PASN comeback token use after another STA requested a token"""
+    for i in range(2):
+        check_pasn_capab(dev[i])
+
+    params = pasn_ap_params("PASN", "CCMP", "19")
+    params['anti_clogging_threshold'] = '0'
+    hapd = start_pasn_ap(apdev[0], params)
+    bssid = hapd.own_addr()
+    cmd = "PASN_START bssid=%s akmp=PASN cipher=CCMP group=19" % bssid
+
+    comeback = []
+    for i in range(2):
+        dev[i].flush_scan_cache()
+        dev[i].scan(type="ONLY", freq=2412)
+        if "OK" not in dev[i].request(cmd):
+            raise Exception("Failed to start PASN authentication")
+
+        ev = dev[i].wait_event(["PASN-AUTH-STATUS"], 3)
+        if not ev:
+            raise Exception("PASN: PASN-AUTH-STATUS not seen")
+        if bssid + " akmp=PASN, status=30 comeback_after=" not in ev:
+            raise Exception("PASN: unexpected status")
+        comeback.append(re.split("comeback=", ev)[1])
+
+    # The token sent to the first STA needs to remain valid after the AP has
+    # sent a token to the second STA.
+    for i in range(2):
+        if "OK" not in dev[i].request(cmd + " comeback=" + comeback[i]):
+            raise Exception("Failed to start PASN authentication")
+
+        ev = dev[i].wait_event(["PASN-AUTH-STATUS"], 3)
+        if not ev:
+            raise Exception("PASN: PASN-AUTH-STATUS not seen")
+        if bssid + " akmp=PASN, status=0" not in ev:
+            raise Exception("PASN: unexpected status with comeback token")
+
+        check_pasn_ptk(dev[i], hapd, "CCMP")
+
 def test_pasn_kdk_derivation(dev, apdev):
     """PASN authentication with forced KDK derivation"""
     check_pasn_capab(dev[0])
