@@ -3029,7 +3029,9 @@ def upnp_soap_action(conn, path, action, include_soap_action=True,
     act = ET.SubElement(body, "{%s}%s" % (wpsns, action))
     if newmsg:
         msg = ET.SubElement(act, "NewMessage")
-        msg.text = base64.b64encode(newmsg.encode()).decode()
+        if not isinstance(newmsg, bytes):
+            newmsg = newmsg.encode()
+        msg.text = base64.b64encode(newmsg).decode()
     if neweventtype:
         msg = ET.SubElement(act, "NewWLANEventType")
         msg.text = neweventtype
@@ -6258,6 +6260,156 @@ def test_ap_wps_set_selected_registrar_proto(dev, apdev):
         resp = conn.getresponse()
         if resp.status != status:
             raise Exception("Unexpected HTTP response: %d (expected %d)" % (resp.status, status))
+
+def test_ap_wps_upnp_late_m2(dev, apdev):
+    """WPS AP and M2 from another ER while waiting for M4"""
+    ap_uuid = "27ea801a-9e5c-4e73-bd82-f89cbcd10d7e"
+    hapd = add_ssdp_ap(apdev[0], ap_uuid)
+    bssid = hapd.own_addr()
+    addr = dev[0].own_addr()
+    mac_addr = binascii.unhexlify(addr.replace(':', ''))
+
+    location = ssdp_get_location(ap_uuid)
+    urls = upnp_get_urls(location)
+    eventurl = urlparse(urls['event_sub_url'])
+    ctrlurl = urlparse(urls['control_url'])
+    conn = HTTPConnection(urlparse(location).netloc, timeout=1)
+
+    # Message types of the EAP messages that were proxied to the ER
+    events = []
+
+    class WPSERHTTPServer(StreamRequestHandler):
+        def handle(self):
+            length = 0
+            while True:
+                line = self.rfile.readline().strip().decode()
+                if not line:
+                    break
+                name, _, value = line.partition(':')
+                if name.lower() == "content-length":
+                    length = int(value)
+            body = self.rfile.read(length).decode()
+            self.wfile.write(gen_wps_event())
+            if "<WLANEvent>" not in body:
+                return
+            val = body.split("<WLANEvent>")[1].split("</WLANEvent>")[0]
+            val = base64.b64decode(val)
+            # WLANEventType (1 = Probe Request, 2 = EAP), WLANEventMAC
+            if len(val) < 18 or val[0] != 2:
+                return
+            data = val[18:]
+            while len(data) >= 4:
+                attr, alen = struct.unpack('>HH', data[0:4])
+                if attr == ATTR_MSG_TYPE:
+                    logger.debug("ER received message type %d" % data[4])
+                    events.append(data[4])
+                data = data[4 + alen:]
+
+    def er_wait_msg(msg_type):
+        for i in range(20):
+            if msg_type in events:
+                return
+            server.handle_request()
+        raise Exception("ER did not receive message type %d" % msg_type)
+
+    def er_send(attrs):
+        resp = upnp_soap_action(conn, ctrlurl.path, "PutWLANResponse",
+                                newmsg=attrs, neweventtype="2",
+                                neweventmac=addr)
+        resp.read()
+        if resp.status != 200:
+            raise Exception("Unexpected HTTP response: %d" % resp.status)
+
+    server = MyTCPServer(("127.0.0.1", 12345), WPSERHTTPServer)
+    server.timeout = 1
+
+    try:
+        headers = {"callback": '<http://127.0.0.1:12345/event>',
+                   "NT": "upnp:event",
+                   "timeout": "Second-1234"}
+        conn.request("SUBSCRIBE", eventurl.path, "\r\n\r\n", headers)
+        resp = conn.getresponse()
+        resp.read()
+        if resp.status != 200:
+            raise Exception("Unexpected HTTP response: %d" % resp.status)
+        server.handle_request()
+
+        # Selected Registrar with wildcard AuthorizedMACs
+        msg = binascii.unhexlify("104a000110" + "1041000101" +
+                                 "101200020000" + "105300023148" +
+                                 "1049000e00372a0001200106ffffffffffff")
+        resp = upnp_soap_action(conn, ctrlurl.path, "SetSelectedRegistrar",
+                                newmsg=msg)
+        resp.read()
+        if resp.status != 200:
+            raise Exception("Unexpected HTTP response: %d" % resp.status)
+
+        dev[0].flush_scan_cache()
+        dev[0].scan_for_bss(bssid, freq="2412")
+        hapd.request("SET ext_eapol_frame_io 1")
+        dev[0].request("SET ext_eapol_frame_io 1")
+        dev[0].request("WPS_PIN " + bssid + " 12345670")
+        wps_ext_eap_identity_req(dev[0], hapd, bssid)
+        wps_ext_eap_identity_resp(hapd, dev[0], addr)
+
+        msg = get_wsc_msg(hapd)
+        if msg['wsc_opcode'] != WSC_Start:
+            raise Exception("Unexpected Op-Code for WSC/Start")
+
+        e_nonce = 16*b'\x22'
+        own_private, pk = wsc_dh_init()
+        m1, raw_m1_attrs = build_m1(msg['eap_identifier'], 16*b'\x11',
+                                    mac_addr, e_nonce, pk)
+        send_wsc_msg(hapd, addr, m1)
+        msg, m2d_attrs, raw_m2d_attrs = recv_wsc_msg(hapd, WSC_MSG, WPS_M2D)
+        er_wait_msg(WPS_M1)
+        ack, attrs = build_ack(msg['eap_identifier'], e_nonce,
+                               m2d_attrs[ATTR_REGISTRAR_NONCE], eap_code=2)
+        send_wsc_msg(hapd, addr, ack)
+
+        # The AP does not process the ER messages internally, so there is no
+        # need for these to include valid authentication information.
+        logger.info("M2 from the first ER")
+        m2, raw_m2_attrs = build_m2(32*b'\x00', raw_m1_attrs, 0, e_nonce,
+                                    16*b'\x44', 16*b'\x33', pk)
+        er_send(raw_m2_attrs)
+        msg, attrs, raw_attrs = recv_wsc_msg(hapd, WSC_MSG, WPS_M2)
+        if raw_attrs != raw_m2_attrs:
+            raise Exception("Unexpected M2 contents")
+
+        attrs = build_wsc_attr(ATTR_VERSION, '\x10')
+        attrs += build_attr_msg_type(WPS_M3)
+        attrs += build_wsc_attr(ATTR_REGISTRAR_NONCE, 16*b'\x44')
+        send_wsc_msg(hapd, addr, build_eap_wsc(2, msg['eap_identifier'], attrs))
+        er_wait_msg(WPS_M3)
+
+        logger.info("Late M2 from the second ER")
+        m2, raw_m2_attrs = build_m2(32*b'\x00', raw_m1_attrs, 0, e_nonce,
+                                    16*b'\x66', 16*b'\x55', pk)
+        er_send(raw_m2_attrs)
+        # Wait for a possible unexpected retransmission of M3
+        server.handle_request()
+        if events.count(WPS_M3) != 1:
+            raise Exception("M3 sent to the ER more than once")
+
+        logger.info("M4 from the first ER")
+        attrs = build_wsc_attr(ATTR_VERSION, '\x10')
+        attrs += build_attr_msg_type(WPS_M4)
+        attrs += build_wsc_attr(ATTR_ENROLLEE_NONCE, e_nonce)
+        er_send(attrs)
+        msg, m4_attrs, raw_m4_attrs = recv_wsc_msg(hapd, WSC_MSG, WPS_M4)
+        if raw_m4_attrs != attrs:
+            raise Exception("Unexpected M4 contents")
+
+        # Verify that the following message is still sent to the ER
+        attrs = build_wsc_attr(ATTR_VERSION, '\x10')
+        attrs += build_attr_msg_type(WPS_M5)
+        attrs += build_wsc_attr(ATTR_REGISTRAR_NONCE, 16*b'\x44')
+        send_wsc_msg(hapd, addr, build_eap_wsc(2, msg['eap_identifier'], attrs))
+        er_wait_msg(WPS_M5)
+    finally:
+        server.server_close()
+        dev[0].request("WPS_CANCEL")
 
 def test_ap_wps_adv_oom(dev, apdev):
     """WPS AP and advertisement OOM"""
