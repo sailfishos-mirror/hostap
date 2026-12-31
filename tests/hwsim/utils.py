@@ -494,6 +494,10 @@ def stop_monitor(ifname):
 
 def clear_scan_cache(apdev):
     ifname = apdev['ifname']
+    # cfg80211 removes only the entries that were last updated before the jiffy
+    # in which the scan is started. Wait a bit to get rid of an entry that was
+    # added based on a Beacon frame received immediately before this.
+    time.sleep(0.02)
     hostapd.cmd_execute(apdev, ['ifconfig', ifname, 'up'])
     hostapd.cmd_execute(apdev, ['iw', ifname, 'scan', 'trigger', 'freq', '2412',
                                 'flush'])
