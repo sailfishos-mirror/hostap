@@ -1357,6 +1357,52 @@ def test_scan_chan_switch(dev, apdev):
     hapd.disable()
     dev[0].flush_scan_cache()
 
+def test_scan_ssid_change(dev, apdev):
+    """BSS entry selection by BSSID after AP changing SSID"""
+    dev[0].flush_scan_cache()
+    try:
+        run_scan_ssid_change(dev, apdev)
+    finally:
+        dev[0].flush_scan_cache()
+
+def run_scan_ssid_change(dev, apdev):
+    # The scan results are sorted to have the BSSs that use RSN first. Remove
+    # RSN when changing the SSID in the first round and add it in the second
+    # round to cover both orders of the old and new entry in the BSS table.
+    open_params = {"ssid": "test-scan-open"}
+    rsn_params = hostapd.wpa2_params(ssid="test-scan-rsn",
+                                     passphrase="12345678")
+    bssid = apdev[0]['bssid']
+    for old, new in [(rsn_params, open_params), (open_params, rsn_params)]:
+        dev[0].flush_scan_cache()
+
+        hapd = hostapd.add_ap(apdev[0], old)
+        dev[0].scan_for_bss(bssid, freq=2412, force_scan=True)
+        bss = dev[0].get_bss(bssid)
+        if bss['ssid'] != old['ssid']:
+            raise Exception("Unexpected SSID before change: " + bss['ssid'])
+        hapd.disable()
+
+        hapd = hostapd.add_ap(apdev[0], new)
+        # scan_for_bss() would stop after the first scan due to the old entry
+        # having the same BSSID, so wait for the new SSID explicitly.
+        for i in range(10):
+            dev[0].scan(freq=2412, type="ONLY")
+            if new['ssid'] in dev[0].request("SCAN_RESULTS"):
+                break
+        hapd.disable()
+
+        # cfg80211 maintains separate entries for each SSID, so both the old and
+        # the new entry are expected to be available here.
+        res = dev[0].request("SCAN_RESULTS")
+        for ssid in [old['ssid'], new['ssid']]:
+            if ssid not in res:
+                raise Exception("BSS entry missing for SSID " + ssid)
+
+        bss = dev[0].get_bss(bssid)
+        if bss['ssid'] != new['ssid']:
+            raise Exception("BSS command returned an old entry: " + bss['ssid'])
+
 def test_scan_new_only(dev, apdev):
     """Scan and only_new=1 multiple times"""
     dev[0].flush_scan_cache()
