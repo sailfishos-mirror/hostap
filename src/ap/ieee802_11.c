@@ -7132,7 +7132,7 @@ rsnxe_done:
 		 * later triggers a GTK rotation that is unknown to this STA,
 		 * breaking broadcast frame reception. */
 		wpa_auth_ensure_group_init(sta->wpa_sm);
-		reply->frame_control |= WLAN_FC_PROTECTED;
+		reply->frame_control |= host_to_le16(WLAN_FC_PROTECTED);
 
 #ifdef CONFIG_PMKSA_PRIVACY
 		/* Include a Nonce element (ANonce) to compute next PMKID */
