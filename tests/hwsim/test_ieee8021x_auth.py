@@ -4100,3 +4100,55 @@ def test_ieee8021x_auth_pqc_ptk_rekey_msg1_retry(dev, apdev):
         raise Exception("PTK rekey failed")
 
     hwsim_utils.test_connectivity(dev[0], hapd)
+
+def test_ieee8021x_auth_pqc_ptk_rekey_msg1_retry_both(dev, apdev):
+    """PTK rekeying with the PQC AKM: reply to both msg 1/4 transmissions"""
+    check_pqc_capab(dev[0])
+    ssid = "test-pqc-rekey"
+    hapd = hostapd.add_ap(apdev[0], pqc_ap_params(ssid))
+    pqc_connect(dev[0], ssid, eap_params=EAP_PSK_PARAMS)
+    hapd.wait_sta()
+    hwsim_utils.test_connectivity(dev[0], hapd)
+
+    bssid = hapd.own_addr()
+    addr = dev[0].own_addr()
+    hapd.set("ext_eapol_frame_io", "1")
+    dev[0].set("ext_eapol_frame_io", "1")
+    try:
+        if "OK" not in hapd.request("REKEY_PTK " + addr):
+            raise Exception("REKEY_PTK failed")
+
+        # Hold back the msg 2/4 frames until the STA has replied to both the
+        # first msg 1/4 and its retransmission
+        msg2 = []
+        for i in range(2):
+            pqc_relay_eapol(hapd, dev[0], bssid)
+            ev = dev[0].wait_event(["EAPOL-TX"], timeout=5)
+            if ev is None:
+                raise Exception("msg 2/4 (%d) not sent" % (i + 1))
+
+            msg2.append(ev.split(' ')[2])
+
+        # The AP uses the first msg 2/4 and ignores the second one. The PTK is
+        # different for these since the transcript covers the Key Replay
+        # Counter field.
+        for m in msg2:
+            if "OK" not in hapd.request("EAPOL_RX " + addr + " " + m):
+                raise Exception("EAPOL_RX to hostapd failed")
+
+        msg3 = parse_eapol(pqc_relay_eapol(hapd, dev[0], bssid))
+        if not (msg3['rsn_key_info'] & 0x0100):
+            raise Exception("msg 2/4 was not accepted (no msg 3/4)")
+
+        # msg 4/4; not sent if the Key MIC in msg 3/4 could not be verified
+        pqc_relay_eapol(dev[0], hapd, addr)
+    finally:
+        hapd.set("ext_eapol_frame_io", "0")
+        dev[0].set("ext_eapol_frame_io", "0")
+
+    ev = dev[0].wait_event(["WPA: Key negotiation completed",
+                            "CTRL-EVENT-DISCONNECTED"], timeout=5)
+    if ev is None or "CTRL-EVENT-DISCONNECTED" in ev:
+        raise Exception("PTK rekey failed")
+
+    hwsim_utils.test_connectivity(dev[0], hapd)
