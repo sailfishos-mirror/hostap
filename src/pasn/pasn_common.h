@@ -163,9 +163,10 @@ struct pasn_data {
 	u8 *rsn_ie;
 	size_t rsn_ie_len;
 
+	/* Responder comeback token state; shared by all the peers */
 	u8 *comeback_key;
-	struct os_reltime last_comeback_key_update;
-	u16 comeback_idx;
+	struct os_reltime *last_comeback_key_update;
+	u16 *comeback_idx;
 	u16 *comeback_pending_idx;
 	struct wpabuf *frame;
 #ifdef CONFIG_ENC_ASSOC
