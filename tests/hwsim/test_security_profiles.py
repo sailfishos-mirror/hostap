@@ -2849,6 +2849,76 @@ def test_security_profile_1_eppke_only_in_sp_rsnxe(dev, apdev):
     finally:
         sta_cleanup(dev[0])
 
+def run_security_profile_1_eppke_ccmp_rsne(dev, apdev, **sta_params):
+    check_sae_capab(dev[0])
+    check_eppke_capab(dev[0])
+    enable_sta_security_profiles(dev[0], 1)
+
+    ssid = "test-sp1-ccmp-rsne"
+    params = hostapd.wpa2_params(ssid=ssid, passphrase="12345678",
+                                 ieee80211w='2')
+    params['wpa_key_mgmt'] = 'SAE-EXT-KEY'
+    params['rsn_pairwise'] = 'CCMP'
+    params['beacon_prot'] = '1'
+    params['sae_groups'] = '19 20'
+    params['sae_pwe'] = '2'
+    params['assoc_frame_encryption'] = '1'
+    params['pmksa_caching_privacy'] = '1'
+    params['security_profiles'] = '1'
+    params['ieee80211ax'] = '1'
+    hapd = hostapd.add_ap(apdev[0], params)
+    bssid = hapd.own_addr()
+
+    try:
+        dev[0].scan_for_bss(bssid, freq=2412)
+        rsne = parse_rsne(get_bss_elem(dev[0], bssid, WLAN_EID_RSN))
+        ciphers = rsne['pairwise_cipher_suite_list']
+        if ciphers != [0x04ac0f00]:
+            raise Exception("RSNE does not indicate only CCMP as the pairwise cipher: " +
+                            str([hex(c) for c in ciphers]))
+
+        dev[0].set("pasn_groups", "")
+        dev[0].connect(ssid, sae_password="12345678", scan_freq="2412",
+                       **sta_params)
+        status = dev[0].get_status()
+        if status['pairwise_cipher'] != 'GCMP-256':
+            raise Exception("Unexpected pairwise cipher: " +
+                            status['pairwise_cipher'])
+        if status['group_cipher'] != 'CCMP':
+            raise Exception("Unexpected group cipher: " +
+                            status['group_cipher'])
+
+        hapd.wait_sta()
+        check_security_profile(hapd, dev[0], 1, akm='00-0f-ac-24',
+                               auth_alg='9', eht=False)
+        sta = hapd.get_sta(dev[0].own_addr())
+        if sta['dot11RSNAStatsSelectedPairwiseCipher'] != '00-0f-ac-9':
+            raise Exception("Unexpected pairwise cipher on the AP: " +
+                            sta['dot11RSNAStatsSelectedPairwiseCipher'])
+        hwsim_utils.test_connectivity(dev[0], hapd)
+    finally:
+        sta_cleanup(dev[0])
+
+def test_security_profile_1_eppke_ccmp_rsne(dev, apdev):
+    """Security Profile 1 with EPPKE and only CCMP in the RSNE"""
+    run_security_profile_1_eppke_ccmp_rsne(dev, apdev,
+                                           key_mgmt="EPPKE SAE-EXT-KEY",
+                                           pairwise="GCMP-256",
+                                           ieee80211w="2", beacon_prot="1",
+                                           pmksa_privacy="1")
+
+def test_security_profile_1_eppke_ccmp_rsne_sta_ccmp(dev, apdev):
+    """Security Profile 1 with EPPKE, only CCMP in the RSNE, and STA allowing CCMP"""
+    run_security_profile_1_eppke_ccmp_rsne(dev, apdev,
+                                           key_mgmt="EPPKE SAE-EXT-KEY",
+                                           pairwise="GCMP-256 CCMP",
+                                           ieee80211w="2", beacon_prot="1",
+                                           pmksa_privacy="1")
+
+def test_security_profile_1_eppke_ccmp_rsne_sta_sec_prof(dev, apdev):
+    """Security Profile 1 with EPPKE, only CCMP in the RSNE, and STA security profile config"""
+    run_security_profile_1_eppke_ccmp_rsne(dev, apdev, security_profiles="1")
+
 def test_security_profile_1_omit_rsnxe_kdk(dev, apdev):
     """Security Profile 1 with RSNXE omitted from the AP and KDK"""
     wpas = WpaSupplicant(global_iface='/tmp/wpas-wlan5')
