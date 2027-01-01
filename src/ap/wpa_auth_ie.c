@@ -913,6 +913,7 @@ u8 * wpa_add_kde(u8 *pos, u32 kde, const u8 *data, size_t data_len,
 
 
 struct wpa_auth_okc_iter_data {
+	struct wpa_authenticator *wpa_auth;
 	struct rsn_pmksa_cache_entry_auth *pmksa;
 	const u8 *aa;
 	const u8 *spa;
@@ -923,6 +924,19 @@ struct wpa_auth_okc_iter_data {
 static int wpa_auth_okc_iter(struct wpa_authenticator *a, void *ctx)
 {
 	struct wpa_auth_okc_iter_data *data = ctx;
+
+	/*
+	 * A PMKSA can only be shared between BSSs of the same ESS. The PMKID
+	 * of an entry does not tell for which network the station has been
+	 * authenticated, so entries of BSSs with another SSID must not be
+	 * used here. Otherwise the credentials of one network (e.g., a guest
+	 * network) would give access to all networks of this device.
+	 */
+	if (a->conf.ssid_len != data->wpa_auth->conf.ssid_len ||
+	    os_memcmp(a->conf.ssid, data->wpa_auth->conf.ssid,
+		      a->conf.ssid_len) != 0)
+		return 0;
+
 	data->pmksa = pmksa_cache_get_okc(a->pmksa, data->aa, data->spa,
 					  data->pmkid);
 	if (data->pmksa)
@@ -1470,6 +1484,7 @@ wpa_validate_wpa_ie(struct wpa_authenticator *wpa_auth,
 	for (i = 0; sm->pmksa == NULL && wpa_auth->conf.okc &&
 		     i < data.num_pmkid; i++) {
 		struct wpa_auth_okc_iter_data idata;
+		idata.wpa_auth = wpa_auth;
 		idata.pmksa = NULL;
 		idata.aa = wpa_auth->addr;
 		idata.spa = sm->addr;
