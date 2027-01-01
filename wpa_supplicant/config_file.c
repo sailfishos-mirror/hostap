@@ -12,7 +12,6 @@
 
 #include "includes.h"
 #include <sys/stat.h>
-#include <fcntl.h>
 
 #include "common.h"
 #include "config.h"
@@ -1911,11 +1910,6 @@ static void wpa_config_write_identity(FILE *f, struct wpa_dev_ik *dev_ik)
 #endif /* CONFIG_NO_CONFIG_WRITE */
 
 
-#if defined(__linux__) || defined(__FreeBSD__) || defined(__NetBSD__) || \
-	defined(__APPLE__) || defined(__OpenBSD__)
-#define WPAS_CONFIG_USE_OPEN
-#endif
-
 int wpa_config_write(const char *name, struct wpa_config *config)
 {
 #ifndef CONFIG_NO_CONFIG_WRITE
@@ -1927,63 +1921,20 @@ int wpa_config_write(const char *name, struct wpa_config *config)
 	struct wpa_config_blob *blob;
 #endif /* CONFIG_NO_CONFIG_BLOBS */
 	int ret = 0;
-	const char *orig_name = name;
-	size_t tmp_len, prefix_len, suffix_len;
 	char *tmp_name;
-	struct stat file_stat;
-#ifdef WPAS_CONFIG_USE_OPEN
-	int fd;
-#else /* WPAS_CONFIG_USE_OPEN */
-	mode_t prev;
-#endif /* WPAS_CONFIG_USE_OPEN */
-	u8 suffix[8];
 
 	if (!name) {
 		wpa_printf(MSG_ERROR, "No configuration file for writing");
 		return -1;
 	}
 
-	if (os_get_random(suffix, sizeof(suffix)) < 0)
-		return -1;
-
-	prefix_len = os_strlen(name) + 5;
-	suffix_len = 2 * sizeof(suffix);
-	tmp_len = prefix_len + suffix_len + 1;
-	tmp_name = os_malloc(tmp_len);
-	if (!tmp_name)
-		return -1;
-
-	os_snprintf(tmp_name, tmp_len, "%s.tmp-", name);
-	wpa_snprintf_hex(tmp_name + prefix_len, suffix_len + 1,
-			 suffix, sizeof(suffix));
-	name = tmp_name;
-
-#ifdef WPAS_CONFIG_USE_OPEN
-	fd = open(name, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW,
-		  S_IRUSR | S_IWUSR);
-	if (fd < 0) {
-		wpa_printf(MSG_DEBUG, "Failed to create '%s'", name);
-		os_free(tmp_name);
-		return -1;
-	}
-	f = fdopen(fd, "w");
-#else /* WPAS_CONFIG_USE_OPEN */
-	prev = umask(S_IRWXG | S_IRWXO);
-	f = fopen(name, "w");
-	umask(prev);
-#endif /* WPAS_CONFIG_USE_OPEN */
-	if (f == NULL) {
+	f = file_replace_open(name, &tmp_name);
+	if (!f) {
 		wpa_printf(MSG_DEBUG, "Failed to open '%s' for writing", name);
-		os_free(tmp_name);
 		return -1;
 	}
 
-	wpa_printf(MSG_DEBUG, "Writing configuration file '%s'", name);
-
-	if (stat(orig_name, &file_stat) == 0)
-		chmod(name,
-		      (file_stat.st_mode & (S_IRWXU | S_IRWXG | S_IRWXO)) |
-		      S_IRUSR | S_IWUSR);
+	wpa_printf(MSG_DEBUG, "Writing configuration file '%s'", tmp_name);
 
 	wpa_config_write_global(f, config);
 
@@ -2025,28 +1976,15 @@ int wpa_config_write(const char *name, struct wpa_config *config)
 	}
 #endif /* CONFIG_NO_CONFIG_BLOBS */
 
-	os_fdatasync(f);
-
-	if (fclose(f) != 0) {
-		wpa_printf(MSG_DEBUG,
-			   "fclose() failed ton temporary configuration file: %s",
-			   strerror(errno));
-		ret = -1;
-	}
-
 #ifdef ANDROID
 	if (!ret)
-		ret = chmod(tmp_name, S_IRUSR | S_IWUSR | S_IRGRP | S_IWGRP);
+		ret = fchmod(fileno(f),
+			     S_IRUSR | S_IWUSR | S_IRGRP | S_IWGRP);
 #endif /* ANDROID */
-	if (!ret)
-		ret = rename(tmp_name, orig_name);
-	if (ret)
-		unlink(tmp_name);
-
-	os_free(tmp_name);
+	ret = file_replace_close(f, name, tmp_name, !ret);
 
 	wpa_printf(MSG_DEBUG, "Configuration file '%s' written %ssuccessfully",
-		   orig_name, ret ? "un" : "");
+		   name, ret ? "un" : "");
 	return ret;
 #else /* CONFIG_NO_CONFIG_WRITE */
 	return -1;

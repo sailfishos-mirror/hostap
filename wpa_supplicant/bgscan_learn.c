@@ -7,12 +7,6 @@
  */
 
 #include "includes.h"
-#if defined(__linux__) || defined(__FreeBSD__) || defined(__NetBSD__) || \
-	defined(__APPLE__) || defined(__OpenBSD__)
-#include <fcntl.h>
-#include <sys/stat.h>
-#define BGSCAN_LEARN_USE_OPEN
-#endif
 
 #include "common.h"
 #include "eloop.h"
@@ -190,9 +184,7 @@ static void bgscan_learn_save(struct bgscan_learn_data *data)
 {
 	FILE *f;
 	struct bgscan_learn_bss *bss;
-#ifdef BGSCAN_LEARN_USE_OPEN
-	int fd;
-#endif /* BGSCAN_LEARN_USE_OPEN */
+	char *tmp_name;
 
 	if (data->fname == NULL)
 		return;
@@ -200,22 +192,11 @@ static void bgscan_learn_save(struct bgscan_learn_data *data)
 	wpa_printf(MSG_DEBUG, "bgscan learn: Saving data to %s",
 		   data->fname);
 
-#ifdef BGSCAN_LEARN_USE_OPEN
-	f = NULL;
-	fd = open(data->fname, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW,
-		  S_IRUSR | S_IWUSR);
-	if (fd >= 0) {
-		f = fdopen(fd, "w");
-		if (!f)
-			close(fd);
-	}
-#else /* BGSCAN_LEARN_USE_OPEN */
-	f = fopen(data->fname, "w");
-#endif /* BGSCAN_LEARN_USE_OPEN */
+	f = file_replace_open(data->fname, &tmp_name);
 	if (!f) {
 		wpa_printf(MSG_INFO,
-			   "bgscan learn: Failed to open database file '%s' for writing: %s",
-			   data->fname, strerror(errno));
+			   "bgscan learn: Failed to open database file '%s' for writing",
+			   data->fname);
 		return;
 	}
 	fprintf(f, "wpa_supplicant-bgscan-learn\n");
@@ -234,7 +215,10 @@ static void bgscan_learn_save(struct bgscan_learn_data *data)
 		}
 	}
 
-	fclose(f);
+	if (file_replace_close(f, data->fname, tmp_name, true) < 0)
+		wpa_printf(MSG_INFO,
+			   "bgscan learn: Failed to write database file '%s'",
+			   data->fname);
 }
 
 

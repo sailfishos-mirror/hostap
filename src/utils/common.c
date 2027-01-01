@@ -8,9 +8,17 @@
 
 #include "includes.h"
 #include <limits.h>
+#include <sys/stat.h>
+#include <fcntl.h>
 
 #include "common/ieee802_11_defs.h"
 #include "common.h"
+
+
+#if defined(__linux__) || defined(__FreeBSD__) || defined(__NetBSD__) || \
+	defined(__APPLE__) || defined(__OpenBSD__)
+#define FILE_REPLACE_USE_OPEN
+#endif
 
 
 int hex2num(char c)
@@ -1364,4 +1372,147 @@ void forced_memzero(void *ptr, size_t len)
 	memset_func(ptr, 0, len);
 	if (len)
 		forced_memzero_val = ((u8 *) ptr)[0];
+}
+
+
+/**
+ * file_replace_open - Start replacing a file
+ * @name: Name of the file to replace or create
+ * @tmp_name: Buffer for returning the name of the temporary file
+ * Returns: Stream for writing the new contents or %NULL on failure
+ *
+ * The new contents are written into a new temporary file in the same directory.
+ * The previous file, if any, is not modified before file_replace_close() is
+ * called. If name is a regular file, its access permissions are maintained (with
+ * read and write access for the owner added). Otherwise, the new file is
+ * accessible only to the owner. In particular, permissions are not copied from
+ * the file that a symbolic link is pointing to. Anything else than a regular
+ * file or a symbolic link (e.g., a device node) is not replaced.
+ *
+ * The caller needs to call file_replace_close() if this function succeeds.
+ */
+FILE * file_replace_open(const char *name, char **tmp_name)
+{
+	FILE *f = NULL;
+	u8 suffix[8];
+	char *tmp;
+	size_t prefix_len, tmp_len;
+	struct stat st;
+	bool exists;
+#ifdef FILE_REPLACE_USE_OPEN
+	int fd;
+#else /* FILE_REPLACE_USE_OPEN */
+	mode_t prev;
+#endif /* FILE_REPLACE_USE_OPEN */
+
+	*tmp_name = NULL;
+
+#ifdef FILE_REPLACE_USE_OPEN
+	/* A symbolic link is replaced without using anything from its target */
+	exists = lstat(name, &st) == 0 && !S_ISLNK(st.st_mode);
+#else /* FILE_REPLACE_USE_OPEN */
+	exists = stat(name, &st) == 0;
+#endif /* FILE_REPLACE_USE_OPEN */
+	if (exists && !S_ISREG(st.st_mode)) {
+		wpa_printf(MSG_INFO,
+			   "Refuse to replace '%s' since it is not a regular file",
+			   name);
+		return NULL;
+	}
+
+	if (os_get_random(suffix, sizeof(suffix)) < 0)
+		return NULL;
+
+	prefix_len = os_strlen(name) + 5;
+	tmp_len = prefix_len + 2 * sizeof(suffix) + 1;
+	tmp = os_malloc(tmp_len);
+	if (!tmp)
+		return NULL;
+
+	os_snprintf(tmp, tmp_len, "%s.tmp-", name);
+	wpa_snprintf_hex(tmp + prefix_len, tmp_len - prefix_len,
+			 suffix, sizeof(suffix));
+
+#ifdef FILE_REPLACE_USE_OPEN
+	fd = open(tmp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW,
+		  S_IRUSR | S_IWUSR);
+	if (fd >= 0) {
+		f = fdopen(fd, "wb");
+		if (!f) {
+			close(fd);
+			unlink(tmp);
+		}
+	}
+#else /* FILE_REPLACE_USE_OPEN */
+	prev = umask(S_IRWXG | S_IRWXO);
+	f = fopen(tmp, "wb");
+	umask(prev);
+#endif /* FILE_REPLACE_USE_OPEN */
+	if (!f) {
+		wpa_printf(MSG_INFO, "Failed to create temporary file '%s': %s",
+			   tmp, strerror(errno));
+		os_free(tmp);
+		return NULL;
+	}
+
+	if (exists) {
+		mode_t mode = (st.st_mode & (S_IRWXU | S_IRWXG | S_IRWXO)) |
+			S_IRUSR | S_IWUSR;
+
+#ifdef FILE_REPLACE_USE_OPEN
+		if (fchmod(fd, mode) < 0)
+#else /* FILE_REPLACE_USE_OPEN */
+		if (chmod(tmp, mode) < 0)
+#endif /* FILE_REPLACE_USE_OPEN */
+			wpa_printf(MSG_DEBUG,
+				   "Failed to set permissions for '%s': %s",
+				   tmp, strerror(errno));
+	}
+
+	*tmp_name = tmp;
+	return f;
+}
+
+
+/**
+ * file_replace_close - Complete replacing a file
+ * @f: Stream from file_replace_open()
+ * @name: Name of the file to replace or create
+ * @tmp_name: Temporary file name from file_replace_open(); freed by this call
+ * @commit: Whether to replace the file (true) or to discard the new contents
+ *	(false)
+ * Returns: 0 if the file was replaced or -1 if not
+ *
+ * If name is a symbolic link or a hard link, the link is replaced and the file
+ * it was pointing to is not modified.
+ */
+int file_replace_close(FILE *f, const char *name, char *tmp_name, bool commit)
+{
+	int ret = commit ? 0 : -1;
+
+	if (commit) {
+		os_fdatasync(f);
+		if (ferror(f)) {
+			wpa_printf(MSG_INFO, "Failed to write '%s'", tmp_name);
+			ret = -1;
+		}
+	}
+
+	if (fclose(f) != 0 && ret == 0) {
+		wpa_printf(MSG_INFO, "Failed to close '%s': %s",
+			   tmp_name, strerror(errno));
+		ret = -1;
+	}
+
+	if (ret == 0 && rename(tmp_name, name) < 0) {
+		wpa_printf(MSG_INFO, "Failed to rename '%s' to '%s': %s",
+			   tmp_name, name, strerror(errno));
+		ret = -1;
+	}
+
+	if (ret < 0)
+		unlink(tmp_name);
+	os_free(tmp_name);
+
+	return ret;
 }

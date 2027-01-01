@@ -640,6 +640,9 @@ char * get_param(const char *cmd, const char *param);
 
 void forced_memzero(void *ptr, size_t len);
 
+FILE * file_replace_open(const char *name, char **tmp_name);
+int file_replace_close(FILE *f, const char *name, char *tmp_name, bool commit);
+
 /*
  * gcc 4.4 ends up generating strict-aliasing warnings about some very common
  * networking socket uses that do not really result in a real problem and
