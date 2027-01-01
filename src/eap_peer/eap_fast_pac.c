@@ -252,6 +252,33 @@ static u8 * eap_fast_parse_hex(const char *value, size_t *len)
 }
 
 
+/*
+ * The configured PAC file name can change at any point, so this needs to be
+ * checked each time the file is about to be opened.
+ */
+static bool eap_fast_pac_file_acceptable(struct eap_sm *sm,
+					 const char *pac_file)
+{
+	const char *prefix = sm->conf_file_prefix;
+	char *fname;
+	bool ok;
+
+	if (!prefix || os_strncmp(pac_file, "blob://", 7) == 0)
+		return true;
+
+	fname = os_rel2abs_path(pac_file);
+	ok = fname && os_strncmp(fname, prefix, os_strlen(prefix)) == 0 &&
+		!os_strstr(fname, "/../");
+	os_free(fname);
+	if (!ok)
+		wpa_printf(MSG_INFO,
+			   "EAP-FAST: PAC file '%s' is not acceptable (required prefix '%s')",
+			   pac_file, prefix);
+
+	return ok;
+}
+
+
 static int eap_fast_init_pac_data(struct eap_sm *sm, const char *pac_file,
 				  struct eap_fast_read_ctx *rc)
 {
@@ -419,7 +446,7 @@ int eap_fast_load_pac(struct eap_sm *sm, struct eap_fast_pac **pac_root,
 	char *pos;
 	const char *err = NULL;
 
-	if (pac_file == NULL)
+	if (!pac_file || !eap_fast_pac_file_acceptable(sm, pac_file))
 		return -1;
 
 	if (eap_fast_init_pac_data(sm, pac_file, &rc) < 0)
@@ -546,6 +573,9 @@ static void eap_fast_write(char **buf, char **pos, size_t *buf_len,
 static int eap_fast_write_pac(struct eap_sm *sm, const char *pac_file,
 			      char *buf, size_t len)
 {
+	if (!eap_fast_pac_file_acceptable(sm, pac_file))
+		return -1;
+
 	if (os_strncmp(pac_file, "blob://", 7) == 0) {
 		struct wpa_config_blob *blob;
 		blob = os_zalloc(sizeof(*blob));
@@ -786,7 +816,7 @@ int eap_fast_load_pac_bin(struct eap_sm *sm, struct eap_fast_pac **pac_root,
 
 	*pac_root = NULL;
 
-	if (pac_file == NULL)
+	if (!pac_file || !eap_fast_pac_file_acceptable(sm, pac_file))
 		return -1;
 
 	if (os_strncmp(pac_file, "blob://", 7) == 0) {

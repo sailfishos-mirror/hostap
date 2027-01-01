@@ -360,6 +360,10 @@ struct eap_sm {
 	void *ssl_ctx;
 	void *ssl_ctx2;
 
+	/* Required prefix for files written by EAP methods or %NULL if not
+	 * restricted */
+	const char *conf_file_prefix;
+
 	unsigned int workaround;
 
 	/* Optional challenges generated in Phase 1 (EAP-FAST) */

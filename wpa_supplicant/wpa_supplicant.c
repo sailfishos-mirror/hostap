@@ -307,53 +307,6 @@ void wpa_supplicant_cancel_auth_timeout(struct wpa_supplicant *wpa_s)
 }
 
 
-#ifdef IEEE8021X_EAPOL
-static void check_eap_fast_pac_file(struct wpa_supplicant *wpa_s,
-				    struct wpa_ssid *ssid)
-{
-#if defined(EAP_FAST) || defined(EAP_FAST_DYNAMIC)
-	const char *prefix;
-	char *fname;
-
-	prefix = wpa_s->global->params.conf_file_prefix;
-	if (!prefix || !ssid->eap.pac_file ||
-	    os_strncmp(ssid->eap.pac_file, "blob://", 7) == 0)
-		return;
-
-	fname = os_rel2abs_path(ssid->eap.pac_file);
-	if (!fname)
-		goto remove;
-
-	if (os_strncmp(fname, prefix, os_strlen(prefix)) != 0) {
-		wpa_printf(MSG_INFO,
-			   "EAP-FAST: Specified PAC file (%s) does not start with the required prefix (%s)",
-			   fname, prefix);
-		goto remove;
-	}
-
-	if (os_strstr(fname, "/../")) {
-		wpa_printf(MSG_INFO,
-			   "EAP-FAST: Specified configuration file (%s) has /../ in it",
-			   fname);
-		goto remove;
-	}
-out:
-	os_free(fname);
-	return;
-
-remove:
-	/* Disable writing of the PAC file since the specied location is not
-	 * acceptable. */
-	wpa_printf(MSG_INFO,
-		   "EAP-FAST: Remove unacceptable pac_file configuration '%s'",
-		   ssid->eap.pac_file);
-	os_free(ssid->eap.pac_file);
-	ssid->eap.pac_file = NULL;
-	goto out;
-#endif /* EAP_FAST || EAP_FAST_DYNAMIC */
-}
-#endif /* IEEE8021X_EAPOL */
-
 /**
  * wpa_supplicant_initiate_eapol - Configure EAPOL state machine
  * @wpa_s: Pointer to wpa_supplicant data
@@ -435,7 +388,6 @@ void wpa_supplicant_initiate_eapol(struct wpa_supplicant *wpa_s)
 	}
 #endif /* CONFIG_WPS */
 
-	check_eap_fast_pac_file(wpa_s, ssid);
 	eapol_sm_notify_config(wpa_s->eapol, &ssid->eap, &eapol_conf);
 
 #ifdef CONFIG_MACSEC

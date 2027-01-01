@@ -229,6 +229,15 @@ struct eapol_ctx {
 	const char *openssl_ciphers;
 
 	/**
+	 * conf_file_prefix - Required configuration file name prefix
+	 *
+	 * If set, files that are specified in the network configuration and
+	 * written by EAP methods (e.g., the EAP-FAST PAC file) are accepted
+	 * only if their path starts with this prefix. %NULL = no restriction.
+	 */
+	const char *conf_file_prefix;
+
+	/**
 	 * wps - WPS context data
 	 *
 	 * This is only used by EAP-WSC and can be left %NULL if not available.
