@@ -518,6 +518,7 @@ static void plink_timer(void *eloop_ctx, void *user_data)
 		if (!reason)
 			reason = WLAN_REASON_MESH_CONFIRM_TIMEOUT;
 		wpa_mesh_set_plink_state(wpa_s, sta, PLINK_HOLDING);
+		sta->mpm_close_reason = reason;
 		eloop_register_timeout(conf->dot11MeshHoldingTimeout / 1000,
 			(conf->dot11MeshHoldingTimeout % 1000) * 1000,
 			plink_timer, wpa_s, sta);
@@ -570,6 +571,7 @@ static int mesh_mpm_plink_close(struct hostapd_data *hapd, struct sta_info *sta,
 				wpa_s, sta->addr, WLAN_REASON_UNSPECIFIED);
 		}
 		wpa_mesh_set_plink_state(wpa_s, sta, PLINK_HOLDING);
+		sta->mpm_close_reason = reason;
 		mesh_mpm_send_plink_action(wpa_s, sta, PLINK_CLOSE, reason);
 		wpa_printf(MSG_DEBUG, "MPM closing plink sta=" MACSTR,
 			   MAC2STR(sta->addr));
@@ -1012,6 +1014,7 @@ static void mesh_mpm_fsm(struct wpa_supplicant *wpa_s, struct sta_info *sta,
 				conf->dot11MeshHoldingTimeout / 1000,
 				(conf->dot11MeshHoldingTimeout % 1000) * 1000,
 				plink_timer, wpa_s, sta);
+			sta->mpm_close_reason = reason;
 			mesh_mpm_send_plink_action(wpa_s, sta,
 						   PLINK_CLOSE, reason);
 			break;
