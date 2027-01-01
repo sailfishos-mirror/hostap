@@ -1057,10 +1057,27 @@ def test_p2p_msg_invitation_resend(dev, apdev):
                   dialog_token=p2p['dialog_token'])
     attrs = p2p_attr_status(status=P2P_SC_FAIL_NO_COMMON_CHANNELS)
     msg['payload'] += ie_p2p(attrs)
-    if "FAIL" in dev[1].request("SET ext_mgmt_frame_handling 0"):
-        raise Exception("Failed to disable external management frame handling")
     mgmt_tx(dev[1], "MGMT_TX {} {} freq={} wait_time=200 no_cck=1 action={}".format(
         addr0, addr0, rx_msg['freq'], binascii.hexlify(msg['payload']).decode()))
+
+    # Receive the resent Invitation Request before restoring normal frame
+    # processing. Otherwise, wpa_supplicant could reply to it before having
+    # processed the TX status of the previous frame and that TX status would
+    # not be reported.
+    rx_msg = dev[1].mgmt_rx()
+    if rx_msg is None:
+        raise Exception("MGMT-RX timeout (resent Invitation Request)")
+    p2p2 = parse_p2p_public_action(rx_msg['payload'])
+    if p2p2 is None or p2p2['subtype'] != P2P_INVITATION_REQ or \
+       p2p2['dialog_token'] == p2p['dialog_token']:
+        raise Exception("Unexpected frame instead of resent Invitation Request")
+    if "OK" not in dev[1].request("MGMT_RX_PROCESS freq={} datarate={} ssi_signal={} frame={}".format(
+            rx_msg['freq'], rx_msg['datarate'], rx_msg['ssi_signal'],
+            binascii.hexlify(rx_msg['frame']).decode())):
+        raise Exception("MGMT_RX_PROCESS failed")
+    if "FAIL" in dev[1].request("SET ext_mgmt_frame_handling 0"):
+        raise Exception("Failed to disable external management frame handling")
+
     ev = dev[0].wait_global_event(["P2P-INVITATION-RESULT"], timeout=15)
     if ev is None:
         raise Exception("Timeout on invitation result")
