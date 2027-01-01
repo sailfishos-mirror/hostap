@@ -351,6 +351,13 @@ int hostapd_notif_assoc(struct hostapd_data *hapd, const u8 *addr,
 	if (hapd->conf->wpa && check_sa_query_need(hapd, sta))
 		return 0;
 
+	/* Clear authorization from the previous association so that the STA is
+	 * not marked authorized in the driver before the new TK is set. */
+	if (hapd->conf->wpa && ap_sta_is_authorized(sta)) {
+		ap_sta_set_authorized(hapd, sta, 0);
+		hostapd_set_authorized(hapd, sta, 0);
+	}
+
 #ifdef CONFIG_IEEE80211BE
 	if (link_addr) {
 		struct mld_info *info = &sta->mld_info;
