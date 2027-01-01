@@ -473,6 +473,11 @@ static int eap_fast_phase2_request(struct eap_sm *sm,
 		data->phase2_priv = NULL;
 		data->phase2_type.vendor = EAP_VENDOR_IETF;
 		data->phase2_type.method = EAP_TYPE_NONE;
+		/* The key from the previous method is not available anymore, so
+		 * its result cannot be used unless it has already been verified
+		 * with cryptobinding. */
+		if (!data->phase2_verified)
+			data->phase2_success = 0;
 	}
 
 	if (data->phase2_type.vendor == EAP_VENDOR_IETF &&
