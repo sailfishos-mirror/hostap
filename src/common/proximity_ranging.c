@@ -594,6 +594,8 @@ static void pr_op_class_intersect(const struct pr_op_class *a,
 			res->channels++;
 			if (res->channels == PR_MAX_OP_CLASS_CHANNELS)
 				return;
+			/* Include each channel only once */
+			break;
 		}
 	}
 }
@@ -633,6 +635,8 @@ static void pr_channels_intersect(const struct pr_channels *a,
 				res->op_classes++;
 				if (res->op_classes == PR_MAX_OP_CLASSES)
 					return;
+				/* Include each operating class only once */
+				break;
 			}
 		}
 	}
