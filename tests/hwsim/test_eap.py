@@ -5,11 +5,17 @@
 # See README for more details.
 
 import logging
+import os
+import shutil
 import subprocess
+import tempfile
+import time
 
 logger = logging.getLogger()
 
 import hostapd
+from wpasupplicant import WpaSupplicant
+from hwsim import HWSimRadio
 from utils import alloc_fail, fail_test, wait_fail_trigger, HwsimSkip
 from eap_utils import *
 from eap_emulated import *
@@ -856,3 +862,142 @@ def test_eap_mschapv2_ext_password_change(dev, apdev):
             dev[0].request("REMOVE_NETWORK all")
     finally:
         dev[0].set("ext_password_backend", "")
+
+class PrefixWpas(object):
+    """wpa_supplicant with a required configuration file prefix (-x)"""
+
+    def __init__(self, params):
+        self.logfile = params['prefix'] + '.log-wpas'
+        # wpa_supplicant appends to the log, so remove one of an earlier run
+        if os.path.exists(self.logfile):
+            os.remove(self.logfile)
+        self.prg = os.path.join(params['logdir'],
+                                'alt-wpa_supplicant/wpa_supplicant/wpa_supplicant')
+        if not os.path.exists(self.prg):
+            self.prg = '../../wpa_supplicant/wpa_supplicant'
+
+    def __enter__(self):
+        self.tmpdir = tempfile.mkdtemp()
+        allowed = os.path.join(self.tmpdir, "allowed")
+        other = os.path.join(self.tmpdir, "other")
+        os.mkdir(allowed)
+        os.mkdir(other)
+        self.good = os.path.join(allowed, "fast.pac")
+        self.bad = os.path.join(other, "fast.pac")
+        sock = os.path.join(self.tmpdir, "global")
+        arg = [self.prg, '-ddtK', '-f', self.logfile, '-g', sock,
+               '-x', allowed + '/']
+        logger.info("Start wpa_supplicant: " + str(arg))
+        self.cmd = subprocess.Popen(arg)
+        try:
+            for i in range(50):
+                if os.path.exists(sock):
+                    break
+                time.sleep(0.1)
+            self.wpas = WpaSupplicant(global_iface=sock)
+        except:
+            self.__exit__(None, None, None)
+            raise
+        return self
+
+    def __exit__(self, type, value, traceback):
+        self.cmd.terminate()
+        self.cmd.wait()
+        shutil.rmtree(self.tmpdir)
+
+    def check_rejected(self):
+        if os.path.exists(self.bad):
+            raise Exception("PAC file written outside the required prefix")
+        with open(self.logfile, "r") as f:
+            if "EAP-FAST: PAC file '%s' is not acceptable" % self.bad not in f.read():
+                raise Exception("Unacceptable PAC file not reported")
+
+def wait_eap_res(wpas):
+    ev = wpas.wait_event(["CTRL-EVENT-EAP-SUCCESS",
+                          "CTRL-EVENT-EAP-FAILURE"], timeout=15)
+    if ev is None:
+        raise Exception("EAP result not reported")
+
+def run_eap_fast_pac_file_prefix(dev, apdev, params, phase1=""):
+    check_eap_capa(dev[0], "FAST")
+    hapd = hostapd.add_ap(apdev[0],
+                          hostapd.wpa2_eap_params(ssid="test-wpa2-eap"))
+
+    with HWSimRadio() as (radio, iface), PrefixWpas(params) as p:
+        wpas = p.wpas
+        wpas.interface_add(iface)
+
+        # Change pac_file while waiting for the identity, i.e., after the
+        # association, but before EAP-FAST has been started.
+        for pac_file in [p.good, p.bad]:
+            id = wpas.connect("test-wpa2-eap", key_mgmt="WPA-EAP", eap="FAST",
+                              password="password", ca_cert="auth_serv/ca.pem",
+                              phase2="auth=GTC",
+                              phase1="fast_provisioning=2" + phase1,
+                              pac_file=p.good + "-unused",
+                              scan_freq="2412", wait_connect=False)
+            ev = wpas.wait_event(["CTRL-REQ-IDENTITY"], timeout=10)
+            if ev is None:
+                raise Exception("Request for identity timed out")
+            wpas.set_network_quoted(id, "anonymous_identity", "FAST")
+            wpas.set_network_quoted(id, "pac_file", pac_file)
+            wpas.request("CTRL-RSP-IDENTITY-%d:user" % id)
+            wait_eap_res(wpas)
+            if pac_file == p.good:
+                wpas.wait_connected()
+                if not os.path.exists(p.good):
+                    raise Exception("PAC file not written within the required prefix")
+            wpas.request("REMOVE_NETWORK all")
+            wpas.wait_disconnected()
+            wpas.dump_monitor()
+
+        p.check_rejected()
+
+def test_eap_fast_pac_file_prefix(dev, apdev, params):
+    """EAP-FAST PAC file prefix and pac_file change after association"""
+    run_eap_fast_pac_file_prefix(dev, apdev, params)
+
+def test_eap_fast_pac_file_prefix_bin(dev, apdev, params):
+    """EAP-FAST PAC file prefix and pac_file change after association (binary)"""
+    run_eap_fast_pac_file_prefix(dev, apdev, params,
+                                 phase1=" fast_pac_format=binary")
+
+def test_eap_fast_pac_file_prefix_preauth(dev, apdev, params):
+    """EAP-FAST PAC file prefix and RSN pre-authentication"""
+    check_eap_capa(dev[0], "FAST")
+    try:
+        hapd = hostapd.add_ap(apdev[0], {"ssid": "open", "bridge": "ap-br0"})
+        hapd.cmd_execute(['brctl', 'setfd', 'ap-br0', '0'])
+        hapd.cmd_execute(['ip', 'link', 'set', 'dev', 'ap-br0', 'up'])
+        ap_params = hostapd.wpa2_eap_params(ssid="test-wpa2-eap")
+        ap_params['bridge'] = 'ap-br0'
+        ap_params['rsn_preauth'] = '1'
+        ap_params['rsn_preauth_interfaces'] = 'ap-br0'
+        hapd1 = hostapd.add_ap(apdev[1], ap_params)
+
+        with HWSimRadio() as (radio, iface), PrefixWpas(params) as p:
+            wpas = p.wpas
+            wpas.interface_add(iface)
+            # There is no PMKSA for an open network, so the configuration can be
+            # changed without this resulting in disconnection.
+            id = wpas.connect("open", key_mgmt="NONE", eap="FAST",
+                              identity="user", anonymous_identity="FAST",
+                              password="password", ca_cert="auth_serv/ca.pem",
+                              phase2="auth=GTC", phase1="fast_provisioning=2",
+                              pac_file=p.good, scan_freq="2412")
+            hapd.wait_sta()
+
+            for pac_file in [p.good, p.bad]:
+                wpas.set_network_quoted(id, "pac_file", pac_file)
+                if "OK" not in wpas.request("PREAUTH " + hapd1.own_addr()):
+                    raise Exception("PREAUTH failed")
+                wait_eap_res(wpas)
+                if pac_file == p.good and not os.path.exists(p.good):
+                    raise Exception("PAC file not written within the required prefix")
+            p.check_rejected()
+    finally:
+        hostapd.cmd_execute(apdev[0], ['ip', 'link', 'set', 'dev',
+                                       'ap-br0', 'down', '2>', '/dev/null'],
+                            shell=True)
+        hostapd.cmd_execute(apdev[0], ['brctl', 'delbr', 'ap-br0',
+                                       '2>', '/dev/null'], shell=True)
