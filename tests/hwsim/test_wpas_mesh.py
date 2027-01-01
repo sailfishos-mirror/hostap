@@ -2422,6 +2422,49 @@ def test_mesh_holding(dev, apdev):
         raise Exception("MGMT_RX_PROCESS failed")
     time.sleep(0.1)
 
+def run_mesh_peer_remove_close_lost(dev, drop_dev, secure=False):
+    check_mesh_support(dev[0], secure=secure)
+    for i in range(2):
+        if secure:
+            id = add_mesh_secure_net(dev[i])
+            dev[i].mesh_group_add(id)
+        else:
+            add_open_mesh_network(dev[i])
+    check_mesh_joined_connected(dev)
+    dev[0].dump_monitor()
+    dev[1].dump_monitor()
+
+    drop_dev.request("SET ext_mgmt_frame_handling 1")
+    if "OK" not in dev[0].request("MESH_PEER_REMOVE " + dev[1].own_addr()):
+        raise Exception("Failed to remove peer")
+
+    # Drop a single Mesh Peering Close
+    for i in range(20):
+        rx_msg = drop_dev.mgmt_rx()
+        if rx_msg is None:
+            raise Exception("MGMT-RX timeout")
+        if rx_msg['subtype'] == 13 and rx_msg['payload'][0:2] == b'\x0f\x03':
+            break
+    else:
+        raise Exception("Did not see Mesh Peering Close")
+    drop_dev.request("SET ext_mgmt_frame_handling 0")
+
+    # The holding timer needs to remove the peer entry to allow a new peering
+    check_mesh_peer_connected(dev[0], timeout=20)
+    check_mesh_peer_connected(dev[1])
+
+def test_mesh_peer_remove_close_lost(dev, apdev):
+    """Mesh peer removal and lost Mesh Peering Close"""
+    run_mesh_peer_remove_close_lost(dev, dev[1])
+
+def test_mesh_peer_remove_close_reply_lost(dev, apdev):
+    """Mesh peer removal and lost Mesh Peering Close from the peer"""
+    run_mesh_peer_remove_close_lost(dev, dev[0])
+
+def test_mesh_secure_peer_remove_close_lost(dev, apdev):
+    """Secure mesh peer removal and lost Mesh Peering Close"""
+    run_mesh_peer_remove_close_lost(dev, dev[1], secure=True)
+
 def test_mesh_cnf_rcvd_event_cls_acpt(dev, apdev):
     """Mesh peering management protocol testing - CLS_ACPT event in CNF_RCVD"""
     check_mesh_support(dev[0])
