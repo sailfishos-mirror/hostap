@@ -2270,6 +2270,9 @@ int wpa_supplicant_set_suites(struct wpa_supplicant *wpa_s,
 	if (sel_sp) {
 		wpa_dbg(wpa_s, MSG_DEBUG,
 			"RSN: using Security Profile element");
+		/* The RSNE might not include the cipher used by the profile */
+		ie.pairwise_cipher |= sel_sp->pairwise_cipher;
+		ie.has_pairwise = 1;
 		proto = WPA_PROTO_RSN;
 	} else if (bss_rsn && (ssid->proto & WPA_PROTO_RSN) && rsne_parsed &&
 		   (matching_ciphers(ssid, &ie, bss->freq) ||
