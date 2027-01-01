@@ -34,6 +34,8 @@ class WpaSupplicant:
         self._group_dbg = None
         self.remote_cli = remote_cli
         self.sae_groups_set = False
+        self.pending_mgmt_rx = []
+        self.pending_global_mgmt_rx = []
         if ifname:
             self.set_ifname(ifname, hostname, port)
             res = self.get_driver_status()
@@ -931,6 +933,10 @@ class WpaSupplicant:
     def dump_monitor(self, mon=True, global_mon=True):
         count_iface = 0
         count_global = 0
+        if mon:
+            self.pending_mgmt_rx = []
+        if global_mon:
+            self.pending_global_mgmt_rx = []
         while mon and self.monitor and self.mon.pending():
             ev = self.mon.recv()
             logger.debug(self.dbg + ": " + ev)
@@ -1441,8 +1447,33 @@ class WpaSupplicant:
                 vals[name] = value
         return vals
 
-    def mgmt_rx(self, timeout=5, p2p_dev=False):
+    def wait_mgmt_tx_status(self, timeout=10, p2p_dev=False):
+        # The driver events for TX status and received frames are delivered
+        # through different sockets, so a response from the peer might be
+        # reported before the TX status of the frame that triggered it. Store
+        # such frames for mgmt_rx() instead of dropping them.
         if p2p_dev:
+            pending = self.pending_global_mgmt_rx
+        else:
+            pending = self.pending_mgmt_rx
+        events = ["MGMT-TX-STATUS", "MGMT-RX"]
+        end = time.monotonic() + timeout
+        while True:
+            remaining = max(end - time.monotonic(), 0)
+            if p2p_dev:
+                ev = self.wait_global_event(events, timeout=remaining)
+            else:
+                ev = self.wait_event(events, timeout=remaining)
+            if ev is None or "MGMT-TX-STATUS" in ev:
+                return ev
+            pending.append(ev)
+
+    def mgmt_rx(self, timeout=5, p2p_dev=False):
+        if p2p_dev and self.pending_global_mgmt_rx:
+            ev = self.pending_global_mgmt_rx.pop(0)
+        elif not p2p_dev and self.pending_mgmt_rx:
+            ev = self.pending_mgmt_rx.pop(0)
+        elif p2p_dev:
             ev = self.wait_global_event(["MGMT-RX"], timeout=timeout)
         else:
             ev = self.wait_event(["MGMT-RX"], timeout=timeout)

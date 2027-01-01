@@ -1569,10 +1569,7 @@ def mgmt_tx(dev, msg, p2p_dev=False):
             res = dev.request(msg)
         if "FAIL" in res:
             raise Exception("Failed to send Action frame")
-        if p2p_dev:
-            ev = dev.wait_global_event(["MGMT-TX-STATUS"], timeout=10)
-        else:
-            ev = dev.wait_event(["MGMT-TX-STATUS"], timeout=10)
+        ev = dev.wait_mgmt_tx_status(timeout=10, p2p_dev=p2p_dev)
         if ev is None:
             raise Exception("Timeout on MGMT-TX-STATUS")
         if "result=SUCCESS" in ev:
@@ -1594,12 +1591,17 @@ def rx_go_neg_req(dev, p2p_dev=False):
     return p2p
 
 def rx_go_neg_conf(dev, status=None, dialog_token=None):
-    msg = dev.mgmt_rx()
-    if msg is None:
-        raise Exception("MGMT-RX timeout")
-    p2p = parse_p2p_public_action(msg['payload'])
-    if p2p is None:
-        raise Exception("Not a P2P Public Action frame " + str(dialog_token))
+    while True:
+        msg = dev.mgmt_rx()
+        if msg is None:
+            raise Exception("MGMT-RX timeout")
+        p2p = parse_p2p_public_action(msg['payload'])
+        if p2p is None:
+            raise Exception("Not a P2P Public Action frame " + str(dialog_token))
+        # Skip GO Negotiation Request frames that the peer might have
+        # retransmitted before having received the response.
+        if p2p['subtype'] != P2P_GO_NEG_REQ:
+            break
     if p2p['subtype'] != P2P_GO_NEG_CONF:
         raise Exception("Unexpected subtype %d" % p2p['subtype'])
     if dialog_token is not None and dialog_token != p2p['dialog_token']:
