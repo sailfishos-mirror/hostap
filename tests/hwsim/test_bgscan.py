@@ -346,10 +346,11 @@ def test_bgscan_reconfig(dev, apdev):
     dev[0].set_network_quoted(id, "bgscan", "learn:1:-20:2")
     dev[0].set_network_quoted(id, "bgscan", "")
 
-def run_bgscan_learn_db(wpas, path, written, use_global=False):
+def run_bgscan_learn_db(wpas, path, written, use_global=False,
+                        remove=True):
     """Connect using the specified database file and check if it was written"""
     real = os.path.realpath(path)
-    if os.path.exists(real):
+    if remove and os.path.exists(real):
         os.remove(real)
 
     bgscan = "learn:1:-45:2:" + path
@@ -368,6 +369,30 @@ def run_bgscan_learn_db(wpas, path, written, use_global=False):
     if os.path.exists(real) != written:
         raise Exception("Database file %s was %swritten" %
                         (path, "not " if written else ""))
+
+def run_bgscan_learn_db_link(wpas, path, target, use_link, use_global):
+    """Check that a link is replaced without modifying the file it points to"""
+    data = "wpa_supplicant-bgscan-learn\n"
+    with open(target, "w") as f:
+        f.write(data)
+    os.chmod(target, 0o644)
+    use_link(target, path)
+    run_bgscan_learn_db(wpas, path, True, use_global, remove=False)
+    with open(target, "r") as f:
+        if f.read() != data:
+            raise Exception("File behind a link was modified")
+    with open(path, "r") as f:
+        if "BSS " not in f.read():
+            raise Exception("Database not written")
+    if os.path.islink(path) or os.stat(target).st_nlink != 1:
+        raise Exception("Link was not replaced")
+    # Permissions are not copied from the target of a symlink
+    mode = 0o600 if use_link == os.symlink else 0o644
+    res = os.stat(path).st_mode & 0o777
+    if res != mode:
+        raise Exception("Unexpected database file permissions: %o (expected %o)" %
+                        (res, mode))
+    os.remove(path)
 
 def run_bgscan_learn_restricted(apdev, params, name, use_prefix):
     hostapd.add_ap(apdev[0], {"ssid": "bgscan"})
@@ -388,7 +413,7 @@ def run_bgscan_learn_restricted(apdev, params, name, use_prefix):
         os.mkdir(allowed)
         os.mkdir(other)
         link = os.path.join(allowed, "link")
-        os.symlink(os.path.join(other, "target"), link)
+        target = os.path.join(other, "target")
         sock = os.path.join(tmpdir, "global")
 
         arg = [prg, '-ddt', '-f', logfile, '-g', sock]
@@ -413,14 +438,18 @@ def run_bgscan_learn_restricted(apdev, params, name, use_prefix):
                                         not use_prefix, use_global)
                     run_bgscan_learn_db(wpas, allowed + "/../other/db2",
                                         not use_prefix, use_global)
-                    run_bgscan_learn_db(wpas, link, False, use_global)
+                    for func in [os.symlink, os.link]:
+                        run_bgscan_learn_db_link(wpas, link, target, func,
+                                                 use_global)
+                    missing = os.path.join(allowed, "missing", "db")
+                    run_bgscan_learn_db(wpas, missing, False, use_global)
             finally:
                 cmd.terminate()
                 cmd.wait()
 
         with open(logfile, "r") as f:
             log = f.read()
-        if "Failed to open database file '%s'" % link not in log:
+        if "Failed to open database file '%s'" % missing not in log:
             raise Exception("Failure to open the database file not reported")
         if use_prefix and "disabling database file" not in log:
             raise Exception("Unacceptable database file not reported")
@@ -431,7 +460,7 @@ def test_bgscan_learn_file_prefix(dev, apdev, params):
     """bgscan_learn database file and required configuration file prefix"""
     run_bgscan_learn_restricted(apdev, params, "bgscan_learn_file_prefix", True)
 
-def test_bgscan_learn_file_symlink(dev, apdev, params):
-    """bgscan_learn database file and symlink"""
-    run_bgscan_learn_restricted(apdev, params, "bgscan_learn_file_symlink",
+def test_bgscan_learn_file_link(dev, apdev, params):
+    """bgscan_learn database file and links"""
+    run_bgscan_learn_restricted(apdev, params, "bgscan_learn_file_link",
                                 False)

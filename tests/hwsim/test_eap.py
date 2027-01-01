@@ -7,6 +7,7 @@
 import logging
 import os
 import shutil
+import stat
 import subprocess
 import tempfile
 import time
@@ -911,6 +912,83 @@ class PrefixWpas(object):
         with open(self.logfile, "r") as f:
             if "EAP-FAST: PAC file '%s' is not acceptable" % self.bad not in f.read():
                 raise Exception("Unacceptable PAC file not reported")
+
+def test_eap_fast_pac_file_link(dev, apdev, params):
+    """EAP-FAST PAC file replacing a link"""
+    check_eap_capa(dev[0], "FAST")
+    hostapd.add_ap(apdev[0], hostapd.wpa2_eap_params(ssid="test-wpa2-eap"))
+    pac_file = params['prefix'] + ".pac"
+    target = params['prefix'] + ".target"
+
+    for func in [os.symlink, os.link, None]:
+        for f in [pac_file, target]:
+            if os.path.lexists(f):
+                os.remove(f)
+        # An empty PAC file is accepted
+        open(target, "w").close()
+        os.chmod(target, 0o644)
+        mode = 0o644
+        if func:
+            func(target, pac_file)
+            if func == os.symlink:
+                # Permissions are not copied from the target of a symlink
+                mode = 0o600
+        else:
+            mode = 0o640
+            open(pac_file, "w").close()
+            os.chmod(pac_file, mode)
+
+        dev[0].connect("test-wpa2-eap", key_mgmt="WPA-EAP", eap="FAST",
+                       identity="user", anonymous_identity="FAST",
+                       password="password", ca_cert="auth_serv/ca.pem",
+                       phase2="auth=GTC", phase1="fast_provisioning=2",
+                       pac_file=pac_file, scan_freq="2412")
+        dev[0].request("REMOVE_NETWORK all")
+        dev[0].wait_disconnected()
+
+        if os.path.getsize(target) != 0:
+            raise Exception("File behind a link was modified")
+        if os.path.islink(pac_file) or os.stat(target).st_nlink != 1:
+            raise Exception("Link was not replaced")
+        with open(pac_file, "r") as f:
+            if "PAC-Key=" not in f.read():
+                raise Exception("PAC file not written")
+        res = os.stat(pac_file).st_mode & 0o777
+        if res != mode:
+            raise Exception("Unexpected PAC file permissions: %o (expected %o)" %
+                            (res, mode))
+        dirname = os.path.dirname(pac_file)
+        for f in os.listdir(dirname):
+            if f.startswith(os.path.basename(pac_file) + ".tmp-"):
+                raise Exception("Temporary file not removed")
+
+def test_eap_fast_pac_file_device(dev, apdev, params):
+    """EAP-FAST PAC file and a device node"""
+    check_eap_capa(dev[0], "FAST")
+    hostapd.add_ap(apdev[0], hostapd.wpa2_eap_params(ssid="test-wpa2-eap"))
+
+    tmpdir = tempfile.mkdtemp()
+    try:
+        # Use a separate device node that matches /dev/null to avoid breaking
+        # the real one should it be replaced.
+        pac_file = os.path.join(tmpdir, "null")
+        os.mknod(pac_file, 0o666 | stat.S_IFCHR, os.makedev(1, 3))
+
+        # Failure to store the PAC does not prevent the connection
+        dev[0].connect("test-wpa2-eap", key_mgmt="WPA-EAP", eap="FAST",
+                       identity="user", anonymous_identity="FAST",
+                       password="password", ca_cert="auth_serv/ca.pem",
+                       phase2="auth=GTC", phase1="fast_provisioning=2",
+                       pac_file=pac_file, scan_freq="2412")
+        dev[0].request("REMOVE_NETWORK all")
+        dev[0].wait_disconnected()
+
+        if not stat.S_ISCHR(os.lstat(pac_file).st_mode):
+            raise Exception("Device node was replaced")
+        if os.listdir(tmpdir) != ["null"]:
+            raise Exception("Unexpected files: " + str(os.listdir(tmpdir)))
+    finally:
+        shutil.rmtree(tmpdir)
 
 def wait_eap_res(wpas):
     ev = wpas.wait_event(["CTRL-EVENT-EAP-SUCCESS",
