@@ -2492,12 +2492,13 @@ def mesh_process_rx(dev, rx_msg, frame=None):
             binascii.hexlify(frame).decode())):
         raise Exception("MGMT_RX_PROCESS failed")
 
-def start_mesh_holding_reason(dev, secure=False, retry_timeout=4000):
+def start_mesh_holding_reason(dev, secure=False, retry_timeout=4000,
+                              confirm_timeout=200):
     # dev[0] stays in the HOLDING state long enough to receive a Mesh Peering
     # Open that dev[1] retransmits.
     check_mesh_support(dev[0], secure=secure)
     params = [{"dot11MeshRetryTimeout": retry_timeout,
-               "dot11MeshConfirmTimeout": 200,
+               "dot11MeshConfirmTimeout": confirm_timeout,
                "dot11MeshHoldingTimeout": 3000},
               {"dot11MeshRetryTimeout": 300,
                "dot11MeshMaxRetries": 16}]
@@ -2547,10 +2548,9 @@ def test_mesh_holding_reason_confirm_timeout(dev, apdev):
     mesh_process_rx(dev[0], rx_msg)
     check_mesh_holding_reason(dev, 57)
 
-def test_mesh_holding_reason_open_rejected(dev, apdev):
-    """Mesh Peering Close reason in HOLDING after rejected Open"""
+def mesh_reject_open(dev, retry_timeout=4000):
     dev[0].request("SET ext_mgmt_frame_handling 1")
-    start_mesh_holding_reason(dev, secure=True)
+    start_mesh_holding_reason(dev, secure=True, retry_timeout=retry_timeout)
     for i in range(50):
         rx_msg = dev[0].mgmt_rx()
         if rx_msg is None:
@@ -2566,7 +2566,55 @@ def test_mesh_holding_reason_open_rejected(dev, apdev):
     frame = bytearray(rx_msg['frame'])
     frame[-1] ^= 0xff
     mesh_process_rx(dev[0], rx_msg, frame)
+    return rx_msg
+
+def test_mesh_holding_reason_open_rejected(dev, apdev):
+    """Mesh Peering Close reason in HOLDING after rejected Open"""
+    mesh_reject_open(dev)
     check_mesh_holding_reason(dev, 58)
+
+def check_mesh_holding_timer(dev, open_msg, reason):
+    # Wait until the retry/confirm timer (1 s) that was running before the
+    # HOLDING state would have expired. The holding timer (3 s) is still
+    # running at that point, so Mesh Peering Open needs to be rejected.
+    if mesh_rx_close_reason(dev[1]) != reason:
+        raise Exception("Unexpected close reason when entering HOLDING")
+    time.sleep(1.2)
+    mesh_process_rx(dev[0], open_msg)
+    while True:
+        rx_msg = dev[1].mgmt_rx()
+        if rx_msg is None:
+            raise Exception("MGMT-RX timeout")
+        if rx_msg['subtype'] == 13 and rx_msg['payload'][0] == 0x0f:
+            break
+    if rx_msg['payload'][1] != 3:
+        raise Exception("HOLDING state ended before the holding timer expired")
+
+def run_mesh_holding_timer_close_rcvd(dev, cnf_rcvd):
+    dev[0].request("SET ext_mgmt_frame_handling 1")
+    start_mesh_holding_reason(dev, retry_timeout=1000, confirm_timeout=1000)
+    open_msg = mesh_rx_peering(dev[0], 1)
+    # Confirm shows that dev[1] has received Mesh Peering Open from dev[0]
+    confirm_msg = mesh_rx_peering(dev[0], 2)
+    dev[1].request("SET ext_mgmt_frame_handling 1")
+    mesh_process_rx(dev[0], confirm_msg if cnf_rcvd else open_msg)
+    if "OK" not in dev[1].request("MESH_PEER_REMOVE " + dev[0].own_addr()):
+        raise Exception("Failed to remove peer")
+    mesh_process_rx(dev[0], mesh_rx_peering(dev[0], 3))
+    check_mesh_holding_timer(dev, open_msg, 55)
+
+def test_mesh_holding_timer_opn_snt(dev, apdev):
+    """Mesh holding timer when moving from OPN_SNT to HOLDING"""
+    open_msg = mesh_reject_open(dev, retry_timeout=1000)
+    check_mesh_holding_timer(dev, open_msg, 58)
+
+def test_mesh_holding_timer_opn_rcvd(dev, apdev):
+    """Mesh holding timer when moving from OPN_RCVD to HOLDING"""
+    run_mesh_holding_timer_close_rcvd(dev, False)
+
+def test_mesh_holding_timer_cnf_rcvd(dev, apdev):
+    """Mesh holding timer when moving from CNF_RCVD to HOLDING"""
+    run_mesh_holding_timer_close_rcvd(dev, True)
 
 def test_mesh_cnf_rcvd_event_cls_acpt(dev, apdev):
     """Mesh peering management protocol testing - CLS_ACPT event in CNF_RCVD"""
