@@ -56,6 +56,16 @@ def config_data_test(dev1, dev2, dev1group, dev2group, ifname1, ifname2):
 
     sync_carrier(dev2, ifname2)
 
+def disable_data_test(dev1, dev2, dev1group, dev2group):
+    if dev1group:
+        dev1.group_request("DATA_TEST_CONFIG 0")
+    else:
+        dev1.request("DATA_TEST_CONFIG 0")
+    if dev2group:
+        dev2.group_request("DATA_TEST_CONFIG 0")
+    else:
+        dev2.request("DATA_TEST_CONFIG 0")
+
 async def _run_multicast_connectivity_test(dev1, dev2, tos=None,
                                            dev1group=False, dev2group=False,
                                            ifname1=None, ifname2=None,
@@ -67,74 +77,78 @@ async def _run_multicast_connectivity_test(dev1, dev2, tos=None,
     addr1 = dev1.get_addr(dev1group)
     addr2 = dev2.get_addr(dev2group)
 
-    if config:
-        config_data_test(dev1, dev2, dev1group, dev2group, ifname1, ifname2)
+    try:
+        if config:
+            config_data_test(dev1, dev2, dev1group, dev2group, ifname1, ifname2)
 
-    cmd_tmpl = "DATA_TEST_TX ff:ff:ff:ff:ff:ff {} {}".format(addr1, tos)
-    if send_len is not None:
-        cmd_tmpl += " len=" + str(send_len)
-    rxed = set()
-    for i in range(broadcast_retry_c):
-        if check_dup:
-            cmd = cmd_tmpl + " id=" + str(1000 + i)
-        else:
-            cmd = cmd_tmpl
-        try:
-            if dev1group:
-                dev1.group_request(cmd)
+        cmd_tmpl = "DATA_TEST_TX ff:ff:ff:ff:ff:ff {} {}".format(addr1, tos)
+        if send_len is not None:
+            cmd_tmpl += " len=" + str(send_len)
+        rxed = set()
+        for i in range(broadcast_retry_c):
+            if check_dup:
+                cmd = cmd_tmpl + " id=" + str(1000 + i)
             else:
-                dev1.request(cmd)
+                cmd = cmd_tmpl
+            try:
+                if dev1group:
+                    dev1.group_request(cmd)
+                else:
+                    dev1.request(cmd)
+                if dev2group:
+                    ev = await dev2.wait_group_event_async(["DATA-TEST-RX"],
+                                                           timeout)
+                else:
+                    ev = await dev2.wait_event_async(["DATA-TEST-RX"], timeout)
+                if ev is None:
+                    raise Exception("dev1->dev2 broadcast data delivery failed")
+                if multicast_to_unicast:
+                    if "DATA-TEST-RX ff:ff:ff:ff:ff:ff {}".format(addr1) in ev:
+                        raise Exception("Unexpected dev1->dev2 broadcast data result: multicast to unicast conversion missing")
+                    if "DATA-TEST-RX {} {}".format(addr2, addr1) not in ev:
+                        raise Exception("Unexpected dev1->dev2 broadcast data result (multicast to unicast enabled)")
+                else:
+                    if "DATA-TEST-RX ff:ff:ff:ff:ff:ff {}".format(addr1) not in ev:
+                        raise Exception("Unexpected dev1->dev2 broadcast data result")
+                if send_len is not None:
+                    if " len=" + str(send_len) not in ev:
+                        raise Exception("Unexpected dev1->dev2 broadcast data length")
+                else:
+                    if " len=" in ev:
+                        raise Exception("Unexpected dev1->dev2 broadcast data length")
+                if check_dup:
+                    if not " id=" in ev:
+                        raise Exception("Expected IP ID in RX event")
+                    idstr = ev.split(' id=')[1]
+                    if ' ' in idstr:
+                        idstr = idstr.split(' ')[0]
+                    _id = int(idstr)
+                    if _id in rxed:
+                        raise Exception("duplicate packet with ID %d received" % _id)
+                    rxed.add(_id)
+                break
+            except Exception as e:
+                if i == broadcast_retry_c - 1:
+                    raise
+
+        if check_dup:
             if dev2group:
-                ev = await dev2.wait_group_event_async(["DATA-TEST-RX"],
-                                                       timeout)
+                ev = await dev2.wait_group_event_async(["DATA-TEST-RX"], timeout)
             else:
                 ev = await dev2.wait_event_async(["DATA-TEST-RX"], timeout)
-            if ev is None:
-                raise Exception("dev1->dev2 broadcast data delivery failed")
-            if multicast_to_unicast:
-                if "DATA-TEST-RX ff:ff:ff:ff:ff:ff {}".format(addr1) in ev:
-                    raise Exception("Unexpected dev1->dev2 broadcast data result: multicast to unicast conversion missing")
-                if "DATA-TEST-RX {} {}".format(addr2, addr1) not in ev:
-                    raise Exception("Unexpected dev1->dev2 broadcast data result (multicast to unicast enabled)")
-            else:
-                if "DATA-TEST-RX ff:ff:ff:ff:ff:ff {}".format(addr1) not in ev:
-                    raise Exception("Unexpected dev1->dev2 broadcast data result")
-            if send_len is not None:
-                if " len=" + str(send_len) not in ev:
-                    raise Exception("Unexpected dev1->dev2 broadcast data length")
-            else:
-                if " len=" in ev:
-                    raise Exception("Unexpected dev1->dev2 broadcast data length")
-            if check_dup:
-                if not " id=" in ev:
-                    raise Exception("Expected IP ID in RX event")
-                idstr = ev.split(' id=')[1]
-                if ' ' in idstr:
-                    idstr = idstr.split(' ')[0]
-                _id = int(idstr)
-                if _id in rxed:
-                    raise Exception("duplicate packet with ID %d received" % _id)
-                rxed.add(_id)
-            break
-        except Exception as e:
-            if i == broadcast_retry_c - 1:
-                raise
-
-    if check_dup:
-        if dev2group:
-            ev = await dev2.wait_group_event_async(["DATA-TEST-RX"], timeout)
-        else:
-            ev = await dev2.wait_event_async(["DATA-TEST-RX"], timeout)
-        if not ev:
-            return
-        if not " id=" in ev:
-            raise Exception("Expected IP ID in RX event")
-        idstr = ev.split(' id=')[1]
-        if ' ' in idstr:
-            idstr = idstr.split(' ')[0]
-        _id = int(idstr)
-        if _id in rxed:
-            raise Exception("duplicate packet with ID %d received" % _id)
+            if not ev:
+                return
+            if not " id=" in ev:
+                raise Exception("Expected IP ID in RX event")
+            idstr = ev.split(' id=')[1]
+            if ' ' in idstr:
+                idstr = idstr.split(' ')[0]
+            _id = int(idstr)
+            if _id in rxed:
+                raise Exception("duplicate packet with ID %d received" % _id)
+    finally:
+        if config:
+            disable_data_test(dev1, dev2, dev1group, dev2group)
 
 # see _run_multicast_connectivity_test() for arguments
 def run_multicast_connectivity_test(*args, **kwargs):
@@ -225,14 +239,7 @@ async def _run_connectivity_test(dev1, dev2, tos, dev1group=False,
 
     finally:
         if config:
-            if dev1group:
-                dev1.group_request("DATA_TEST_CONFIG 0")
-            else:
-                dev1.request("DATA_TEST_CONFIG 0")
-            if dev2group:
-                dev2.group_request("DATA_TEST_CONFIG 0")
-            else:
-                dev2.request("DATA_TEST_CONFIG 0")
+            disable_data_test(dev1, dev2, dev1group, dev2group)
 
 # see _run_connectivity_test() for arguments
 def run_connectivity_test(*args, **kwargs):
