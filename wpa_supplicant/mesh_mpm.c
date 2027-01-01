@@ -560,6 +560,7 @@ static int mesh_mpm_plink_close(struct hostapd_data *hapd, struct sta_info *sta,
 				void *ctx)
 {
 	struct wpa_supplicant *wpa_s = ctx;
+	struct mesh_conf *conf = wpa_s->ifmsh->mconf;
 	int reason = WLAN_REASON_MESH_PEERING_CANCELLED;
 
 	if (sta) {
@@ -574,6 +575,10 @@ static int mesh_mpm_plink_close(struct hostapd_data *hapd, struct sta_info *sta,
 			   MAC2STR(sta->addr));
 		eloop_cancel_timeout(plink_timer, wpa_s, sta);
 		eloop_cancel_timeout(mesh_auth_timer, wpa_s, sta);
+		eloop_register_timeout(
+			conf->dot11MeshHoldingTimeout / 1000,
+			(conf->dot11MeshHoldingTimeout % 1000) * 1000,
+			plink_timer, wpa_s, sta);
 		return 0;
 	}
 
