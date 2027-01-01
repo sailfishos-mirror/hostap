@@ -3467,6 +3467,52 @@ def test_sae_okc_pmk_lifetime(dev, apdev):
     if "sae_group" not in dev[0].get_status():
         raise Exception("SAE authentication not used during roam to AP2 after reauth threshold")
 
+def test_sae_okc_different_ssid(dev, apdev):
+    """SAE and opportunistic key caching between different SSIDs"""
+    check_sae_capab(dev[0])
+    params = hostapd.wpa2_params(ssid="test-sae-guest",
+                                 passphrase="guest-password")
+    params['wpa_key_mgmt'] = 'SAE'
+    params['okc'] = '1'
+    hapd = hostapd.add_ap(apdev[0], params)
+
+    params = hostapd.wpa2_params(ssid="test-sae-main",
+                                 passphrase="main-password")
+    params['wpa_key_mgmt'] = 'SAE'
+    params['okc'] = '1'
+    hapd2 = hostapd.add_ap(apdev[1], params)
+    bssid2 = hapd2.own_addr()
+
+    dev[0].flush_scan_cache()
+    id = dev[0].connect("test-sae-guest", psk="guest-password", key_mgmt="SAE",
+                        scan_freq="2412")
+    hapd.wait_sta()
+    pmksa = dev[0].request("PMKSA_GET %d" % id).splitlines()
+    if len(pmksa) != 1:
+        raise Exception("Unexpected number of PMKSA cache entries")
+    dev[0].request("DISCONNECT")
+    dev[0].wait_disconnected()
+    dev[0].dump_monitor()
+
+    # Try to use the PMKSA from the first network with the second one without
+    # knowing the password of the second network.
+    id = dev[0].connect("test-sae-main", psk="incorrect-password",
+                        key_mgmt="SAE", scan_freq="2412",
+                        only_add_network=True)
+    entry = pmksa[0].split(' ', 1)[1]
+    if "OK" not in dev[0].request("PMKSA_ADD %d %s %s" % (id, bssid2, entry)):
+        raise Exception("PMKSA_ADD failed")
+    dev[0].select_network(id, freq=2412)
+    ev = dev[0].wait_event(["CTRL-EVENT-CONNECTED",
+                            "CTRL-EVENT-ASSOC-REJECT"], timeout=10)
+    dev[0].request("DISCONNECT")
+    if ev is None:
+        raise Exception("Association result not reported")
+    if "CTRL-EVENT-CONNECTED" in ev:
+        raise Exception("PMKSA from another SSID accepted")
+    if "status_code=53" not in ev:
+        raise Exception("Unexpected association rejection: " + ev)
+
 def test_sae_pmk_lifetime(dev, apdev):
     """SAE and PMK lifetime"""
     check_sae_capab(dev[0])
