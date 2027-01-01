@@ -46,7 +46,12 @@
  * the retry and PASN timers are local operations.
  */
 
+/* RAND_set_rand_method() is deprecated in OpenSSL 3.0 */
+#define OPENSSL_SUPPRESS_DEPRECATED
+
 #include "utils/includes.h"
+#include <openssl/rand.h>
+
 #include "utils/common.h"
 #include "utils/eloop.h"
 #include "common/ieee802_11_defs.h"
@@ -179,6 +184,38 @@ struct fuzz_ctx {
 };
 
 static volatile u8 sink;
+
+
+/*
+ * os_get_random() is deterministic in fuzzing builds, but the ECDH keys and
+ * the SAE values are generated with the OpenSSL random number generator.
+ */
+static u32 rand_state;
+
+static int fuzz_rand_bytes(unsigned char *buf, int num)
+{
+	int i;
+
+	for (i = 0; i < num; i++) {
+		rand_state = rand_state * 1103515245 + 12345;
+		buf[i] = rand_state >> 16;
+	}
+
+	return 1;
+}
+
+
+static int fuzz_rand_status(void)
+{
+	return 1;
+}
+
+
+static const RAND_METHOD fuzz_rand = {
+	.bytes = fuzz_rand_bytes,
+	.pseudorand = fuzz_rand_bytes,
+	.status = fuzz_rand_status,
+};
 
 
 /*
@@ -1035,6 +1072,9 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 
 	if (size < 1 || size > 10000)
 		return 0;
+
+	rand_state = 1;
+	RAND_set_rand_method(&fuzz_rand);
 
 	if (os_program_init())
 		return 0;
