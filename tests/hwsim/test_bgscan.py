@@ -8,9 +8,14 @@ import time
 import logging
 logger = logging.getLogger()
 import os
+import shutil
+import subprocess
+import tempfile
 
 import hostapd
+from hwsim import HWSimRadio
 from utils import alloc_fail, fail_test, wait_fail_trigger
+from wpasupplicant import WpaSupplicant
 
 def test_bgscan_simple(dev, apdev):
     """bgscan_simple"""
@@ -340,3 +345,93 @@ def test_bgscan_reconfig(dev, apdev):
     dev[0].set_network_quoted(id, "bgscan", "simple:1:-45:2")
     dev[0].set_network_quoted(id, "bgscan", "learn:1:-20:2")
     dev[0].set_network_quoted(id, "bgscan", "")
+
+def run_bgscan_learn_db(wpas, path, written, use_global=False):
+    """Connect using the specified database file and check if it was written"""
+    real = os.path.realpath(path)
+    if os.path.exists(real):
+        os.remove(real)
+
+    bgscan = "learn:1:-45:2:" + path
+    if use_global:
+        wpas.set("bgscan", '"' + bgscan + '"')
+        wpas.connect("bgscan", key_mgmt="NONE", scan_freq="2412")
+    else:
+        wpas.connect("bgscan", key_mgmt="NONE", scan_freq="2412",
+                     bgscan=bgscan)
+    # The database file is written when bgscan is stopped
+    wpas.request("REMOVE_NETWORK all")
+    wpas.wait_disconnected()
+    if use_global:
+        wpas.set("bgscan", '""')
+
+    if os.path.exists(real) != written:
+        raise Exception("Database file %s was %swritten" %
+                        (path, "not " if written else ""))
+
+def run_bgscan_learn_restricted(apdev, params, name, use_prefix):
+    hostapd.add_ap(apdev[0], {"ssid": "bgscan"})
+
+    logfile = os.path.join(params['logdir'], name + '.log-wpas')
+    # wpa_supplicant appends to the log, so remove one of an earlier run
+    if os.path.exists(logfile):
+        os.remove(logfile)
+    prg = os.path.join(params['logdir'],
+                       'alt-wpa_supplicant/wpa_supplicant/wpa_supplicant')
+    if not os.path.exists(prg):
+        prg = '../../wpa_supplicant/wpa_supplicant'
+
+    tmpdir = tempfile.mkdtemp()
+    try:
+        allowed = os.path.join(tmpdir, "allowed")
+        other = os.path.join(tmpdir, "other")
+        os.mkdir(allowed)
+        os.mkdir(other)
+        link = os.path.join(allowed, "link")
+        os.symlink(os.path.join(other, "target"), link)
+        sock = os.path.join(tmpdir, "global")
+
+        arg = [prg, '-ddt', '-f', logfile, '-g', sock]
+        if use_prefix:
+            arg += ['-x', allowed + '/']
+
+        with HWSimRadio() as (radio, iface):
+            logger.info("Start wpa_supplicant: " + str(arg))
+            cmd = subprocess.Popen(arg)
+            try:
+                for i in range(50):
+                    if os.path.exists(sock):
+                        break
+                    time.sleep(0.1)
+                wpas = WpaSupplicant(global_iface=sock)
+                wpas.interface_add(iface)
+
+                for use_global in [False, True]:
+                    run_bgscan_learn_db(wpas, os.path.join(allowed, "db"),
+                                        True, use_global)
+                    run_bgscan_learn_db(wpas, os.path.join(other, "db"),
+                                        not use_prefix, use_global)
+                    run_bgscan_learn_db(wpas, allowed + "/../other/db2",
+                                        not use_prefix, use_global)
+                    run_bgscan_learn_db(wpas, link, False, use_global)
+            finally:
+                cmd.terminate()
+                cmd.wait()
+
+        with open(logfile, "r") as f:
+            log = f.read()
+        if "Failed to open database file '%s'" % link not in log:
+            raise Exception("Failure to open the database file not reported")
+        if use_prefix and "disabling database file" not in log:
+            raise Exception("Unacceptable database file not reported")
+    finally:
+        shutil.rmtree(tmpdir)
+
+def test_bgscan_learn_file_prefix(dev, apdev, params):
+    """bgscan_learn database file and required configuration file prefix"""
+    run_bgscan_learn_restricted(apdev, params, "bgscan_learn_file_prefix", True)
+
+def test_bgscan_learn_file_symlink(dev, apdev, params):
+    """bgscan_learn database file and symlink"""
+    run_bgscan_learn_restricted(apdev, params, "bgscan_learn_file_symlink",
+                                False)
