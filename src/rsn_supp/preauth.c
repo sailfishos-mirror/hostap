@@ -228,6 +228,7 @@ int rsn_preauth_init(struct wpa_sm *sm, const u8 *dst,
 	ctx->scard_ctx = sm->scard_ctx;
 	ctx->eapol_send = rsn_preauth_eapol_send;
 	ctx->eapol_send_ctx = sm;
+	ctx->conf_file_prefix = sm->ctx->conf_file_prefix;
 	ctx->set_config_blob = sm->ctx->set_config_blob;
 	ctx->get_config_blob = sm->ctx->get_config_blob;
 
